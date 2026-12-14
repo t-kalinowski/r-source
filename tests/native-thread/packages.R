@@ -1,0 +1,18 @@
+library(digest)
+library(jsonlite)
+library(data.table)
+stopifnot(identical(digest("abc", algo = "md5", serialize = FALSE), "900150983cd24fb0d6963f7d28e17f72"))
+x <- list(numbers = c(1, 2, 3), text = "native threads", flag = TRUE)
+s <- toJSON(x, auto_unbox = TRUE)
+y <- fromJSON(s)
+stopifnot(identical(y$numbers, 1:3), identical(y$text, x$text), identical(y$flag, x$flag))
+d <- data.table(id = rep(1:20, 1000), value = seq_len(20000L))
+a <- d[, .(total = sum(value)), by = id][order(id)]
+b <- tapply(d$value, d$id, sum)
+stopifnot(identical(as.double(a$total), as.double(b)))
+set(d, j = "twice", value = d$value * 2L)
+stopifnot(identical(d$twice, d$value * 2L))
+z <- d[data.table(id = c(2L, 7L)), on = "id", allow.cartesian = TRUE]
+stopifnot(nrow(z) == 2000L, all(z$id %in% c(2L, 7L)))
+cat("CRAN package serial compatibility tests passed\n")
+print(sapply(c("digest", "jsonlite", "data.table"), function(p) as.character(packageVersion(p))))

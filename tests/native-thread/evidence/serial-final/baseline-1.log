@@ -1,0 +1,65 @@
+"workload","iteration","user","system","elapsed","result"
+"arithmetic_loop",1,0.322,0,0.323,143999433
+"arithmetic_loop",2,0.294,0,0.294,143999433
+"arithmetic_loop",3,0.282,0,0.283,143999433
+"arithmetic_loop",4,0.317,0,0.317,143999433
+"arithmetic_loop",5,0.278,0,0.278,143999433
+"arithmetic_loop",6,0.306,0,0.306,143999433
+"arithmetic_loop",7,0.377,0.001,0.387,143999433
+"closures",1,0.316,0.001,0.317,41666791667250000
+"closures",2,0.303000000000001,0,0.304,41666791667250000
+"closures",3,0.276,0,0.277,41666791667250000
+"closures",4,0.29,0,0.295,41666791667250000
+"closures",5,0.279,0,0.279,41666791667250000
+"closures",6,0.272,0,0.273000000000001,41666791667250000
+"closures",7,0.282,0,0.282,41666791667250000
+"allocations",1,0.25,0,0.251,1280006400000
+"allocations",2,0.269,0,0.27,1280006400000
+"allocations",3,0.253,0,0.253,1280006400000
+"allocations",4,0.233,0,0.233999999999999,1280006400000
+"allocations",5,0.242,0,0.242000000000001,1280006400000
+"allocations",6,0.248000000000001,0,0.247999999999999,1280006400000
+"allocations",7,0.247,0,0.247,1280006400000
+"vector_arithmetic",1,0.211,0.0660000000000001,0.276999999999999,235702783.706557
+"vector_arithmetic",2,0.197000000000001,0.0669999999999999,0.265000000000001,235702783.706557
+"vector_arithmetic",3,0.200999999999999,0.033,0.234,235702783.706557
+"vector_arithmetic",4,0.199999999999999,0.0489999999999999,0.25,235702783.706557
+"vector_arithmetic",5,0.200000000000001,0.036,0.236000000000001,235702783.706557
+"vector_arithmetic",6,0.218,0.021,0.238000000000001,235702783.706557
+"vector_arithmetic",7,0.303999999999998,0.0619999999999999,0.369999999999999,235702783.706557
+"environment_lookup",1,0.193,0.001,0.193,5e+06
+"environment_lookup",2,0.195,0,0.196,5e+06
+"environment_lookup",3,0.186,0,0.187000000000001,5e+06
+"environment_lookup",4,0.187000000000001,0,0.186999999999999,5e+06
+"environment_lookup",5,0.200000000000001,0.001,0.201000000000001,5e+06
+"environment_lookup",6,0.191000000000001,0,0.191000000000001,5e+06
+"environment_lookup",7,0.199,0.004,0.215,5e+06
+
+# Session
+R version 4.6.2 (2026-10-29)
+Platform: x86_64-pc-linux-gnu
+Running under: Debian GNU/Linux 13 (trixie)
+
+Matrix products: default
+BLAS:   /workspace/scratch/a9767d8eae4b/r-upstream-build/lib/libRblas.so 
+LAPACK: /workspace/scratch/a9767d8eae4b/r-upstream-build/lib/libRlapack.so;  LAPACK version 3.12.1
+
+locale:
+ [1] LC_CTYPE=C.UTF-8       LC_NUMERIC=C           LC_TIME=C.UTF-8       
+ [4] LC_COLLATE=C.UTF-8     LC_MONETARY=C.UTF-8    LC_MESSAGES=C.UTF-8   
+ [7] LC_PAPER=C.UTF-8       LC_NAME=C              LC_ADDRESS=C          
+[10] LC_TELEPHONE=C         LC_MEASUREMENT=C.UTF-8 LC_IDENTIFICATION=C   
+
+time zone: America/Los_Angeles
+tzcode source: system (glibc)
+
+attached base packages:
+[1] stats     graphics  grDevices utils     datasets  methods   base     
+
+loaded via a namespace (and not attached):
+[1] compiler_4.6.2
+
+# GC
+         used (Mb) gc trigger (Mb) max used  (Mb)
+Ncells 383006 20.5     709605 37.9   709605  37.9
+Vcells 707778  5.4    8388608 64.0 20697723 158.0

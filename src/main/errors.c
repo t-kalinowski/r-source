@@ -146,6 +146,14 @@ void R_CheckUserInterrupt(void)
        asynchronous events if interrupts are suspended. */
     if (R_interrupts_suspended) return;
 
+    /* An isolated worker must not pump the process GUI/event loop or
+     * consume the main interpreter's signals. Cancellation is cooperative
+     * and uses only the scheduler's atomic flag callback. */
+    if (R_thread_worker) {
+	R_thread_check_cancel();
+	return;
+    }
+
     /* This is the point where GUI systems need to do enough event
        processing to determine whether there is a user interrupt event
        pending.  Need to be careful not to do too much event

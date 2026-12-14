@@ -46,6 +46,7 @@ N01type N01_kind = INVERSION;
 #ifndef MATHLIB_STANDALONE
 typedef void * (*DL_FUNC)(void);
 extern DL_FUNC  User_norm_fun; /* declared and set in ../main/RNG.c */
+attribute_hidden double R_thread_user_norm_rand(void);
 #endif
 
 /*
@@ -260,7 +261,7 @@ double norm_rand(void)
 	}
 #ifndef MATHLIB_STANDALONE
     case USER_NORM:
-	return *((double *) User_norm_fun());
+	return R_thread_user_norm_rand();
 #endif
     case INVERSION:
 #define BIG 134217728 /* 2^27 */

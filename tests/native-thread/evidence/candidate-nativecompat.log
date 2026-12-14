@@ -1,0 +1,4 @@
+         used (Mb) gc trigger (Mb) max used (Mb)
+Ncells 308523 16.5     710171   38   520971 27.9
+Vcells 630936  4.9    8388608   64  1978442 15.1
+Native API compatibility fixture passed

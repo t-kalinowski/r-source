@@ -2742,6 +2742,11 @@ attribute_hidden SEXP do_docall(SEXP call, SEXP op, SEXP args, SEXP rho)
     envir = CADDR(args);
     args = CADR(args);
 
+    /* A capture contains lexical dependencies, not every possible name
+     * that a computed string could select from the original session. */
+    if (R_thread_worker && isString(fun))
+	error("background do.call() requires a function object, not a name");
+
     /* must be a string or a function
        zero-length string check used to be here but install gives
        better error message.

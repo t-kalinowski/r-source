@@ -1167,15 +1167,24 @@ SEXP do_sysinfo(SEXP call, SEXP op, SEXP args, SEXP rho)
 
 void R_ProcessEvents(void)
 {
+    if (R_thread_worker) {
+	R_thread_check_cancel();
+	return;
+    }
 #ifdef HAVE_AQUA
     /* disable ProcessEvents in child,
        since we can't call CoreFoundation there. */
-    if (ptr_R_ProcessEvents && !R_isForkedChild) ptr_R_ProcessEvents();
+    if (ptr_R_ProcessEvents && !R_isForkedChild) {
 #else
     /* We might in due course want to always inhibit in a child */
-    if (ptr_R_ProcessEvents) ptr_R_ProcessEvents();
+    if (ptr_R_ProcessEvents) {
 #endif
-    R_PolledEvents();
+	R_thread_native_scope scope;
+	R_thread_enter_native(&scope);
+	ptr_R_ProcessEvents();
+	R_thread_leave_native(&scope);
+    }
+    R_thread_run_polled_events(0);
     if (cpuLimit > 0.0 || elapsedLimit > 0.0)
 	R_CheckTimeLimits();
 }

@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $# -lt 2 ]]; then
+  echo "Usage: $0 /path/to/candidate/bin/R /path/to/pristine/bin/R [results-dir]" >&2
+  exit 2
+fi
+thread_candidate=$(realpath "$1")
+thread_upstream=$(realpath "$2")
+thread_tests=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+thread_results=${3:-"$thread_tests/results"}
+mkdir -p "$thread_results"
+thread_results=$(realpath "$thread_results")
+thread_tmp=$(mktemp -d)
+trap 'rm -rf -- "$thread_tmp"' EXIT
+mkdir -p "$thread_tmp/library"
+
+# Set before starting each R process. Preserve an explicitly supplied setting.
+export GLIBC_TUNABLES=${GLIBC_TUNABLES:-glibc.rtld.optional_static_tls=16384:glibc.rtld.nns=16}
+export R_LIBS="$thread_tmp/library${R_LIBS:+:$R_LIBS}"
+thread_rscript="$(dirname -- "$thread_candidate")/Rscript"
+
+# Compile once with pristine R. The candidate loads these exact binaries.
+for fixture in nativecompat threadpolicy; do
+  cp -R "$thread_tests/fixtures/$fixture" "$thread_tmp/$fixture"
+  "$thread_upstream" CMD INSTALL --no-byte-compile \
+    --library="$thread_tmp/library" "$thread_tmp/$fixture" \
+    > "$thread_results/install-$fixture.log" 2>&1
+done
+
+for test in thread-core lapply-compat bridge-semantics shared-payload \
+            gc-torture nativecompat threadpolicy retained-snapshot custom-resource-gates; do
+  timeout 90 "$thread_rscript" --vanilla "$thread_tests/$test.R" \
+    > "$thread_results/$test.log" 2>&1
+  echo "PASS $test"
+done
+
+python3 "$thread_tests/lifecycle.py" "$thread_rscript" \
+  > "$thread_results/lifecycle.log" 2>&1
+echo "PASS lifecycle"
+
+# CRAN package checks are optional: provide the same upstream-built package
+# library in R_LIBS. No package download or installation is implicit here.
+if "$thread_rscript" --vanilla -e \
+  'quit(status = !all(vapply(c("digest", "jsonlite", "data.table"), requireNamespace, logical(1), quietly=TRUE)))' \
+  > /dev/null 2>&1; then
+  timeout 90 "$thread_rscript" --vanilla "$thread_tests/packages.R" \
+    > "$thread_results/packages.log" 2>&1
+  echo "PASS unchanged CRAN package binaries"
+fi
+
+echo "Results: $thread_results"

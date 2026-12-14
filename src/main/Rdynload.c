@@ -712,7 +712,7 @@ static void freeRegisteredNativeSymbolCopy(SEXP);
 	/* Returns 1 if the DLL was found and removed from */
 	/* the list and returns 0 otherwise. */
 
-static int DeleteDLL(const char *path)
+static int DeleteDLL_raw(const char *path)
 {
     int   i, loc;
 
@@ -762,6 +762,15 @@ found:
     LoadedDLL[CountDLL] = NULL;
     SET_VECTOR_ELT(DLLInfoEptrs, CountDLL, R_NilValue);
     return 1;
+}
+
+static int DeleteDLL(const char *path)
+{
+    R_thread_native_scope scope;
+    R_thread_enter_native(&scope);
+    int result = DeleteDLL_raw(path);
+    R_thread_leave_native(&scope);
+    return result;
 }
 
 attribute_hidden
@@ -825,7 +834,7 @@ static char DLLerror[DLLerrBUFSIZE] = "";
 	/* or if dlopen fails for some reason. */
 
 
-static DllInfo* AddDLL(const char *path, int asLocal, int now,
+static DllInfo* AddDLL_raw(const char *path, int asLocal, int now,
 		       const char *DLLsearchpath)
 {
     HINSTANCE handle;
@@ -907,6 +916,18 @@ static DllInfo* AddDLL(const char *path, int asLocal, int now,
     }
 
     return info;
+}
+
+static DllInfo *AddDLL(const char *path, int asLocal, int now,
+                      const char *DLLsearchpath)
+{
+    /* Both loader constructors and R_init_/R_unload_ routines are native
+       callbacks. Retained C pointers must not overlap active shared readers. */
+    R_thread_native_scope scope;
+    R_thread_enter_native(&scope);
+    DllInfo *result = AddDLL_raw(path, asLocal, now, DLLsearchpath);
+    R_thread_leave_native(&scope);
+    return result;
 }
 
 
@@ -1351,6 +1372,7 @@ Rf_MakeRegisteredNativeSymbol(R_RegisteredNativeSymbol *symbol)
     PROTECT(ref = R_MakeExternalPtr(copy,
 				    install("registered native symbol"),
 				    R_NilValue));
+    R_thread_trust_finalizer(freeRegisteredNativeSymbolCopy);
     R_RegisterCFinalizer(ref, freeRegisteredNativeSymbolCopy);
 
     PROTECT(klass = mkString("RegisteredNativeSymbol"));

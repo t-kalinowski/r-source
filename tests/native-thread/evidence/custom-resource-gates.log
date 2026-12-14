@@ -1,0 +1,5 @@
+PASS: custom vector allocator blocks submission while live, then resumes after GC
+PASS: allocator null failure rolls back submission gate
+PASS: allocator error failure rolls back submission gate
+PASS: custom connection blocks submission until close and callback destruction
+All custom allocator and connection gate checks passed.

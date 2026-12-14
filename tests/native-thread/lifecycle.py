@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Bounded Linux lifecycle tests for the experimental native-thread R build.
+
+Usage: python3 lifecycle.py /path/to/Rscript [scenario ...]
+The driver sends SIGINT to the interpreter process and observes the native
+completion pipe through /proc. Every child has its own process group and a
+timeout; a failed infinite-loop test cannot leave a running interpreter behind.
+"""
+
+import os
+from pathlib import Path
+import select
+import selectors
+import signal
+import subprocess
+import sys
+import time
+
+
+SCENARIOS = (
+    "environment", "cancellation", "shutdown", "interrupt_select",
+    "interrupt_barrier", "notification", "fork",
+)
+
+
+def run(rscript, scenario, timeout=25):
+    program = Path(__file__).with_suffix(".R")
+    process = subprocess.Popen(
+        [rscript, "--vanilla", str(program), scenario],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        start_new_session=True,
+    )
+    selector = selectors.DefaultSelector()
+    selector.register(process.stdout, selectors.EVENT_READ)
+    deadline = time.monotonic() + timeout
+    output = bytearray()
+    buffered = bytearray()
+    notification_fd = None
+    notified = False
+    signal_due = None
+    try:
+        while selector.get_map():
+            now = time.monotonic()
+            if now > deadline:
+                raise RuntimeError(f"{scenario} timed out after {timeout}s")
+            if signal_due is not None and now >= signal_due:
+                os.kill(process.pid, signal.SIGINT)
+                signal_due = None
+            if notification_fd is not None and not notified:
+                readable, _, _ = select.select([notification_fd], [], [], 0)
+                if readable:
+                    process.stdin.write(b"resume\n")
+                    process.stdin.flush()
+                    notified = True
+            for key, _ in selector.select(0.05):
+                chunk = os.read(key.fd, 65536)
+                if not chunk:
+                    selector.unregister(key.fileobj)
+                    continue
+                output.extend(chunk)
+                buffered.extend(chunk)
+                while b"\n" in buffered:
+                    line, _, rest = buffered.partition(b"\n")
+                    buffered[:] = rest
+                    if line == b"SIGNAL_READY":
+                        # Let R enter either select() or its native barrier.
+                        signal_due = time.monotonic() + 0.2
+                    if line.startswith(b"NOTIFICATION_FD="):
+                        fd = int(line.split(b"=", 1)[1])
+                        notification_fd = os.open(
+                            f"/proc/{process.pid}/fd/{fd}", os.O_RDONLY | os.O_NONBLOCK
+                        )
+        status = process.wait(timeout=max(0.1, deadline - time.monotonic()))
+        message = output.decode(errors="replace")
+        if status != 0:
+            raise RuntimeError(f"{scenario}: R exited with {status}\n{message}")
+        if scenario != "shutdown" and f"PASS {scenario}\n" not in message:
+            raise RuntimeError(f"{scenario}: missing completion marker\n{message}")
+        if scenario == "notification" and not notified:
+            raise RuntimeError("completion pipe never became readable")
+        print(message, end="")
+        if scenario == "shutdown":
+            print("PASS shutdown")
+    except BaseException:
+        if process.poll() is None:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+        if output:
+            print(output.decode(errors="replace"), end="", file=sys.stderr)
+        raise
+    finally:
+        if notification_fd is not None:
+            os.close(notification_fd)
+        selector.close()
+        process.stdin.close()
+        process.stdout.close()
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        sys.exit("usage: lifecycle.py /path/to/Rscript [scenario ...]")
+    for selected in sys.argv[2:] or SCENARIOS:
+        if selected not in SCENARIOS:
+            sys.exit(f"unknown scenario: {selected}")
+        run(sys.argv[1], selected)

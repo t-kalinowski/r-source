@@ -1,0 +1,6 @@
+PASS: main gctorture2(10), three captures/waits, compiled closure and lease graphs
+         used (Mb) gc trigger (Mb) max used (Mb)
+Ncells 366378 19.6     710180   38   644298 34.5
+Vcells 679003  5.2    8388608   64  1978390 15.1
+PASS: worker gctorture2(10), compiled evaluation and result capture
+All bounded GC torture checks passed.

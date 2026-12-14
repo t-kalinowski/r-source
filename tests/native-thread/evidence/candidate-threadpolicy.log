@@ -1,0 +1,3 @@
+NULL
+NULL
+Native callback policy and overlapping main/worker GC tests passed

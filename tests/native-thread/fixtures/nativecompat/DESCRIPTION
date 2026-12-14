@@ -1,0 +1,8 @@
+Package: nativecompat
+Type: Package
+Title: Native API Compatibility Fixture
+Version: 0.0.1
+Authors@R: person("Test", "Fixture", role = c("aut", "cre"), email = "fixture@example.invalid")
+Description: Exercises allocation, protection, errors, and callbacks through the existing R C API.
+License: GPL-2
+Encoding: UTF-8

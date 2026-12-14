@@ -1,0 +1,267 @@
+# Native multithreading: experimental implementation
+
+## Status
+
+This branch starts at the unmodified **R 4.6.2 release** in `wch/r-source`,
+commit `e85781e32cde2aa7021b921ee183972bd7988448`, SVN revision 90785.
+It implements native OS-thread evaluation with the upstream R evaluator and
+garbage collector, a shared thread pool, futures, dependencies, and immutable
+vector-payload sharing. It is a fresh implementation.
+
+**This is an experimental Linux/glibc backend, not the completed general-purpose
+drop-in runtime described by the project vision.** In particular, worker package
+compatibility, dynamic evaluation, S3/S4 dispatch, portable subinterpreters, and
+IDE/Shiny integration remain incomplete. Unsupported operations produce errors.
+There is no interpreter lock around ordinary worker evaluation.
+
+The serial interpreter retains its upstream object layout and public C API.
+The private internal `RCNTXT` layout changes to save native callback scope;
+extensions depending on private interpreter structures are not covered by that
+public API compatibility goal.
+The validation report records compatibility checks and measurements; it does not
+claim universal binary compatibility or negligible performance overhead.
+
+## Build
+
+Use a Linux/glibc host with R's normal C/Fortran build dependencies. A shared
+`libR` is required. From this checkout:
+
+```sh
+mkdir ../r-thread-build
+cd ../r-thread-build
+../r-source/configure --enable-R-shlib --with-x=no \
+  --without-recommended-packages --with-readline=no --with-tcltk=no \
+  --without-aqua --disable-java
+make -j6 R
+```
+
+The Git mirror may need the release's SVN metadata before configuration/build:
+
+```sh
+cat > SVNINFO <<'EOF'
+Revision: 90785
+Last Changed Date: 2026-10-29 08:13:55 +0000
+EOF
+```
+
+Put that file in the source directory. This metadata matches the chosen release;
+do not reuse it when rebasing to another upstream revision.
+
+For eight workers, start R with sufficient glibc loader capacity:
+
+```sh
+GLIBC_TUNABLES=glibc.rtld.optional_static_tls=16384:glibc.rtld.nns=16 \
+  ../r-thread-build/bin/R --vanilla
+```
+
+These are **process-startup settings**. `Sys.setenv()` after R starts cannot
+increase loader capacity. On the development host, four workers worked without
+the setting and the seventh worker failed with a static-TLS allocation error.
+The runtime reports initialization failures and does not silently substitute a
+smaller pool. The prototype accepts `options(threads = 1L)` through `8L` and
+defaults to two. Workers and loader namespaces live until process exit.
+
+To run upstream checks after a minimal runtime build, also generate package help
+and NEWS metadata, as described in `tests/native-thread/README.md`.
+
+## R API
+
+```r
+options(threads = 4L)
+mtlapply(1:8, function(i) {
+    s <- 0
+    for (j in seq_len(100000L)) s <- s + (j %% 97L)
+    s + i
+})
+
+x <- rep(1, 1000000L)   # ordinary materialized numeric vector
+f <- background(sum(x))
+x[1] <- 10             # main interpreter continues; R copy-on-modify applies
+wait(f)                # 1000000
+
+f <- background({ z <- 21L; z * 2L })
+g <- then(f, function(value, offset) value + offset, offset = 1L)
+wait(g)                # 43
+```
+
+| Primitive | Behavior |
+| --- | --- |
+| `background(expr, envir = parent.frame())` | Capture lexical dependencies, enqueue work, return a future. Initial pool creation is synchronous. |
+| `wait(future)` | Block for the result, report worker error text or cancellation, and cache the reconstructed result in the future. Original condition classes, calls and tracebacks are not transferred. |
+| `resolved(future)` | Nonblocking terminal-state check; true for success, failure, or cancellation. |
+| `wait_any(futures)` | Return the one-based position of the earliest completed member of a list. An empty list returns `NULL`. Remove handled members before waiting again. |
+| `cancel(future)` | Request cooperative cancellation. Return false if already terminal. |
+| `then(future, FUN, ...)` | Schedule a dependency without occupying a worker while its predecessor runs. A failed or cancelled predecessor gives the dependent future a dependency-failure error. |
+| `mtlapply(X, FUN, ...)` | Bounded scheduling with `lapply`-like ordering, names, argument matching, and list results. |
+| `thread_status(future)` | Report queued, running, succeeded, failed, or cancelled. |
+| `thread_info(future = NULL)` | Report backend/pool state, or capture/result memory counters for one future. |
+| `thread_event_fd()` | Return a borrowed, nonblocking completion-notification descriptor. Do not close it. |
+| `thread_poll()` | Drain notifications and release completed origin-owned resources on the main interpreter. |
+
+Cancellation is cooperative through R's interrupt checks. A long primitive may
+finish before observing it. It does not terminate an OS thread or jump across
+interpreters. After an unreachable future is finalized by GC, it requests
+cancellation when no dependent task still needs it. Process cleanup requests
+cancellation before draining workers.
+
+Code that deliberately suspends interrupts or repeatedly catches cancellation errors can defer
+cancellation and shutdown indefinitely. The backend does not forcibly kill a
+worker inside the process.
+
+Nested submission from a worker is rejected. Dependencies use `then()` in this
+milestone; capturing a future external pointer in another task is rejected.
+
+## Architecture and invariants
+
+### Isolated interpreter state
+
+One permanent pthread owns one `dlmopen(LM_ID_NEWLM)` instance of the same
+`libR.so`. That instance has its own evaluation contexts, protection stack,
+bytecode stack, error state, symbol/cache tables, allocator, and collector.
+Upstream R evaluation runs on that thread. Initialization occurs on the owning
+thread with signals disabled and the correct native-stack bounds, while the
+main interpreter and other workers are idle. Trusted base lazy loading completes
+before the worker operation policy is enabled.
+
+This isolates existing global variables without changing exported R data
+symbols to TLS or changing `SEXPREC`. It also duplicates runtime metadata and
+base namespaces, increasing per-worker memory. It is a backend for evaluating
+the API and memory contract, not the final portable state-isolation design.
+
+Already compiled closures and promises retain their bytecode. The bridge
+decodes instructions to portable opcode numbers and re-encodes them with the
+receiving interpreter's instruction addresses; it never shares threaded opcode
+pointers. Worker JIT compilation remains disabled. Uncompiled expressions are
+interpreted, so measurements must distinguish these from warmed compiled code.
+
+### No shared R object headers
+
+**A worker never reads another interpreter's SEXP header.** Ordinary R reads can
+write promises, binding caches, reference counts, and ALTREP state; the GC also
+writes object headers. Preserving and marking a foreign SEXP alone would not
+prevent these races.
+
+Instead, the bridge reconstructs a graph of local headers from C descriptors
+that are read-only during worker evaluation. Identity maps preserve aliases and
+environment cycles. Expressions,
+list edges, symbols, strings, closures, promises, attributes, and environment
+bindings receive local representations. This is graph reconstruction without
+serialization; it is not zero-copy sharing of complete R objects.
+
+Large ordinary integer, real, logical, complex, and raw vector **payloads** are
+borrowed. The originating R object is preserved and marked nonmutable; its
+collector can operate independently because the receiver only accesses its
+stable element storage. Receiver-local ALTREP headers supply accessors. Writable
+access materializes a private vector.
+
+Small constants (at most 16 elements) are copied. Supported compact/wrapper
+ALTREP inputs are materialized into detached C storage. Strings and graph edges
+are reconstructed. Memory counters distinguish initially borrowed bytes from
+snapshot storage; they are not total-process RSS or a guarantee that subsequent
+native-boundary detachment will never copy.
+
+### Lifetime and result transfer
+
+Graphs have atomic leases. A local ALTREP finalizer drops a lease and queues its
+final release to the originating interpreter. Only that interpreter releases its
+R roots and frees its allocator-owned descriptor storage.
+
+Worker-created large, ordinary materialized atomic-vector results return through
+the same bridge without copying their payloads. Compact ALTREP results are
+materialized and copied. A result that retains an imported view stores a
+forwarding descriptor, preserving the entire input lease chain. Copy-on-write
+materialization remains local. Thread-local collectors reclaim private objects;
+idle collection eventually releases dead views even when no further jobs arrive.
+
+There is no full collection after every tiny task. Workers use normal upstream
+allocation-triggered GC, with a deferred idle collection and an explicit flush
+at an unaudited native boundary.
+
+### Captured and private state
+
+Submission captures the lexical bindings referenced by the expression and
+referenced closures. Captured environment bindings are locked in the receiver.
+The task runs in a new mutable child environment. New environments and local
+closure state support ordinary mutation and local `<<-`. The worker's persistent
+global environment is locked to prevent state leaking through fallback global
+assignment.
+
+Ordinary unforced promises are reconstructed, including their code and captured
+environment. They are forced privately if used. Capturing a promise does not
+force the original promise on the main interpreter. Side effects that reach
+captured bindings are rejected. Lazy package bindings must first be resolved on
+the main interpreter and may still have unsupported dependencies.
+
+Static lexical capture is not a complete dynamic environment snapshot. Dynamic
+name lookup/evaluation and S3/S4 dispatch are conservatively restricted to avoid
+silently selecting a different binding or method. Debugging source-file
+attributes are omitted from snapshots.
+
+Worker session options and RNG state are not inherited from the main session.
+Console output and warning delivery to the caller are not implemented; returned
+values and errors are the supported communication paths in this milestone.
+
+### Native and process effects
+
+Worker primitive dispatch uses an allowlist keyed by the actual primitive
+offset, including interpreted and bytecode dispatch. Arbitrary `.Call`, `.C`,
+`.Fortran`, and `.External` entry points, process-global effects, loading,
+graphics, and unaudited callbacks are rejected. There is no package-name opt-in
+that pretends to establish arbitrary C code's thread safety.
+
+The main interpreter can keep running ordinary R code. Before an unaudited
+native callback, it waits for readers, flushes unreachable views, and detaches
+retained input payloads. This matters even after a future finishes: a raw C write
+to the original input must not change a retained result snapshot. Forwarding
+descriptors make detachment visible through dependent/result views.
+
+The gate includes native calls, custom ALTREP methods, C finalizers, user database
+callbacks, S4 method-provider callbacks, and nonstandard host/event callbacks.
+Known core/bridge ALTREP classes and finalizers are trusted by identity so normal
+main-thread loops and GC do not wait for workers. Native reentry is tracked across
+nonlocal exits. Submission from a native callback is rejected. Sessions with
+live custom native connections or custom-allocated vectors reject submission.
+
+This is a correctness policy for the supported runtime, not a security sandbox.
+Arbitrary native code can bypass any in-process protection. Existing native code
+that starts unsupervised threads and retains/writes R pointers is outside the
+supported contract.
+
+### Event notification
+
+A nonblocking close-on-exec pipe signals completions and origin-release work.
+It coalesces notifications when full and retries interrupted writes. R's ordinary
+input-handler loop drains the pipe; `thread_poll()` also services it. No busy
+polling is needed to detect completion.
+
+This is the mechanism needed by an event-loop adapter. A Shiny integration is
+**not implemented**: scheduling inside unaudited native event callbacks is
+currently rejected and needs a reviewed adapter or a safe copying submission
+path. The descriptor alone is not a complete `promises`/`later` integration.
+
+## Known limits and next work
+
+1. Replace loader namespaces with explicit portable interpreter/heap state while
+   retaining the no-foreign-header and origin-release invariants. The current
+   backend is Linux/glibc only and has loader/TLS limits.
+2. Implement complete dynamic-binding and method snapshots, then widen support
+   for S3/S4, classed objects, namespace/package code, and dynamic evaluation.
+3. Develop an audited native-routine policy and adapters. Serial binary tests do
+   not establish concurrent safety for those packages.
+4. Add a reviewed event-loop adapter and native-reentry capture policy for
+   Shiny/IDEs. Avoid holding the main interpreter at callbacks that can safely
+   operate independently.
+5. Improve whole-arena/result adoption and memory reclamation. Metadata is
+   reconstructed and some boundaries intentionally copy. Loader instances are
+   never unloaded during the session.
+6. Extend platform, stress, sanitizer, package, and performance coverage. Current
+   tests cannot prove absence of all races, and serial overhead remains a
+   measured engineering target.
+
+The pool cannot be reused after `fork()`. Inherited callbacks/handles fail safely
+or retain unreachable pool resources in the child rather than locking inherited
+mutexes or consuming the parent's notification pipe. Start a fresh R process
+for combined fork/thread workflows.
+
+See `native-thread-validation.md` for the exact tested build, results, and
+remaining gaps. The source is intended as a concrete handoff for continued work.

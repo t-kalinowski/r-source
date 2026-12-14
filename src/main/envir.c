@@ -96,6 +96,97 @@
 #include <Internal.h>
 #include <R_ext/ObjectTable.h>
 
+/* User-defined databases dispatch arbitrary native callbacks even during
+ * variable lookup. Use the same reader barrier and reentry scope as .Call. */
+static Rboolean thread_udb_exists(Rdb_exists fun, const char * const name, Rboolean *cache, R_ObjectTable *table)
+{
+    if (R_thread_worker)
+        error("user-defined databases are not supported in a background interpreter");
+    R_thread_native_scope scope;
+    R_thread_enter_native(&scope);
+    Rboolean result = fun(name, cache, table);
+    R_thread_leave_native(&scope);
+    return result;
+}
+
+static SEXP thread_udb_get(Rdb_get fun, const char * const name, Rboolean *cache, R_ObjectTable *table)
+{
+    if (R_thread_worker)
+        error("user-defined databases are not supported in a background interpreter");
+    R_thread_native_scope scope;
+    R_thread_enter_native(&scope);
+    SEXP result = fun(name, cache, table);
+    R_thread_leave_native(&scope);
+    return result;
+}
+
+static int thread_udb_remove(Rdb_remove fun, const char * const name, R_ObjectTable *table)
+{
+    if (R_thread_worker)
+        error("user-defined databases are not supported in a background interpreter");
+    R_thread_native_scope scope;
+    R_thread_enter_native(&scope);
+    int result = fun(name, table);
+    R_thread_leave_native(&scope);
+    return result;
+}
+
+static SEXP thread_udb_assign(Rdb_assign fun, const char * const name, SEXP value, R_ObjectTable *table)
+{
+    if (R_thread_worker)
+        error("user-defined databases are not supported in a background interpreter");
+    R_thread_native_scope scope;
+    R_thread_enter_native(&scope);
+    SEXP result = fun(name, value, table);
+    R_thread_leave_native(&scope);
+    return result;
+}
+
+static SEXP thread_udb_objects(Rdb_objects fun, R_ObjectTable *table)
+{
+    if (R_thread_worker)
+        error("user-defined databases are not supported in a background interpreter");
+    R_thread_native_scope scope;
+    R_thread_enter_native(&scope);
+    SEXP result = fun(table);
+    R_thread_leave_native(&scope);
+    return result;
+}
+
+static Rboolean thread_udb_canCache(Rdb_canCache fun, const char * const name, R_ObjectTable *table)
+{
+    if (R_thread_worker)
+        error("user-defined databases are not supported in a background interpreter");
+    R_thread_native_scope scope;
+    R_thread_enter_native(&scope);
+    Rboolean result = fun(name, table);
+    R_thread_leave_native(&scope);
+    return result;
+}
+
+static void thread_udb_onDetach(Rdb_onDetach fun, R_ObjectTable *table)
+{
+    if (R_thread_worker)
+        error("user-defined databases are not supported in a background interpreter");
+    R_thread_native_scope scope;
+    R_thread_enter_native(&scope);
+    fun(table);
+    R_thread_leave_native(&scope);
+    return;
+}
+
+static void thread_udb_onAttach(Rdb_onAttach fun, R_ObjectTable *table)
+{
+    if (R_thread_worker)
+        error("user-defined databases are not supported in a background interpreter");
+    R_thread_native_scope scope;
+    R_thread_enter_native(&scope);
+    fun(table);
+    R_thread_leave_native(&scope);
+    return;
+}
+
+
 #define FAST_BASE_CACHE_LOOKUP  /* Define to enable fast lookups of symbols */
 				/*    in global cache from base environment */
 
@@ -740,7 +831,7 @@ static void R_FlushGlobalCacheFromUserTable(SEXP udb)
     R_ObjectTable *tb;
     SEXP names;
     tb = (R_ObjectTable*) R_ExternalPtrAddr(udb);
-    names = tb->objects(tb);
+    names = thread_udb_objects(tb->objects, tb);
     n = length(names);
     for(i = 0; i < n ; i++)
 	R_FlushGlobalCache(Rf_installTrChar(STRING_ELT(names,i)));
@@ -1043,7 +1134,7 @@ static SEXP findVarLocInFrame(SEXP rho, SEXP symbol, Rboolean *canCache)
 	SEXP val, tmp = R_NilValue;
 	table = (R_ObjectTable *) R_ExternalPtrAddr(HASHTAB(rho));
 	/* Better to use exists() here if we don't actually need the value! */
-	val = table->get(CHAR(PRINTNAME(symbol)), canCache, table);
+	val = thread_udb_get(table->get, CHAR(PRINTNAME(symbol)), canCache, table);
 	if(val != R_UnboundValue) {
 	    /* The result should probably be identified as being from
 	       a user database, or maybe use an active binding
@@ -1056,7 +1147,7 @@ static SEXP findVarLocInFrame(SEXP rho, SEXP symbol, Rboolean *canCache)
 	       Otherwise, we believe the setting for canCache. */
 	    if(canCache && table->canCache) {
 		PROTECT(tmp);
-		*canCache = table->canCache(CHAR(PRINTNAME(symbol)), table);
+		*canCache = thread_udb_canCache(table->canCache, CHAR(PRINTNAME(symbol)), table);
 		UNPROTECT(1);
 	    }
 	    MARK_NOT_MUTABLE(val); /* to keep complex assignment code sane */
@@ -1165,10 +1256,10 @@ SEXP findVarInFrame3(SEXP rho, SEXP symbol, Rboolean doGet)
 	table = (R_ObjectTable *) R_ExternalPtrAddr(HASHTAB(rho));
 	if(table->active) {
 	    if(doGet)
-		val = table->get(CHAR(PRINTNAME(symbol)), NULL, table);
+		val = thread_udb_get(table->get, CHAR(PRINTNAME(symbol)), NULL, table);
 	    else {
-		if(table->exists(CHAR(PRINTNAME(symbol)), NULL, table))
-		    val = table->get(CHAR(PRINTNAME(symbol)), NULL, table);
+		if(thread_udb_exists(table->exists, CHAR(PRINTNAME(symbol)), NULL, table))
+		    val = thread_udb_get(table->get, CHAR(PRINTNAME(symbol)), NULL, table);
 		else
 		    val = R_UnboundValue;
 	    }
@@ -1218,7 +1309,7 @@ Rboolean R_existsVarInFrame(SEXP rho, SEXP symbol)
 	Rboolean val = FALSE;
 	table = (R_ObjectTable *) R_ExternalPtrAddr(HASHTAB(rho));
 	if(table->active) {
-	    if(table->exists(CHAR(PRINTNAME(symbol)), NULL, table))
+	    if(thread_udb_exists(table->exists, CHAR(PRINTNAME(symbol)), NULL, table))
 		val = TRUE;
 	    else
 		val = FALSE;
@@ -1964,7 +2055,7 @@ void defineVar(SEXP symbol, SEXP value, SEXP rho)
 	if(table->assign == NULL)
 	    error(_("cannot assign variables to this database"));
 	PROTECT(value);
-	table->assign(CHAR(PRINTNAME(symbol)), value, table);
+	thread_udb_assign(table->assign, CHAR(PRINTNAME(symbol)), value, table);
 	UNPROTECT(1);
 #ifdef USE_GLOBAL_CACHE
 	if (IS_GLOBAL_FRAME(rho)) R_FlushGlobalCache(symbol);
@@ -2094,7 +2185,7 @@ static SEXP setVarInFrame(SEXP rho, SEXP symbol, SEXP value)
 	if(table->assign == NULL)
 	    error(_("cannot assign variables to this database"));
 	PROTECT(value);
-	SEXP result = table->assign(CHAR(PRINTNAME(symbol)), value, table);
+	SEXP result = thread_udb_assign(table->assign, CHAR(PRINTNAME(symbol)), value, table);
 	UNPROTECT(1);
 	return(result);
     }
@@ -2289,7 +2380,7 @@ static int RemoveVariable(SEXP name, int hashcode, SEXP env)
 	table = (R_ObjectTable *) R_ExternalPtrAddr(HASHTAB(env));
 	if(table->remove == NULL)
 	    error(_("cannot remove variables from this database"));
-	return(table->remove(CHAR(PRINTNAME(name)), table));
+	return(thread_udb_remove(table->remove, CHAR(PRINTNAME(name)), table));
     }
 
     if (IS_HASHED(env)) {
@@ -2929,7 +3020,7 @@ attribute_hidden SEXP do_attach(SEXP call, SEXP op, SEXP args, SEXP env)
 	   desirable. */
 	R_ObjectTable *tb = (R_ObjectTable*) R_ExternalPtrAddr(CAR(args));
 	if(tb->onAttach)
-	    tb->onAttach(tb);
+	    thread_udb_onAttach(tb->onAttach, tb);
 	PROTECT(s = allocSExp(ENVSXP));
 	SET_HASHTAB(s, CAR(args));
 	setAttrib(s, R_ClassSymbol, getAttrib(HASHTAB(s), R_ClassSymbol));
@@ -3004,7 +3095,7 @@ attribute_hidden SEXP do_detach(SEXP call, SEXP op, SEXP args, SEXP env)
 	isSpecial = IS_USER_DATABASE(s);
 	if(isSpecial) {
 	    R_ObjectTable *tb = (R_ObjectTable*) R_ExternalPtrAddr(HASHTAB(s));
-	    if(tb->onDetach) tb->onDetach(tb);
+	    if(tb->onDetach) thread_udb_onDetach(tb->onDetach, tb);
 	}
 
 	SET_ENCLOS(s, R_BaseEnv);
@@ -3253,7 +3344,7 @@ attribute_hidden SEXP do_ls(SEXP call, SEXP op, SEXP args, SEXP rho)
     if(IS_USER_DATABASE(CAR(args))) {
 	R_ObjectTable *tb = (R_ObjectTable*)
 	    R_ExternalPtrAddr(HASHTAB(CAR(args)));
-	return(tb->objects(tb));
+	return(thread_udb_objects(tb->objects, tb));
     }
 
     SEXP env = CAR(args);
@@ -3277,7 +3368,7 @@ SEXP R_lsInternal3(SEXP env, Rboolean all, Rboolean sorted)
     if(IS_USER_DATABASE(env)) {
 	R_ObjectTable *tb = (R_ObjectTable*)
 	    R_ExternalPtrAddr(HASHTAB(env));
-	return(tb->objects(tb));
+	return(thread_udb_objects(tb->objects, tb));
     }
 
     /* Step 1 : Compute the Vector Size */
@@ -3511,7 +3602,7 @@ TYPE_ NAME_(SEXP rho)							\
 {									\
     if(IS_USER_DATABASE(rho)) {						\
 	R_ObjectTable *tb = (R_ObjectTable*) R_ExternalPtrAddr(HASHTAB(rho)); \
-	return LENGTH_FN_(tb->objects(tb));				\
+	return LENGTH_FN_(thread_udb_objects(tb->objects, tb));				\
     } else if( HASHTAB(rho) != R_NilValue)				\
 	return HashTableSize(HASHTAB(rho), 1);				\
     else if (rho == R_BaseEnv || rho == R_BaseNamespace) 		\

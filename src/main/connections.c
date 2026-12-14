@@ -126,6 +126,32 @@
 
 attribute_hidden int R_OutputCon; /* used in printutils.c */
 
+/* Custom connection callbacks are spread across the core and can retain
+ * writable native pointers. Until those dispatch sites all carry scopes,
+ * the scheduler refuses new background work while one is registered.
+ * Track identity separately to keep the public Rconn structure unchanged. */
+attribute_visible int R_thread_custom_connections = 0;
+typedef struct thread_custom_connection {
+    Rconnection connection;
+    struct thread_custom_connection *next;
+} thread_custom_connection;
+static thread_custom_connection *thread_custom_connection_list = NULL;
+
+static void thread_forget_custom_connection(Rconnection con)
+{
+    thread_custom_connection **p = &thread_custom_connection_list;
+    while (*p) {
+	if ((*p)->connection == con) {
+	    thread_custom_connection *entry = *p;
+	    *p = entry->next;
+	    free(entry);
+	    R_thread_custom_connections--;
+	    return;
+	}
+	p = &(*p)->next;
+    }
+}
+
 static void con_destroy(int i);
 
 #include <errno.h>
@@ -4203,6 +4229,7 @@ static int con_close1(Rconnection con)
     con->fflush = &null_fflush;
     con->read = &null_read;
     con->write = &null_write;
+    thread_forget_custom_connection(con);
     return status;
 }
 
@@ -5789,6 +5816,9 @@ attribute_hidden void R_SetNconn(int nconn)
 
 attribute_hidden void InitConnections(void)
 {
+    /* Custom connections exclude background submissions while alive. The
+       built-in connection finalizer therefore needs no shared-reader fence. */
+    R_thread_trust_finalizer(conFinalizer);
     Connections = (Rconnection *) malloc(NCONNECTIONS * sizeof(Rconnection));
     if (!Connections)
 	R_Suicide("could not allocate space for the connections table");
@@ -7441,6 +7471,7 @@ do_memDecompress(SEXP call, SEXP op, SEXP args, SEXP env)
  */
 SEXP R_new_custom_connection(const char *description, const char *mode, const char *class_name, Rconnection *ptr)
 {
+    R_thread_native_barrier();
     Rconnection new;
     SEXP ans, class;
 
@@ -7482,6 +7513,13 @@ SEXP R_new_custom_connection(const char *description, const char *mode, const ch
     setAttrib(ans, R_ConnIdSymbol, new->ex_ptr);
     R_RegisterCFinalizerEx(new->ex_ptr, conFinalizer, FALSE);
     UNPROTECT(3);
+
+    thread_custom_connection *entry = malloc(sizeof(*entry));
+    if (!entry) error("cannot track custom connection for background safety");
+    entry->connection = new;
+    entry->next = thread_custom_connection_list;
+    thread_custom_connection_list = entry;
+    R_thread_custom_connections++;
 
     if (ptr) ptr[0] = new;
 

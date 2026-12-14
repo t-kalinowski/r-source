@@ -1,0 +1,20 @@
+[
+  {
+    "Package": "data.table",
+    "Version": "1.18.6.1",
+    "filename": "data.table_1.18.6.1.tar.gz",
+    "sha256": "f2846f45fbbdfe886f05fa7489314a56ae0f3352ae5bc1070b0cdd4f44ffa1f5"
+  },
+  {
+    "Package": "digest",
+    "Version": "0.6.39",
+    "filename": "digest_0.6.39.tar.gz",
+    "sha256": "8bf048b49b2d17077138fae758bda56bbd53278d9437f2fdeaedf979c90a13c9"
+  },
+  {
+    "Package": "jsonlite",
+    "Version": "2.0.0",
+    "filename": "jsonlite_2.0.0.tar.gz",
+    "sha256": "75eb910c82b350ec33f094779da0f87bff154c232e4ae39c9896a9b89f3ac82d"
+  }
+]

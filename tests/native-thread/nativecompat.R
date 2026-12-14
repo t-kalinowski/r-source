@@ -1,0 +1,7 @@
+library(nativecompat)
+x <- native_make(3000L)
+gc()
+stopifnot(length(x) == 3000L, identical(x[[3000L]], as.double(2999L + 0:31)))
+stopifnot(identical(native_apply(function(x) {gc(); x + 1L}, 3L), 4L))
+stopifnot(identical(tryCatch(native_error(), error = conditionMessage), "native expected condition"))
+cat("Native API compatibility fixture passed\n")

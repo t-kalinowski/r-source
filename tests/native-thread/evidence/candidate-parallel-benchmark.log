@@ -1,0 +1,90 @@
+"kind","threads","repetition","user","system","elapsed","rss_kb","peak_rss_kb"
+"main_lapply_default_jit",0,1,0.856,0,0.857,62708,62708
+"main_lapply_default_jit",0,2,0.874,0.005,0.888,62736,62736
+"main_lapply_default_jit",0,3,0.857,0,0.858,62736,62736
+"pool_growth_and_first_job",1,1,0.0439999999999996,0.016,0.0600000000000001,100980,100980
+"mtlapply_ordinary_loop",1,1,0.869,0.011,0.888999999999999,110964,110964
+"mtlapply_ordinary_loop",1,2,0.904,0.001,0.905,110964,110964
+"mtlapply_ordinary_loop",1,3,0.965,0.00399999999999999,0.978,110964,110964
+"mtlapply_200_tiny_jobs",1,1,0.00800000000000001,0.004,0.0119999999999996,114420,114420
+"mtlapply_200_tiny_jobs",1,2,0.00399999999999956,0.004,0.00800000000000001,114440,114440
+"mtlapply_200_tiny_jobs",1,3,0,0.00799999999999999,0.00800000000000001,114492,114492
+"pool_growth_and_first_job",2,1,0.100000000000001,0.067,0.146,152668,152668
+"mtlapply_ordinary_loop",2,1,1.082,0,0.545,162648,162648
+"mtlapply_ordinary_loop",2,2,0.857000000000001,0.001,0.465,162648,162648
+"mtlapply_ordinary_loop",2,3,0.927,0,0.472999999999999,162648,162648
+"mtlapply_200_tiny_jobs",2,1,0.00900000000000034,0.00800000000000001,0.00999999999999979,164228,164228
+"mtlapply_200_tiny_jobs",2,2,0,0.019,0.0140000000000011,164648,164648
+"mtlapply_200_tiny_jobs",2,3,0.00500000000000078,0.017,0.0139999999999993,164648,164648
+"pool_growth_and_first_job",4,1,0.215,0.079,0.238,240992,240992
+"mtlapply_ordinary_loop",4,1,1.015,0,0.294,260912,260912
+"mtlapply_ordinary_loop",4,2,0.928000000000001,0,0.257999999999999,260912,260912
+"mtlapply_ordinary_loop",4,3,0.947999999999999,0.003,0.247999999999999,260912,260912
+"mtlapply_200_tiny_jobs",4,1,0.00799999999999912,0.016,0.0120000000000005,262300,262300
+"mtlapply_200_tiny_jobs",4,2,0.00400000000000134,0.021,0.0129999999999999,262612,262612
+"mtlapply_200_tiny_jobs",4,3,0.0130000000000017,0.02,0.0190000000000001,262988,262988
+"pool_growth_and_first_job",8,1,0.436,0.347,0.610000000000001,415720,415720
+"mtlapply_ordinary_loop",8,1,1.108,0,0.153,455368,455368
+"mtlapply_ordinary_loop",8,2,1.177,0.002,0.164,455400,455400
+"mtlapply_ordinary_loop",8,3,1.09,0,0.157,455400,455400
+"mtlapply_200_tiny_jobs",8,1,0.0150000000000006,0.028,0.0169999999999995,456820,456820
+"mtlapply_200_tiny_jobs",8,2,0.00600000000000023,0.0409999999999999,0.020999999999999,457180,457180
+"mtlapply_200_tiny_jobs",8,3,0.0109999999999992,0.0369999999999999,0.0210000000000008,457304,457304
+
+# Benchmark parameters
+$iterations
+[1] 1000000
+
+$jobs
+[1] 8
+
+$repeats
+[1] 3
+
+$main_jit_environment
+[1] "default"
+
+$worker_jit
+[1] 0
+
+$pool_info
+$pool_info$backend
+[1] "linux-glibc-isolated-libR"
+
+$pool_info$workers
+[1] 8
+
+$pool_info$pending
+[1] 0
+
+$pool_info$max_workers
+[1] 8
+
+$pool_info$experimental
+[1] TRUE
+
+
+
+# Session
+R version 4.6.2 (2026-10-29)
+Platform: x86_64-pc-linux-gnu
+Running under: Debian GNU/Linux 13 (trixie)
+
+Matrix products: default
+BLAS:   /workspace/scratch/a9767d8eae4b/r-thread-build/lib/libRblas.so 
+LAPACK: /workspace/scratch/a9767d8eae4b/r-thread-build/lib/libRlapack.so;  LAPACK version 3.12.1
+
+locale:
+ [1] LC_CTYPE=C.UTF-8       LC_NUMERIC=C           LC_TIME=C.UTF-8       
+ [4] LC_COLLATE=C.UTF-8     LC_MONETARY=C.UTF-8    LC_MESSAGES=C.UTF-8   
+ [7] LC_PAPER=C.UTF-8       LC_NAME=C              LC_ADDRESS=C          
+[10] LC_TELEPHONE=C         LC_MEASUREMENT=C.UTF-8 LC_IDENTIFICATION=C   
+
+time zone: America/Los_Angeles
+tzcode source: system (glibc)
+
+attached base packages:
+[1] stats     graphics  grDevices utils     datasets  methods   base     
+
+loaded via a namespace (and not attached):
+[1] compiler_4.6.2

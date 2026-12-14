@@ -1,0 +1,141 @@
+#define R_NO_REMAP
+#include <R.h>
+#include <Rinternals.h>
+#include <R_ext/Rdynload.h>
+#include <R_ext/Visibility.h>
+#include <R_ext/Rallocators.h>
+#include <R_ext/Connections.h>
+#include <stdlib.h>
+#include <stdint.h>
+
+#if R_CONNECTIONS_VERSION != 1
+# error "This fixture requires R connection ABI version 1"
+#endif
+
+/* Upstream exports this allocator entry point but deliberately does not
+   declare it as supported public API in Rinternals.h.  Build this fixture
+   against pristine R of the identical release, never the patched headers. */
+extern SEXP Rf_allocVector3(SEXPTYPE, R_xlen_t, R_allocator_t *);
+
+static int allocation_calls, allocation_frees, allocation_live;
+static int connection_opens, connection_closes, connection_destroys;
+
+static void *fixture_allocate(R_allocator_t *allocator, size_t size) {
+    ++allocation_calls;
+    int mode = (int) (intptr_t) allocator->data;
+    if (mode == 1) return NULL;
+    if (mode == 2) Rf_error("fixture allocator nonlocal failure");
+    void *memory = malloc(size);
+    if (memory) ++allocation_live;
+    return memory;
+}
+
+static void fixture_free(R_allocator_t *allocator, void *memory) {
+    (void) allocator;
+    if (memory) {
+        ++allocation_frees;
+        --allocation_live;
+        free(memory);
+    }
+}
+
+static SEXP native_custom_vector(SEXP length, SEXP failure) {
+    int size = Rf_asInteger(length), mode = Rf_asInteger(failure);
+    if (size < 1024 || size == NA_INTEGER)
+        Rf_error("fixture length must be at least 1024");
+    if (mode < 0 || mode > 2 || mode == NA_INTEGER)
+        Rf_error("invalid fixture failure mode");
+    R_allocator_t allocator = {
+        fixture_allocate, fixture_free, NULL, (void *) (intptr_t) mode
+    };
+    SEXP result = PROTECT(Rf_allocVector3(REALSXP, size, &allocator));
+    for (int i = 0; i < size; i++) REAL(result)[i] = i + 1;
+    UNPROTECT(1);
+    return result;
+}
+
+static Rboolean fixture_connection_open(Rconnection con) {
+    ++connection_opens;
+    con->isopen = TRUE;
+    return TRUE;
+}
+
+static void fixture_connection_close(Rconnection con) {
+    ++connection_closes;
+    con->isopen = FALSE;
+}
+
+static void fixture_connection_destroy(Rconnection con) {
+    (void) con;
+    ++connection_destroys;
+}
+
+static size_t fixture_connection_read(void *buffer, size_t size,
+                                      size_t count, Rconnection con) {
+    (void) buffer;
+    (void) size;
+    (void) count;
+    (void) con;
+    return 0;
+}
+
+static SEXP native_custom_connection(void) {
+    Rconnection con;
+    SEXP result = PROTECT(R_new_custom_connection(
+        "threadpolicy empty input", "rb", "threadpolicy_connection", &con));
+    con->open = fixture_connection_open;
+    con->close = fixture_connection_close;
+    con->destroy = fixture_connection_destroy;
+    con->read = fixture_connection_read;
+    con->canread = TRUE;
+    con->canwrite = con->canseek = con->text = FALSE;
+    fixture_connection_open(con);
+    UNPROTECT(1);
+    return result;
+}
+
+static SEXP native_custom_stats(void) {
+    static const char * const names[] = {
+        "allocation_calls", "allocation_frees", "allocation_live",
+        "connection_opens", "connection_closes", "connection_destroys"
+    };
+    int values[] = {
+        allocation_calls, allocation_frees, allocation_live,
+        connection_opens, connection_closes, connection_destroys
+    };
+    SEXP result = PROTECT(Rf_allocVector(INTSXP, 6));
+    SEXP labels = PROTECT(Rf_allocVector(STRSXP, 6));
+    for (int i = 0; i < 6; i++) {
+        INTEGER(result)[i] = values[i];
+        SET_STRING_ELT(labels, i, Rf_mkChar(names[i]));
+    }
+    Rf_setAttrib(result, R_NamesSymbol, labels);
+    UNPROTECT(2);
+    return result;
+}
+
+/* Deliberately bypass copy-on-modify, as reference-oriented native code can. */
+static SEXP native_mutate(SEXP x, SEXP value) {
+    if (TYPEOF(x) != REALSXP || XLENGTH(x) == 0) Rf_error("expected nonempty double vector");
+    REAL(x)[0] = Rf_asReal(value);
+    return R_NilValue;
+}
+static SEXP native_callback(SEXP f) {
+    SEXP call = PROTECT(Rf_lang1(f));
+    SEXP out = Rf_eval(call, R_GlobalEnv);
+    UNPROTECT(1);
+    return out;
+}
+static const R_CallMethodDef methods[] = {
+    {"native_mutate", (DL_FUNC) &native_mutate, 2},
+    {"native_callback", (DL_FUNC) &native_callback, 1},
+    {"native_custom_vector", (DL_FUNC) &native_custom_vector, 2},
+    {"native_custom_connection", (DL_FUNC) &native_custom_connection, 0},
+    {"native_custom_stats", (DL_FUNC) &native_custom_stats, 0},
+    {NULL, NULL, 0}
+};
+void attribute_visible R_init_threadpolicy(DllInfo *dll) {
+    R_registerRoutines(dll, NULL, methods, NULL, NULL);
+    R_useDynamicSymbols(dll, FALSE);
+    R_forceSymbols(dll, TRUE);
+}

@@ -1,0 +1,3 @@
+useDynLib(threadpolicy, .registration = TRUE, .fixes = "C_")
+export(native_mutate, native_callback)
+export(native_custom_vector, native_custom_connection, native_custom_stats)

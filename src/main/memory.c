@@ -1482,6 +1482,27 @@ static R_CFinalizer_t GetCFinalizer(SEXP fun)
     /*return (R_CFinalizer_t) R_ExternalPtrAddr(fun);*/
 }
 
+/* Only audited engine callbacks are registered here. Ordinary package
+ * finalizers retain the native barrier and cannot submit new work while
+ * holding native pointers. Each isolated libR owns this small registry. */
+static R_CFinalizer_t thread_trusted_finalizers[64];
+static int thread_trusted_finalizer_count = 0;
+
+static int thread_finalizer_trusted(R_CFinalizer_t fn)
+{
+    for (int i = 0; i < thread_trusted_finalizer_count; i++)
+	if (thread_trusted_finalizers[i] == fn) return 1;
+    return 0;
+}
+
+attribute_visible void R_thread_trust_finalizer(R_CFinalizer_t fn)
+{
+    if (!fn || thread_finalizer_trusted(fn)) return;
+    if (thread_trusted_finalizer_count == 64)
+	error("too many trusted thread finalizers");
+    thread_trusted_finalizers[thread_trusted_finalizer_count++] = fn;
+}
+
 SEXP R_WeakRefKey(SEXP w)
 {
     if (TYPEOF(w) != WEAKREFSXP)
@@ -1519,7 +1540,11 @@ void R_RunWeakRefFinalizer(SEXP w)
     if (isCFinalizer(fun)) {
 	/* Must be a C finalizer. */
 	R_CFinalizer_t cfun = GetCFinalizer(fun);
+	R_thread_native_scope thread_scope;
+	int trusted = R_thread_worker || thread_finalizer_trusted(cfun);
+	if (!trusted) R_thread_enter_native(&thread_scope);
 	cfun(key);
+	if (!trusted) R_thread_leave_native(&thread_scope);
     }
     else if (fun != R_NilValue) {
 	/* An R finalizer. */
@@ -1610,6 +1635,10 @@ static Rboolean RunFinalizers(void)
 void R_RunExitFinalizers(void)
 {
     SEXP s;
+
+    /* Rf_endEmbeddedR calls this directly, bypassing R_CleanUp. The hook
+     * is idempotent and cancels/quiesces workers before native finalizers. */
+    if (R_thread_prepare_exit) R_thread_prepare_exit();
 
     R_checkConstants(TRUE);
 
@@ -2659,9 +2688,42 @@ attribute_hidden SEXP R_mkEVPROMISE_NR(SEXP expr, SEXP val)
 /* support for custom allocators that allow vectors to be allocated
    using non-standard means such as COW mmap() */
 
+attribute_visible size_t R_thread_custom_allocations = 0;
+
+typedef struct {
+    R_allocator_t *allocator;
+    size_t size;
+    void *ptr;
+} R_thread_custom_allocation;
+
+static SEXP thread_custom_alloc(void *data)
+{
+    R_thread_custom_allocation *request = data;
+    request->ptr = request->allocator->mem_alloc(request->allocator,
+                                               request->size);
+    return R_NilValue;
+}
+
+static void thread_custom_alloc_cleanup(void *data)
+{
+    R_thread_custom_allocation *request = data;
+    if (!request->ptr) --R_thread_custom_allocations;
+}
+
 static void *custom_node_alloc(R_allocator_t *allocator, size_t size) {
     if (!allocator || !allocator->mem_alloc) return NULL;
-    void *ptr = allocator->mem_alloc(allocator, size + sizeof(R_allocator_t));
+    /* The free callback runs inside the collector, where waiting for workers
+       and reaping their R roots is unsafe. Keep submissions disabled for the
+       lifetime of every custom allocation instead. The count is already set
+       while calling mem_alloc, including the first allocation's callback. */
+    R_thread_native_barrier();
+    R_thread_custom_allocation request = {
+        allocator, size + sizeof(R_allocator_t), NULL
+    };
+    ++R_thread_custom_allocations;
+    R_ExecWithCleanup(thread_custom_alloc, &request,
+                      thread_custom_alloc_cleanup, &request);
+    void *ptr = request.ptr;
     if (ptr) {
 	R_allocator_t *ca = (R_allocator_t*) ptr;
 	*ca = *allocator;
@@ -2674,6 +2736,7 @@ static void custom_node_free(void *ptr) {
     if (ptr) {
 	R_allocator_t *allocator = ((R_allocator_t*) ptr) - 1;
 	allocator->mem_free(allocator, (void*)allocator);
+	--R_thread_custom_allocations;
     }
 }
 
@@ -4824,7 +4887,7 @@ Rboolean (NO_SPECIAL_SYMBOLS)(SEXP b) { return (Rboolean) NO_SPECIAL_SYMBOLS(CHK
 /* Might want to not hide for experimentation without rebuilding R - LT */
 attribute_hidden int (PRIMVAL)(SEXP x) { return PRIMVAL(CHK(x)); }
 attribute_hidden CCODE (PRIMFUN)(SEXP x) { return PRIMFUN(CHK(x)); }
-attribute_hidden void (SET_PRIMFUN)(SEXP x, CCODE f) { PRIMFUN(CHK(x)) = f; }
+attribute_hidden void (SET_PRIMFUN)(SEXP x, CCODE f) { R_PRIMFUN_RAW(CHK(x)) = f; }
 
 /* for use when testing the write barrier */
 attribute_hidden int (IS_BYTES)(SEXP x) { return IS_BYTES(CHK(x)); }

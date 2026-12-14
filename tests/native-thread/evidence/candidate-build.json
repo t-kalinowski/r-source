@@ -1,0 +1,19 @@
+{
+  "upstream_commit": "e85781e32cde2aa7021b921ee183972bd7988448",
+  "candidate_libR_sha256": "f4faaa1365475d3c1bdd39554c6982ebf3da1ac0ae703111b4959c023f269cbd",
+  "upstream_libR_sha256": "797f723243d68c3ab741672c1e15338814259f80640331038512c9d940b4bc5f",
+  "compiler": "gcc (Debian 14.2.0-19) 14.2.0",
+  "source_checksums": {
+    "src/main/threads.c": "1c39d980bb3fc0c12b2685cf7a47d88f288244851036926604e3d39f27666245",
+    "src/main/threadbridge.c": "f660225d0ff48685d1781aba06174535ca6742f1a69b2ec31b353e297f412d7c",
+    "src/main/eval.c": "179553e7eeb39c2054aab8bc6f62b48c3a5a35e47bfb698f31db732d66c1c13a",
+    "src/main/memory.c": "079cafbab63d468a3a26c944db3b781a3327d1d8602a5f1144f7c58d7b9007b2",
+    "src/main/objects.c": "2864932610e38126c953f3d535e6329cff02eaebd4e3481ac204f1c82d51cd3d",
+    "src/main/Rdynload.c": "0ee36b6da1457b6b309c680e5f4e449c59ac1c4ad96d997b0f9dfbdc725b6107",
+    "src/main/altrep.c": "bbae94b49ba8a68c460a301011d4290702d0a697cebc7ce5b7825cb66bffaf2b",
+    "src/main/connections.c": "8f47f68d6c4389a4a82d611897fc766b51606e384f7321b2eafda0f4d28dba76",
+    "src/include/Rthread.h": "73f78bcb385685b24b4a8635106a7929849d360ee600e1835c25b81cb4bf7cb4",
+    "src/include/Rthreadbridge.h": "3ed768fa04cc742c36020bd5605c15fada444aace1a7e4e819bbd0f5f61af022",
+    "src/library/base/R/threads.R": "6e0a3ef22dfb5575a66423f28d1dfca61c9b5168e7cc8b323dc0ff660a7393e8"
+  }
+}

@@ -1044,6 +1044,7 @@ static SEXP mmap_list = NULL;
 static void mmap_finalize(SEXP eptr);
 static void register_mmap_eptr(SEXP eptr)
 {
+    R_thread_trust_finalizer(mmap_finalize);
     if (mmap_list == NULL) {
 	mmap_list = CONS(R_NilValue, R_NilValue);
 	R_PreserveObject(mmap_list);
@@ -2128,4 +2129,20 @@ attribute_hidden void R_init_altrep(void)
     InitWrapRawClass(NULL);
     InitWrapStringClass(NULL);
     InitWrapListClass(NULL);
+
+    /* Explicit core identities, after their method tables are complete.
+     * A later setter revokes trust. Wrappers dispatch underlying custom
+     * ALTREP values through the ordinary guarded entry points. */
+    R_thread_trust_altrep_class(R_SEXP(R_compact_intseq_class));
+    R_thread_trust_altrep_class(R_SEXP(R_compact_realseq_class));
+    R_thread_trust_altrep_class(R_SEXP(R_deferred_string_class));
+    R_thread_trust_altrep_class(R_SEXP(mmap_integer_class));
+    R_thread_trust_altrep_class(R_SEXP(mmap_real_class));
+    R_thread_trust_altrep_class(R_SEXP(wrap_integer_class));
+    R_thread_trust_altrep_class(R_SEXP(wrap_logical_class));
+    R_thread_trust_altrep_class(R_SEXP(wrap_real_class));
+    R_thread_trust_altrep_class(R_SEXP(wrap_complex_class));
+    R_thread_trust_altrep_class(R_SEXP(wrap_raw_class));
+    R_thread_trust_altrep_class(R_SEXP(wrap_string_class));
+    R_thread_trust_altrep_class(R_SEXP(wrap_list_class));
 }

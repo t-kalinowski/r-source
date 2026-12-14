@@ -1,0 +1,2 @@
+useDynLib(nativecompat, .registration = TRUE, .fixes = "C_")
+export(native_make, native_apply, native_error)

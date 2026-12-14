@@ -50,6 +50,35 @@
 
 static SEXP Registry = NULL;
 
+static SEXP thread_trusted_altrep_classes[64];
+static int thread_trusted_altrep_class_count = 0;
+
+static R_INLINE int thread_altrep_class_trusted(SEXP cls)
+{
+    for (int i = 0; i < thread_trusted_altrep_class_count; i++)
+	if (thread_trusted_altrep_classes[i] == cls) return 1;
+    return 0;
+}
+
+static void thread_untrust_altrep_class(SEXP cls)
+{
+    for (int i = 0; i < thread_trusted_altrep_class_count; i++)
+	if (thread_trusted_altrep_classes[i] == cls) {
+	    thread_trusted_altrep_classes[i] =
+		thread_trusted_altrep_classes[--thread_trusted_altrep_class_count];
+	    return;
+	}
+}
+
+attribute_visible void R_thread_trust_altrep_class(SEXP cls)
+{
+    if (thread_altrep_class_trusted(cls)) return;
+    if (thread_trusted_altrep_class_count == 64)
+	error("too many trusted thread ALTREP classes");
+    /* Registered classes already remain rooted in Registry. */
+    thread_trusted_altrep_classes[thread_trusted_altrep_class_count++] = cls;
+}
+
 static SEXP LookupClassEntry(SEXP csym, SEXP psym)
 {
     for (SEXP chain = CDR(Registry); chain != R_NilValue; chain = CDR(chain))
@@ -212,6 +241,118 @@ typedef struct { ALTCOMPLEX_METHODS; } altcomplex_methods_t;
 typedef struct { ALTSTRING_METHODS; } altstring_methods_t;
 typedef struct { ALTLIST_METHODS; } altlist_methods_t;
 
+/* Native ALTREP callbacks can retain writable pointers and re-enter R.
+ * Drain outstanding readers before a main callback, and prohibit a new
+ * background submission until it returns. Context unwinding restores the
+ * depth even when the callback signals an error. Worker callbacks belong
+ * exclusively to their isolated heap and need no main-interpreter barrier.
+ */
+#define THREAD_DISPATCH_VALUE(TYPE, CTYPE, NAME, RET, PARAMS, ARGS) \
+static R_INLINE RET R_thread_dispatch_##TYPE##_##NAME \
+    (SEXP cls, R_##CTYPE##_##NAME##_method_t fun, PARAMS) \
+{ \
+    if (R_thread_worker || thread_altrep_class_trusted(cls)) return fun ARGS; \
+    R_thread_native_scope scope; \
+    R_thread_enter_native(&scope); \
+    RET value = fun ARGS; \
+    R_thread_leave_native(&scope); \
+    return value; \
+}
+#define THREAD_DISPATCH_VOID(TYPE, CTYPE, NAME, PARAMS, ARGS) \
+static R_INLINE void R_thread_dispatch_##TYPE##_##NAME \
+    (SEXP cls, R_##CTYPE##_##NAME##_method_t fun, PARAMS) \
+{ \
+    if (R_thread_worker || thread_altrep_class_trusted(cls)) { fun ARGS; return; } \
+    R_thread_native_scope scope; \
+    R_thread_enter_native(&scope); \
+    fun ARGS; \
+    R_thread_leave_native(&scope); \
+}
+#define THREAD_PARAMS(...) __VA_ARGS__
+THREAD_DISPATCH_VALUE(ALTREP, altrep, UnserializeEX, SEXP,
+    THREAD_PARAMS(SEXP x, SEXP state, SEXP attr, int objf, int levs), (x, state, attr, objf, levs))
+THREAD_DISPATCH_VALUE(ALTREP, altrep, Unserialize, SEXP,
+    THREAD_PARAMS(SEXP x, SEXP state), (x, state))
+THREAD_DISPATCH_VALUE(ALTREP, altrep, Serialized_state, SEXP,
+    THREAD_PARAMS(SEXP x), (x))
+THREAD_DISPATCH_VALUE(ALTREP, altrep, DuplicateEX, SEXP,
+    THREAD_PARAMS(SEXP x, Rboolean deep), (x, deep))
+THREAD_DISPATCH_VALUE(ALTREP, altrep, Duplicate, SEXP,
+    THREAD_PARAMS(SEXP x, Rboolean deep), (x, deep))
+THREAD_DISPATCH_VALUE(ALTREP, altrep, Coerce, SEXP,
+    THREAD_PARAMS(SEXP x, int type), (x, type))
+THREAD_DISPATCH_VALUE(ALTREP, altrep, Inspect, Rboolean,
+    THREAD_PARAMS(SEXP x, int pre, int deep, int pvec, void (*inspect)(SEXP, int, int, int)), (x, pre, deep, pvec, inspect))
+THREAD_DISPATCH_VALUE(ALTREP, altrep, Length, R_xlen_t,
+    THREAD_PARAMS(SEXP x), (x))
+THREAD_DISPATCH_VALUE(ALTVEC, altvec, Dataptr, void *,
+    THREAD_PARAMS(SEXP x, Rboolean writable), (x, writable))
+THREAD_DISPATCH_VALUE(ALTVEC, altvec, Dataptr_or_null, const void *,
+    THREAD_PARAMS(SEXP x), (x))
+THREAD_DISPATCH_VALUE(ALTVEC, altvec, Extract_subset, SEXP,
+    THREAD_PARAMS(SEXP x, SEXP index, SEXP call), (x, index, call))
+THREAD_DISPATCH_VALUE(ALTINTEGER, altinteger, Elt, int,
+    THREAD_PARAMS(SEXP x, R_xlen_t i), (x, i))
+THREAD_DISPATCH_VALUE(ALTINTEGER, altinteger, Get_region, R_xlen_t,
+    THREAD_PARAMS(SEXP x, R_xlen_t i, R_xlen_t n, int *out), (x, i, n, out))
+THREAD_DISPATCH_VALUE(ALTINTEGER, altinteger, Is_sorted, int,
+    THREAD_PARAMS(SEXP x), (x))
+THREAD_DISPATCH_VALUE(ALTINTEGER, altinteger, No_NA, int,
+    THREAD_PARAMS(SEXP x), (x))
+THREAD_DISPATCH_VALUE(ALTINTEGER, altinteger, Sum, SEXP,
+    THREAD_PARAMS(SEXP x, Rboolean narm), (x, narm))
+THREAD_DISPATCH_VALUE(ALTINTEGER, altinteger, Min, SEXP,
+    THREAD_PARAMS(SEXP x, Rboolean narm), (x, narm))
+THREAD_DISPATCH_VALUE(ALTINTEGER, altinteger, Max, SEXP,
+    THREAD_PARAMS(SEXP x, Rboolean narm), (x, narm))
+THREAD_DISPATCH_VALUE(ALTREAL, altreal, Elt, double,
+    THREAD_PARAMS(SEXP x, R_xlen_t i), (x, i))
+THREAD_DISPATCH_VALUE(ALTREAL, altreal, Get_region, R_xlen_t,
+    THREAD_PARAMS(SEXP x, R_xlen_t i, R_xlen_t n, double *out), (x, i, n, out))
+THREAD_DISPATCH_VALUE(ALTREAL, altreal, Is_sorted, int,
+    THREAD_PARAMS(SEXP x), (x))
+THREAD_DISPATCH_VALUE(ALTREAL, altreal, No_NA, int,
+    THREAD_PARAMS(SEXP x), (x))
+THREAD_DISPATCH_VALUE(ALTREAL, altreal, Sum, SEXP,
+    THREAD_PARAMS(SEXP x, Rboolean narm), (x, narm))
+THREAD_DISPATCH_VALUE(ALTREAL, altreal, Min, SEXP,
+    THREAD_PARAMS(SEXP x, Rboolean narm), (x, narm))
+THREAD_DISPATCH_VALUE(ALTREAL, altreal, Max, SEXP,
+    THREAD_PARAMS(SEXP x, Rboolean narm), (x, narm))
+THREAD_DISPATCH_VALUE(ALTLOGICAL, altlogical, Elt, int,
+    THREAD_PARAMS(SEXP x, R_xlen_t i), (x, i))
+THREAD_DISPATCH_VALUE(ALTLOGICAL, altlogical, Get_region, R_xlen_t,
+    THREAD_PARAMS(SEXP x, R_xlen_t i, R_xlen_t n, int *out), (x, i, n, out))
+THREAD_DISPATCH_VALUE(ALTLOGICAL, altlogical, Is_sorted, int,
+    THREAD_PARAMS(SEXP x), (x))
+THREAD_DISPATCH_VALUE(ALTLOGICAL, altlogical, No_NA, int,
+    THREAD_PARAMS(SEXP x), (x))
+THREAD_DISPATCH_VALUE(ALTLOGICAL, altlogical, Sum, SEXP,
+    THREAD_PARAMS(SEXP x, Rboolean narm), (x, narm))
+THREAD_DISPATCH_VALUE(ALTRAW, altraw, Elt, Rbyte,
+    THREAD_PARAMS(SEXP x, R_xlen_t i), (x, i))
+THREAD_DISPATCH_VALUE(ALTRAW, altraw, Get_region, R_xlen_t,
+    THREAD_PARAMS(SEXP x, R_xlen_t i, R_xlen_t n, Rbyte *out), (x, i, n, out))
+THREAD_DISPATCH_VALUE(ALTCOMPLEX, altcomplex, Elt, Rcomplex,
+    THREAD_PARAMS(SEXP x, R_xlen_t i), (x, i))
+THREAD_DISPATCH_VALUE(ALTCOMPLEX, altcomplex, Get_region, R_xlen_t,
+    THREAD_PARAMS(SEXP x, R_xlen_t i, R_xlen_t n, Rcomplex *out), (x, i, n, out))
+THREAD_DISPATCH_VALUE(ALTSTRING, altstring, Elt, SEXP,
+    THREAD_PARAMS(SEXP x, R_xlen_t i), (x, i))
+THREAD_DISPATCH_VALUE(ALTSTRING, altstring, Is_sorted, int,
+    THREAD_PARAMS(SEXP x), (x))
+THREAD_DISPATCH_VALUE(ALTSTRING, altstring, No_NA, int,
+    THREAD_PARAMS(SEXP x), (x))
+THREAD_DISPATCH_VOID(ALTSTRING, altstring, Set_elt,
+    THREAD_PARAMS(SEXP x, R_xlen_t i, SEXP value), (x, i, value))
+THREAD_DISPATCH_VALUE(ALTLIST, altlist, Elt, SEXP,
+    THREAD_PARAMS(SEXP x, R_xlen_t i), (x, i))
+THREAD_DISPATCH_VOID(ALTLIST, altlist, Set_elt,
+    THREAD_PARAMS(SEXP x, R_xlen_t i, SEXP value), (x, i, value))
+#undef THREAD_DISPATCH_VALUE
+#undef THREAD_DISPATCH_VOID
+#undef THREAD_PARAMS
+
 /* Macro to extract first element from ... macro argument.
    From Richard Hansen's answer in
    http://stackoverflow.com/questions/5588855/standard-alternative-to-gccs-va-args-trick 
@@ -220,7 +361,9 @@ typedef struct { ALTLIST_METHODS; } altlist_methods_t;
 #define DISPATCH_TARGET_HELPER(x, ...) x
 
 #define DO_DISPATCH(type, fun, ...)					\
-    type##_METHODS_TABLE(DISPATCH_TARGET(__VA_ARGS__))->fun(__VA_ARGS__)
+    R_thread_dispatch_##type##_##fun( \
+        ALTREP_CLASS(DISPATCH_TARGET(__VA_ARGS__)), \
+        type##_METHODS_TABLE(DISPATCH_TARGET(__VA_ARGS__))->fun, __VA_ARGS__)
 
 #define ALTREP_DISPATCH(fun, ...) DO_DISPATCH(ALTREP, fun, __VA_ARGS__)
 #define ALTVEC_DISPATCH(fun, ...) DO_DISPATCH(ALTVEC, fun, __VA_ARGS__)
@@ -333,7 +476,8 @@ ALTREP_UNSERIALIZE_EX(SEXP info, SEXP state, SEXP attr, int objf, int levs)
     
     /* dispatch to a class method */
     altrep_methods_t *m = CLASS_METHODS_TABLE(class);
-    SEXP val = m->UnserializeEX(class, state, attr, objf, levs);
+    SEXP val = R_thread_dispatch_ALTREP_UnserializeEX(
+        class, m->UnserializeEX, class, state, attr, objf, levs);
     return val;
 }
 
@@ -678,7 +822,7 @@ static SEXP altrep_UnserializeEX_default(SEXP class, SEXP state, SEXP attr,
 					 int objf, int levs)
 {
     altrep_methods_t *m = CLASS_METHODS_TABLE(class);
-    SEXP val = m->Unserialize(class, state);
+    SEXP val = R_thread_dispatch_ALTREP_Unserialize(class, m->Unserialize, class, state);
     SET_ATTRIB(val, attr);
     SET_OBJECT(val, objf);
     SETLEVELS(val, levs);
@@ -1069,6 +1213,7 @@ DEFINE_CLASS_CONSTRUCTOR(altcomplex, CPLXSXP)
 
 static void reinit_altrep_class(SEXP class)
 {
+    thread_untrust_altrep_class(class);
     switch (ALTREP_CLASS_BASE_TYPE(class)) {
     case INTSXP: INIT_CLASS(class, altinteger); break;
     case REALSXP: INIT_CLASS(class, altreal); break;
@@ -1091,6 +1236,7 @@ static void reinit_altrep_class(SEXP class)
 					  R_##CNAME##_##MNAME##_method_t fun) \
     {									\
 	CNAME##_methods_t *m = CLASS_METHODS_TABLE(R_SEXP(cls));	\
+	thread_untrust_altrep_class(R_SEXP(cls));                         \
 	m->MNAME = fun;							\
     }
 

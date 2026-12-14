@@ -1,0 +1,8 @@
+options(warn = 2, threads = 2L)
+library(threadpolicy)
+x <- rep(1, 1000000L)
+f <- background(x)
+native_mutate(x, 99)
+y <- wait(f)
+cat("main first:", x[[1L]], "future first:", y[[1L]], "\n")
+stopifnot(x[[1L]] == 99, y[[1L]] == 1)

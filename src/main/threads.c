@@ -1,0 +1,852 @@
+/* Experimental native threads using isolated libR link maps.
+ *
+ * Copyright (C) 2026
+ * Distributed under the same GPL-2-or-3 terms as R.
+ *
+ * This first backend deliberately does not share SEXP headers. Each permanent
+ * pthread owns an upstream evaluator and collector; threadbridge.c leases
+ * immutable vector payloads between these otherwise independent heaps.
+ */
+#ifndef _GNU_SOURCE
+# define _GNU_SOURCE 1
+#endif
+#ifdef HAVE_CONFIG_H
+# include <config.h>
+#endif
+#include <Defn.h>
+#include <Rthread.h>
+#include <Rthreadbridge.h>
+#include <Rembedded.h>
+#include <limits.h>
+#define R_INTERFACE_PTRS 1
+#include <Rinterface.h>
+
+#if defined(__linux__) && defined(__GLIBC__) && defined(HAVE_PTHREAD)
+#define R_NATIVE_THREADS 1
+#include <pthread.h>
+#include <stdatomic.h>
+#include <dlfcn.h>
+#include <link.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <time.h>
+#include <errno.h>
+#include <locale.h>
+#include <signal.h>
+#include <R_ext/eventloop.h>
+
+#define RT_MAX_WORKERS 8
+#define RT_ERROR_SIZE 4096
+
+typedef enum { RT_QUEUED, RT_RUNNING, RT_SUCCESS, RT_FAILED, RT_CANCELLED } RTState;
+typedef struct RTTask RTTask;
+typedef struct RTWorker RTWorker;
+typedef struct RTRelease RTRelease;
+
+struct RTRelease {
+    RTGraph *graph;
+    RTRelease *next;
+};
+struct RTTask {
+    RTGraph *input, *result;
+    RTTask *dependency, *next, *queue_next;
+    atomic_int cancel;
+    RTState state;
+    int handle, dependent_refs, dependency_released;
+    unsigned long sequence;
+    size_t input_shared_bytes, input_snapshot_bytes;
+    size_t result_shared_bytes, result_snapshot_bytes;
+    RTWorker *worker;
+    char error[RT_ERROR_SIZE];
+};
+struct RTWorker {
+    pthread_t thread;
+    int initialized, failed, index, dirty, collect_requested;
+    char error[RT_ERROR_SIZE];
+    void *handle;
+    int (*initialize)(void);
+    int (*execute)(RTGraph *, RTGraph *, RTGraph **, char *, size_t,
+                   int (*)(void *), void *);
+    void (*release)(RTGraph *);
+    void (*collect)(void);
+    RTRelease *releases;
+};
+
+/* Only the original namespace uses this pool. Worker namespace copies remain
+   unused. Every state transition is under pool_mutex; cancellation is atomic. */
+static pthread_mutex_t pool_mutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t pool_changed = PTHREAD_COND_INITIALIZER;
+static RTWorker workers[RT_MAX_WORKERS];
+static int worker_count, pool_limit, pool_started, outstanding, reaping, shutting_down;
+static unsigned long completed_sequence;
+static RTTask *all_tasks, *queue_head, *queue_tail;
+static RTRelease *main_releases;
+static int notification_pipe[2] = {-1, -1};
+static char *worker_library;
+static SEXP future_tag;
+static pid_t pool_pid;
+static void future_finalizer(SEXP);
+
+static int terminal(RTState state) { return state >= RT_SUCCESS; }
+
+static void cancel_task_locked(RTTask *);
+
+static RTTask *release_dependency_locked(RTTask *task)
+{
+    if (!task->dependency || task->dependency_released) return NULL;
+    RTTask *parent = task->dependency;
+    task->dependency_released = 1;
+    --parent->dependent_refs;
+    if (!parent->dependent_refs && !parent->handle && !terminal(parent->state))
+        return parent;
+    return NULL;
+}
+
+static RTTask *finish_task_locked(RTTask *task)
+{
+    task->sequence = ++completed_sequence;
+    --outstanding;
+    /* A result graph owns any payload leases it needs independently of the
+       predecessor's task record. Release scheduler dependencies immediately,
+       so waiting at a native boundary cannot prevent orphan cancellation. */
+    RTTask *orphan = release_dependency_locked(task);
+    pthread_cond_broadcast(&pool_changed);
+    return orphan;
+}
+
+static void cancel_task_locked(RTTask *task)
+{
+    while (task && !terminal(task->state)) {
+        atomic_store_explicit(&task->cancel, 1, memory_order_relaxed);
+        if (task->state != RT_QUEUED) break;
+        RTTask **link = &queue_head, *previous = NULL;
+        while (*link && *link != task) {
+            previous = *link;
+            link = &(*link)->queue_next;
+        }
+        if (*link == task) {
+            *link = task->queue_next;
+            if (queue_tail == task) queue_tail = previous;
+            task->queue_next = NULL;
+            task->state = RT_CANCELLED;
+            task = finish_task_locked(task);
+        } else break;
+    }
+    pthread_cond_broadcast(&pool_changed);
+}
+
+static void notify_main(void)
+{
+    if (notification_pipe[1] >= 0) {
+        unsigned char byte = 1;
+        /* Nonblocking, coalescing notification. A full pipe is already ready. */
+        ssize_t written;
+        do { written = write(notification_pipe[1], &byte, 1); }
+        while (written < 0 && errno == EINTR);
+    }
+}
+
+static void queue_release(RTGraph *graph, void *data)
+{
+    if (pool_started && pool_pid != getpid()) return;
+    RTWorker *worker = data;
+    RTRelease *item = malloc(sizeof(*item));
+    /* A destructor cannot signal an R condition on an arbitrary thread.
+       Retaining the graph is safe if this exceptionally small allocation fails. */
+    if (!item) return;
+    item->graph = graph;
+    pthread_mutex_lock(&pool_mutex);
+    RTRelease **head = worker ? &worker->releases : &main_releases;
+    item->next = *head;
+    *head = item;
+    if (worker) worker->dirty = 1;
+    pthread_cond_broadcast(&pool_changed);
+    pthread_mutex_unlock(&pool_mutex);
+    if (!worker) notify_main();
+}
+
+static void reap_main(void)
+{
+    if (pool_started && pool_pid != getpid()) return;
+    if (reaping) return;
+    reaping = 1;
+    /* No R API under pool_mutex. Release may itself enqueue an origin lease. */
+    for (;;) {
+        RTGraph *input = NULL, *result = NULL;
+        RTTask *dead = NULL;
+        RTRelease *release = NULL;
+        pthread_mutex_lock(&pool_mutex);
+        if (main_releases) {
+            release = main_releases;
+            main_releases = release->next;
+        } else {
+            RTTask **link = &all_tasks;
+            while (*link) {
+                RTTask *task = *link;
+                if (terminal(task->state)) {
+                    if (task->input) {
+                        input = task->input;
+                        task->input = NULL;
+                        break;
+                    }
+                    if (!task->handle && !task->dependent_refs) {
+                        *link = task->next;
+                        dead = task;
+                        result = task->result;
+                        break;
+                    }
+                }
+                link = &(*link)->next;
+            }
+        }
+        pthread_mutex_unlock(&pool_mutex);
+        if (release) {
+            R_thread_graph_release(release->graph);
+            free(release);
+        } else if (input) R_thread_graph_drop(input);
+        else if (dead) {
+            if (result) R_thread_graph_drop(result);
+            free(dead);
+        } else break;
+    }
+    reaping = 0;
+}
+
+static void drain_notifications(void *unused)
+{
+    if (pool_started && pool_pid != getpid()) return;
+    unsigned char bytes[256];
+    (void) unused;
+    if (notification_pipe[0] >= 0)
+        while (read(notification_pipe[0], bytes, sizeof(bytes)) > 0) {}
+    reap_main();
+}
+
+static int condition_wait(void)
+{
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_nsec += 100000000;
+    if (until.tv_nsec >= 1000000000) {
+        ++until.tv_sec;
+        until.tv_nsec -= 1000000000;
+    }
+    return pthread_cond_timedwait(&pool_changed, &pool_mutex, &until);
+}
+
+static void native_barrier(void)
+{
+    if (pool_started && pool_pid != getpid()) return;
+    /* Native code can write through raw pointers despite R's copy-on-modify.
+       Wait for all readers before allowing an unaudited native callback. */
+    pthread_mutex_lock(&pool_mutex);
+    while (outstanding) {
+        /* Do not pump R events here: an event may reenter this same native
+           barrier. Cancel readers cooperatively on Ctrl-C, then let the
+           ordinary main interpreter interrupt path deliver the condition. */
+        if (R_interrupts_pending) {
+            for (RTTask *task = all_tasks; task; task = task->next)
+                if (!terminal(task->state))
+                    atomic_store_explicit(&task->cancel, 1, memory_order_relaxed);
+            pthread_cond_broadcast(&pool_changed);
+        }
+        condition_wait();
+    }
+    /* Flush unreachable views before detaching retained snapshots. Otherwise
+       a recently finished task's dead ALTREP wrappers could force large,
+       unnecessary native-boundary copies. This coordination is only at the
+       unaudited native boundary, never around ordinary R evaluation. */
+    for (;;) {
+        int waiting = 0;
+        for (int i = 0; i < worker_count; ++i) {
+            if (workers[i].dirty || workers[i].releases)
+                workers[i].collect_requested = 1;
+            waiting |= workers[i].collect_requested;
+        }
+        if (!waiting) break;
+        pthread_cond_broadcast(&pool_changed);
+        condition_wait();
+    }
+    pthread_mutex_unlock(&pool_mutex);
+    reap_main();
+    /* The bridge also detaches retained input snapshots before native writes.
+       All evaluator readers are quiescent at this point. */
+    R_thread_detach_inputs();
+}
+
+static void shutdown_pool(void)
+{
+    if (!pool_started || pool_pid != getpid()) return;
+    pthread_mutex_lock(&pool_mutex);
+    shutting_down = 1;
+    for (RTTask *task = all_tasks; task; task = task->next)
+        if (!terminal(task->state))
+            atomic_store_explicit(&task->cancel, 1, memory_order_relaxed);
+    pthread_cond_broadcast(&pool_changed);
+    pthread_mutex_unlock(&pool_mutex);
+    native_barrier();
+}
+
+static int cancellation_requested(void *data)
+{
+    RTTask *task = data;
+    return atomic_load_explicit(&task->cancel, memory_order_relaxed);
+}
+
+static RTTask *take_ready_task(void)
+{
+    RTTask **link = &queue_head;
+    RTTask *previous = NULL;
+    while (*link) {
+        RTTask *task = *link;
+        if (atomic_load_explicit(&task->cancel, memory_order_relaxed) ||
+            !task->dependency || terminal(task->dependency->state)) {
+            *link = task->queue_next;
+            if (queue_tail == task) queue_tail = previous;
+            task->queue_next = NULL;
+            return task;
+        }
+        previous = task;
+        link = &task->queue_next;
+    }
+    return NULL;
+}
+
+static void *worker_main(void *data)
+{
+    RTWorker *worker = data;
+    worker->handle = dlmopen(LM_ID_NEWLM, worker_library, RTLD_NOW | RTLD_LOCAL);
+    if (!worker->handle) {
+        snprintf(worker->error, sizeof(worker->error), "%s", dlerror());
+        goto failed;
+    }
+#define LOAD_WORKER(field, symbol) do { \
+    *(void **)(&worker->field) = dlsym(worker->handle, symbol); \
+    if (!worker->field) { \
+        snprintf(worker->error, sizeof(worker->error), "missing %s: %s", \
+                 symbol, dlerror()); \
+        goto failed; \
+    } \
+} while (0)
+    LOAD_WORKER(initialize, "R_thread_worker_initialize");
+    LOAD_WORKER(execute, "R_thread_worker_execute");
+    LOAD_WORKER(release, "R_thread_graph_release");
+    LOAD_WORKER(collect, "R_thread_worker_collect");
+#undef LOAD_WORKER
+    if (!worker->initialize()) {
+        snprintf(worker->error, sizeof(worker->error), "worker R initialization failed");
+        goto failed;
+    }
+    pthread_mutex_lock(&pool_mutex);
+    worker->initialized = 1;
+    pthread_cond_broadcast(&pool_changed);
+    for (;;) {
+        if (worker->releases) {
+            RTRelease *items = worker->releases;
+            worker->releases = NULL;
+            pthread_mutex_unlock(&pool_mutex);
+            while (items) {
+                RTRelease *next = items->next;
+                worker->release(items->graph);
+                free(items);
+                items = next;
+            }
+            pthread_mutex_lock(&pool_mutex);
+            continue;
+        }
+        if (worker->collect_requested) {
+            worker->dirty = 0;
+            pthread_mutex_unlock(&pool_mutex);
+            worker->collect();
+            pthread_mutex_lock(&pool_mutex);
+            worker->collect_requested = 0;
+            pthread_cond_broadcast(&pool_changed);
+            continue;
+        }
+        RTTask *task = worker->index < pool_limit ? take_ready_task() : NULL;
+        if (!task) {
+            if (worker->dirty) {
+                if (condition_wait() == ETIMEDOUT) worker->collect_requested = 1;
+            } else pthread_cond_wait(&pool_changed, &pool_mutex);
+            continue;
+        }
+        task->worker = worker;
+        if (cancellation_requested(task)) task->state = RT_CANCELLED;
+        else if (task->dependency && task->dependency->state != RT_SUCCESS) {
+            task->state = RT_FAILED;
+            snprintf(task->error, sizeof(task->error), "dependency failed: %.4000s",
+                     task->dependency->state == RT_CANCELLED ? "cancelled" :
+                     task->dependency->error);
+        } else {
+            task->state = RT_RUNNING;
+            RTGraph *dependency = task->dependency ? task->dependency->result : NULL;
+            pthread_mutex_unlock(&pool_mutex);
+            int ok = worker->execute(task->input, dependency, &task->result,
+                                     task->error, sizeof(task->error),
+                                     cancellation_requested, task);
+            if (task->result)
+                R_thread_graph_set_release(task->result, queue_release, worker);
+            task->result_shared_bytes = R_thread_graph_shared_bytes(task->result);
+            task->result_snapshot_bytes = R_thread_graph_bytes(task->result);
+            pthread_mutex_lock(&pool_mutex);
+            worker->dirty = 1;
+            task->state = cancellation_requested(task) ? RT_CANCELLED :
+                          ok ? RT_SUCCESS : RT_FAILED;
+        }
+        RTTask *orphan = finish_task_locked(task);
+        if (orphan) cancel_task_locked(orphan);
+        pthread_mutex_unlock(&pool_mutex);
+        notify_main();
+        pthread_mutex_lock(&pool_mutex);
+    }
+failed:
+    pthread_mutex_lock(&pool_mutex);
+    worker->failed = worker->initialized = 1;
+    pthread_cond_broadcast(&pool_changed);
+    pthread_mutex_unlock(&pool_mutex);
+    return NULL;
+}
+
+static void quiet_console(const char *text, int len, int type)
+{ (void) text; (void) len; (void) type; }
+
+static void prepare_base_bindings(void *unused)
+{
+    (void) unused;
+    SEXP envs[] = {R_BaseEnv, R_BaseNamespace};
+    for (int which = 0; which < 2; ++which) {
+        SEXP env = envs[which];
+        SEXP names = PROTECT(R_lsInternal3(env, TRUE, FALSE));
+        for (R_xlen_t i = 0; i < XLENGTH(names); ++i) {
+            SEXP symbol = installChar(STRING_ELT(names, i));
+            SEXP value = findVarInFrame(env, symbol);
+            if (TYPEOF(value) == PROMSXP) eval(symbol, env);
+        }
+        UNPROTECT(1);
+    }
+}
+
+/* Called through dlsym ON the worker's permanent OS thread. None of the R
+   objects/variables in these functions belong to the original libR instance. */
+attribute_visible int R_thread_worker_initialize(void)
+{
+    char *argv[] = {"R-native-thread", "--vanilla", "--silent", "--no-readline",
+                    "--no-save", "--no-restore", NULL};
+    R_SignalHandlers = 0;
+    if (Rf_initialize_R(6, argv) < 0) return 0;
+    pthread_attr_t attr;
+    void *stack;
+    size_t size;
+    if (pthread_getattr_np(pthread_self(), &attr)) return 0;
+    if (pthread_attr_getstack(&attr, &stack, &size)) {
+        pthread_attr_destroy(&attr);
+        return 0;
+    }
+    pthread_attr_destroy(&attr);
+    R_CStackStart = (uintptr_t) stack + size;
+    R_CStackLimit = (uintptr_t) (size * 0.9);
+    R_Interactive = FALSE;
+    R_Outputfile = R_Consolefile = NULL;
+    ptr_R_WriteConsole = NULL;
+    ptr_R_WriteConsoleEx = quiet_console;
+    setup_Rmainloop();
+    /* Lazy loading is filesystem access. Complete trusted base bootstrap
+       before enabling the worker effect policy, rather than exempting an
+       arbitrary lazyLoadDBfetch call during user evaluation. */
+    if (!R_ToplevelExec(prepare_base_bindings, NULL)) return 0;
+    R_thread_bridge_init();
+    R_LockEnvironment(R_GlobalEnv, TRUE);
+    R_thread_set_worker(1, NULL, NULL);
+    return 1;
+}
+
+typedef struct {
+    RTGraph *input, *dependency, *result;
+    int error;
+} RTExecution;
+
+static void execute_task(void *data)
+{
+    RTExecution *run = data;
+    SEXP expr, env;
+    R_thread_restore_task(run->input, &expr, &env);
+    PROTECT(expr);
+    PROTECT(env);
+    if (run->dependency) {
+        SEXP value = PROTECT(R_thread_restore_value(run->dependency));
+        defineVar(install(".thread_dependency_value"), value, env);
+        UNPROTECT(1);
+    }
+    SEXP value = PROTECT(R_tryEvalSilent(expr, env, &run->error));
+    if (!run->error) run->result = R_thread_capture_value(value);
+    UNPROTECT(3);
+}
+
+attribute_visible int R_thread_worker_execute(RTGraph *input, RTGraph *dependency,
+        RTGraph **result, char *message, size_t capacity,
+        int (*cancel)(void *), void *cancel_data)
+{
+    RTExecution run = {input, dependency, NULL, 0};
+    R_thread_set_worker(1, cancel, cancel_data);
+    int show = R_ShowErrorMessages;
+    R_ShowErrorMessages = 0;
+    Rboolean ok = R_ToplevelExec(execute_task, &run);
+    if (!ok || run.error)
+        snprintf(message, capacity, "%s", R_curErrorBuf());
+    R_ShowErrorMessages = show;
+    R_thread_set_worker(1, NULL, NULL);
+    *result = run.result;
+    return ok && !run.error;
+}
+
+attribute_visible void R_thread_worker_collect(void) { R_gc(); }
+
+static void initialize_pool(int count)
+{
+    if (R_thread_worker) error("nested background submission is not supported; use then()");
+    if (R_thread_native_depth)
+        error("background submission from a native callback is not supported");
+    if (R_thread_custom_connections)
+        error("close custom native connections before starting background evaluation");
+    if (R_thread_custom_allocations)
+        error("release custom-allocated R vectors before starting background evaluation");
+    if (pool_started && pool_pid != getpid())
+        error("a native thread pool cannot be reused after fork");
+    if (shutting_down) error("the native thread pool is shutting down");
+    pthread_mutex_lock(&pool_mutex);
+    pool_limit = count;
+    pthread_cond_broadcast(&pool_changed);
+    pthread_mutex_unlock(&pool_mutex);
+    if (worker_count >= count) return;
+    native_barrier();
+    if (!pool_started) {
+        Dl_info info;
+        if (!dladdr((void *) R_thread_worker_initialize, &info) || !info.dli_fname)
+            error("cannot locate libR for native threads");
+        worker_library = strdup(info.dli_fname);
+        if (!worker_library) error("cannot allocate native thread pool");
+        if (pipe2(notification_pipe, O_CLOEXEC | O_NONBLOCK)) {
+            free(worker_library);
+            worker_library = NULL;
+            error("cannot create native thread notification pipe");
+        }
+        future_tag = install("native_thread_future");
+        R_thread_bridge_init();
+        R_thread_trust_finalizer(future_finalizer);
+        R_thread_completion_handler = drain_notifications;
+        addInputHandler(R_InputHandlers, notification_pipe[0], drain_notifications, XActivity);
+        R_thread_set_native_barrier(native_barrier);
+        R_thread_prepare_exit = shutdown_pool;
+        pool_pid = getpid();
+        pool_started = 1;
+    }
+    /* Startup invokes process-global locale/environment code. Run it only
+       while the main interpreter is suspended and every worker is idle. */
+    const char *old_defaults = getenv("R_DEFAULT_PACKAGES");
+    char *defaults = old_defaults ? strdup(old_defaults) : NULL;
+    const char *old_jit = getenv("R_ENABLE_JIT");
+    char *jit = old_jit ? strdup(old_jit) : NULL;
+    char *locale = strdup(setlocale(LC_ALL, NULL));
+    if ((old_defaults && !defaults) || (old_jit && !jit) || !locale) {
+        free(defaults);
+        free(jit);
+        free(locale);
+        error("cannot preserve process settings for native thread startup");
+    }
+    setenv("R_DEFAULT_PACKAGES", "NULL", 1);
+    setenv("R_ENABLE_JIT", "0", 1);
+    int failed = 0;
+    char failure[RT_ERROR_SIZE] = "";
+    for (; worker_count < count; ++worker_count) {
+        RTWorker *worker = &workers[worker_count];
+        if (worker->failed) {
+            snprintf(failure, sizeof(failure), "%s", worker->error);
+            failed = 1;
+            break;
+        }
+        worker->index = worker_count;
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        pthread_attr_setstacksize(&attr, 16 * 1024 * 1024);
+        /* Signal dispositions are process-wide. Inherit a blocked asynchronous
+           mask so R's main-thread SIGINT/event-loop and profiler handlers can
+           never run on a worker and jump into the wrong interpreter. Keep
+           synchronous fault signals unblocked. */
+        sigset_t blocked, previous;
+        sigfillset(&blocked);
+        sigdelset(&blocked, SIGSEGV);
+        sigdelset(&blocked, SIGBUS);
+        sigdelset(&blocked, SIGILL);
+        sigdelset(&blocked, SIGFPE);
+        sigdelset(&blocked, SIGABRT);
+        sigdelset(&blocked, SIGTRAP);
+        int mask_status = pthread_sigmask(SIG_BLOCK, &blocked, &previous);
+        if (mask_status) {
+            pthread_attr_destroy(&attr);
+            snprintf(failure, sizeof(failure), "cannot isolate worker signals: %s",
+                     strerror(mask_status));
+            failed = 1;
+            break;
+        }
+        int status = pthread_create(&worker->thread, &attr, worker_main, worker);
+        pthread_sigmask(SIG_SETMASK, &previous, NULL);
+        pthread_attr_destroy(&attr);
+        if (status) {
+            snprintf(failure, sizeof(failure), "%s", strerror(status));
+            failed = 1;
+            break;
+        }
+        pthread_detach(worker->thread);
+        pthread_mutex_lock(&pool_mutex);
+        while (!worker->initialized) pthread_cond_wait(&pool_changed, &pool_mutex);
+        pthread_mutex_unlock(&pool_mutex);
+        if (worker->failed) {
+            snprintf(failure, sizeof(failure), "%s", worker->error);
+            failed = 1;
+            break;
+        }
+    }
+    if (defaults) { setenv("R_DEFAULT_PACKAGES", defaults, 1); free(defaults); }
+    else unsetenv("R_DEFAULT_PACKAGES");
+    if (jit) { setenv("R_ENABLE_JIT", jit, 1); free(jit); }
+    else unsetenv("R_ENABLE_JIT");
+    if (locale) { setlocale(LC_ALL, locale); free(locale); }
+    if (failed)
+        error("cannot initialize native thread %d: %s; isolated libR needs glibc namespace/TLS capacity",
+              worker_count + 1, failure);
+}
+
+static int requested_threads(void)
+{
+    SEXP setting = GetOption1(install("threads"));
+    int n = isNull(setting) ? 2 : asInteger(setting);
+    if (n == NA_INTEGER || n < 1 || n > RT_MAX_WORKERS ||
+        (!isNull(setting) && (XLENGTH(setting) != 1 || asReal(setting) != n)))
+        error("options(threads=) must be an integer from 1 to %d in this experimental backend",
+              RT_MAX_WORKERS);
+    return n;
+}
+
+static RTTask *get_future(SEXP future)
+{
+    if (pool_started && pool_pid != getpid())
+        error("a native thread future cannot be reused after fork");
+    if (!pool_started || TYPEOF(future) != EXTPTRSXP ||
+        R_ExternalPtrTag(future) != future_tag || !R_ExternalPtrAddr(future))
+        error("expected a live native thread future");
+    return R_ExternalPtrAddr(future);
+}
+
+static void future_finalizer(SEXP future)
+{
+    RTTask *task = R_ExternalPtrAddr(future);
+    if (!task) return;
+    if (pool_started && pool_pid != getpid()) {
+        R_ClearExternalPtr(future);
+        return;
+    }
+    pthread_mutex_lock(&pool_mutex);
+    task->handle = 0;
+    if (!terminal(task->state) && !task->dependent_refs)
+        cancel_task_locked(task);
+    pthread_cond_broadcast(&pool_changed);
+    pthread_mutex_unlock(&pool_mutex);
+    R_ClearExternalPtr(future);
+    notify_main();
+}
+
+static SEXP submit(SEXP expr, SEXP env, RTTask *dependency)
+{
+    if (TYPEOF(env) != ENVSXP) error("'envir' must be an environment");
+    initialize_pool(requested_threads());
+    reap_main();
+    /* Allocate all R objects before publication; a GC error cannot leave an
+       inaccessible live task. The bridge cleans up failed capture itself. */
+    SEXP future = PROTECT(R_MakeExternalPtr(NULL, future_tag, R_NilValue));
+    SEXP klass = PROTECT(mkString("thread_future"));
+    classgets(future, klass);
+    R_RegisterCFinalizerEx(future, future_finalizer, TRUE);
+    RTGraph *input = R_thread_capture(expr, env);
+    R_thread_graph_set_release(input, queue_release, NULL);
+    RTTask *task = calloc(1, sizeof(*task));
+    if (!task) {
+        R_thread_graph_drop(input);
+        reap_main();
+        error("cannot allocate native thread task");
+    }
+    task->input = input;
+    task->input_shared_bytes = R_thread_graph_shared_bytes(input);
+    task->input_snapshot_bytes = R_thread_graph_bytes(input);
+    task->dependency = dependency;
+    task->handle = 1;
+    atomic_init(&task->cancel, 0);
+    R_SetExternalPtrAddr(future, task);
+    pthread_mutex_lock(&pool_mutex);
+    if (dependency) ++dependency->dependent_refs;
+    task->next = all_tasks;
+    all_tasks = task;
+    if (queue_tail) queue_tail->queue_next = task;
+    else queue_head = task;
+    queue_tail = task;
+    ++outstanding;
+    pthread_cond_broadcast(&pool_changed);
+    pthread_mutex_unlock(&pool_mutex);
+    UNPROTECT(2);
+    return future;
+}
+
+SEXP attribute_hidden do_thread_background(SEXP call, SEXP op, SEXP args, SEXP rho)
+{
+    checkArity(op, args);
+    return submit(CAR(args), CADR(args), NULL);
+}
+
+SEXP attribute_hidden do_thread_then(SEXP call, SEXP op, SEXP args, SEXP rho)
+{
+    checkArity(op, args);
+    RTTask *dependency = get_future(CAR(args));
+    return submit(CADR(args), CADDR(args), dependency);
+}
+
+SEXP attribute_hidden do_thread_wait(SEXP call, SEXP op, SEXP args, SEXP rho)
+{
+    checkArity(op, args);
+    SEXP future = CAR(args);
+    RTTask *task = get_future(future);
+    pthread_mutex_lock(&pool_mutex);
+    while (!terminal(task->state)) {
+        condition_wait();
+        pthread_mutex_unlock(&pool_mutex);
+        R_CheckUserInterrupt();
+        pthread_mutex_lock(&pool_mutex);
+    }
+    RTState state = task->state;
+    pthread_mutex_unlock(&pool_mutex);
+    reap_main();
+    if (state == RT_CANCELLED) error("background evaluation was cancelled");
+    if (state == RT_FAILED) error("background evaluation failed: %s", task->error);
+    SEXP cached = R_ExternalPtrProtected(future);
+    if (cached != R_NilValue) return VECTOR_ELT(cached, 0);
+    SEXP box = PROTECT(allocVector(VECSXP, 1));
+    SET_VECTOR_ELT(box, 0, R_thread_restore_value(task->result));
+    R_SetExternalPtrProtected(future, box);
+    UNPROTECT(1);
+    return VECTOR_ELT(box, 0);
+}
+
+SEXP attribute_hidden do_thread_status(SEXP call, SEXP op, SEXP args, SEXP rho)
+{
+    checkArity(op, args);
+    RTTask *task = get_future(CAR(args));
+    pthread_mutex_lock(&pool_mutex);
+    RTState state = task->state;
+    pthread_mutex_unlock(&pool_mutex);
+    reap_main();
+    if (PRIMVAL(op) == 0) return ScalarLogical(terminal(state));
+    static const char *names[] = {"queued", "running", "succeeded", "failed", "cancelled"};
+    return mkString(names[state]);
+}
+
+SEXP attribute_hidden do_thread_cancel(SEXP call, SEXP op, SEXP args, SEXP rho)
+{
+    checkArity(op, args);
+    RTTask *task = get_future(CAR(args));
+    pthread_mutex_lock(&pool_mutex);
+    int pending = !terminal(task->state);
+    if (pending) cancel_task_locked(task);
+    pthread_cond_broadcast(&pool_changed);
+    pthread_mutex_unlock(&pool_mutex);
+    if (pending) notify_main();
+    return ScalarLogical(pending);
+}
+
+SEXP attribute_hidden do_thread_wait_any(SEXP call, SEXP op, SEXP args, SEXP rho)
+{
+    checkArity(op, args);
+    SEXP futures = CAR(args);
+    if (TYPEOF(futures) != VECSXP) error("'futures' must be a list");
+    R_xlen_t n = XLENGTH(futures);
+    if (!n) return R_NilValue;
+    RTTask **tasks = (RTTask **) R_alloc(n, sizeof(*tasks));
+    for (R_xlen_t i = 0; i < n; ++i) tasks[i] = get_future(VECTOR_ELT(futures, i));
+    for (;;) {
+        R_xlen_t found = -1;
+        unsigned long sequence = ULONG_MAX;
+        pthread_mutex_lock(&pool_mutex);
+        for (R_xlen_t i = 0; i < n; ++i)
+            if (terminal(tasks[i]->state) && tasks[i]->sequence < sequence) {
+                found = i;
+                sequence = tasks[i]->sequence;
+            }
+        if (found >= 0) {
+            pthread_mutex_unlock(&pool_mutex);
+            reap_main();
+            return ScalarReal((double) found + 1);
+        }
+        condition_wait();
+        pthread_mutex_unlock(&pool_mutex);
+        R_CheckUserInterrupt();
+    }
+}
+
+SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
+{
+    checkArity(op, args);
+    if (pool_started && pool_pid != getpid())
+        error("a native thread pool cannot be reused after fork");
+    if (PRIMVAL(op) == 0) {
+        initialize_pool(requested_threads());
+        return ScalarInteger(notification_pipe[0]);
+    }
+    if (PRIMVAL(op) == 1) {
+        drain_notifications(NULL);
+        return R_NilValue;
+    }
+    if (CAR(args) != R_NilValue) {
+        RTTask *task = get_future(CAR(args));
+        const char *labels[] = {"input_shared_bytes", "input_snapshot_bytes",
+                               "result_shared_bytes", "result_snapshot_bytes", "worker"};
+        SEXP result = PROTECT(allocVector(REALSXP, 5));
+        SEXP names = PROTECT(allocVector(STRSXP, 5));
+        for (int i = 0; i < 5; ++i) SET_STRING_ELT(names, i, mkChar(labels[i]));
+        pthread_mutex_lock(&pool_mutex);
+        REAL(result)[0] = (double) task->input_shared_bytes;
+        REAL(result)[1] = (double) task->input_snapshot_bytes;
+        REAL(result)[2] = terminal(task->state) ? (double)task->result_shared_bytes : NA_REAL;
+        REAL(result)[3] = terminal(task->state) ? (double)task->result_snapshot_bytes : NA_REAL;
+        REAL(result)[4] = task->worker ? task->worker->index + 1 : NA_REAL;
+        pthread_mutex_unlock(&pool_mutex);
+        setAttrib(result, R_NamesSymbol, names);
+        UNPROTECT(2);
+        return result;
+    }
+    SEXP result = PROTECT(allocVector(VECSXP, 5));
+    SEXP names = PROTECT(allocVector(STRSXP, 5));
+    const char *labels[] = {"backend", "workers", "pending", "max_workers", "experimental"};
+    for (int i = 0; i < 5; ++i) SET_STRING_ELT(names, i, mkChar(labels[i]));
+    setAttrib(result, R_NamesSymbol, names);
+    SET_VECTOR_ELT(result, 0, mkString("linux-glibc-isolated-libR"));
+    SET_VECTOR_ELT(result, 1, ScalarInteger(worker_count));
+    pthread_mutex_lock(&pool_mutex);
+    int pending = outstanding;
+    pthread_mutex_unlock(&pool_mutex);
+    SET_VECTOR_ELT(result, 2, ScalarInteger(pending));
+    SET_VECTOR_ELT(result, 3, ScalarInteger(RT_MAX_WORKERS));
+    SET_VECTOR_ELT(result, 4, ScalarLogical(TRUE));
+    UNPROTECT(2);
+    return result;
+}
+
+#else
+/* The serial interpreter remains buildable on unsupported platforms. */
+#define UNAVAILABLE(name) \
+SEXP attribute_hidden name(SEXP call, SEXP op, SEXP args, SEXP rho) \
+{ error("native thread backend requires Linux/glibc and a shared libR build"); }
+UNAVAILABLE(do_thread_background)
+UNAVAILABLE(do_thread_then)
+UNAVAILABLE(do_thread_wait)
+UNAVAILABLE(do_thread_status)
+UNAVAILABLE(do_thread_cancel)
+UNAVAILABLE(do_thread_wait_any)
+UNAVAILABLE(do_thread_info)
+#endif

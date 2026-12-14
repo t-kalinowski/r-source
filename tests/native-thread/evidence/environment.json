@@ -1,0 +1,27 @@
+{
+  "upstream_git_sha": "e85781e32cde2aa7021b921ee183972bd7988448",
+  "flags": [
+    "--with-x=no",
+    "--without-recommended-packages",
+    "--enable-R-shlib",
+    "--with-readline=no",
+    "--with-tcltk=no",
+    "--without-aqua",
+    "--disable-java"
+  ],
+  "compiler": "gcc (Debian 14.2.0-19) 14.2.0",
+  "platform": "Linux 485320397759 6.18.64 #1 SMP Fri Nov 20 00:21:14 UTC 2026 x86_64 GNU/Linux",
+  "cpus": 9,
+  "cpu_affinity": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8
+  ],
+  "note": "Final serial results use two warmed seven-repetition batches per build in ABBA process order, with gc before each sample. No claim of universal native package compatibility or negligible overhead."
+}

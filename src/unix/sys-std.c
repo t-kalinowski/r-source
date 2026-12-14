@@ -329,6 +329,18 @@ int R_wait_usec = 0; /* 0 means no timeout */
 void (* Rg_PolledEvents)(void) = nop;
 int Rg_wait_usec = 0;
 
+void R_thread_run_polled_events(int graphics)
+{
+    if (R_thread_worker) return;
+    void (*callback)(void) = graphics ? Rg_PolledEvents : R_PolledEvents;
+    if (callback && callback != nop) {
+	R_thread_native_scope scope;
+	R_thread_enter_native(&scope);
+	callback();
+	R_thread_leave_native(&scope);
+    }
+}
+
 
 static int setSelectMask(InputHandler *, fd_set *);
 
@@ -403,17 +415,27 @@ void R_runHandlers(InputHandler *handlers, fd_set *readMask)
 {
     InputHandler *tmp = handlers, *next;
 
+    if (R_thread_worker) return;
+
     if (readMask == NULL) {
-	Rg_PolledEvents();
-	R_PolledEvents();
+	R_thread_run_polled_events(1);
+	R_thread_run_polled_events(0);
     } else
 	while(tmp) {
 	    /* Do this way as the handler function might call
 	       removeInputHandlers */
 	    next = tmp->next;
 	    if(FD_ISSET(tmp->fileDescriptor, readMask)
-	       && tmp->handler != NULL)
-		tmp->handler((void*) tmp->userData);
+	       && tmp->handler != NULL) {
+		if (tmp->handler == R_thread_completion_handler)
+		    tmp->handler((void*) tmp->userData);
+		else {
+		    R_thread_native_scope scope;
+		    R_thread_enter_native(&scope);
+		    tmp->handler((void*) tmp->userData);
+		    R_thread_leave_native(&scope);
+		}
+	    }
 	    tmp = next;
 	}
 }

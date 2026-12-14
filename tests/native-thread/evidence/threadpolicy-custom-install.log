@@ -1,0 +1,19 @@
+* installing *source* package ‘threadpolicy’ ...
+** this is package ‘threadpolicy’ version ‘0.0.1’
+** using staged installation
+** libs
+using C compiler: ‘gcc (Debian 14.2.0-19) 14.2.0’
+gcc -std=gnu23 -I"/workspace/scratch/a9767d8eae4b/r-upstream-build/include" -DNDEBUG   -I/workspace/scratch/a9767d8eae4b/build-deps/root/usr/include    -fpic  -g -O2  -c policy.c -o policy.o
+gcc -std=gnu23 -shared -L/workspace/scratch/a9767d8eae4b/r-upstream-build/lib -L/workspace/scratch/a9767d8eae4b/build-deps/root/usr/lib/x86_64-linux-gnu -o threadpolicy.so policy.o -L/workspace/scratch/a9767d8eae4b/r-upstream-build/lib -lR
+installing to /workspace/scratch/a9767d8eae4b/native-thread-tests/installed-library/00LOCK-threadpolicy/00new/threadpolicy/libs
+** R
+** byte-compile and prepare package for lazy loading
+** help
+No man pages found in package  ‘threadpolicy’ 
+*** installing help indices
+** building package indices
+** testing if installed package can be loaded from temporary location
+** checking absolute paths in shared objects and dynamic libraries
+** testing if installed package can be loaded from final location
+** testing if installed package keeps a record of temporary installation path
+* DONE (threadpolicy)

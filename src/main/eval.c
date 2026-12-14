@@ -32,6 +32,154 @@
 #include <errno.h>
 #include <math.h>
 
+/* Each isolated libR instance is used by exactly one interpreter thread.
+ * These are deliberately ordinary exported symbols, not replacements for
+ * the public R data symbols with incompatible TLS definitions. */
+attribute_visible int R_thread_worker = 0;
+attribute_visible int R_thread_native_depth = 0;
+attribute_visible int (*R_thread_cancelled)(void *) = NULL;
+attribute_visible void *R_thread_cancel_data = NULL;
+attribute_visible void (*R_thread_main_native_barrier)(void) = NULL;
+attribute_visible void (*R_thread_completion_handler)(void *) = NULL;
+attribute_visible void (*R_thread_prepare_exit)(void) = NULL;
+
+/* Fail closed: adding a primitive to upstream does not implicitly make it
+ * available to a worker. The accepted primitives operate on the isolated
+ * heap, or dispatch R code through this same gate. Foreign calls, process
+ * state, connections, devices, package loading and debugging are excluded.
+ *
+ * This is an initial compatibility policy, not a claim that every omitted
+ * primitive is unsafe. Captured environments have locked bindings; the
+ * operations that could undo those locks or change their parents are not
+ * available until explicit environment ownership checks cover them. */
+static const char * const thread_primitives[] = {
+    "if", "while", "for", "repeat", "break", "next", "return", "function",
+    "<-", "=", "<<-", "{", "(", "switch", ".Internal", ".Primitive",
+    "call", "quote", "substitute", "missing", "nargs", "on.exit",
+    "forceAndCall", "Recall", "delayedAssign", "as.function.default",
+    "do.call", "expression", "withVisible", "invisible",
+    "stop", "warning", "gettext", "ngettext", ".addCondHands",
+    ".resetCondHands", ".signalCondition", ".dfltStop", ".dfltWarn",
+    ".addRestart", ".getRestart", ".invokeRestart", ".addTryHandlers",
+    "geterrmessage", "seterrmessage", "interruptsSuspended",
+    "C_tryCatchHelper", "getOption",
+    "+", "-", "*", "/", "^", "%%", "%/%", "==", "!=", "<", "<=", ">=",
+    ">", "&", "|", "!", "&&", "||", ":", "~", "all", "any",
+    ".subset", ".subset2", "[", "[[", "$", "[<-", "[[<-", "$<-",
+    "...elt", "...length", "...names", "length", "length<-", "lengths",
+    "c", "list", "vector", "complex", "matrix", "array", "diag", "row",
+    "col", "unlist", "cbind", "rbind", "drop", "rep", "rep.int",
+    "rep_len", "seq.int", "seq_len", "seq_along", "sequence",
+    "oldClass", "oldClass<-", "class", ".class2", "class<-", "unclass",
+    "names", "names<-", "dimnames", "dimnames<-", "dim", "dim<-",
+    "attributes", "attributes<-", "attr", "attr<-", "levels<-",
+    "all.names", "comment", "comment<-", "identical", "typeof",
+    "assign", "list2env", "remove",
+    "duplicated", "unique", "anyDuplicated", "anyNA", "which",
+    "which.min", "which.max", "pmin", "pmax", "match", "pmatch",
+    "charmatch", "match.call", "split", "asplit", "lapply", "vapply",
+    "mapply", "rapply", "islistfactor",
+    "round", "signif", "log", "log10", "log2", "abs", "floor", "ceiling",
+    "sqrt", "sign", "trunc", "exp", "expm1", "log1p", "cos", "sin", "tan",
+    "acos", "asin", "atan", "cosh", "sinh", "tanh", "acosh", "asinh",
+    "atanh", "lgamma", "gamma", "digamma", "trigamma", "cospi", "sinpi",
+    "tanpi", "atan2", "lbeta", "beta", "lchoose", "choose", "psigamma",
+    "Re", "Im", "Mod", "Arg", "Conj", "sum", "min", "max", "prod", "mean",
+    "range", "cumsum", "cumprod", "cummax", "cummin", "colSums",
+    "colMeans", "rowSums", "rowMeans", "tabulate", "findInterval",
+    "as.character", "as.integer", "as.double", "as.numeric", "as.complex",
+    "as.logical", "as.raw", "as.call", "storage.mode<-",
+    "asCharacterFactor", "as.vector", "paste", "paste0", "nchar", "nzchar",
+    "substr", "substr<-", "startsWith", "endsWith", "strrep", "strtoi",
+    "sprintf", "make.unique", "charToRaw", "rawToChar", "rawShift",
+    "intToBits", "numToBits", "numToInts", "rawToBits", "packBits",
+    "utf8ToInt", "intToUtf8", "validUTF8", "validEnc", "Encoding",
+    "setEncoding", "enc2native", "enc2utf8", "str2lang", "str2expression",
+    "is.null", "is.logical", "is.integer", "is.double", "is.complex",
+    "is.character", "is.symbol", "is.name", "is.environment", "is.list",
+    "is.pairlist", "is.expression", "is.raw", "is.object", "isS4",
+    "is.numeric", "is.matrix", "is.array", "is.atomic", "is.recursive",
+    "is.call", "is.language", "is.function", "is.single", "is.na",
+    "is.nan", "is.finite", "is.infinite", "is.vector",
+    "emptyenv", "baseenv", "environment<-",
+    "sys.parent", "sys.call", "sys.frame", "sys.nframe", "sys.calls",
+    "sys.frames", "sys.on.exit", "sys.parents", "sys.function",
+    "parent.frame", "args", "formals", "body", "bodyCode", "environment",
+    "environmentName", "new.env", "parent.env", "topenv",
+    "lockEnvironment", "environmentIsLocked", "lockBinding",
+    "bindingIsLocked", "makeActiveBinding", "bindingIsActive",
+    "activeBindingFunction", "getBindingType", "delayedBindingExpression",
+    "delayedBindingEnvironment", "forcedBindingExpression", "dotsExist",
+    "getDotType", "dotDelayedExpression", "dotDelayedEnvironment",
+    "dotForcedExpression", "dotsLength", "dotsNames", "dotsElt",
+    "isNamespaceEnv", "getRegisteredNamespace", "isRegisteredNamespace",
+    "getNamespaceValue", "::", ":::", "inherits",
+    "sort", "is.unsorted", "sorted_fpass", "psort", "qsort", "radixsort",
+    "order", "rank", "t.default", "aperm", "xtfrm", "shortRowNames",
+    "copyDFattr", "bitwiseAnd", "bitwiseNot", "bitwiseOr", "bitwiseXor",
+    "bitwiseShiftL", "bitwiseShiftR", "gc", "gcinfo", "gctorture",
+    "gctorture2", "gc.time", "memory.profile", "Sys.getpid"
+};
+
+static unsigned char *thread_primitive_allowed = NULL;
+static int thread_primitive_count = 0;
+
+static void thread_init_primitive_policy(void)
+{
+    if (thread_primitive_allowed) return;
+    while (R_FunTab[thread_primitive_count].name) thread_primitive_count++;
+    thread_primitive_allowed = calloc((size_t) thread_primitive_count, 1);
+    if (!thread_primitive_allowed)
+        error("cannot allocate worker primitive policy");
+    for (int i = 0; i < thread_primitive_count; i++)
+        for (size_t j = 0; j < sizeof(thread_primitives) /
+                              sizeof(thread_primitives[0]); j++)
+            if (!strcmp(R_FunTab[i].name, thread_primitives[j])) {
+                thread_primitive_allowed[i] = 1;
+                break;
+            }
+}
+
+attribute_visible void R_thread_set_worker(int worker,
+                                           int (*cancelled)(void *),
+                                           void *cancel_data)
+{
+    if (worker) thread_init_primitive_policy();
+    R_thread_cancelled = cancelled;
+    R_thread_cancel_data = cancel_data;
+    R_thread_worker = worker != 0;
+}
+
+attribute_visible void R_thread_set_native_barrier(void (*barrier)(void))
+{
+    R_thread_main_native_barrier = barrier;
+}
+
+attribute_visible void R_thread_check_cancel(void)
+{
+    if (R_thread_worker && R_thread_cancelled &&
+        R_thread_cancelled(R_thread_cancel_data))
+        error("background computation cancelled");
+}
+
+attribute_visible void R_thread_check_primitive(SEXP op)
+{
+    if (!R_thread_worker) return;
+    if (!thread_primitive_allowed) thread_init_primitive_policy();
+    int offset = PRIMOFFSET(op);
+    if (offset < 0 || offset >= thread_primitive_count ||
+        !thread_primitive_allowed[offset])
+        error("primitive '%s' is not supported in a background interpreter",
+              PRIMNAME(op));
+}
+
+attribute_visible void R_thread_native_barrier(void)
+{
+    if (R_thread_worker)
+        error("native extension calls are not supported in a background interpreter");
+    R_THREAD_MAIN_BARRIER();
+}
+
 static SEXP bcEval(SEXP, SEXP);
 static void bcEval_init(void);
 
@@ -4157,6 +4305,8 @@ int DispatchOrEval(SEXP call, SEXP op, const char *generic, SEXP args,
     }
 	/* try to dispatch on the object */
     if( isObject(x) ) {
+	if (R_thread_worker)
+	    error("class-based method dispatch is not supported in a background interpreter");
 	/* Try for formal method. */
 	if(IS_S4_OBJECT(x) && R_has_methods(op)) {
 	    SEXP value, argValue;
@@ -4362,6 +4512,9 @@ int DispatchGroup(const char* group, SEXP call, SEXP op, SEXP args, SEXP rho,
     if (args != R_NilValue && ! isObject(CAR(args)) &&
 	(CDR(args) == R_NilValue || ! isObject(CADR(args))))
 	return 0;
+
+    if (R_thread_worker)
+	error("class-based method dispatch is not supported in a background interpreter");
 
     SEXP s;
     Rboolean isOps = strcmp(group, "Ops") == 0 || strcmp(group, "matrixOps") == 0;

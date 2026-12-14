@@ -1,0 +1,100 @@
+\name{background}
+\alias{background}
+\alias{wait}
+\alias{resolved}
+\alias{cancel}
+\alias{wait_any}
+\alias{then}
+\alias{mtlapply}
+\alias{thread_status}
+\alias{thread_info}
+\alias{thread_event_fd}
+\alias{thread_poll}
+\alias{print.thread_future}
+\title{Experimental Native Thread Evaluation}
+\description{
+Evaluate supported R expressions on native OS threads in isolated interpreters
+within one process. This experimental backend requires Linux, glibc, and a
+shared build of R. It is not a general-purpose replacement for existing
+parallel frameworks.
+}
+\usage{
+background(expr, envir = parent.frame())
+wait(future)
+resolved(future)
+cancel(future)
+wait_any(futures)
+then(future, FUN, ...)
+mtlapply(X, FUN, ...)
+thread_status(future)
+thread_info(future = NULL)
+thread_event_fd()
+thread_poll()
+}
+\arguments{
+  \item{expr}{An unevaluated expression.}
+  \item{envir}{The environment from which lexical dependencies are captured.}
+  \item{future}{A future from \code{background} or \code{then}. For
+    \code{thread_info}, \code{NULL} requests pool information.}
+  \item{futures}{A list of futures.}
+  \item{FUN}{A function, or a specification accepted by \code{match.fun}.}
+  \item{X}{The input to parallel application.}
+  \item{...}{Additional arguments passed to \code{FUN}.}
+}
+\details{
+The pool size is controlled by \code{options(threads = n)}, with a default of
+two and a prototype limit of eight. Pool startup is synchronous. Subsequent
+submission returns a future while the main interpreter can continue.
+
+Captured bindings are immutable snapshots. Worker-local environments and
+ordinary local mutation are supported. Large materialized atomic vector payloads
+are shared through local headers; metadata, strings, small constants and certain
+ALTREP values are copied. Results can share worker payloads without serialization.
+
+Workers use the upstream evaluator and private collectors. Native extension
+calls, process effects, classed objects, S3/S4 dispatch, and dynamic name lookup
+or evaluation are restricted. Unsupported operations signal errors. Existing
+native packages remain usable serially subject to the experimental runtime's
+validation limits.
+
+\code{then} schedules its function after a successful predecessor, without
+blocking a worker. Nested worker submission is unsupported. Cancellation is
+cooperative and may be delayed by a long primitive.
+
+\code{thread_event_fd} returns a borrowed descriptor for an event-loop adapter;
+it must not be closed. The normal R input handler services notifications, and
+\code{thread_poll} can drain them explicitly. This is not a complete Shiny
+adapter.
+
+Before unaudited main-thread native callbacks, the runtime waits for active
+readers and detaches retained input snapshots. Submission from native callbacks,
+or with live custom connections/custom-allocated vectors, is rejected.
+
+The pool cannot be reused after a fork. Loader namespaces live until process
+exit. For eight workers, glibc may require increased static TLS and namespace
+capacity through \env{GLIBC_TUNABLES} set before R starts. See the source-tree
+document \file{doc/native-threads.md} for build instructions and limitations.
+}
+\value{
+\code{background} and \code{then} return a \code{thread_future} external pointer.
+\code{wait} returns the result or signals an error containing the worker's error
+text or cancellation message. Original condition classes, calls and tracebacks
+are not transferred.
+\code{resolved} returns whether the future is terminal, and \code{cancel}
+returns whether a request was accepted for a nonterminal future.
+\code{wait_any} returns the one-based position of the earliest completed future
+in the supplied list, or \code{NULL} for an empty list.
+\code{mtlapply} returns an ordered list with input names preserved.
+\code{thread_status} returns a status string. \code{thread_info} returns pool
+information or a named numeric vector of per-future memory counters.
+}
+\examples{
+\dontrun{
+options(threads = 2L)
+f <- background({ total <- 0; for (i in 1:100000) total <- total + i; total })
+g <- then(f, function(x) x / 100000)
+wait(g)
+mtlapply(1:4, function(x) x * x)
+}
+}
+\keyword{programming}

@@ -1,0 +1,5 @@
+Shared payload/COW checks passed
+   input_shared_bytes  input_snapshot_bytes   result_shared_bytes 
+             16000000                 19872              16000000 
+result_snapshot_bytes                worker 
+                19080                     1 

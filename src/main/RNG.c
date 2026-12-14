@@ -43,6 +43,15 @@ UnifInitFun User_unif_init = NULL; /* some picky compilers */
 
 DL_FUNC  User_norm_fun = NULL; /* also in ../nmath/snorm.c */
 
+attribute_hidden double R_thread_user_norm_rand(void)
+{
+    R_thread_native_scope scope;
+    R_thread_enter_native(&scope);
+    double value = *((double *) User_norm_fun());
+    R_thread_leave_native(&scope);
+    return value;
+}
+
 #include "nmath2.h"
 static RNGtype RNG_kind = RNG_DEFAULT;
 //extern N01type N01_kind; /* from ../nmath/snorm.c */
@@ -141,7 +150,13 @@ double unif_rand(void)
 	return fixup(KT_next() * KT);
 
     case USER_UNIF:
-	return *((double *) User_unif_fun());
+    {
+	R_thread_native_scope scope;
+	R_thread_enter_native(&scope);
+	double value = *((double *) User_unif_fun());
+	R_thread_leave_native(&scope);
+	return value;
+    }
 
     case LECUYER_CMRG:
     {
@@ -301,6 +316,9 @@ static void RNG_Init(RNGtype kind, Int32 seed)
 	}
 	break;
     case USER_UNIF:
+	{
+	R_thread_native_scope scope;
+	R_thread_enter_native(&scope);
 	User_unif_fun = R_FindSymbol("user_unif_rand", "", NULL);
 	if (!User_unif_fun) error(_("'user_unif_rand' not in load table"));
 	User_unif_init = (UnifInitFun) R_FindSymbol("user_unif_init", "", NULL);
@@ -311,15 +329,19 @@ static void RNG_Init(RNGtype kind, Int32 seed)
 	    int ns = 0;
 	    if (!User_unif_nseed) {
 		warning(_("cannot read seeds unless 'user_unif_nseed' is supplied"));
+		R_thread_leave_native(&scope);
 		break;
 	    }
 	    ns = *((int *) User_unif_nseed());
 	    if (ns < 0 || ns > 625) {
 		warning(_("seed length must be in 0...625; ignored"));
+		R_thread_leave_native(&scope);
 		break;
 	    }
 	    RNG_Table[kind].n_seed = ns;
 	    RNG_Table[kind].i_seed = (Int32 *) User_unif_seedloc();
+	}
+	R_thread_leave_native(&scope);
 	}
 	break;
     default:

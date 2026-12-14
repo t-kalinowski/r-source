@@ -1,0 +1,8 @@
+Package: threadpolicy
+Type: Package
+Title: Native Callback and Shared Memory Policy Fixtures
+Version: 0.0.1
+Authors@R: person("Test", "Fixture", role = c("aut", "cre"), email = "fixture@example.invalid")
+Description: Deliberate raw-pointer mutation and callbacks for testing concurrency barriers.
+License: GPL-2
+Encoding: UTF-8

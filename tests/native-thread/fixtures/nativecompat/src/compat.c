@@ -1,0 +1,40 @@
+#define R_NO_REMAP
+#include <R.h>
+#include <Rinternals.h>
+#include <R_ext/Rdynload.h>
+#include <R_ext/Visibility.h>
+
+static SEXP native_make(SEXP size) {
+    int n = Rf_asInteger(size);
+    if (n < 0 || n == NA_INTEGER) Rf_error("invalid size");
+    SEXP out = PROTECT(Rf_allocVector(VECSXP, n));
+    for (int i = 0; i < n; ++i) {
+        SEXP child = PROTECT(Rf_allocVector(REALSXP, 32));
+        for (int j = 0; j < 32; ++j) REAL(child)[j] = i + j;
+        SET_VECTOR_ELT(out, i, child);
+        UNPROTECT(1);
+    }
+    UNPROTECT(1);
+    return out;
+}
+static SEXP native_apply(SEXP f, SEXP x) {
+    SEXP call = PROTECT(Rf_lang2(f, x));
+    SEXP out = Rf_eval(call, R_GlobalEnv);
+    UNPROTECT(1);
+    return out;
+}
+static SEXP native_error(void) {
+    Rf_error("native expected condition");
+    return R_NilValue;
+}
+static const R_CallMethodDef methods[] = {
+    {"native_make", (DL_FUNC) &native_make, 1},
+    {"native_apply", (DL_FUNC) &native_apply, 2},
+    {"native_error", (DL_FUNC) &native_error, 0},
+    {NULL, NULL, 0}
+};
+void attribute_visible R_init_nativecompat(DllInfo *dll) {
+    R_registerRoutines(dll, NULL, methods, NULL, NULL);
+    R_useDynamicSymbols(dll, FALSE);
+    R_forceSymbols(dll, TRUE);
+}

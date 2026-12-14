@@ -1,0 +1,1140 @@
+/*
+ * Experimental shared-payload bridge for isolated R interpreters.
+ * Copyright (C) 2026
+ * Distributed under the same GPL terms as R.
+ *
+ * The descriptor graph contains no receiver-accessible SEXP.  Its only
+ * borrowed memory is atomic-vector element storage.  The opaque owner record
+ * contains preserved SEXPs and is touched only by the originating runtime.
+ */
+#ifdef HAVE_CONFIG_H
+# include <config.h>
+#endif
+#include <Defn.h>
+#include <Rthreadbridge.h>
+#include <R_ext/Altrep.h>
+#include <stdint.h>
+#include <limits.h>
+
+#define RT_USER_DATABASE(rho) \
+    (OBJECT(rho) && inherits((rho), "UserDefinedDatabase"))
+
+enum {
+    RT_BASE_ENV = 100, RT_BASE_NS, RT_EMPTY_ENV,
+    RT_MISSING, RT_UNBOUND, RT_NA_STRING
+};
+
+typedef struct {
+    size_t name, value;
+    int locked, missing;
+} RTBinding;
+
+typedef struct {
+    int type, object, encoding, payload_owned, copy_on_restore;
+    int complete_env, lock_env;
+    size_t attr, a, b, c, length, bytes;
+    const void *payload;
+    RTGraph *forward_graph;
+    size_t forward_node;
+    char *text;
+    size_t *elements;
+    RTBinding *bindings;
+    size_t nbindings, binding_capacity;
+} RTNode;
+
+typedef struct {
+    SEXP *roots;
+    size_t count, capacity;
+} RTOwner;
+
+struct RTGraph {
+    unsigned int references;
+    RTGraphRelease release;
+    void *release_context;
+    void *owner;
+    RTNode *nodes;
+    size_t count, capacity, root, environment;
+    size_t descriptor_bytes, shared_bytes;
+    int task;
+    RTGraph *owner_previous, *owner_next;
+};
+
+typedef struct { SEXP key; size_t id; } RTMapEntry;
+typedef struct {
+    RTGraph *graph;
+    RTMapEntry *map;
+    size_t map_size, map_count;
+    SEXP value, environment;
+    int succeeded, depth, bytecode_constants;
+} RTCapture;
+
+typedef struct RTShadow {
+    SEXP symbol;
+    struct RTShadow *next;
+} RTShadow;
+
+typedef struct RTBound {
+    SEXP formals, single;
+    const struct RTBound *parent;
+    RTShadow *assigned;
+    int dynamic_assignment;
+} RTBound;
+
+typedef struct { RTGraph *graph; size_t node; } RTLease;
+typedef struct { RTGraph *graph; SEXP cache; int depth; } RTRestore;
+
+static R_altrep_class_t rt_integer, rt_real, rt_logical, rt_raw, rt_complex;
+static int rt_initialized;
+static RTGraph *rt_owner_graphs;
+
+static size_t rt_capture_node(RTCapture *, SEXP);
+static size_t rt_capture_env(RTCapture *, SEXP, int);
+static size_t rt_capture_attributes(RTCapture *, SEXP);
+static void rt_scan(RTCapture *, SEXP, SEXP, const RTBound *);
+static SEXP rt_restore_node(RTRestore *, size_t);
+static RTLease *rt_lease(SEXP);
+
+static const void *rt_payload(const RTNode *node)
+{
+    /* Graphs form a DAG in creation order.  All links are C descriptors;
+       resolving a link never inspects an originating interpreter's SEXP. */
+    while (node->forward_graph)
+        node = node->forward_graph->nodes + node->forward_node;
+    return node->payload;
+}
+
+static size_t rt_element_size(int type)
+{
+    switch (type) {
+    case INTSXP: case LGLSXP: return sizeof(int);
+    case REALSXP: return sizeof(double);
+    case CPLXSXP: return sizeof(Rcomplex);
+    case RAWSXP: return sizeof(Rbyte);
+    default: error("unsupported thread vector type");
+    }
+    return 0;
+}
+
+static int rt_atomic_type(int type)
+{
+    return type == INTSXP || type == LGLSXP || type == REALSXP ||
+           type == CPLXSXP || type == RAWSXP;
+}
+
+static void *rt_allocate(RTGraph *g, size_t n, size_t size)
+{
+    if (n && size > SIZE_MAX / n)
+        error("thread snapshot is too large");
+    size_t bytes = n * size;
+    void *p = calloc(bytes ? bytes : 1, 1);
+    if (!p) error("cannot allocate thread snapshot");
+    g->descriptor_bytes += bytes;
+    return p;
+}
+
+static char *rt_string(RTGraph *g, const char *p, size_t n)
+{
+    if (n == SIZE_MAX) error("thread string is too large");
+    char *s = rt_allocate(g, n + 1, 1);
+    memcpy(s, p, n);
+    return s;
+}
+
+static size_t rt_hash(SEXP x)
+{
+    uintptr_t k = (uintptr_t) x;
+    k >>= 3;
+    k ^= k >> 17;
+    k *= (uintptr_t) 0x9e3779b1U;
+    return (size_t) k;
+}
+
+static void rt_map_grow(RTCapture *c)
+{
+    size_t n = c->map_size ? c->map_size * 2 : 1024;
+    if (n < c->map_size || n > SIZE_MAX / sizeof(RTMapEntry))
+        error("thread identity map is too large");
+    RTMapEntry *map = calloc(n, sizeof(*map));
+    if (!map) error("cannot allocate thread identity map");
+    for (size_t i = 0; i < c->map_size; i++) {
+        if (!c->map[i].key) continue;
+        size_t at = rt_hash(c->map[i].key) & (n - 1);
+        while (map[at].key) at = (at + 1) & (n - 1);
+        map[at] = c->map[i];
+    }
+    free(c->map);
+    c->map = map;
+    c->map_size = n;
+}
+
+static int rt_map_find(RTCapture *c, SEXP x, size_t *id)
+{
+    if (!c->map_size) return 0;
+    size_t at = rt_hash(x) & (c->map_size - 1);
+    while (c->map[at].key) {
+        if (c->map[at].key == x) { *id = c->map[at].id; return 1; }
+        at = (at + 1) & (c->map_size - 1);
+    }
+    return 0;
+}
+
+static void rt_map_insert(RTCapture *c, SEXP x, size_t id)
+{
+    if (!c->map_size || (c->map_count + 1) * 2 >= c->map_size)
+        rt_map_grow(c);
+    size_t at = rt_hash(x) & (c->map_size - 1);
+    while (c->map[at].key) at = (at + 1) & (c->map_size - 1);
+    c->map[at].key = x;
+    c->map[at].id = id;
+    c->map_count++;
+}
+
+static size_t rt_new_node(RTCapture *c, int type)
+{
+    RTGraph *g = c->graph;
+    if (g->count >= 1000000)
+        error("thread snapshot exceeds one million metadata nodes");
+    if (g->count == g->capacity) {
+        size_t old = g->capacity, n = old ? old * 2 : 128;
+        RTNode *p = realloc(g->nodes, n * sizeof(*p));
+        if (!p) error("cannot grow thread snapshot");
+        memset(p + old, 0, (n - old) * sizeof(*p));
+        g->nodes = p;
+        g->capacity = n;
+        g->descriptor_bytes += (n - old) * sizeof(*p);
+    }
+    size_t id = g->count++;
+    g->nodes[id].type = type;
+    return id;
+}
+
+static void rt_preserve(RTGraph *g, SEXP x)
+{
+    RTOwner *owner = g->owner;
+    if (owner->count == owner->capacity) {
+        size_t old = owner->capacity, n = old ? 2 * old : 64;
+        SEXP *p = realloc(owner->roots, n * sizeof(*p));
+        if (!p) error("cannot retain thread input vectors");
+        owner->roots = p;
+        owner->capacity = n;
+        g->descriptor_bytes += (n - old) * sizeof(*p);
+    }
+    R_PreserveObject(x);
+    owner->roots[owner->count++] = x;
+    MARK_NOT_MUTABLE(x);
+}
+
+attribute_visible void R_thread_graph_retain(RTGraph *g)
+{
+    __atomic_add_fetch(&g->references, 1U, __ATOMIC_RELAXED);
+}
+
+attribute_visible void R_thread_graph_drop(RTGraph *g)
+{
+    if (!g) return;
+    if (__atomic_sub_fetch(&g->references, 1U, __ATOMIC_ACQ_REL) == 0) {
+        /* The scheduler installs this before publication.  A missing callback
+           deliberately leaks instead of calling an R API on a foreign thread. */
+        if (g->release) g->release(g, g->release_context);
+    }
+}
+
+attribute_visible void R_thread_graph_set_release(RTGraph *g,
+                                                 RTGraphRelease release,
+                                                 void *context)
+{
+    g->release = release;
+    g->release_context = context;
+}
+
+attribute_visible size_t R_thread_graph_bytes(const RTGraph *g)
+{ return g ? g->descriptor_bytes : 0; }
+
+attribute_visible size_t R_thread_graph_shared_bytes(const RTGraph *g)
+{ return g ? g->shared_bytes : 0; }
+
+attribute_visible void R_thread_graph_release(RTGraph *g)
+{
+    if (!g) return;
+    /* Origin-thread only: both the allocator and R heap belong to that
+       interpreter's link map. */
+    if (g->owner_previous) g->owner_previous->owner_next = g->owner_next;
+    else rt_owner_graphs = g->owner_next;
+    if (g->owner_next) g->owner_next->owner_previous = g->owner_previous;
+    RTOwner *owner = g->owner;
+    if (owner) {
+        for (size_t i = 0; i < owner->count; i++)
+            R_ReleaseObject(owner->roots[i]);
+        free(owner->roots);
+        free(owner);
+    }
+    for (size_t i = 0; i < g->count; i++) {
+        RTNode *n = g->nodes + i;
+        free(n->text);
+        free(n->elements);
+        free(n->bindings);
+        if (n->payload_owned) free((void *) n->payload);
+    }
+    free(g->nodes);
+    free(g);
+}
+
+attribute_visible void R_thread_detach_inputs(void)
+{
+    /* The scheduler has stopped all tasks before calling this.  A future may
+       still be retained, and its value may point through several result
+       graphs back to this graph.  Changing this descriptor makes every such
+       view see the immutable copy, without touching foreign R metadata. */
+    for (RTGraph *g = rt_owner_graphs; g; g = g->owner_next) {
+        for (size_t i = 0; i < g->count; i++) {
+            RTNode *n = g->nodes + i;
+            if (!rt_atomic_type(n->type) || n->payload_owned ||
+                n->forward_graph || !n->bytes || !n->payload) continue;
+            /* A capture in progress can run GC before rt_preserve returns.
+               Such a node has no payload yet and must not be detached. */
+            void *copy = rt_allocate(g, n->bytes, 1);
+            memcpy(copy, n->payload, n->bytes);
+            n->payload = copy;
+            n->payload_owned = 1;
+            g->shared_bytes -= n->bytes;
+        }
+    }
+}
+
+static int rt_bound(SEXP sym, const RTBound *bound)
+{
+    for (; bound; bound = bound->parent) {
+        if (bound->single == sym) return 1;
+        for (SEXP p = bound->formals; p != R_NilValue; p = CDR(p))
+            if (TAG(p) == sym) return 1;
+    }
+    return 0;
+}
+
+static int rt_symbol_named(SEXP x, const char *s)
+{
+    return TYPEOF(x) == SYMSXP && !strcmp(CHAR(PRINTNAME(x)), s);
+}
+
+static void rt_note_assignment(RTBound *scope, SEXP symbol)
+{
+    for (RTShadow *p = scope->assigned; p; p = p->next)
+        if (p->symbol == symbol) return;
+    RTShadow *p = (RTShadow *)R_alloc(1, sizeof(*p));
+    p->symbol = symbol;
+    p->next = scope->assigned;
+    scope->assigned = p;
+}
+
+/* A local binding may replace a special form before its use.  This pass is
+   deliberately conservative, including assignments after an earlier use.
+   Assignments inside a nested function belong to that function's scope. */
+static void rt_collect_assignments(SEXP expr, RTBound *scope, int depth)
+{
+    if (depth > 512) error("thread capture expression is too deeply nested");
+    if (TYPEOF(expr) == BCODESXP) expr = R_BytecodeExpr(expr);
+    if (TYPEOF(expr) == EXPRSXP) {
+        for (R_xlen_t i = 0; i < XLENGTH(expr); i++)
+            rt_collect_assignments(VECTOR_ELT(expr, i), scope, depth + 1);
+        return;
+    }
+    if (TYPEOF(expr) != LANGSXP) return;
+    SEXP op = CAR(expr), args = CDR(expr);
+    if (rt_symbol_named(op, "function")) return;
+    if ((rt_symbol_named(op, "<-") || rt_symbol_named(op, "=") ||
+         rt_symbol_named(op, "<<-")) && args != R_NilValue &&
+        TYPEOF(CAR(args)) == SYMSXP)
+        rt_note_assignment(scope, CAR(args));
+    if (rt_symbol_named(op, "assign")) {
+        if (args != R_NilValue && TYPEOF(CAR(args)) == STRSXP &&
+            XLENGTH(CAR(args)) == 1 && STRING_ELT(CAR(args), 0) != NA_STRING)
+            rt_note_assignment(scope, installChar(STRING_ELT(CAR(args), 0)));
+        else scope->dynamic_assignment = 1;
+    }
+    for (SEXP p = args; p != R_NilValue; p = CDR(p))
+        rt_collect_assignments(CAR(p), scope, depth + 1);
+}
+
+static int rt_operator_shadowed(SEXP symbol, const RTBound *scope)
+{
+    if (rt_bound(symbol, scope)) return 1;
+    for (; scope; scope = scope->parent) {
+        if (scope->dynamic_assignment) return 1;
+        for (RTShadow *p = scope->assigned; p; p = p->next)
+            if (p->symbol == symbol) return 1;
+    }
+    return 0;
+}
+
+/* Identify a special form by its resolved primitive, never its spelling.
+   Unforced promises and active bindings are unknown; do not evaluate either
+   during capture.  R's function lookup skips ordinary nonfunction values. */
+static const char *rt_resolved_primitive(SEXP op, SEXP env,
+                                        const RTBound *scope)
+{
+    if (TYPEOF(op) == BUILTINSXP || TYPEOF(op) == SPECIALSXP)
+        return PRIMNAME(op);
+    if (TYPEOF(op) != SYMSXP || rt_operator_shadowed(op, scope)) return NULL;
+    for (SEXP rho = env; rho != R_EmptyEnv && rho != R_NilValue;
+         rho = ENCLOS(rho)) {
+        if (RT_USER_DATABASE(rho)) return NULL;
+        R_BindingType_t kind = R_GetBindingType(op, rho);
+        if (kind == R_BindingTypeUnbound) continue;
+        if (kind == R_BindingTypeActive) return NULL;
+        SEXP value = R_GetVarLocValue(R_findVarLocInFrame(rho, op));
+        if (TYPEOF(value) == PROMSXP) {
+            if (PRVALUE(value) == R_UnboundValue) return NULL;
+            value = PRVALUE(value);
+        }
+        if (TYPEOF(value) == BUILTINSXP || TYPEOF(value) == SPECIALSXP)
+            return PRIMNAME(value);
+        if (TYPEOF(value) == CLOSXP || value == R_MissingArg) return NULL;
+    }
+    return NULL;
+}
+
+static void rt_capture_binding(RTCapture *c, SEXP env, SEXP symbol)
+{
+    if (R_BindingIsActive(symbol, env))
+        error("thread capture does not support active binding '%s'",
+              CHAR(PRINTNAME(symbol)));
+    size_t eid = rt_capture_env(c, env, 0);
+    size_t sid = rt_capture_node(c, symbol);
+    RTGraph *g = c->graph;
+    for (size_t i = 0; i < g->nodes[eid].nbindings; i++)
+        if (g->nodes[eid].bindings[i].name == sid) return;
+    RTNode *n = g->nodes + eid;
+    if (n->nbindings == n->binding_capacity) {
+        size_t old = n->binding_capacity, size = old ? old * 2 : 8;
+        RTBinding *p = realloc(n->bindings, size * sizeof(*p));
+        if (!p) error("cannot grow captured environment");
+        memset(p + old, 0, (size - old) * sizeof(*p));
+        n->bindings = p;
+        n->binding_capacity = size;
+        g->descriptor_bytes += (size - old) * sizeof(*p);
+    }
+    size_t at = n->nbindings++;
+    n->bindings[at].name = sid;
+    n->bindings[at].locked = R_BindingIsLocked(symbol, env);
+    R_varloc_t location = R_findVarLocInFrame(env, symbol);
+    n->bindings[at].missing = R_GetVarLocMISSING(location);
+    SEXP value = PROTECT(R_GetVarLocValue(location));
+    size_t vid = rt_capture_node(c, value);
+    g->nodes[eid].bindings[at].value = vid;
+    UNPROTECT(1);
+}
+
+static void rt_lookup(RTCapture *c, SEXP sym, SEXP env, int function_position)
+{
+    if (sym == R_MissingArg || sym == R_UnboundValue) return;
+    if (rt_symbol_named(sym, ".GlobalEnv"))
+        error("thread capture cannot access .GlobalEnv dynamically; reference lexical variables directly");
+    for (SEXP rho = env; rho != R_EmptyEnv && rho != R_NilValue;
+         rho = ENCLOS(rho)) {
+        if (rho == R_BaseEnv || rho == R_BaseNamespace) return;
+        if (RT_USER_DATABASE(rho))
+            error("thread capture does not support database environments");
+        R_BindingType_t kind = R_GetBindingType(sym, rho);
+        if (kind == R_BindingTypeUnbound) continue;
+        if (kind == R_BindingTypeActive)
+            error("thread capture does not support active binding '%s'",
+                  CHAR(PRINTNAME(sym)));
+        rt_capture_binding(c, rho, sym);
+        if (!function_position) return;
+        SEXP value = R_GetVarLocValue(R_findVarLocInFrame(rho, sym));
+        if (TYPEOF(value) == PROMSXP) {
+            if (PRVALUE(value) == R_UnboundValue) continue;
+            value = PRVALUE(value);
+        }
+        if (TYPEOF(value) == CLOSXP || TYPEOF(value) == BUILTINSXP ||
+            TYPEOF(value) == SPECIALSXP || value == R_MissingArg) return;
+        /* Preserve this data binding and continue: findFun() would skip it. */
+    }
+    /* A name that is local at evaluation time need not exist at capture time. */
+}
+
+static void rt_scan(RTCapture *c, SEXP expr, SEXP env, const RTBound *bound)
+{
+    if (++c->depth > 512) error("thread capture expression is too deeply nested");
+    if (TYPEOF(expr) == BCODESXP) expr = R_BytecodeExpr(expr);
+    if (TYPEOF(expr) == SYMSXP) {
+        if (!rt_bound(expr, bound)) rt_lookup(c, expr, env, 0);
+    } else if (TYPEOF(expr) == LANGSXP) {
+        SEXP op = CAR(expr), args = CDR(expr);
+        if (TYPEOF(op) == SYMSXP) rt_lookup(c, op, env, 1);
+        else rt_scan(c, op, env, bound);
+        const char *primitive = rt_resolved_primitive(op, env, bound);
+#define RT_IS_PRIMITIVE(name) (primitive && !strcmp(primitive, (name)))
+        if (RT_IS_PRIMITIVE("quote") || RT_IS_PRIMITIVE("expression")) {
+            /* Quoted symbols are data. */
+        } else if (RT_IS_PRIMITIVE("function") && args != R_NilValue &&
+                   CDR(args) != R_NilValue) {
+            SEXP formals = CAR(args);
+            RTBound local = { formals, R_NilValue, bound, NULL, 0 };
+            rt_collect_assignments(CADR(args), &local, 0);
+            for (SEXP p = formals; p != R_NilValue; p = CDR(p))
+                if (CAR(p) != R_MissingArg) rt_scan(c, CAR(p), env, &local);
+            rt_scan(c, CADR(args), env, &local);
+        } else if ((RT_IS_PRIMITIVE("<-") || RT_IS_PRIMITIVE("=") ||
+                    RT_IS_PRIMITIVE("<<-")) && args != R_NilValue &&
+                   CDR(args) != R_NilValue) {
+            if (TYPEOF(CAR(args)) != SYMSXP || RT_IS_PRIMITIVE("<<-"))
+                rt_scan(c, CAR(args), env, bound);
+            rt_scan(c, CADR(args), env, bound);
+        } else if ((RT_IS_PRIMITIVE("$") || RT_IS_PRIMITIVE("@")) &&
+                   args != R_NilValue) {
+            rt_scan(c, CAR(args), env, bound);
+        } else if (RT_IS_PRIMITIVE("::") || RT_IS_PRIMITIVE(":::")) {
+            /* Namespace lookup names are literals, not lexical variables. */
+        } else if (RT_IS_PRIMITIVE("for") && length(args) == 3) {
+            RTBound local = { R_NilValue, CAR(args), bound, NULL, 0 };
+            rt_scan(c, CADR(args), env, bound);
+            rt_scan(c, CADDR(args), env, &local);
+        } else {
+            for (SEXP p = args; p != R_NilValue; p = CDR(p))
+                if (CAR(p) != R_MissingArg) rt_scan(c, CAR(p), env, bound);
+        }
+#undef RT_IS_PRIMITIVE
+    } else if (TYPEOF(expr) == EXPRSXP) {
+        for (R_xlen_t i = 0; i < XLENGTH(expr); i++)
+            rt_scan(c, VECTOR_ELT(expr, i), env, bound);
+    }
+    c->depth--;
+}
+
+static size_t rt_capture_env(RTCapture *c, SEXP env, int complete)
+{
+    if (TYPEOF(env) != ENVSXP)
+        error("thread capture requires a valid promise or closure environment");
+    if (OBJECT(env))
+        error("thread capture does not yet support classed environments");
+    size_t id;
+    RTGraph *g = c->graph;
+    if (!rt_map_find(c, env, &id)) {
+        int type = env == R_BaseEnv ? RT_BASE_ENV :
+                   env == R_BaseNamespace ? RT_BASE_NS :
+                   env == R_EmptyEnv ? RT_EMPTY_ENV : ENVSXP;
+        id = rt_new_node(c, type);
+        rt_map_insert(c, env, id);
+        if (type != ENVSXP) return id;
+        if (RT_USER_DATABASE(env))
+            error("thread capture does not support database environments");
+        g->nodes[id].lock_env = g->task || R_EnvironmentIsLocked(env);
+        size_t parent = rt_capture_env(c, ENCLOS(env), 0);
+        g->nodes[id].a = parent;
+        size_t attributes = rt_capture_attributes(c, env);
+        g->nodes[id].attr = attributes;
+    }
+    if (g->nodes[id].type != ENVSXP) return id;
+    if (complete && !g->nodes[id].complete_env) {
+        if (env == R_GlobalEnv)
+            error("capturing .GlobalEnv as a value is not supported by threads");
+        g->nodes[id].complete_env = 1;
+        SEXP names = PROTECT(R_lsInternal3(env, TRUE, FALSE));
+        for (R_xlen_t i = 0; i < XLENGTH(names); i++)
+            rt_capture_binding(c, env, installChar(STRING_ELT(names, i)));
+        UNPROTECT(1);
+    }
+    return id;
+}
+
+static int rt_lazyload_call(SEXP expr)
+{
+    if (TYPEOF(expr) == BCODESXP) expr = R_BytecodeExpr(expr);
+    if (TYPEOF(expr) != LANGSXP) return 0;
+    SEXP op = CAR(expr);
+    if (rt_symbol_named(op, "lazyLoadDBfetch") ||
+        rt_symbol_named(op, "lazyLoadDBexec")) return 1;
+    if (rt_symbol_named(op, ".Internal") && CDR(expr) != R_NilValue)
+        return rt_lazyload_call(CADR(expr));
+    return 0;
+}
+
+static size_t rt_capture_attributes(RTCapture *c, SEXP x)
+{
+    size_t first = 0, last = 0;
+    for (SEXP p = ATTRIB(x); p != R_NilValue; p = CDR(p)) {
+        SEXP tag = TAG(p);
+        /* Source-file environments may contain connections.  Debugging source
+           metadata is not part of the value snapshot. */
+        if (rt_symbol_named(tag, "srcref") || rt_symbol_named(tag, "srcfile") ||
+            rt_symbol_named(tag, "wholeSrcref")) continue;
+        size_t id = rt_new_node(c, LISTSXP);
+        if (!first) first = id;
+        if (last) c->graph->nodes[last].b = id;
+        last = id;
+        size_t value = rt_capture_node(c, CAR(p));
+        size_t name = rt_capture_node(c, tag);
+        c->graph->nodes[id].a = value;
+        c->graph->nodes[id].c = name;
+    }
+    return first;
+}
+
+static int rt_own_altrep(SEXP x)
+{
+    return rt_initialized &&
+        (R_altrep_inherits(x, rt_integer) || R_altrep_inherits(x, rt_real) ||
+         R_altrep_inherits(x, rt_logical) || R_altrep_inherits(x, rt_raw) ||
+         R_altrep_inherits(x, rt_complex));
+}
+
+static int rt_supported_base_altrep(SEXP x)
+{
+    SEXP cls = TAG(x);
+    SEXP pkg = CADR(ATTRIB(cls)), name = CAR(ATTRIB(cls));
+    const char *p = TYPEOF(pkg) == SYMSXP ? CHAR(PRINTNAME(pkg)) : "";
+    const char *n = TYPEOF(name) == SYMSXP ? CHAR(PRINTNAME(name)) : "";
+    if (strcmp(p, "base")) return 0;
+    return !strcmp(n, "compact_intseq") || !strcmp(n, "compact_realseq") ||
+           !strcmp(n, "wrap_integer") || !strcmp(n, "wrap_real") ||
+           !strcmp(n, "wrap_logical") || !strcmp(n, "wrap_raw") ||
+           !strcmp(n, "wrap_complex");
+}
+
+static void rt_copy_atomic(SEXP src, void *dst, R_xlen_t length)
+{
+    /* Region methods can return fewer elements than requested. */
+    R_xlen_t at = 0;
+    while (at < length) {
+        R_xlen_t n = length - at, copied = 0;
+        if (n > 1048576) n = 1048576;
+        switch (TYPEOF(src)) {
+        case INTSXP: copied = INTEGER_GET_REGION(src, at, n, (int *)dst + at); break;
+        case LGLSXP: copied = LOGICAL_GET_REGION(src, at, n, (int *)dst + at); break;
+        case REALSXP: copied = REAL_GET_REGION(src, at, n, (double *)dst + at); break;
+        case CPLXSXP: copied = COMPLEX_GET_REGION(src, at, n, (Rcomplex *)dst + at); break;
+        case RAWSXP: copied = RAW_GET_REGION(src, at, n, (Rbyte *)dst + at); break;
+        }
+        if (copied <= 0 || copied > n)
+            error("invalid ALTREP region during thread capture");
+        at += copied;
+    }
+}
+
+/* These integer classes are compiler location metadata, inspected directly
+   by the bytecode interpreter, not user objects participating in dispatch.
+   Source-file attributes are omitted by the usual attribute copier. */
+static int rt_bytecode_metadata(RTCapture *c, SEXP x)
+{
+    if (!c->bytecode_constants || TYPEOF(x) != INTSXP) return 0;
+    SEXP cls = getAttrib(x, R_ClassSymbol);
+    if (TYPEOF(cls) != STRSXP || XLENGTH(cls) != 1) return 0;
+    const char *name = CHAR(STRING_ELT(cls, 0));
+    return !strcmp(name, "expressionsIndex") || !strcmp(name, "srcrefsIndex") ||
+           !strcmp(name, "srcref");
+}
+
+static size_t rt_capture_instructions(RTCapture *c, SEXP bytes)
+{
+    if (TYPEOF(bytes) != INTSXP)
+        error("invalid decoded bytecode in thread snapshot");
+    size_t len = (size_t)XLENGTH(bytes);
+    size_t id = rt_new_node(c, INTSXP);
+    RTNode *n = c->graph->nodes + id;
+    n->length = len;
+    n->bytes = len * sizeof(int);
+    n->payload = rt_allocate(c->graph, len, sizeof(int));
+    n->payload_owned = n->copy_on_restore = 1;
+    if (n->bytes) memcpy((void *)n->payload, INTEGER(bytes), n->bytes);
+    /* Do not put this temporary R object in the identity map: it may be
+       collected and its address reused before capture finishes. */
+    return id;
+}
+
+static size_t rt_capture_node(RTCapture *c, SEXP x)
+{
+    if (++c->depth > 512) error("thread snapshot is too deeply nested");
+    size_t id;
+    int type = TYPEOF(x);
+    if (type == EXTPTRSXP)
+        error("thread capture does not support external pointers or futures; use then() for dependencies");
+    if (OBJECT(x) && !rt_bytecode_metadata(c, x))
+        error("thread capture does not yet support classed objects or S3 dispatch");
+    if (type == ENVSXP) {
+        id = rt_capture_env(c, x, 1);
+        c->depth--;
+        return id;
+    }
+    if (rt_map_find(c, x, &id)) { c->depth--; return id; }
+    if (IS_S4_OBJECT(x)) error("thread capture does not support S4 objects");
+    if (x == R_MissingArg) type = RT_MISSING;
+    else if (x == R_UnboundValue) type = RT_UNBOUND;
+    else if (x == NA_STRING) type = RT_NA_STRING;
+    id = rt_new_node(c, type);
+    rt_map_insert(c, x, id);
+    RTGraph *g = c->graph;
+    g->nodes[id].object = OBJECT(x);
+    if (rt_atomic_type(type)) {
+        R_xlen_t len = XLENGTH(x);
+        size_t size = rt_element_size(type);
+        if ((uint64_t)len > SIZE_MAX / size)
+            error("thread vector is too large");
+        g->nodes[id].length = (size_t)len;
+        g->nodes[id].bytes = (size_t)len * size;
+        if (ALTREP(x) && !rt_own_altrep(x) && !rt_supported_base_altrep(x))
+            error("thread capture does not support this ALTREP class");
+        if (ALTREP(x) && rt_own_altrep(x) && R_altrep_data2(x) == R_NilValue) {
+            /* Keep the descriptor link, not its present raw pointer.  The
+               origin can detach that pointer at a later native boundary. */
+            RTLease *lease = rt_lease(x);
+            rt_preserve(g, x);
+            g->nodes[id].forward_graph = lease->graph;
+            g->nodes[id].forward_node = lease->node;
+            g->shared_bytes += (size_t)len * size;
+        } else if (len <= 16 || (ALTREP(x) && !rt_own_altrep(x))) {
+            /* Tiny constants do not need a lease.  Base compact/wrapper
+               ALTREPs are explicitly materialized into detached storage. */
+            void *data = rt_allocate(g, (size_t)len, size);
+            g->nodes[id].payload = data;
+            g->nodes[id].payload_owned = 1;
+            rt_copy_atomic(x, data, len);
+        } else {
+            const void *data = DATAPTR_RO(x);
+            rt_preserve(g, x);
+            g->nodes[id].payload = data;
+            g->shared_bytes += (size_t)len * size;
+        }
+    } else switch (type) {
+    case NILSXP: case RT_MISSING: case RT_UNBOUND: case RT_NA_STRING:
+        break;
+    case CHARSXP:
+        g->nodes[id].length = (size_t)LENGTH(x);
+        g->nodes[id].encoding = getCharCE(x);
+        g->nodes[id].text = rt_string(g, CHAR(x), (size_t)LENGTH(x));
+        break;
+    case SYMSXP: {
+        size_t name = rt_capture_node(c, PRINTNAME(x));
+        g->nodes[id].a = name;
+        break;
+    }
+    case BUILTINSXP: case SPECIALSXP:
+        g->nodes[id].text = rt_string(g, PRIMNAME(x), strlen(PRIMNAME(x)));
+        break;
+    case LISTSXP: case LANGSXP: case DOTSXP: {
+        size_t a = rt_capture_node(c, CAR(x));
+        size_t b = rt_capture_node(c, CDR(x));
+        size_t tag = rt_capture_node(c, TAG(x));
+        g->nodes[id].a = a; g->nodes[id].b = b; g->nodes[id].c = tag;
+        break;
+    }
+    case VECSXP: case EXPRSXP: case STRSXP: {
+        R_xlen_t len = XLENGTH(x);
+        g->nodes[id].length = (size_t)len;
+        g->nodes[id].elements = rt_allocate(g, (size_t)len, sizeof(size_t));
+        for (R_xlen_t i = 0; i < len; i++) {
+            size_t child = rt_capture_node(c, type == STRSXP ? STRING_ELT(x, i) :
+                                                                  VECTOR_ELT(x, i));
+            g->nodes[id].elements[i] = child;
+        }
+        break;
+    }
+    case BCODESXP: {
+        if (!R_BCVersionOK(x))
+            error("thread capture requires bytecode for this R release");
+        /* Threaded opcode labels are addresses in the owner's link map.
+           Decode into portable integer opcodes and re-encode in the receiver. */
+        SEXP bytes = PROTECT(R_bcDecode(BCODE_CODE(x)));
+        size_t code = rt_capture_instructions(c, bytes);
+        c->bytecode_constants++;
+        size_t constants = rt_capture_node(c, BCODE_CONSTS(x));
+        c->bytecode_constants--;
+        size_t expression = rt_capture_node(c, BCODE_EXPR(x));
+        g->nodes[id].a = code;
+        g->nodes[id].b = constants;
+        g->nodes[id].c = expression;
+        UNPROTECT(1);
+        break;
+    }
+    case CLOSXP: {
+        SEXP body = R_ClosureExpr(x);
+        size_t formals = rt_capture_node(c, FORMALS(x));
+        size_t code = rt_capture_node(c, BODY(x));
+        size_t env = rt_capture_env(c, CLOENV(x), 0);
+        g->nodes[id].a = formals; g->nodes[id].b = code; g->nodes[id].c = env;
+        RTBound bound = { FORMALS(x), R_NilValue, NULL, NULL, 0 };
+        rt_collect_assignments(body, &bound, 0);
+        for (SEXP p = FORMALS(x); p != R_NilValue; p = CDR(p))
+            if (CAR(p) != R_MissingArg) rt_scan(c, CAR(p), CLOENV(x), &bound);
+        rt_scan(c, body, CLOENV(x), &bound);
+        break;
+    }
+    case PROMSXP: {
+        if (PRSEEN(x)) error("cannot capture a promise while it is being evaluated");
+        SEXP code = PREXPR(x);
+        int forced = PRVALUE(x) != R_UnboundValue;
+        if (!forced && rt_lazyload_call(code))
+            error("thread capture cannot import a lazy package binding; force it first");
+        size_t a = rt_capture_node(c, PRCODE(x));
+        size_t b = forced ? 0 : rt_capture_env(c, PRENV(x), 0);
+        size_t val = rt_capture_node(c, PRVALUE(x));
+        g->nodes[id].a = a; g->nodes[id].b = b; g->nodes[id].c = val;
+        if (!forced) {
+            RTBound bound = { R_NilValue, R_NilValue, NULL, NULL, 0 };
+            rt_collect_assignments(code, &bound, 0);
+            rt_scan(c, code, PRENV(x), &bound);
+        }
+        break;
+    }
+    case EXTPTRSXP:
+        error("thread capture does not support external pointers or futures; use then() for dependencies");
+        break;
+    case WEAKREFSXP:
+        error("thread capture does not support weak references");
+        break;
+    default:
+        error("thread capture does not support R type '%s'", type2char(type));
+    }
+    if (type != CHARSXP && type != SYMSXP && type < RT_BASE_ENV) {
+        size_t attributes = rt_capture_attributes(c, x);
+        g->nodes[id].attr = attributes;
+    }
+    c->depth--;
+    return id;
+}
+
+static SEXP rt_capture_body(void *data)
+{
+    RTCapture *c = data;
+    PROTECT(c->value);
+    PROTECT(c->environment);
+    /* Node zero is always the local nil sentinel; default edge fields are nil. */
+    rt_capture_node(c, R_NilValue);
+    if (c->graph->task) {
+        c->graph->environment = rt_capture_env(c, c->environment, 0);
+        c->graph->root = rt_capture_node(c, c->value);
+        RTBound bound = { R_NilValue, R_NilValue, NULL, NULL, 0 };
+        rt_collect_assignments(c->value, &bound, 0);
+        rt_scan(c, c->value, c->environment, &bound);
+    } else c->graph->root = rt_capture_node(c, c->value);
+    c->succeeded = 1;
+    UNPROTECT(2);
+    return R_NilValue;
+}
+
+static void rt_capture_cleanup(void *data)
+{
+    RTCapture *c = data;
+    free(c->map);
+    c->map = NULL;
+    if (!c->succeeded) {
+        R_thread_graph_release(c->graph);
+        c->graph = NULL;
+    }
+}
+
+static RTGraph *rt_capture(SEXP value, SEXP environment, int task)
+{
+    RTGraph *g = calloc(1, sizeof(*g));
+    if (!g) error("cannot allocate thread graph");
+    g->owner = calloc(1, sizeof(RTOwner));
+    if (!g->owner) { free(g); error("cannot allocate thread graph roots"); }
+    g->references = 1;
+    g->task = task;
+    g->descriptor_bytes = sizeof(*g) + sizeof(RTOwner);
+    g->owner_next = rt_owner_graphs;
+    if (rt_owner_graphs) rt_owner_graphs->owner_previous = g;
+    rt_owner_graphs = g;
+    RTCapture capture;
+    memset(&capture, 0, sizeof(capture));
+    capture.graph = g;
+    capture.value = value;
+    capture.environment = environment;
+    R_ExecWithCleanup(rt_capture_body, &capture, rt_capture_cleanup, &capture);
+    return capture.graph;
+}
+
+attribute_visible RTGraph *R_thread_capture(SEXP expr, SEXP env)
+{
+    if (TYPEOF(env) != ENVSXP) error("thread capture requires an environment");
+    return rt_capture(expr, env, 1);
+}
+
+attribute_visible RTGraph *R_thread_capture_value(SEXP value)
+{ return rt_capture(value, R_NilValue, 0); }
+
+static RTLease *rt_lease(SEXP x)
+{
+    RTLease *lease = R_ExternalPtrAddr(R_altrep_data1(x));
+    if (!lease) error("released thread vector lease");
+    return lease;
+}
+
+static void rt_lease_finalizer(SEXP ptr)
+{
+    RTLease *lease = R_ExternalPtrAddr(ptr);
+    if (!lease) return;
+    RTGraph *g = lease->graph;
+    R_ClearExternalPtr(ptr);
+    free(lease);
+    R_thread_graph_drop(g);
+}
+
+static R_xlen_t rt_length(SEXP x)
+{
+    RTLease *lease = rt_lease(x);
+    return (R_xlen_t)lease->graph->nodes[lease->node].length;
+}
+
+static const void *rt_read_data(SEXP x)
+{
+    SEXP local = R_altrep_data2(x);
+    if (local != R_NilValue) return DATAPTR_RO(local);
+    RTLease *lease = rt_lease(x);
+    return rt_payload(lease->graph->nodes + lease->node);
+}
+
+static void *rt_dataptr(SEXP x, Rboolean writable)
+{
+    if (!writable) return (void *)rt_read_data(x);
+    SEXP local = R_altrep_data2(x);
+    if (local == R_NilValue) {
+        RTLease *lease = rt_lease(x);
+        RTNode *n = lease->graph->nodes + lease->node;
+        PROTECT(x);
+        local = PROTECT(allocVector(n->type, (R_xlen_t)n->length));
+        if (n->bytes) memcpy(DATAPTR_RW(local), rt_payload(n), n->bytes);
+        R_set_altrep_data2(x, local);
+        UNPROTECT(2);
+    }
+    return DATAPTR_RW(local);
+}
+
+static const void *rt_dataptr_or_null(SEXP x)
+{ return rt_read_data(x); }
+
+static SEXP rt_duplicate(SEXP x, Rboolean deep)
+{
+    PROTECT(x);
+    RTLease *lease = rt_lease(x);
+    RTNode *n = lease->graph->nodes + lease->node;
+    SEXP result = PROTECT(allocVector(n->type, (R_xlen_t)n->length));
+    if (n->bytes) memcpy(DATAPTR_RW(result), rt_read_data(x), n->bytes);
+    if (ATTRIB(x) != R_NilValue)
+        SET_ATTRIB(result, deep ? duplicate(ATTRIB(x)) : shallow_duplicate(ATTRIB(x)));
+    SET_OBJECT(result, OBJECT(x));
+    UNPROTECT(2);
+    return result;
+}
+
+static int rt_integer_elt(SEXP x, R_xlen_t i)
+{ return ((const int *)rt_read_data(x))[i]; }
+static double rt_real_elt(SEXP x, R_xlen_t i)
+{ return ((const double *)rt_read_data(x))[i]; }
+static Rbyte rt_raw_elt(SEXP x, R_xlen_t i)
+{ return ((const Rbyte *)rt_read_data(x))[i]; }
+static Rcomplex rt_complex_elt(SEXP x, R_xlen_t i)
+{ return ((const Rcomplex *)rt_read_data(x))[i]; }
+
+#define RT_REGION(name, type) \
+static R_xlen_t name(SEXP x, R_xlen_t i, R_xlen_t n, type *buffer) \
+{ \
+    R_xlen_t len = rt_length(x); \
+    if (i < 0 || i >= len || n <= 0) return 0; \
+    if (n > len - i) n = len - i; \
+    memcpy(buffer, (const type *)rt_read_data(x) + i, (size_t)n * sizeof(type)); \
+    return n; \
+}
+RT_REGION(rt_integer_region, int)
+RT_REGION(rt_real_region, double)
+RT_REGION(rt_raw_region, Rbyte)
+RT_REGION(rt_complex_region, Rcomplex)
+
+static void rt_common_methods(R_altrep_class_t cls)
+{
+    R_set_altrep_Length_method(cls, rt_length);
+    R_set_altrep_DuplicateEX_method(cls, rt_duplicate);
+    R_set_altvec_Dataptr_method(cls, rt_dataptr);
+    R_set_altvec_Dataptr_or_null_method(cls, rt_dataptr_or_null);
+}
+
+attribute_visible void R_thread_bridge_init(void)
+{
+    if (rt_initialized) return;
+    rt_integer = R_make_altinteger_class("thread_integer", "base", NULL);
+    rt_real = R_make_altreal_class("thread_real", "base", NULL);
+    rt_logical = R_make_altlogical_class("thread_logical", "base", NULL);
+    rt_raw = R_make_altraw_class("thread_raw", "base", NULL);
+    rt_complex = R_make_altcomplex_class("thread_complex", "base", NULL);
+    rt_common_methods(rt_integer); rt_common_methods(rt_real);
+    rt_common_methods(rt_logical); rt_common_methods(rt_raw);
+    rt_common_methods(rt_complex);
+    R_set_altinteger_Elt_method(rt_integer, rt_integer_elt);
+    R_set_altinteger_Get_region_method(rt_integer, rt_integer_region);
+    R_set_altreal_Elt_method(rt_real, rt_real_elt);
+    R_set_altreal_Get_region_method(rt_real, rt_real_region);
+    R_set_altlogical_Elt_method(rt_logical, rt_integer_elt);
+    R_set_altlogical_Get_region_method(rt_logical, rt_integer_region);
+    R_set_altraw_Elt_method(rt_raw, rt_raw_elt);
+    R_set_altraw_Get_region_method(rt_raw, rt_raw_region);
+    R_set_altcomplex_Elt_method(rt_complex, rt_complex_elt);
+    R_set_altcomplex_Get_region_method(rt_complex, rt_complex_region);
+    R_thread_trust_altrep_class(R_SEXP(rt_integer));
+    R_thread_trust_altrep_class(R_SEXP(rt_real));
+    R_thread_trust_altrep_class(R_SEXP(rt_logical));
+    R_thread_trust_altrep_class(R_SEXP(rt_raw));
+    R_thread_trust_altrep_class(R_SEXP(rt_complex));
+    R_thread_trust_finalizer(rt_lease_finalizer);
+    rt_initialized = 1;
+}
+
+static SEXP rt_restore_atomic(RTRestore *r, size_t id)
+{
+    RTNode *n = r->graph->nodes + id;
+    if (n->length <= 16 || n->copy_on_restore) {
+        SEXP value = allocVector(n->type, (R_xlen_t)n->length);
+        if (n->bytes) memcpy(DATAPTR_RW(value), rt_payload(n), n->bytes);
+        return value;
+    }
+    if (!r->graph->release)
+        error("thread graph release callback must be installed before restoration");
+    SEXP ptr = PROTECT(R_MakeExternalPtr(NULL, R_NilValue, R_NilValue));
+    R_RegisterCFinalizerEx(ptr, rt_lease_finalizer, TRUE);
+    RTLease *lease = malloc(sizeof(*lease));
+    if (!lease) { UNPROTECT(1); error("cannot allocate thread vector lease"); }
+    lease->graph = r->graph;
+    lease->node = id;
+    R_thread_graph_retain(r->graph);
+    R_SetExternalPtrAddr(ptr, lease);
+    R_altrep_class_t cls = n->type == INTSXP ? rt_integer :
+        n->type == REALSXP ? rt_real : n->type == LGLSXP ? rt_logical :
+        n->type == RAWSXP ? rt_raw : rt_complex;
+    SEXP result = R_new_altrep(cls, ptr, R_NilValue);
+    UNPROTECT(1);
+    return result;
+}
+
+static SEXP rt_restore_node(RTRestore *r, size_t id)
+{
+    if (id >= r->graph->count) error("invalid thread snapshot edge");
+    if (++r->depth > 512) error("thread restore is too deeply nested");
+    SEXP result = VECTOR_ELT(r->cache, (R_xlen_t)id);
+    RTNode *n = r->graph->nodes + id;
+    if (result != R_NilValue || n->type == NILSXP) {
+        r->depth--; return result;
+    }
+    if (rt_atomic_type(n->type)) result = rt_restore_atomic(r, id);
+    else switch (n->type) {
+    case RT_BASE_ENV: result = R_BaseEnv; break;
+    case RT_BASE_NS: result = R_BaseNamespace; break;
+    case RT_EMPTY_ENV: result = R_EmptyEnv; break;
+    case RT_MISSING: result = R_MissingArg; break;
+    case RT_UNBOUND: result = R_UnboundValue; break;
+    case RT_NA_STRING: result = NA_STRING; break;
+    case CHARSXP:
+        if (n->length > INT_MAX) error("thread string is too long");
+        result = mkCharLenCE(n->text, (int)n->length, (cetype_t)n->encoding);
+        break;
+    case SYMSXP:
+        result = installChar(rt_restore_node(r, n->a));
+        break;
+    case BUILTINSXP: case SPECIALSXP:
+        result = R_Primitive(n->text);
+        if (result == R_NilValue) error("unknown primitive in thread snapshot");
+        break;
+    case ENVSXP: result = R_NewEnv(R_EmptyEnv, TRUE, 29); break;
+    case LISTSXP: case LANGSXP: case DOTSXP:
+    case CLOSXP: case PROMSXP: case BCODESXP:
+        result = allocSExp(n->type); break;
+    case VECSXP: case EXPRSXP: case STRSXP:
+        result = allocVector(n->type, (R_xlen_t)n->length); break;
+    default: error("invalid node type in thread snapshot");
+    }
+    SET_VECTOR_ELT(r->cache, (R_xlen_t)id, result);
+    switch (n->type) {
+    case ENVSXP:
+        SET_ENCLOS(result, rt_restore_node(r, n->a));
+        for (size_t i = 0; i < n->nbindings; i++) {
+            RTBinding *b = n->bindings + i;
+            SEXP name = rt_restore_node(r, b->name);
+            SEXP value = rt_restore_node(r, b->value);
+            defineVar(name, value, result);
+            if (b->missing) {
+                R_varloc_t loc = R_findVarLocInFrame(result, name);
+                SET_MISSING(loc.cell, b->missing);
+            }
+        }
+        break;
+    case LISTSXP: case LANGSXP: case DOTSXP:
+        SETCAR(result, rt_restore_node(r, n->a));
+        SETCDR(result, rt_restore_node(r, n->b));
+        SET_TAG(result, rt_restore_node(r, n->c));
+        break;
+    case CLOSXP:
+        SET_FORMALS(result, rt_restore_node(r, n->a));
+        SET_BODY(result, rt_restore_node(r, n->b));
+        SET_CLOENV(result, rt_restore_node(r, n->c));
+        break;
+    case PROMSXP:
+        SET_PRCODE(result, rt_restore_node(r, n->a));
+        SET_PRENV(result, rt_restore_node(r, n->b));
+        SET_PRVALUE(result, rt_restore_node(r, n->c));
+        SET_PRSEEN(result, 0);
+        break;
+    case BCODESXP: {
+        SEXP bytes = rt_restore_node(r, n->a);
+        SETCAR(result, R_bcEncode(bytes));
+        SETCDR(result, rt_restore_node(r, n->b));
+        SET_TAG(result, rt_restore_node(r, n->c));
+        R_registerBC(bytes, result);
+        break;
+    }
+    case STRSXP:
+        for (size_t i = 0; i < n->length; i++)
+            SET_STRING_ELT(result, (R_xlen_t)i, rt_restore_node(r, n->elements[i]));
+        break;
+    case VECSXP: case EXPRSXP:
+        for (size_t i = 0; i < n->length; i++)
+            SET_VECTOR_ELT(result, (R_xlen_t)i, rt_restore_node(r, n->elements[i]));
+        break;
+    }
+    if (n->attr) SET_ATTRIB(result, rt_restore_node(r, n->attr));
+    if (n->object) SET_OBJECT(result, 1);
+    r->depth--;
+    return result;
+}
+
+static void rt_lock_environments(RTRestore *r)
+{
+    for (size_t i = 0; i < r->graph->count; i++) {
+        RTNode *n = r->graph->nodes + i;
+        if (n->type != ENVSXP) continue;
+        SEXP env = VECTOR_ELT(r->cache, (R_xlen_t)i);
+        if (env == R_NilValue) continue;
+        if (r->graph->task) R_LockEnvironment(env, TRUE);
+        else {
+            for (size_t b = 0; b < n->nbindings; b++)
+                if (n->bindings[b].locked)
+                    R_LockBinding(VECTOR_ELT(r->cache, n->bindings[b].name), env);
+            if (n->lock_env) R_LockEnvironment(env, FALSE);
+        }
+    }
+}
+
+attribute_visible void R_thread_restore_task(RTGraph *g, SEXP *expr, SEXP *env)
+{
+    if (!g || !g->task) error("not a thread task snapshot");
+    R_thread_bridge_init();
+    SEXP cache = PROTECT(allocVector(VECSXP, (R_xlen_t)g->count));
+    RTRestore restore = { g, cache, 0 };
+    SEXP code = rt_restore_node(&restore, g->root);
+    SEXP parent = rt_restore_node(&restore, g->environment);
+    rt_lock_environments(&restore);
+    SEXP scope = PROTECT(R_NewEnv(parent, TRUE, 29));
+    *expr = code;
+    *env = scope;
+    /* There is no allocation between returning and the caller's PROTECTs. */
+    UNPROTECT(2);
+}
+
+attribute_visible SEXP R_thread_restore_value(RTGraph *g)
+{
+    if (!g) error("missing thread result snapshot");
+    R_thread_bridge_init();
+    SEXP cache = PROTECT(allocVector(VECSXP, (R_xlen_t)g->count));
+    RTRestore restore = { g, cache, 0 };
+    SEXP result = rt_restore_node(&restore, g->root);
+    rt_lock_environments(&restore);
+    UNPROTECT(1);
+    return result;
+}

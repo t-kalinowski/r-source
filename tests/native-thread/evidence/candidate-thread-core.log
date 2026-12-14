@@ -1,0 +1,7 @@
+case: arithmetic passed
+case: control passed
+case: defaults passed
+case: lazy passed
+case: lists passed
+case: local_environment passed
+Core ordinary-R concurrency tests passed

@@ -233,6 +233,8 @@ static SEXP findFunWithBaseEnvAfterGlobalEnv(SEXP symbol, SEXP rho)
 attribute_hidden
 SEXP R_LookupMethod(SEXP method, SEXP rho, SEXP callrho, SEXP defrho)
 {
+    if (R_thread_worker)
+	error("method lookup is not supported in a background interpreter");
     SEXP val, top = R_NilValue;	/* -Wall */
     static SEXP s_S3MethodsTable = NULL;
     PROTECT_INDEX validx;
@@ -1345,7 +1347,10 @@ attribute_hidden SEXP do_standardGeneric(SEXP call, SEXP op, SEXP args, SEXP env
     if(isNull(fdef))
 	error(_("call to standardGeneric(\"%s\") apparently not from the body of that generic function"), translateChar(STRING_ELT(arg, 0)));
 
+    R_thread_native_scope scope;
+    R_thread_enter_native(&scope);
     value = (*ptr)(arg, env, fdef);
+    R_thread_leave_native(&scope);
 
     UNPROTECT(1);
     return value;
@@ -1611,6 +1616,8 @@ attribute_hidden SEXP
 R_possible_dispatch(SEXP call, SEXP op, SEXP args, SEXP rho,
 		    Rboolean promisedArgs)
 {
+    if (R_thread_worker)
+	error("S4 method dispatch is not supported in a background interpreter");
     SEXP fundef, value, mlist=R_NilValue, s, a, b, suppliedvars;
     int offset;
     prim_methods_t current;
@@ -1635,7 +1642,10 @@ R_possible_dispatch(SEXP call, SEXP op, SEXP args, SEXP rho,
     mlist = prim_mlist[offset];
     if(mlist && !isNull(mlist)
        && quick_method_check_ptr) {
+	R_thread_native_scope scope;
+	R_thread_enter_native(&scope);
 	value = (*quick_method_check_ptr)(args, mlist, op);
+	R_thread_leave_native(&scope);
 	if(isPrimitive(value))
 	    return(NULL);
 	if(isFunction(value)) {

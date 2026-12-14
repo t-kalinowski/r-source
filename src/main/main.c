@@ -1699,8 +1699,12 @@ static void removeToplevelHandler(R_ToplevelCallbackEl *e)
 	Rf_DoRemoveCurrentToplevelHandler = TRUE; /* postpone */
     else {
 	Rf_RemovedToplevelHandlers = TRUE;
-	if(e->finalizer)
+	if(e->finalizer) {
+	    R_thread_native_scope scope;
+	    R_thread_enter_native(&scope);
 	    e->finalizer(e->data);
+	    R_thread_leave_native(&scope);
+	}
 	free(e->name);
 	free(e);
     }
@@ -1855,7 +1859,10 @@ Rf_callToplevelHandlers(SEXP expr, SEXP value, Rboolean succeeded,
 	Rf_RemovedToplevelHandlers = FALSE;
 	Rf_DoRemoveCurrentToplevelHandler = FALSE;
 	Rf_CurrentToplevelHandler = h;
+	R_thread_native_scope scope;
+	R_thread_enter_native(&scope);
 	again = (h->cb)(expr, value, succeeded, visible, h->data);
+	R_thread_leave_native(&scope);
 	Rf_CurrentToplevelHandler = NULL;
 
 	if (Rf_DoRemoveCurrentToplevelHandler) {
@@ -1891,8 +1898,12 @@ Rf_callToplevelHandlers(SEXP expr, SEXP value, Rboolean succeeded,
 	    h = h->next;
 	    if(tmp == Rf_ToplevelTaskHandlers)
 		Rf_ToplevelTaskHandlers = h;
-	    if(tmp->finalizer)
+	    if(tmp->finalizer) {
+		R_thread_native_scope finalizer_scope;
+		R_thread_enter_native(&finalizer_scope);
 		tmp->finalizer(tmp->data);
+		R_thread_leave_native(&finalizer_scope);
+	    }
 	    free(tmp->name);
 	    free(tmp);
 	}

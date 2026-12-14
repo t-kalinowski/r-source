@@ -71,19 +71,67 @@ NORET void R_Suicide(const char *s) {
     // This should not have returned, but belt-and-braces
     exit(2); // same status as Rstd_Suicide
 }
-void R_ShowMessage(const char *s) { ptr_R_ShowMessage(s); }
+void R_ShowMessage(const char *s)
+{
+    R_thread_native_scope scope = {0, 0};
+    if (ptr_R_ShowMessage != Rstd_ShowMessage) R_thread_enter_native(&scope);
+    ptr_R_ShowMessage(s);
+    R_thread_leave_native(&scope);
+}
 int R_ReadConsole(const char *prompt, unsigned char *buf, int len, int addtohistory)
-{ return ptr_R_ReadConsole(prompt, buf, len, addtohistory); }
-void R_WriteConsole(const char *buf, int len) {if (ptr_R_WriteConsole) ptr_R_WriteConsole(buf, len); else ptr_R_WriteConsoleEx(buf, len, 0); }
-void R_WriteConsoleEx(const char *buf, int len, int otype) {if (ptr_R_WriteConsole) ptr_R_WriteConsole(buf, len); else ptr_R_WriteConsoleEx(buf, len, otype); }
-void R_ResetConsole(void) { ptr_R_ResetConsole(); }
+{
+    R_thread_native_scope scope = {0, 0};
+    if (ptr_R_ReadConsole != Rstd_ReadConsole) R_thread_enter_native(&scope);
+    int result = ptr_R_ReadConsole(prompt, buf, len, addtohistory);
+    R_thread_leave_native(&scope);
+    return result;
+}
+void R_WriteConsoleEx(const char *buf, int len, int otype)
+{
+    R_thread_native_scope scope = {0, 0};
+    if (ptr_R_WriteConsole) {
+	if (ptr_R_WriteConsole != Rstd_WriteConsole) R_thread_enter_native(&scope);
+	ptr_R_WriteConsole(buf, len);
+    } else {
+	if (ptr_R_WriteConsoleEx != Rstd_WriteConsoleEx) R_thread_enter_native(&scope);
+	ptr_R_WriteConsoleEx(buf, len, otype);
+    }
+    R_thread_leave_native(&scope);
+}
+void R_WriteConsole(const char *buf, int len) { R_WriteConsoleEx(buf, len, 0); }
+void R_ResetConsole(void)
+{
+    R_thread_native_scope scope = {0, 0};
+    if (ptr_R_ResetConsole != Rstd_ResetConsole) R_thread_enter_native(&scope);
+    ptr_R_ResetConsole();
+    R_thread_leave_native(&scope);
+}
 #ifndef HAVE_AQUA
-void R_FlushConsole(void) { ptr_R_FlushConsole(); }
+void R_FlushConsole(void)
+{
+    R_thread_native_scope scope = {0, 0};
+    if (ptr_R_FlushConsole != Rstd_FlushConsole) R_thread_enter_native(&scope);
+    ptr_R_FlushConsole();
+    R_thread_leave_native(&scope);
+}
 #endif
-void R_ClearerrConsole(void) { ptr_R_ClearerrConsole(); }
-void R_Busy(int which) { ptr_R_Busy(which); }
+void R_ClearerrConsole(void)
+{
+    R_thread_native_scope scope = {0, 0};
+    if (ptr_R_ClearerrConsole != Rstd_ClearerrConsole) R_thread_enter_native(&scope);
+    ptr_R_ClearerrConsole();
+    R_thread_leave_native(&scope);
+}
+void R_Busy(int which)
+{
+    R_thread_native_scope scope = {0, 0};
+    if (ptr_R_Busy != Rstd_Busy) R_thread_enter_native(&scope);
+    ptr_R_Busy(which);
+    R_thread_leave_native(&scope);
+}
 NORET void R_CleanUp(SA_TYPE saveact, int status, int runLast)
 {
+    if (R_thread_prepare_exit) R_thread_prepare_exit();
     ptr_R_CleanUp(saveact, status, runLast);
     // This should not have returned, but belt-and-braces
     exit(status);
@@ -92,11 +140,23 @@ NORET void R_CleanUp(SA_TYPE saveact, int status, int runLast)
 attribute_hidden
 int R_ShowFiles(int nfile, const char **file, const char **headers,
 		const char *wtitle, Rboolean del, const char *pager)
-{ return ptr_R_ShowFiles(nfile, file, headers, wtitle, del, pager); }
+{
+    R_thread_native_scope scope = {0, 0};
+    if (ptr_R_ShowFiles != Rstd_ShowFiles) R_thread_enter_native(&scope);
+    int result = ptr_R_ShowFiles(nfile, file, headers, wtitle, del, pager);
+    R_thread_leave_native(&scope);
+    return result;
+}
 
 attribute_hidden
 int R_ChooseFile(int _new,  char *buf, int len)
-{ return ptr_R_ChooseFile(_new, buf, len); }
+{
+    R_thread_native_scope scope = {0, 0};
+    if (ptr_R_ChooseFile != Rstd_ChooseFile) R_thread_enter_native(&scope);
+    int result = ptr_R_ChooseFile(_new, buf, len);
+    R_thread_leave_native(&scope);
+    return result;
+}
 
 
 void R_setStartTime(void); /* in sys-unix.c */
@@ -569,13 +629,24 @@ int R_EditFiles(int nfile, const char **file, const char **title,
 {
     char  buf[1024];
 
-    if (ptr_R_EditFiles) return(ptr_R_EditFiles(nfile, file, title, editor));
+    if (ptr_R_EditFiles) {
+	R_thread_native_scope scope;
+	R_thread_enter_native(&scope);
+	int result = ptr_R_EditFiles(nfile, file, title, editor);
+	R_thread_leave_native(&scope);
+	return result;
+    }
 
     if (nfile > 0) {
 	if (nfile > 1)
 	    R_ShowMessage(_("WARNING: Only editing the first in the list of files"));
 
-	if (ptr_R_EditFile) ptr_R_EditFile((char *) file[0]);
+	if (ptr_R_EditFile) {
+	    R_thread_native_scope scope;
+	    R_thread_enter_native(&scope);
+	    ptr_R_EditFile((char *) file[0]);
+	    R_thread_leave_native(&scope);
+	}
 	else {
 	    /* Quote path if not quoted */
 	    if (editor[0] != '"')

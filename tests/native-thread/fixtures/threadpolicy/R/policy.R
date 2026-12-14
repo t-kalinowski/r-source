@@ -1,0 +1,9 @@
+native_mutate <- function(x, value) .Call(C_native_mutate, x, as.double(value))
+native_callback <- function(f) .Call(C_native_callback, f)
+native_custom_vector <- function(n = 4096L, failure = c("none", "null", "error")) {
+    failure <- match.arg(failure)
+    mode <- match(failure, c("none", "null", "error")) - 1L
+    .Call(C_native_custom_vector, as.integer(n), as.integer(mode))
+}
+native_custom_connection <- function() .Call(C_native_custom_connection)
+native_custom_stats <- function() .Call(C_native_custom_stats)

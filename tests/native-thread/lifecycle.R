@@ -1,0 +1,122 @@
+options(warn = 2, threads = 2L)
+scenario <- commandArgs(trailingOnly = TRUE)[[1L]]
+
+expect_error <- function(expr, text) {
+    result <- tryCatch(expr, error = identity)
+    stopifnot(inherits(result, "error"),
+              grepl(text, conditionMessage(result), fixed = TRUE))
+    invisible(result)
+}
+
+await <- function(test, timeout = 10) {
+    until <- proc.time()[["elapsed"]] + timeout
+    while (!test()) {
+        stopifnot(proc.time()[["elapsed"]] < until)
+        Sys.sleep(0.01)
+    }
+}
+
+if (scenario == "environment") {
+    before_env <- Sys.getenv()
+    before_locale <- Sys.getlocale()
+    stopifnot(identical(wait(background(42L)), 42L))
+    after_env <- Sys.getenv()
+    after_locale <- Sys.getlocale()
+    if (!identical(before_env, after_env)) {
+        changed <- union(names(before_env), names(after_env))
+        changed <- changed[is.na(match(changed, names(before_env))) |
+                           is.na(match(changed, names(after_env))) |
+                           before_env[changed] != after_env[changed]]
+        stop("startup changed process environment: ", paste(changed, collapse = ", "))
+    }
+    stopifnot(identical(before_locale, after_locale))
+} else if (scenario == "cancellation") {
+    # A completed task's input handler must not wait for unrelated work.
+    slow <- background(repeat {})
+    fast <- background(42L)
+    cat("CANCEL_STAGE submitted\n")
+    await(function() resolved(fast))
+    Sys.sleep(0.05)
+    stopifnot(!resolved(slow), identical(wait(fast), 42L), cancel(slow))
+    expect_error(wait(slow), "cancelled")
+    cat("CANCEL_STAGE first_cancelled\n")
+    stopifnot(identical(thread_status(slow), "cancelled"), !cancel(slow))
+
+    # Scheduler dependencies do not occupy a worker while awaiting a parent.
+    options(threads = 1L)
+    f <- background(10L)
+    g <- then(f, function(x) x + 1L)
+    h <- then(g, function(x) x + 1L)
+    stopifnot(identical(wait(h), 12L))
+    cat("CANCEL_STAGE chain_completed\n")
+    failed <- then(background(stop("lifecycle parent failure")), identity)
+    expect_error(wait(failed), "dependency failed")
+    cat("CANCEL_STAGE failure_propagated\n")
+
+    # Last-dependent release must cancel an otherwise unreachable parent.
+    options(threads = 2L)
+    local({
+        parent <- background(repeat {})
+        child <- then(parent, identity)
+        cancel(child)
+    })
+    cat("CANCEL_STAGE before_gc\n")
+    gc()
+    cat("CANCEL_STAGE dropped_handles\n")
+    await(function() { thread_poll(); thread_info()$pending == 0L })
+    stopifnot(identical(wait(background(6L * 7L)), 42L))
+} else if (scenario == "shutdown") {
+    future <- background(repeat {})
+    cat("EXIT_READY\n")
+    quit(save = "no", status = 0L, runLast = FALSE)
+} else if (scenario == "interrupt_select") {
+    future <- background(repeat {})
+    cat("SIGNAL_READY\n")
+    caught <- tryCatch({ Sys.sleep(20); FALSE }, interrupt = function(e) TRUE)
+    stopifnot(caught)
+    cancel(future)
+    expect_error(wait(future), "cancelled")
+} else if (scenario == "interrupt_barrier") {
+    future <- background(repeat {})
+    cat("SIGNAL_READY\n")
+    caught <- tryCatch({
+        # .C enters the native barrier before resolving this missing symbol.
+        try(.C("native_threads_intentionally_missing_symbol"), silent = TRUE)
+        Sys.sleep(0.05)
+        FALSE
+    }, interrupt = function(e) TRUE)
+    stopifnot(caught)
+    await(function() resolved(future))
+    expect_error(wait(future), "cancelled")
+} else if (scenario == "notification") {
+    fd <- thread_event_fd()
+    future <- background({
+        total <- 0
+        for (i in seq_len(20000L)) total <- total + i
+        total
+    })
+    cat("NOTIFICATION_FD=", fd, "\n", sep = "")
+    # A blocking ordinary pipe read leaves the completion FD to the external
+    # test driver. The driver observes readiness with select(), then resumes us.
+    input <- file("stdin", open = "r")
+    stopifnot(identical(readLines(input, n = 1L), "resume"))
+    close(input)
+    thread_poll()
+    stopifnot(resolved(future), identical(wait(future), 200010000))
+} else if (scenario == "fork") {
+    future <- background(42L)
+    stopifnot(identical(wait(future), 42L))
+    child <- parallel::mcparallel({
+        info <- tryCatch(thread_info(), error = conditionMessage)
+        result <- tryCatch(wait(future), error = conditionMessage)
+        rm(future)
+        gc()
+        c(info, result)
+    }, silent = TRUE)
+    answer <- parallel::mccollect(child)[[1L]]
+    stopifnot(is.character(answer), length(answer) == 2L,
+              all(grepl("after fork", answer, fixed = TRUE)),
+              identical(wait(background(21L * 2L)), 42L))
+} else stop("unknown lifecycle scenario: ", scenario)
+
+cat("PASS ", scenario, "\n", sep = "")

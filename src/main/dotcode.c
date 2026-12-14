@@ -545,6 +545,7 @@ static SEXP check_retval(SEXP call, SEXP val)
 
 attribute_hidden SEXP do_External(SEXP call, SEXP op, SEXP args, SEXP env)
 {
+    R_thread_native_barrier();
     DL_FUNC ofun = NULL;
     SEXP retval;
     R_RegisteredNativeSymbol symbol = {R_EXTERNAL_SYM, {NULL}, NULL};
@@ -568,6 +569,8 @@ attribute_hidden SEXP do_External(SEXP call, SEXP op, SEXP args, SEXP env)
        make sure it is reference counting. */
     R_args_enable_refcnt(args);
 
+    R_thread_native_scope thread_scope;
+    R_thread_enter_native(&thread_scope);
     if (PRIMVAL(op) == 1) {
 	R_ExternalRoutine2 fun = (R_ExternalRoutine2) ofun;
 	retval = fun(call, op, args, env);
@@ -575,6 +578,7 @@ attribute_hidden SEXP do_External(SEXP call, SEXP op, SEXP args, SEXP env)
 	R_ExternalRoutine fun = (R_ExternalRoutine) ofun;
 	retval = fun(args);
     }
+    R_thread_leave_native(&thread_scope);
 
     R_try_clear_args_refcnt(args);
 
@@ -745,6 +749,9 @@ R_FUNTYPES(void, V, void *)
 
 attribute_hidden SEXP R_doDotCall(DL_FUNC fun, int nargs, SEXP *cargs,
 				  SEXP call) {
+    R_thread_native_barrier();
+    R_thread_native_scope thread_scope;
+    R_thread_enter_native(&thread_scope);
     SEXP retval = R_NilValue;	/* -Wall */
     switch (nargs) {
     case 0:
@@ -1399,6 +1406,7 @@ attribute_hidden SEXP R_doDotCall(DL_FUNC fun, int nargs, SEXP *cargs,
     default:
 	errorcall(call, _("too many arguments, sorry"));
     }
+    R_thread_leave_native(&thread_scope);
     return check_retval(call, retval);
 }
 
@@ -1660,6 +1668,7 @@ R_FindNativeSymbolFromDLL(char *name, DllReference *dll,
 
 attribute_hidden SEXP do_dotCode(SEXP call, SEXP op, SEXP args, SEXP env)
 {
+    R_thread_native_barrier();
     void **cargs, **cargs0 = NULL /* -Wall */;
     int naok, na, nargs, Fort;
     bool copy = R_CBoundsCheck; /* options(CboundsCheck) */
@@ -1953,6 +1962,8 @@ attribute_hidden SEXP do_dotCode(SEXP call, SEXP op, SEXP args, SEXP env)
 	if (nprotect) UNPROTECT(nprotect);
     }
 
+    R_thread_native_scope thread_scope;
+    R_thread_enter_native(&thread_scope);
     /* FIXME: Calling a function via an incompatible function pointer is
        undefined behavior. */ 
     switch (nargs) {
@@ -2548,6 +2559,7 @@ attribute_hidden SEXP do_dotCode(SEXP call, SEXP op, SEXP args, SEXP env)
 	errorcall(call, _("too many arguments, sorry"));
     }
 
+    R_thread_leave_native(&thread_scope);
     for (na = 0, pa = args ; pa != R_NilValue ; pa = CDR(pa), na++) {
 	void *p = cargs[na];
 	SEXP arg = CAR(pa);

@@ -1,0 +1,10 @@
+
+Attaching package: ‘data.table’
+
+The following object is masked from ‘package:base’:
+
+    %notin%
+
+CRAN package serial compatibility tests passed
+    digest   jsonlite data.table 
+  "0.6.39"    "2.0.0" "1.18.6.1" 

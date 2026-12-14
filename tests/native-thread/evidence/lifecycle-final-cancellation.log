@@ -1,0 +1,7 @@
+CANCEL_STAGE submitted
+CANCEL_STAGE first_cancelled
+CANCEL_STAGE chain_completed
+CANCEL_STAGE failure_propagated
+CANCEL_STAGE before_gc
+CANCEL_STAGE dropped_handles
+PASS cancellation

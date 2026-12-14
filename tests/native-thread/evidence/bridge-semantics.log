@@ -1,0 +1,8 @@
+PASS: primitive alias, rebound operator, local and formal operator shadow 
+PASS: function lookup skips data bindings and nonfunction formals 
+PASS: unforced promise, shared input copy-on-modify, matrix and string metadata 
+PASS: environment attributes, aliases, cycles, locks and mutable returned state 
+PASS: compiled body transfer, receiver opcode encoding and compiler source metadata 
+PASS: class and dynamic global scope restrictions; quoted names remain data 
+PASS: repeated independent worker GC and transferred result lifetime 
+All bridge semantics checks passed.

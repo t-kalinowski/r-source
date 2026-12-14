@@ -657,6 +657,16 @@ FUNTAB R_FunTab[] =
 /* .Internal */
 {"eapply",	do_eapply,	0,	10,	4,	{PP_FUNCALL, PREC_FN,	0}},
 {"lapply",	do_lapply,	0,	10,	2,	{PP_FUNCALL, PREC_FN,	0}},
+{"threadBackground", do_thread_background, 0, 11, 2, {PP_FUNCALL, PREC_FN, 0}},
+{"threadThen", do_thread_then, 0, 11, 3, {PP_FUNCALL, PREC_FN, 0}},
+{"threadWait", do_thread_wait, 0, 11, 1, {PP_FUNCALL, PREC_FN, 0}},
+{"threadResolved", do_thread_status, 0, 11, 1, {PP_FUNCALL, PREC_FN, 0}},
+{"threadStatus", do_thread_status, 1, 11, 1, {PP_FUNCALL, PREC_FN, 0}},
+{"threadCancel", do_thread_cancel, 0, 11, 1, {PP_FUNCALL, PREC_FN, 0}},
+{"threadWaitAny", do_thread_wait_any, 0, 11, 1, {PP_FUNCALL, PREC_FN, 0}},
+{"threadEventFd", do_thread_info, 0, 11, 0, {PP_FUNCALL, PREC_FN, 0}},
+{"threadPoll", do_thread_info, 1, 11, 0, {PP_FUNCALL, PREC_FN, 0}},
+{"threadInfo", do_thread_info, 2, 11, 1, {PP_FUNCALL, PREC_FN, 0}},
 {"vapply",	do_vapply,	0,	10,	4,	{PP_FUNCALL, PREC_FN,	0}},
 {"mapply",	do_mapply,	0,	11,	3,	{PP_FUNCALL, PREC_FN,	0}},
 
