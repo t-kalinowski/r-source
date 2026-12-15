@@ -141,7 +141,10 @@ candidate build at `5b762a2d2c` passed upstream `make check`. The benchmark
 data in this report were recorded at earlier branch checkpoints. The
 [matched guide run](../tests/native-thread/evidence/2026-12-15-5b762a2d2c/README.md)
 contains measurements for the newer implementation. A full upstream check
-of the latest source revision remains pending.
+of the latest source revision passed. The installed build also passed the
+eight-worker public API probe and RStudio and Positron embedding checks.
+The [latest validation checkpoint](../tests/native-thread/evidence/2026-12-15-a5aec42318/README.md)
+contains those logs.
 
 The test sources and benchmark runners are under
 [tests/native-thread](../tests/native-thread/README.md). The

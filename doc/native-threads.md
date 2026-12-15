@@ -38,17 +38,8 @@ cd ../r-thread-build
 make -j6 R
 ```
 
-The Git mirror may need the release's SVN metadata before configuration/build:
-
-```sh
-cat > SVNINFO <<'EOF'
-Revision: 90785
-Last Changed Date: 2026-10-29 08:13:55 +0000
-EOF
-```
-
-Put that file in the source directory. This metadata matches the chosen release;
-do not reuse it when rebasing to another upstream revision.
+The Git checkout includes `SVNINFO` for the R 4.6.2 release. It supplies
+the upstream revision when the Git mirror has no SVN metadata.
 
 On GNU/Linux the standard shared-build `R` and `Rscript` launchers reserve
 loader capacity for eight additional interpreters when `GLIBC_TUNABLES` is
