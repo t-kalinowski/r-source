@@ -102,7 +102,7 @@ wait(g)                # 43
 
 | Primitive | Behavior |
 | --- | --- |
-| `background(expr, envir = parent.frame(), shared = TRUE)` | Capture lexical dependencies, enqueue work, return a future. Use `shared = FALSE` inside native callbacks. Initial pool creation is synchronous. |
+| `background(expr, envir = parent.frame(), shared = TRUE)` | Capture lexical dependencies, enqueue work, return a future. Native callbacks cause an automatic input snapshot. Initial pool creation is synchronous. |
 | `wait(future)` | Block for the result and cache the reconstructed value. Signal a `thread_error` on failure. Ordinary list-based conditions retain their classes, message, call and supported fields. |
 | `resolved(future)` | Nonblocking terminal-state check; true for success, failure, or cancellation. |
 | `wait_any(futures)` | Return the one-based position of the earliest completed member of a list. An empty list returns `NULL`. Remove handled members before waiting again. |
@@ -348,9 +348,10 @@ The gate includes native calls, custom ALTREP methods, C finalizers, user databa
 callbacks, S4 method-provider callbacks, and nonstandard host/event callbacks.
 Known core/bridge ALTREP classes and finalizers are trusted by identity so normal
 main-thread loops and GC do not wait for workers. Native reentry is tracked across
-nonlocal exits. A native callback may submit with `shared = FALSE`. This
-copies even previously imported views at capture time. A continuation inherits
-the same policy. Native callbacks wait only for jobs that may borrow main-heap
+nonlocal exits. A submission from inside a native callback takes a detached
+snapshot even if shared inputs were requested. This also applies to
+`mtlapply()`. It copies even previously imported views at capture time.
+A continuation inherits the effective policy. Native callbacks wait only for jobs that may borrow main-heap
 storage, including transitively through a dependency. Detached jobs continue
 running. Only shutdown waits for all workers. Sessions with
 live custom native connections or custom-allocated vectors reject submission.

@@ -887,8 +887,10 @@ static void future_finalizer(SEXP future)
 static SEXP submit(SEXP expr, SEXP env, RTTask *dependency, int shared)
 {
     if (TYPEOF(env) != ENVSXP) error("'envir' must be an environment");
-    if (shared && R_thread_native_parent)
-        error("cannot share inputs from a native callback; use background(..., shared = FALSE)");
+    /* The embedding host may be running this R expression inside .Call.
+       Its native frame can retain or write pointers after submission.
+       Snapshot these inputs before returning control to that frame. */
+    if (R_thread_native_parent) shared = 0;
     initialize_pool(R_thread_width());
     reap_main();
     /* Allocate all R objects before publication; a GC error cannot leave an

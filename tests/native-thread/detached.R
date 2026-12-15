@@ -5,10 +5,16 @@ options(threads = 2L, warn = 2)
 # as background() returns. Detached capture may not borrow even through a view.
 x <- rep(3, 100000L)
 f <- native_callback(function() background(x, shared = FALSE))
+automatic <- native_callback(function() background(x))
+stopifnot(thread_info(automatic)[["input_shared_bytes"]] == 0,
+          thread_info(automatic)[["input_snapshot_bytes"]] >= 8 * length(x))
+mapped <- native_callback(function() mtlapply(1:8, function(i) i + 1L))
+stopifnot(identical(mapped, as.list(2:9)))
 native_mutate(x, 42)
 stopifnot(x[[1L]] == 42, thread_info(f)[["input_shared_bytes"]] == 0,
           thread_info(f)[["input_snapshot_bytes"]] >= 800000,
-          identical(wait(f), rep(3, 100000L)))
+          identical(wait(f), rep(3, 100000L)),
+          identical(wait(automatic), rep(3, 100000L)))
 y <- wait(f)
 g <- native_callback(function() background(y, shared = FALSE))
 native_mutate(y, 11)

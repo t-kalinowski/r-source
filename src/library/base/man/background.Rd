@@ -35,7 +35,8 @@ thread_poll()
   \item{expr}{An unevaluated expression.}
   \item{envir}{The environment from which lexical dependencies are captured.}
   \item{shared}{May the worker borrow storage from the main interpreter?
-    Use \code{FALSE} to copy inputs for an event loop or native callback.}
+    Use \code{FALSE} to copy inputs before they reach an event loop.
+    Submissions from a native callback always copy automatically.}
   \item{future}{A future from \code{background} or \code{then}. For
     \code{thread_info} and \code{thread_event_fd}, \code{NULL} selects the pool.}
   \item{futures}{A list of futures.}
@@ -120,7 +121,8 @@ Before unaudited main-thread native callbacks, the runtime waits for active
 readers of main-interpreter memory. It detaches any retained buffers,
 including queued inputs, before allowing the native call to proceed.
 With \code{shared = FALSE}, the worker can keep running during these callbacks.
-This setting is required for submission from a native callback. Live custom
+A submission from a native callback takes a detached snapshot automatically,
+including a call to \code{mtlapply}. Live custom
 connections or custom-allocated vectors still prevent submission.
 
 The pool cannot be reused after a fork. Loader namespaces live until process
