@@ -3,9 +3,9 @@
  * Copyright (C) 2026
  * Distributed under the same GPL terms as R.
  *
- * The descriptor graph contains no receiver-accessible SEXP.  Its only
- * borrowed memory is atomic-vector element storage.  The opaque owner record
- * contains preserved SEXPs and is touched only by the originating runtime.
+ * The descriptor graph contains no receiver-accessible SEXP. Its only
+ * borrowed memory is atomic-vector element storage. Graphs and restored
+ * ALTREP views independently retain the same reference-counted buffer.
  */
 #ifdef HAVE_CONFIG_H
 # include <config.h>
@@ -29,34 +29,36 @@ typedef struct {
     int locked, missing;
 } RTBinding;
 
+typedef struct RTBuffer RTBuffer;
+struct RTBuffer {
+    RTRelease release;
+    unsigned int references;
+    R_xlen_t length;
+    const void *data;
+    /* Only the originating interpreter uses the following fields. */
+    size_t bytes;
+    SEXP root;
+    RTBuffer **previous, *next;
+};
+
 typedef struct {
-    int type, object, encoding, payload_owned, copy_on_restore;
+    int type, object, encoding;
     int complete_env, lock_env;
     size_t attr, a, b, c, length, bytes;
-    const void *payload;
-    RTGraph *forward_graph;
-    size_t forward_node;
+    void *payload; /* small constants and decoded instructions */
+    RTBuffer *buffer;
     char *text;
     size_t *elements;
     RTBinding *bindings;
     size_t nbindings, binding_capacity;
 } RTNode;
 
-typedef struct {
-    SEXP *roots;
-    size_t count, capacity;
-} RTOwner;
-
 struct RTGraph {
-    unsigned int references;
-    RTGraphRelease release;
-    void *release_context;
-    void *owner;
+    RTRelease release;
     RTNode *nodes;
     size_t count, capacity, root, environment;
     size_t descriptor_bytes, shared_bytes;
     int task;
-    RTGraph *owner_previous, *owner_next;
 };
 
 typedef struct { SEXP key; size_t id; } RTMapEntry;
@@ -80,28 +82,21 @@ typedef struct RTBound {
     int dynamic_assignment;
 } RTBound;
 
-typedef struct { RTGraph *graph; size_t node; } RTLease;
 typedef struct { RTGraph *graph; SEXP cache; int depth; } RTRestore;
 
 static R_altrep_class_t rt_integer, rt_real, rt_logical, rt_raw, rt_complex;
-static int rt_initialized;
-static RTGraph *rt_owner_graphs;
+static RTEnqueue rt_enqueue;
+static void *rt_origin;
+#define RT_BUCKETS 1024
+static RTBuffer *rt_pinned[RT_BUCKETS];
+static size_t rt_pinned_bytes, rt_detached_bytes;
 
 static size_t rt_capture_node(RTCapture *, SEXP);
 static size_t rt_capture_env(RTCapture *, SEXP, int);
 static size_t rt_capture_attributes(RTCapture *, SEXP);
 static void rt_scan(RTCapture *, SEXP, SEXP, const RTBound *);
 static SEXP rt_restore_node(RTRestore *, size_t);
-static RTLease *rt_lease(SEXP);
-
-static const void *rt_payload(const RTNode *node)
-{
-    /* Graphs form a DAG in creation order.  All links are C descriptors;
-       resolving a link never inspects an originating interpreter's SEXP. */
-    while (node->forward_graph)
-        node = node->forward_graph->nodes + node->forward_node;
-    return node->payload;
-}
+static RTBuffer *rt_buffer(SEXP);
 
 static size_t rt_element_size(int type)
 {
@@ -208,95 +203,117 @@ static size_t rt_new_node(RTCapture *c, int type)
     return id;
 }
 
-static void rt_preserve(RTGraph *g, SEXP x)
+static void rt_unpin(RTBuffer *buffer)
 {
-    RTOwner *owner = g->owner;
-    if (owner->count == owner->capacity) {
-        size_t old = owner->capacity, n = old ? 2 * old : 64;
-        SEXP *p = realloc(owner->roots, n * sizeof(*p));
-        if (!p) error("cannot retain thread input vectors");
-        owner->roots = p;
-        owner->capacity = n;
-        g->descriptor_bytes += (n - old) * sizeof(*p);
+    *buffer->previous = buffer->next;
+    if (buffer->next) buffer->next->previous = buffer->previous;
+    rt_pinned_bytes -= buffer->bytes;
+    R_ReleaseObject(buffer->root);
+    buffer->root = NULL;
+}
+
+static void rt_destroy_buffer(RTRelease *item)
+{
+    RTBuffer *buffer = (RTBuffer *) item;
+    if (buffer->root) rt_unpin(buffer);
+    else free((void *) buffer->data);
+    free(buffer);
+}
+
+static void rt_retain(RTBuffer *buffer)
+{
+    __atomic_add_fetch(&buffer->references, 1U, __ATOMIC_RELAXED);
+}
+
+static void rt_drop(RTBuffer *buffer)
+{
+    if (__atomic_sub_fetch(&buffer->references, 1U, __ATOMIC_ACQ_REL) == 0)
+        rt_enqueue(&buffer->release);
+}
+
+static RTBuffer *rt_new_buffer(RTGraph *g, RTNode *node)
+{
+    RTBuffer *buffer = rt_allocate(g, 1, sizeof(*buffer));
+    buffer->release.origin = rt_origin;
+    buffer->release.destroy = rt_destroy_buffer;
+    buffer->references = 1;
+    buffer->length = (R_xlen_t) node->length;
+    buffer->bytes = node->bytes;
+    node->buffer = buffer;
+    return buffer;
+}
+
+static void rt_borrow(RTGraph *g, RTNode *node, SEXP x)
+{
+    RTBuffer **bucket = &rt_pinned[rt_hash(x) % RT_BUCKETS];
+    for (RTBuffer *p = *bucket; p; p = p->next) {
+        if (p->root != x) continue;
+        /* A final drop on another interpreter may already have queued this
+           buffer for destruction. A zero count cannot be resurrected. */
+        unsigned int refs = __atomic_load_n(&p->references, __ATOMIC_RELAXED);
+        while (refs) {
+            if (__atomic_compare_exchange_n(&p->references, &refs, refs + 1,
+                    0, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+                node->buffer = p;
+                return;
+            }
+        }
     }
+    RTBuffer *buffer = rt_new_buffer(g, node);
+    const void *data = DATAPTR_RO(x);
     R_PreserveObject(x);
-    owner->roots[owner->count++] = x;
     MARK_NOT_MUTABLE(x);
+    buffer->root = x;
+    buffer->data = data;
+    buffer->previous = bucket;
+    buffer->next = *bucket;
+    if (*bucket) (*bucket)->previous = &buffer->next;
+    *bucket = buffer;
+    rt_pinned_bytes += buffer->bytes;
 }
 
-attribute_visible void R_thread_graph_retain(RTGraph *g)
+attribute_hidden void R_thread_graph_drop(RTGraph *g)
 {
-    __atomic_add_fetch(&g->references, 1U, __ATOMIC_RELAXED);
+    rt_enqueue(&g->release);
 }
 
-attribute_visible void R_thread_graph_drop(RTGraph *g)
-{
-    if (!g) return;
-    if (__atomic_sub_fetch(&g->references, 1U, __ATOMIC_ACQ_REL) == 0) {
-        /* The scheduler installs this before publication.  A missing callback
-           deliberately leaks instead of calling an R API on a foreign thread. */
-        if (g->release) g->release(g, g->release_context);
-    }
-}
-
-attribute_visible void R_thread_graph_set_release(RTGraph *g,
-                                                 RTGraphRelease release,
-                                                 void *context)
-{
-    g->release = release;
-    g->release_context = context;
-}
-
-attribute_visible size_t R_thread_graph_bytes(const RTGraph *g)
+attribute_hidden size_t R_thread_graph_bytes(const RTGraph *g)
 { return g ? g->descriptor_bytes : 0; }
 
-attribute_visible size_t R_thread_graph_shared_bytes(const RTGraph *g)
+attribute_hidden size_t R_thread_graph_shared_bytes(const RTGraph *g)
 { return g ? g->shared_bytes : 0; }
 
-attribute_visible void R_thread_graph_release(RTGraph *g)
+attribute_hidden size_t R_thread_pinned_bytes(void) { return rt_pinned_bytes; }
+attribute_hidden size_t R_thread_detached_bytes(void) { return rt_detached_bytes; }
+
+static void rt_destroy_graph(RTRelease *item)
 {
-    if (!g) return;
-    /* Origin-thread only: both the allocator and R heap belong to that
-       interpreter's link map. */
-    if (g->owner_previous) g->owner_previous->owner_next = g->owner_next;
-    else rt_owner_graphs = g->owner_next;
-    if (g->owner_next) g->owner_next->owner_previous = g->owner_previous;
-    RTOwner *owner = g->owner;
-    if (owner) {
-        for (size_t i = 0; i < owner->count; i++)
-            R_ReleaseObject(owner->roots[i]);
-        free(owner->roots);
-        free(owner);
-    }
+    RTGraph *g = (RTGraph *) item;
     for (size_t i = 0; i < g->count; i++) {
         RTNode *n = g->nodes + i;
         free(n->text);
         free(n->elements);
         free(n->bindings);
-        if (n->payload_owned) free((void *) n->payload);
+        free(n->payload);
+        if (n->buffer) rt_drop(n->buffer);
     }
     free(g->nodes);
     free(g);
 }
 
-attribute_visible void R_thread_detach_inputs(void)
+attribute_hidden void R_thread_detach_inputs(void)
 {
-    /* The scheduler has stopped all tasks before calling this.  A future may
-       still be retained, and its value may point through several result
-       graphs back to this graph.  Changing this descriptor makes every such
-       view see the immutable copy, without touching foreign R metadata. */
-    for (RTGraph *g = rt_owner_graphs; g; g = g->owner_next) {
-        for (size_t i = 0; i < g->count; i++) {
-            RTNode *n = g->nodes + i;
-            if (!rt_atomic_type(n->type) || n->payload_owned ||
-                n->forward_graph || !n->bytes || !n->payload) continue;
-            /* A capture in progress can run GC before rt_preserve returns.
-               Such a node has no payload yet and must not be detached. */
-            void *copy = rt_allocate(g, n->bytes, 1);
-            memcpy(copy, n->payload, n->bytes);
-            n->payload = copy;
-            n->payload_owned = 1;
-            g->shared_bytes -= n->bytes;
+    /* No worker is reading these buffers. Redirect every alias at once and
+       immediately let the collector reclaim the original vector. */
+    for (size_t i = 0; i < RT_BUCKETS; i++) {
+        while (rt_pinned[i]) {
+            RTBuffer *buffer = rt_pinned[i];
+            void *copy = malloc(buffer->bytes);
+            if (!copy) error("cannot detach shared thread input");
+            memcpy(copy, buffer->data, buffer->bytes);
+            buffer->data = copy;
+            rt_detached_bytes += buffer->bytes;
+            rt_unpin(buffer);
         }
     }
 }
@@ -581,7 +598,7 @@ static size_t rt_capture_attributes(RTCapture *c, SEXP x)
 
 static int rt_own_altrep(SEXP x)
 {
-    return rt_initialized &&
+    return rt_enqueue &&
         (R_altrep_inherits(x, rt_integer) || R_altrep_inherits(x, rt_real) ||
          R_altrep_inherits(x, rt_logical) || R_altrep_inherits(x, rt_raw) ||
          R_altrep_inherits(x, rt_complex));
@@ -647,7 +664,6 @@ static size_t rt_capture_instructions(RTCapture *c, SEXP bytes)
     n->length = len;
     n->bytes = len * sizeof(int);
     n->payload = rt_allocate(c->graph, len, sizeof(int));
-    n->payload_owned = n->copy_on_restore = 1;
     if (n->bytes) memcpy((void *)n->payload, INTEGER(bytes), n->bytes);
     /* Do not put this temporary R object in the identity map: it may be
        collected and its address reused before capture finishes. */
@@ -690,23 +706,22 @@ static size_t rt_capture_node(RTCapture *c, SEXP x)
             size_t sequence = rt_capture_node(c, info);
             g->nodes[id].a = sequence;
         } else if (c->shared && view && R_altrep_data2(x) == R_NilValue) {
-            /* Keep the descriptor link, not its present raw pointer.  The
-               origin can detach that pointer at a later native boundary. */
-            RTLease *lease = rt_lease(x);
-            rt_preserve(g, x);
-            g->nodes[id].forward_graph = lease->graph;
-            g->nodes[id].forward_node = lease->node;
+            g->nodes[id].buffer = rt_buffer(x);
+            rt_retain(g->nodes[id].buffer);
             g->shared_bytes += (size_t)len * size;
-        } else if (!c->shared || len <= 16 || (ALTREP(x) && !view)) {
-            /* A detached task must also copy views of earlier results. */
+        } else if (len <= 16) {
             void *data = rt_allocate(g, (size_t)len, size);
             g->nodes[id].payload = data;
-            g->nodes[id].payload_owned = 1;
+            rt_copy_atomic(x, data, len);
+        } else if (!c->shared || (ALTREP(x) && !view)) {
+            /* A detached task must also copy views of earlier results. */
+            RTBuffer *buffer = rt_new_buffer(g, g->nodes + id);
+            void *data = rt_allocate(g, (size_t)len, size);
+            buffer->data = data;
             rt_copy_atomic(x, data, len);
         } else {
-            const void *data = DATAPTR_RO(x);
-            rt_preserve(g, x);
-            g->nodes[id].payload = data;
+            if (view) MARK_NOT_MUTABLE(x);
+            rt_borrow(g, g->nodes + id, view ? R_altrep_data2(x) : x);
             g->shared_bytes += (size_t)len * size;
         }
     } else switch (type) {
@@ -834,7 +849,7 @@ static void rt_capture_cleanup(void *data)
     free(c->map);
     c->map = NULL;
     if (!c->succeeded) {
-        R_thread_graph_release(c->graph);
+        rt_destroy_graph(&c->graph->release);
         c->graph = NULL;
     }
 }
@@ -843,14 +858,10 @@ static RTGraph *rt_capture(SEXP value, SEXP environment, int task, int shared)
 {
     RTGraph *g = calloc(1, sizeof(*g));
     if (!g) error("cannot allocate thread graph");
-    g->owner = calloc(1, sizeof(RTOwner));
-    if (!g->owner) { free(g); error("cannot allocate thread graph roots"); }
-    g->references = 1;
+    g->release.origin = rt_origin;
+    g->release.destroy = rt_destroy_graph;
     g->task = task;
-    g->descriptor_bytes = sizeof(*g) + sizeof(RTOwner);
-    g->owner_next = rt_owner_graphs;
-    if (rt_owner_graphs) rt_owner_graphs->owner_previous = g;
-    rt_owner_graphs = g;
+    g->descriptor_bytes = sizeof(*g);
     RTCapture capture;
     memset(&capture, 0, sizeof(capture));
     capture.graph = g;
@@ -870,35 +881,31 @@ attribute_visible RTGraph *R_thread_capture(SEXP expr, SEXP env, int shared)
 attribute_visible RTGraph *R_thread_capture_value(SEXP value)
 { return rt_capture(value, R_NilValue, 0, 1); }
 
-static RTLease *rt_lease(SEXP x)
+static RTBuffer *rt_buffer(SEXP x)
 {
-    RTLease *lease = R_ExternalPtrAddr(R_altrep_data1(x));
-    if (!lease) error("released thread vector lease");
-    return lease;
+    RTBuffer *buffer = R_ExternalPtrAddr(R_altrep_data1(x));
+    if (!buffer) error("released thread vector lease");
+    return buffer;
 }
 
 static void rt_lease_finalizer(SEXP ptr)
 {
-    RTLease *lease = R_ExternalPtrAddr(ptr);
-    if (!lease) return;
-    RTGraph *g = lease->graph;
+    RTBuffer *buffer = R_ExternalPtrAddr(ptr);
+    if (!buffer) return;
     R_ClearExternalPtr(ptr);
-    free(lease);
-    R_thread_graph_drop(g);
+    rt_drop(buffer);
 }
 
 static R_xlen_t rt_length(SEXP x)
 {
-    RTLease *lease = rt_lease(x);
-    return (R_xlen_t)lease->graph->nodes[lease->node].length;
+    SEXP local = R_altrep_data2(x);
+    return local == R_NilValue ? rt_buffer(x)->length : XLENGTH(local);
 }
 
 static const void *rt_read_data(SEXP x)
 {
     SEXP local = R_altrep_data2(x);
-    if (local != R_NilValue) return DATAPTR_RO(local);
-    RTLease *lease = rt_lease(x);
-    return rt_payload(lease->graph->nodes + lease->node);
+    return local == R_NilValue ? rt_buffer(x)->data : DATAPTR_RO(local);
 }
 
 static void *rt_dataptr(SEXP x, Rboolean writable)
@@ -906,12 +913,13 @@ static void *rt_dataptr(SEXP x, Rboolean writable)
     if (!writable) return (void *)rt_read_data(x);
     SEXP local = R_altrep_data2(x);
     if (local == R_NilValue) {
-        RTLease *lease = rt_lease(x);
-        RTNode *n = lease->graph->nodes + lease->node;
+        RTBuffer *buffer = rt_buffer(x);
         PROTECT(x);
-        local = PROTECT(allocVector(n->type, (R_xlen_t)n->length));
-        if (n->bytes) memcpy(DATAPTR_RW(local), rt_payload(n), n->bytes);
+        local = PROTECT(allocVector(TYPEOF(x), buffer->length));
+        memcpy(DATAPTR_RW(local), buffer->data,
+               (size_t)buffer->length * rt_element_size(TYPEOF(x)));
         R_set_altrep_data2(x, local);
+        R_set_altrep_data1(x, R_NilValue);
         UNPROTECT(2);
     }
     return DATAPTR_RW(local);
@@ -923,10 +931,10 @@ static const void *rt_dataptr_or_null(SEXP x)
 static SEXP rt_duplicate(SEXP x, Rboolean deep)
 {
     PROTECT(x);
-    RTLease *lease = rt_lease(x);
-    RTNode *n = lease->graph->nodes + lease->node;
-    SEXP result = PROTECT(allocVector(n->type, (R_xlen_t)n->length));
-    if (n->bytes) memcpy(DATAPTR_RW(result), rt_read_data(x), n->bytes);
+    R_xlen_t len = rt_length(x);
+    SEXP result = PROTECT(allocVector(TYPEOF(x), len));
+    memcpy(DATAPTR_RW(result), rt_read_data(x),
+           (size_t)len * rt_element_size(TYPEOF(x)));
     if (ATTRIB(x) != R_NilValue)
         SET_ATTRIB(result, deep ? duplicate(ATTRIB(x)) : shallow_duplicate(ATTRIB(x)));
     SET_OBJECT(result, OBJECT(x));
@@ -965,9 +973,10 @@ static void rt_common_methods(R_altrep_class_t cls)
     R_set_altvec_Dataptr_or_null_method(cls, rt_dataptr_or_null);
 }
 
-attribute_visible void R_thread_bridge_init(void)
+attribute_hidden void R_thread_bridge_init(RTEnqueue enqueue, void *origin)
 {
-    if (rt_initialized) return;
+    rt_enqueue = enqueue;
+    rt_origin = origin;
     rt_integer = R_make_altinteger_class("thread_integer", "base", NULL);
     rt_real = R_make_altreal_class("thread_real", "base", NULL);
     rt_logical = R_make_altlogical_class("thread_logical", "base", NULL);
@@ -992,28 +1001,21 @@ attribute_visible void R_thread_bridge_init(void)
     R_thread_trust_altrep_class(R_SEXP(rt_raw));
     R_thread_trust_altrep_class(R_SEXP(rt_complex));
     R_thread_trust_finalizer(rt_lease_finalizer);
-    rt_initialized = 1;
 }
 
 static SEXP rt_restore_atomic(RTRestore *r, size_t id)
 {
     RTNode *n = r->graph->nodes + id;
     if (n->a) return R_thread_make_sequence(n->type, rt_restore_node(r, n->a));
-    if (n->length <= 16 || n->copy_on_restore) {
+    if (!n->buffer) {
         SEXP value = allocVector(n->type, (R_xlen_t)n->length);
-        if (n->bytes) memcpy(DATAPTR_RW(value), rt_payload(n), n->bytes);
+        if (n->bytes) memcpy(DATAPTR_RW(value), n->payload, n->bytes);
         return value;
     }
-    if (!r->graph->release)
-        error("thread graph release callback must be installed before restoration");
     SEXP ptr = PROTECT(R_MakeExternalPtr(NULL, R_NilValue, R_NilValue));
     R_RegisterCFinalizerEx(ptr, rt_lease_finalizer, TRUE);
-    RTLease *lease = malloc(sizeof(*lease));
-    if (!lease) { UNPROTECT(1); error("cannot allocate thread vector lease"); }
-    lease->graph = r->graph;
-    lease->node = id;
-    R_thread_graph_retain(r->graph);
-    R_SetExternalPtrAddr(ptr, lease);
+    rt_retain(n->buffer);
+    R_SetExternalPtrAddr(ptr, n->buffer);
     R_altrep_class_t cls = n->type == INTSXP ? rt_integer :
         n->type == REALSXP ? rt_real : n->type == LGLSXP ? rt_logical :
         n->type == RAWSXP ? rt_raw : rt_complex;
@@ -1139,7 +1141,6 @@ static void rt_lock_environments(RTRestore *r)
 attribute_visible void R_thread_restore_task(RTGraph *g, SEXP *expr, SEXP *env)
 {
     if (!g || !g->task) error("not a thread task snapshot");
-    R_thread_bridge_init();
     SEXP cache = PROTECT(allocVector(VECSXP, (R_xlen_t)g->count));
     RTRestore restore = { g, cache, 0 };
     SEXP code = rt_restore_node(&restore, g->root);
@@ -1155,7 +1156,6 @@ attribute_visible void R_thread_restore_task(RTGraph *g, SEXP *expr, SEXP *env)
 attribute_visible SEXP R_thread_restore_value(RTGraph *g)
 {
     if (!g) error("missing thread result snapshot");
-    R_thread_bridge_init();
     SEXP cache = PROTECT(allocVector(VECSXP, (R_xlen_t)g->count));
     RTRestore restore = { g, cache, 0 };
     SEXP result = rt_restore_node(&restore, g->root);

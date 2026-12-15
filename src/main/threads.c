@@ -42,12 +42,7 @@
 typedef enum { RT_QUEUED, RT_RUNNING, RT_SUCCESS, RT_FAILED, RT_CANCELLED } RTState;
 typedef struct RTTask RTTask;
 typedef struct RTWorker RTWorker;
-typedef struct RTRelease RTRelease;
 
-struct RTRelease {
-    RTGraph *graph;
-    RTRelease *next;
-};
 struct RTTask {
     RTGraph *input, *result;
     RTTask *dependency, *next, *queue_next;
@@ -66,10 +61,9 @@ struct RTWorker {
     int initialized, failed, index, dirty, collect_requested;
     char error[RT_ERROR_SIZE];
     void *handle;
-    int (*initialize)(void);
+    int (*initialize)(RTEnqueue, void *);
     int (*execute)(RTGraph *, RTGraph *, RTGraph **, char *, size_t,
                    int (*)(void *), void *);
-    void (*release)(RTGraph *);
     void (*collect)(void);
     RTRelease *releases;
 };
@@ -154,15 +148,10 @@ static void notify_main(void)
     }
 }
 
-static void queue_release(RTGraph *graph, void *data)
+static void queue_release(RTRelease *item)
 {
     if (pool_started && pool_pid != getpid()) return;
-    RTWorker *worker = data;
-    RTRelease *item = malloc(sizeof(*item));
-    /* A destructor cannot signal an R condition on an arbitrary thread.
-       Retaining the graph is safe if this exceptionally small allocation fails. */
-    if (!item) return;
-    item->graph = graph;
+    RTWorker *worker = item->origin;
     pthread_mutex_lock(&pool_mutex);
     RTRelease **head = worker ? &worker->releases : &main_releases;
     item->next = *head;
@@ -208,10 +197,8 @@ static void reap_main(void)
             }
         }
         pthread_mutex_unlock(&pool_mutex);
-        if (release) {
-            R_thread_graph_release(release->graph);
-            free(release);
-        } else if (input) R_thread_graph_drop(input);
+        if (release) release->destroy(release);
+        else if (input) R_thread_graph_drop(input);
         else if (dead) {
             if (result) R_thread_graph_drop(result);
             free(dead);
@@ -343,10 +330,9 @@ static void *worker_main(void *data)
 } while (0)
     LOAD_WORKER(initialize, "R_thread_worker_initialize");
     LOAD_WORKER(execute, "R_thread_worker_execute");
-    LOAD_WORKER(release, "R_thread_graph_release");
     LOAD_WORKER(collect, "R_thread_worker_collect");
 #undef LOAD_WORKER
-    if (!worker->initialize()) {
+    if (!worker->initialize(queue_release, worker)) {
         snprintf(worker->error, sizeof(worker->error), "worker R initialization failed");
         goto failed;
     }
@@ -360,8 +346,7 @@ static void *worker_main(void *data)
             pthread_mutex_unlock(&pool_mutex);
             while (items) {
                 RTRelease *next = items->next;
-                worker->release(items->graph);
-                free(items);
+                items->destroy(items);
                 items = next;
             }
             pthread_mutex_lock(&pool_mutex);
@@ -397,8 +382,6 @@ static void *worker_main(void *data)
             int ok = worker->execute(task->input, dependency, &task->result,
                                      task->error, sizeof(task->error),
                                      cancellation_requested, task);
-            if (task->result)
-                R_thread_graph_set_release(task->result, queue_release, worker);
             task->result_shared_bytes = R_thread_graph_shared_bytes(task->result);
             task->result_snapshot_bytes = R_thread_graph_bytes(task->result);
             pthread_mutex_lock(&pool_mutex);
@@ -458,7 +441,7 @@ static void prepare_namespaces(void *unused)
 
 /* Called through dlsym ON the worker's permanent OS thread. None of the R
    objects/variables in these functions belong to the original libR instance. */
-attribute_visible int R_thread_worker_initialize(void)
+attribute_visible int R_thread_worker_initialize(RTEnqueue enqueue, void *origin)
 {
     char *argv[] = {"R-native-thread", "--vanilla", "--silent", "--no-readline",
                     "--no-save", "--no-restore", NULL};
@@ -482,7 +465,7 @@ attribute_visible int R_thread_worker_initialize(void)
     setup_Rmainloop();
     /* Load only the trusted distribution before enabling the effect policy. */
     if (!R_ToplevelExec(prepare_namespaces, NULL)) return 0;
-    R_thread_bridge_init();
+    R_thread_bridge_init(enqueue, origin);
     R_LockEnvironment(R_GlobalEnv, TRUE);
     R_thread_set_worker(1, NULL, NULL);
     return 1;
@@ -557,7 +540,7 @@ static void initialize_pool(int count)
             error("cannot create native thread notification pipe");
         }
         future_tag = install("native_thread_future");
-        R_thread_bridge_init();
+        R_thread_bridge_init(queue_release, NULL);
         R_thread_trust_finalizer(future_finalizer);
         R_thread_completion_handler = drain_notifications;
         addInputHandler(R_InputHandlers, notification_pipe[0], drain_notifications, XActivity);
@@ -699,7 +682,6 @@ static SEXP submit(SEXP expr, SEXP env, RTTask *dependency, int shared)
     classgets(future, klass);
     R_RegisterCFinalizerEx(future, future_finalizer, TRUE);
     RTGraph *input = R_thread_capture(expr, env, shared);
-    R_thread_graph_set_release(input, queue_release, NULL);
     RTTask *task = calloc(1, sizeof(*task));
     if (!task) {
         R_thread_graph_drop(input);
@@ -877,10 +859,11 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
         UNPROTECT(2);
         return result;
     }
-    SEXP result = PROTECT(allocVector(VECSXP, 5));
-    SEXP names = PROTECT(allocVector(STRSXP, 5));
-    const char *labels[] = {"backend", "workers", "pending", "max_workers", "experimental"};
-    for (int i = 0; i < 5; ++i) SET_STRING_ELT(names, i, mkChar(labels[i]));
+    const char *labels[] = {"backend", "workers", "pending", "max_workers",
+                           "experimental", "pinned_bytes", "detached_bytes"};
+    SEXP result = PROTECT(allocVector(VECSXP, 7));
+    SEXP names = PROTECT(allocVector(STRSXP, 7));
+    for (int i = 0; i < 7; ++i) SET_STRING_ELT(names, i, mkChar(labels[i]));
     setAttrib(result, R_NamesSymbol, names);
     SET_VECTOR_ELT(result, 0, mkString("linux-glibc-isolated-libR"));
     SET_VECTOR_ELT(result, 1, ScalarInteger(worker_count));
@@ -890,6 +873,8 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
     SET_VECTOR_ELT(result, 2, ScalarInteger(pending));
     SET_VECTOR_ELT(result, 3, ScalarInteger(RT_MAX_WORKERS));
     SET_VECTOR_ELT(result, 4, ScalarLogical(TRUE));
+    SET_VECTOR_ELT(result, 5, ScalarReal((double) R_thread_pinned_bytes()));
+    SET_VECTOR_ELT(result, 6, ScalarReal((double) R_thread_detached_bytes()));
     UNPROTECT(2);
     return result;
 }

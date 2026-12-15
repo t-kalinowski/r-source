@@ -7,13 +7,23 @@
 #include <Rinternals.h>
 
 typedef struct RTGraph RTGraph;
-typedef void (*RTGraphRelease)(RTGraph *, void *);
+
+/* Every resource embeds its own queue entry. A last drop must work inside a
+   finalizer, including when memory is scarce. Only the origin thread invokes
+   destroy, which belongs to its private copy of libR and libc. */
+typedef struct RTRelease RTRelease;
+struct RTRelease {
+    RTRelease *next;
+    void *origin;
+    void (*destroy)(RTRelease *);
+};
+typedef void (*RTEnqueue)(RTRelease *);
 
 RTGraph *R_thread_capture(SEXP expr, SEXP env, int shared);
 void R_thread_restore_task(RTGraph *, SEXP *expr, SEXP *env);
 RTGraph *R_thread_capture_value(SEXP value);
 SEXP R_thread_restore_value(RTGraph *);
-void R_thread_bridge_init(void);
+void R_thread_bridge_init(RTEnqueue, void *);
 void R_thread_init_calls(SEXP stats);
 void R_thread_register_loaders(SEXP env);
 SEXP R_thread_sequence_info(SEXP);
@@ -24,14 +34,10 @@ SEXP R_thread_make_sequence(int, SEXP);
    original R vector through a raw pointer. */
 void R_thread_detach_inputs(void);
 
-/* Capture returns one reference.  Set the release callback before publishing
-   the graph to another thread.  Retain/drop use atomics and no R API.  The
-   final drop calls the callback, which must QUEUE release to the originating
-   interpreter.  R_thread_graph_release must run there, at a safe point. */
-void R_thread_graph_set_release(RTGraph *, RTGraphRelease, void *);
-void R_thread_graph_retain(RTGraph *);
+/* The scheduler owns each graph. Restored vectors retain only their buffers. */
 void R_thread_graph_drop(RTGraph *);
-void R_thread_graph_release(RTGraph *);
+size_t R_thread_pinned_bytes(void);
+size_t R_thread_detached_bytes(void);
 
 /* C descriptor/copy bytes and borrowed atomic-vector bytes, respectively. */
 size_t R_thread_graph_bytes(const RTGraph *);

@@ -58,6 +58,8 @@ ordinary local mutation are supported. Large materialized atomic vector payloads
 are shared through local headers. Metadata, strings, small constants and certain
 ALTREP values are copied. Unexpanded compact sequences retain their compact
 representation. Results can share worker payloads without serialization.
+Several jobs reading the same materialized vector retain one buffer.
+Returning a vector keeps that buffer alive independently of other inputs.
 
 Workers use the upstream evaluator and private collectors. S3 dispatch uses
 worker-local methods. Data frames, factors, ordered factors and dates can
@@ -108,8 +110,13 @@ returns whether a request was accepted for a nonterminal future.
 \code{wait_any} returns the one-based position of the earliest completed future
 in the supplied list, or \code{NULL} for an empty list.
 \code{mtlapply} returns an ordered list with input names preserved.
-\code{thread_status} returns a status string. \code{thread_info} returns pool
-information or a named numeric vector of per-future memory counters.
+\code{thread_status} returns a status string. \code{thread_info()} reports
+pool size, pending work, the current bytes of pinned main-interpreter
+storage (\code{pinned_bytes}) and the cumulative bytes copied at native
+boundaries (\code{detached_bytes}). \code{thread_info(future)} reports
+shared payload and snapshot bytes at submission and completion, and the
+one-based worker index. Per-future totals can count the same buffer
+in more than one job.
 }
 \examples{
 \dontrun{
