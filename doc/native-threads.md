@@ -333,6 +333,11 @@ of arbitrary machine code. Do not unload or replace the installed DLL
 during the session. Packages without this declaration continue to work
 in the main interpreter under the usual ABI.
 
+The stock C condition APIs `R_tryCatchError()` and `R_tryCatch()` work in
+an opted-in routine. Their internal callback bridge accepts only records
+created by those APIs, so an arbitrary external pointer cannot be used as
+a callback record.
+
 ### Main interpreter and native callbacks
 
 The main interpreter can keep running ordinary R code. Before an unaudited
@@ -398,7 +403,7 @@ callbacks. This explicitly pays the snapshot cost at submission.
 3. Extend the audited native-routine set and test more third-party binaries.
    Compatibility on the calling thread does not establish worker safety.
 4. Validate the event-loop adapters under sustained application traffic and
-   test embedded IDEs. Measure when the native barrier still stalls the caller.
+   test more embedding hosts. Measure when the native barrier stalls the caller.
 5. Improve whole-arena/result adoption and memory reclamation. Metadata is
    reconstructed and some boundaries intentionally copy. Loader instances are
    never unloaded during the session.

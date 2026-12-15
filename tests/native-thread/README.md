@@ -42,52 +42,52 @@ make -j4 check
 
 | File | Purpose |
 | --- | --- |
-| `startup.R` | Exercise eight simultaneous workers via both launchers without user-supplied tunables. |
-| `thread-core.R` | Ordinary expressions, closures, control flow, local mutation, dependencies, overlapping allocation/GC, and errors. |
-| `lapply-compat.R` | Ordering, names, dots, laziness, empty inputs and NULL results. |
-| `map.R` | Serial effects without pool creation, uneven parallel batches, names, errors and recovery. |
-| `methods.R` | Base S3 method dispatch, value classes, local evaluation and registry isolation. |
-| `stats.R` | Interpreted and compiled stats calls, routine identity, arity and native rejections. |
-| `bridge-semantics.R` | Operator rebinding, function lookup, promises, aliases/cycles, environment attributes, bytecode, restrictions. |
-| `shared-payload.R` | Large input/result payload borrowing, metadata counters, and independent copy-on-modify. |
-| `compact.R` | Constant-size transfer of unexpanded integer and double sequences. |
-| `detached.R` | Snapshot submission from a native callback and progress alongside unrelated work. |
-| `events.R` | Independent per-future completion, cancellation, late subscriptions and descriptor lifetime. |
-| `gc-torture.R` | Frequent main/worker collection around compiled evaluation, captures and results. |
-| `threadpolicy.R` | Main raw-pointer mutation, native callback reentry and error unwinding. |
-| `custom-resource-gates.R` | Custom allocator/connection lifetime restrictions, NULL/error rollback, and recovery after release. |
-| `retained-snapshot.R` | A completed result remains a snapshot after native mutation of its input. |
-| `lifecycle.py` / `lifecycle.R` | Environment preservation, cancellation, dependency lifetime, shutdown, SIGINT, notification FD and fork rejection. |
-| `nativecompat.R` | Unchanged native binary allocation/protection/evaluation/error fixture. |
-| `packages.R` | Representative unchanged CRAN binaries in serial evaluation. |
+| `startup.R`, `capacity.R`, `width.R` | Launchers, eight workers and configured pool width. |
+| `thread-core.R`, `scheduler.R`, `completion.R` | Concurrent R evaluation, dependencies, errors and completion ordering. |
+| `lapply-compat.R`, `map.R` | Serial and parallel mapping semantics, batching, names, dots and failure recovery. |
+| `methods.R`, `stats.R`, `models.R`, `regression.R` | Supported S3, distributions, LAPACK and formula-based model evaluation. |
+| `bridge-semantics.R`, `lazy-list.R`, `shared-payload.R`, `compact.R` | Lexical capture, lazy values, aliases, ownership and large-vector sharing. |
+| `detached.R`, `threadpolicy.R`, `policy.R` | Native callback snapshots, pointer mutation barriers and worker primitive limits. |
+| `native-workers.R`, `exports.R` | Stock-built opt-in native routines, C condition APIs and package exports. |
+| `events.R`, `lifecycle.py`, `lifecycle.R` | Event descriptors, cancellation, shutdown, SIGINT and fork rejection. |
+| `gc-torture.R`, `custom-resource-gates.R`, `retained-snapshot.R` | GC, custom native resources and input/result lifetime. |
+| `packages.R`, `package-exports.R`, `library.R` | Existing package binaries and a loaded package library during work. |
 
 ## Measurement
 
-Run `baseline.R` once with each executable, with no concurrent compilation or
-other benchmark. It warms each workload and records seven raw repetitions.
-Use `summarize.py` to compare logs. Reverse process order or repeat pairs when a
-result is close to noise or a regression needs checking.
-
-Run the parallel benchmark as:
+Run the serial comparison with no concurrent compilation or other benchmark:
 
 ```sh
-/path/to/candidate/bin/Rscript --vanilla \
-  tests/native-thread/parallel-benchmark.R
+python3 tests/native-thread/run-serial-comparison.py \
+  /path/to/upstream/bin/Rscript /path/to/candidate/bin/Rscript \
+  --output /tmp/r-serial
 ```
 
-It reports warmed one/two/four/eight-worker evaluation, main `lapply` with its
-default JIT, pool-growth cost, 200-tiny-task batches, and process RSS. Worker JIT
-is disabled, but already compiled functions now retain their bytecode. Never
-compare interpreted-worker timing with compiled serial timing without stating
-that distinction. RSS includes retained loader instances and allocator caches.
-The report records the exact tested configuration and measured limitations.
+The runner warms five ordinary R workloads and records two seven-sample
+batches per build in upstream/candidate/candidate/upstream order.
+
+Run the parallel benchmark with fresh processes for each pool size:
+
+```sh
+tests/native-thread/run-parallel.sh \
+  /path/to/candidate/bin/Rscript /path/to/upstream/bin/Rscript \
+  /tmp/r-parallel
+```
+
+It reports five warmed samples at widths one, two, four, six and eight against
+pristine `lapply`. It includes allocation, explicit collection, tiny maps,
+startup, scheduling, transfer and RSS. Worker JIT is disabled, but compiled
+functions retain bytecode. RSS includes retained loader instances and allocator
+caches.
 
 `evidence/` contains the measured outputs used by the implementation report.
 These are observations from one development host, not CI performance gates.
+The [integration guide](integration/README.md) covers the Shiny and Plumber
+forks, real HTTP checks and RStudio/Positron embedding probes.
 
 ## Not established
 
-No Windows/macOS backend, full CRAN validation, Shiny/IDE integration, long-run
-production soak, or ASan/TSan run is included. Native worker calls,
-dynamic environment discovery and class dispatch remain restricted. Adding an
-operation to the worker allowlist requires reviewing its effects and tests.
+No Windows/macOS backend, full CRAN validation or long-run production soak is
+included. Dynamic environment discovery and broad class dispatch remain
+restricted. Adding an operation to the worker allowlist requires reviewing its
+effects and tests.
