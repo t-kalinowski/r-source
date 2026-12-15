@@ -233,7 +233,8 @@ wrapper that has locked its backing storage.
 
 For a large ordinary character vector, the origin builds one index of
 distinct string byte spans and encodings. Workers intern elements on demand
-in their own string caches. The index is reused across live submissions and
+in their own string caches. The receiver roots only the pages of string
+headers that it reads. The index is reused across live submissions and
 forwarded results. A native write to the original requires a copy of each
 distinct string, including its terminating zero, before releasing the root.
 The shared byte counter includes those distinct encoded lengths. The initial

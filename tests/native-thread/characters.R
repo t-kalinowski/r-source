@@ -29,6 +29,30 @@ stopifnot(identical(wait(first), original), identical(b, original),
 # The first genuine native mutation drops the source vector's references
 # to the original strings. Queued work and retained results keep their data.
 options(threads = 1L)
+# Reading a few strings must not allocate a pointer per distinct string
+# on either heap. Use one worker to compare its live vector cells.
+n <- 262147L
+keys <- sprintf("key-%06d", seq_len(n))
+used <- function() gc()[2L, "used"]
+before <- wait(background(used()))
+probe <- background({
+    first <- keys[[1L]]
+    last <- keys[[n]]
+    gc()
+    list(first, last, used() - before, keys)
+})
+stopifnot(wait_any(list(probe)) == 1L)
+before <- used()
+answer <- wait(probe)
+stopifnot(identical(answer[1:2], list("key-000001", "key-262147")),
+          answer[[3L]] < n / 8,
+          identical(answer[[4L]][[257L]], "key-000257"),
+          identical(answer[[4L]][[n]], answer[[2L]]),
+          used() - before < n / 8)
+rm(probe, answer, keys)
+invisible(gc())
+thread_poll()
+
 unique_text <- sprintf("entry-%05d", 1:50000)
 hold <- background(repeat {})
 while (thread_status(hold) == "queued") {}

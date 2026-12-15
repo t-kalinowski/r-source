@@ -43,7 +43,7 @@ typedef struct RTImport {
 } RTImport;
 
 typedef struct RTBuffer RTBuffer;
-#define RT_LIST_PAGE 256
+#define RT_CACHE_PAGE 256
 typedef struct {
     const char *data;
     int length;
@@ -1174,7 +1174,7 @@ static int rt_capture_list_view(RTCapture *c, RTNode *n, SEXP x)
         for (R_xlen_t i = 0; i < XLENGTH(cache); i++) {
             SEXP page = VECTOR_ELT(cache, i);
             if (page == R_NilValue) continue;
-            const char *data = (const char *)buffer->data + i * RT_LIST_PAGE * size;
+            const char *data = (const char *)buffer->data + i * RT_CACHE_PAGE * size;
             for (R_xlen_t j = 0; j < XLENGTH(page); j++) {
                 SEXP value = VECTOR_ELT(page, j);
                 if (value != R_NilValue &&
@@ -1645,46 +1645,50 @@ static SEXP rt_duplicate(SEXP x, Rboolean deep)
     return R_new_altrep(cls, R_altrep_data1(x), R_altrep_data2(x));
 }
 
-static SEXP rt_string_elt(SEXP x, R_xlen_t i)
+/* Root local headers with the view across GC. Sparse readers need only
+   the pages they touch, even for millions of distinct strings. */
+static SEXP rt_element_page(SEXP x, R_xlen_t n, R_xlen_t i)
 {
     SEXP cache = R_altrep_data2(x);
-    if (TYPEOF(cache) == STRSXP) return STRING_ELT(cache, i);
+    if (cache == R_NilValue) {
+        cache = allocVector(VECSXP, (n + RT_CACHE_PAGE - 1) / RT_CACHE_PAGE);
+        R_set_altrep_data2(x, cache);
+    }
+    R_xlen_t index = i / RT_CACHE_PAGE;
+    SEXP page = VECTOR_ELT(cache, index);
+    if (page == R_NilValue) {
+        R_xlen_t left = n - index * RT_CACHE_PAGE;
+        page = allocVector(VECSXP, left < RT_CACHE_PAGE ? left : RT_CACHE_PAGE);
+        SET_VECTOR_ELT(cache, index, page);
+    }
+    return page;
+}
+
+static SEXP rt_string_elt(SEXP x, R_xlen_t i)
+{
+    SEXP local = rt_local(x);
+    if (local != R_NilValue) return STRING_ELT(local, i);
     RTStrings *strings = rt_buffer(x)->strings;
     size_t id = strings->index[i];
     RTString *s = strings->values + id;
     if (!s->data) return NA_STRING;
-    if (cache == R_NilValue) {
-        cache = allocVector(VECSXP, strings->count);
-        R_set_altrep_data2(x, cache);
-    }
-    SEXP value = VECTOR_ELT(cache, id);
+    SEXP page = rt_element_page(x, strings->count, id);
+    R_xlen_t offset = id % RT_CACHE_PAGE;
+    SEXP value = VECTOR_ELT(page, offset);
     if (value == R_NilValue) {
         value = mkCharLenCE(s->data, s->length, s->encoding);
-        SET_VECTOR_ELT(cache, id, value);
+        SET_VECTOR_ELT(page, offset, value);
     }
     return value;
 }
 
-/* Keep returned scalar headers alive with their list, including across
-   allocations by callers of VECTOR_ELT. Allocate the cache in pages so a
-   sparse read never builds an array of one pointer per element. */
 static SEXP rt_list_elt(SEXP x, R_xlen_t i)
 {
     SEXP local = rt_local(x);
     if (local != R_NilValue) return VECTOR_ELT(local, i);
     RTBuffer *buffer = rt_buffer(x);
-    SEXP cache = R_altrep_data2(x);
-    if (cache == R_NilValue) {
-        cache = allocVector(VECSXP, (buffer->length + RT_LIST_PAGE - 1) / RT_LIST_PAGE);
-        R_set_altrep_data2(x, cache);
-    }
-    R_xlen_t index = i / RT_LIST_PAGE, offset = i % RT_LIST_PAGE;
-    SEXP page = VECTOR_ELT(cache, index);
-    if (page == R_NilValue) {
-        R_xlen_t left = buffer->length - index * RT_LIST_PAGE;
-        page = allocVector(VECSXP, left < RT_LIST_PAGE ? left : RT_LIST_PAGE);
-        SET_VECTOR_ELT(cache, index, page);
-    }
+    SEXP page = rt_element_page(x, buffer->length, i);
+    R_xlen_t offset = i % RT_CACHE_PAGE;
     SEXP value = VECTOR_ELT(page, offset);
     if (value == R_NilValue) {
         size_t size = rt_element_size(buffer->scalar_type);
