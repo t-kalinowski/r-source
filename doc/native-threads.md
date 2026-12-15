@@ -92,7 +92,7 @@ wait(g)                # 43
 | `wait_any(futures)` | Return the one-based position of the earliest completed member of a list. An empty list returns `NULL`. Remove handled members before waiting again. |
 | `cancel(future)` | Request cooperative cancellation. Return false if already terminal. |
 | `then(future, FUN, ...)` | Schedule a dependency without occupying a worker while its predecessor runs. A failed or cancelled predecessor gives the dependent future a dependency-failure error. |
-| `mtlapply(X, FUN, ...)` | Bounded scheduling with `lapply`-like ordering, names, argument matching, and list results. |
+| `mtlapply(X, FUN, ...)` | Run ordinary `lapply` on the calling thread at width one. Otherwise schedule bounded batches and preserve order, names and list results. Each batch has its own promises for `...`. |
 | `thread_status(future)` | Report queued, running, succeeded, failed, or cancelled. |
 | `thread_info(future = NULL)` | Report backend/pool state, or capture/result memory counters for one future. |
 | `thread_event_fd(future = NULL)` | Borrow a descriptor for one future or for the whole pool. Do not read or close it. |

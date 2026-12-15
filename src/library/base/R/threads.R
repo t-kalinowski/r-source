@@ -33,38 +33,39 @@ then <- function(future, FUN, ...) {
 mtlapply <- function(X, FUN, ...) {
     FUN <- match.fun(FUN)
     if (!is.vector(X) || is.object(X)) X <- as.list(X)
-    if (!length(X)) {
-        answer <- vector("list", 0L)
-        names(answer) <- names(X)
-        return(answer)
-    }
-    # Keep a bounded number of captures alive even for a very long input.
     width <- getOption("threads", 2L)
-    if (length(width) != 1L || is.na(width) || width < 1L || width > 8L ||
+    if (!is.numeric(width) || length(width) != 1L ||
+        is.na(width) || width < 1L || width > 8L ||
         width != as.integer(width))
         stop("options(threads=) must be an integer from 1 to 8")
-    width <- as.integer(width)
-    answer <- vector("list", length(X))
+    n <- length(X)
+    if (width == 1L || !n) return(.Internal(lapply(X, FUN)))
+
+    # Amortize capture and scheduling while leaving several batches per
+    # worker for load balancing. Bound both batch size and in-flight work.
+    size <- min(256L, ceiling(n / (4 * width)))
+    answer <- vector("list", n)
     names(answer) <- names(X)
-    pending <- vector("list", min(width, length(X)))
-    index <- seq_along(pending)
-    launch <- function(i) {
-        value <- X[[i]]
-        background(FUN(value, ...))
+    pending <- vector("list", min(width, n))
+    starts <- 1 + size * (seq_along(pending) - 1)
+    batch <- function(start) seq.int(start, min(start + size - 1, n))
+    launch <- function(start) {
+        values <- X[batch(start)]
+        background(lapply(values, FUN, ...))
     }
-    for (i in index) pending[[i]] <- launch(i)
-    next_index <- length(pending) + 1
     on.exit(for (f in pending) if (!is.null(f)) cancel(f), add = TRUE)
+    for (i in seq_along(pending)) pending[[i]] <- launch(starts[[i]])
+    next_start <- 1 + size * length(pending)
     while (length(pending)) {
         slot <- wait_any(pending)
-        answer[index[[slot]]] <- list(wait(pending[[slot]]))
-        if (next_index <= length(X)) {
-            pending[[slot]] <- launch(next_index)
-            index[[slot]] <- next_index
-            next_index <- next_index + 1
+        answer[batch(starts[[slot]])] <- wait(pending[[slot]])
+        if (next_start <= n) {
+            pending[[slot]] <- launch(next_start)
+            starts[[slot]] <- next_start
+            next_start <- next_start + size
         } else {
             pending <- pending[-slot]
-            index <- index[-slot]
+            starts <- starts[-slot]
         }
     }
     answer

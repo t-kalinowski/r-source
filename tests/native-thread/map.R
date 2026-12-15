@@ -1,0 +1,31 @@
+options(threads = 1L, warn = 2)
+# A width of one uses ordinary lapply semantics, including caller-side effects.
+counter <- 0L
+visit <- function(x) {
+    counter <<- counter + 1L
+    list(value = x, index = counter)
+}
+x <- list(a = "x", b = NULL, c = 5L)
+expected <- lapply(x, visit)
+counter <- 0L
+stopifnot(identical(mtlapply(x, visit), expected), counter == 3L,
+          thread_info()$workers == 0L)
+
+# Uneven batches must preserve names, order and actual NULL elements.
+options(threads = 3L)
+f <- function(x, offset, unused) if (x %% 3L) x + offset else NULL
+for (n in c(1L, 13L, 101L, 4097L)) {
+    x <- setNames(seq_len(n), rep(c("a", "", "a", NA), length.out = n))
+    for (values in list(x, as.list(x))) {
+        stopifnot(identical(mtlapply(values, f, offset = 3L, unused = stop("unused")),
+                            lapply(values, f, offset = 3L, unused = stop("unused"))))
+    }
+}
+stopifnot(identical(mtlapply(1:1000, "identity"), as.list(1:1000)))
+failed <- try(mtlapply(1:100, function(x) {
+    if (x == 25L) stop("element error")
+    x
+}), silent = TRUE)
+stopifnot(inherits(failed, "try-error"), grepl("element error", failed),
+          identical(wait(background(123L)), 123L))
+cat("Serial fast path and ordered batched mapping passed\n")

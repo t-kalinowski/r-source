@@ -48,6 +48,11 @@ The pool size is controlled by \code{options(threads = n)}, with a default of
 two and a prototype limit of eight. Pool startup is synchronous. Subsequent
 submission returns a future while the main interpreter can continue.
 
+At one thread, \code{mtlapply} uses the ordinary \code{lapply} evaluator on
+the calling thread, including its side effects. At higher settings it submits
+bounded batches. Calls should be independent. A worker may evaluate a delayed
+argument once per batch.
+
 Captured bindings are immutable snapshots. Worker-local environments and
 ordinary local mutation are supported. Large materialized atomic vector payloads
 are shared through local headers. Metadata, strings, small constants and certain
