@@ -8,7 +8,9 @@ nested <- function() {
     tryCatch(background(1L), error = conditionMessage)
 }
 for (f in list(nested, compiler::cmpfun(nested))) {
-    stopifnot(grepl("native callback", native_callback(f), fixed = TRUE))
+    job <- native_callback(f)
+    stopifnot(identical(wait(job), 1L),
+              thread_info(job)[["input_shared_bytes"]] == 0)
     stopifnot(identical(wait(background(1L)), 1L))
 }
 callback_error <- function() {
