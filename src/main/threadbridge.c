@@ -85,7 +85,7 @@ struct RTGraph {
     RTImport *imports;
     RTDependency *dependencies;
     RTNode *nodes;
-    size_t count, capacity, root, environment, values;
+    size_t count, capacity, root, environment, values, global;
     size_t descriptor_bytes, shared_bytes;
     int task, references;
 };
@@ -602,6 +602,13 @@ attribute_hidden SEXP R_thread_export(SEXP pkg, SEXP name)
     return table == R_UnboundValue ? R_UnboundValue : findVarInFrame(table, name);
 }
 
+/* Base higher-order functions such as lapply dispatch from their own
+   namespace. At the global step of that search, use the job's snapshot. */
+attribute_hidden SEXP R_thread_method_scope(void)
+{
+    return rt_task && ENCLOS(rt_task) != R_EmptyEnv ? ENCLOS(rt_task) : R_GlobalEnv;
+}
+
 static SEXP rt_literal_name(SEXP x)
 {
     if (x != R_UnboundValue && TYPEOF(x) == SYMSXP) return x;
@@ -711,6 +718,40 @@ static void rt_lookup_names(RTCapture *c, const char *fun, SEXP args, SEXP env,
     }
 }
 
+/* A literal UseMethod call names its family of methods, including
+   .default and later choices reached by NextMethod. Search ordinary
+   lexical frames only, without resolving a package or forcing a promise. */
+static void rt_capture_methods(RTCapture *c, SEXP generic, SEXP env)
+{
+    if (TYPEOF(generic) != STRSXP || XLENGTH(generic) != 1 ||
+        STRING_ELT(generic, 0) == NA_STRING) return;
+    const char *prefix = translateChar(STRING_ELT(generic, 0));
+    size_t len = strlen(prefix);
+    for (SEXP rho = env; rho != R_EmptyEnv && rho != R_NilValue;
+         rho = ENCLOS(rho)) {
+        /* R_IsNamespaceEnv reads .__NAMESPACE__. and can run an active
+           binding. Only a direct metadata binding marks a namespace. */
+        if (rho == R_BaseEnv || rho == R_BaseNamespace || RT_USER_DATABASE(rho) ||
+            R_IsPackageEnv(rho) ||
+            R_GetBindingType(R_NamespaceEnvSymbol, rho) == R_BindingTypeValue) break;
+        SEXP names = PROTECT(R_lsInternal3(rho, TRUE, FALSE));
+        for (R_xlen_t i = 0; i < XLENGTH(names); i++) {
+            SEXP name = STRING_ELT(names, i);
+            const char *s = translateChar(name);
+            if (strncmp(s, prefix, len) || s[len] != '.') continue;
+            SEXP sym = installTrChar(name);
+            if (R_BindingIsActive(sym, rho))
+                error("thread capture does not support active binding '%s'", s);
+            SEXP value = R_GetVarLocValue(R_findVarLocInFrame(rho, sym));
+            if (TYPEOF(value) == PROMSXP) value = PRVALUE(value);
+            if (isFunction(value) || value == R_UnboundValue)
+                rt_capture_binding(c, rho, sym, 1);
+        }
+        UNPROTECT(1);
+        if (rho == R_GlobalEnv) break;
+    }
+}
+
 static void rt_scan(RTCapture *c, SEXP expr, SEXP env, const RTBound *bound)
 {
     if (++c->depth > 512) error("thread capture expression is too deeply nested");
@@ -765,6 +806,11 @@ static void rt_scan(RTCapture *c, SEXP expr, SEXP env, const RTBound *bound)
             rt_scan(c, CADR(args), env, bound);
             rt_scan(c, CADDR(args), env, &local);
         } else {
+            if (RT_CALL("UseMethod") && args != R_NilValue) {
+                rt_capture_methods(c, CAR(args), env);
+                if (c->environment != env)
+                    rt_capture_methods(c, CAR(args), c->environment);
+            }
             if (RT_CALL("get") || RT_CALL("get0") || RT_CALL("exists") ||
                 RT_CALL("mget") || RT_CALL("do.call"))
                 rt_lookup_names(c, target, args, env, bound);
@@ -795,6 +841,7 @@ static size_t rt_capture_env(RTCapture *c, SEXP env, int complete)
         id = rt_new_node(c, type);
         rt_map_insert(c, env, id);
         if (type != ENVSXP) return id;
+        if (env == R_GlobalEnv) g->global = id;
         if (RT_USER_DATABASE(env))
             error("thread capture does not support database environments");
         g->nodes[id].lock_env = g->task || R_EnvironmentIsLocked(env);
@@ -1758,6 +1805,10 @@ attribute_hidden void R_thread_restore_task(RTGraph *g, RTSlice slice,
     SEXP scope = PROTECT(R_NewEnv(parent, TRUE, 29));
     if (slice.count) rt_restore_slice(&restore, slice, scope);
     rt_finish_restore(&restore);
+    if (g->global) {
+        SEXP global = VECTOR_ELT(cache, g->global);
+        if (global != R_NilValue) SET_ENCLOS(rt_task, global);
+    }
     *expr = code;
     *env = scope;
     /* There is no allocation between returning and the caller's PROTECTs. */

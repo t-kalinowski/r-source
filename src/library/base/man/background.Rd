@@ -68,7 +68,10 @@ Several jobs reading the same materialized vector retain one buffer.
 Returning a vector keeps that buffer alive independently of other inputs.
 
 Workers use the upstream evaluator and private collectors. S3 dispatch uses
-worker-local methods. Supported values include data frames, factors, dates,
+worker-local methods. A user-defined generic with a literal call such as
+\code{UseMethod("label")} also captures \code{label.*} method bindings
+from ordinary lexical frames, including \code{label.default}.
+Supported values include data frames, factors, dates,
 formulas, linear models and QR and eigen decompositions.
 Application classes, S4 dispatch, native extension
 calls, process effects and dynamic name lookup are restricted. Local

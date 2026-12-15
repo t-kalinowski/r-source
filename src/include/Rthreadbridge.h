@@ -42,6 +42,7 @@ SEXP R_thread_restore_value(RTGraph *);
 SEXP R_thread_begin_task(void);
 size_t R_thread_end_task(void);
 SEXP R_thread_export(SEXP, SEXP);
+SEXP R_thread_method_scope(void);
 void R_thread_bridge_init(RTEnqueue, void *);
 void R_thread_init_calls(SEXP stats);
 int R_thread_describe_call(SEXP value, const char **path, const char **name);

@@ -29,6 +29,7 @@
 #define R_USE_SIGNALS 1
 #include <Defn.h>
 #include <Internal.h>
+#include <Rthreadbridge.h>
 #include <R_ext/RS.h> /* for R_Calloc, R_Realloc and for S4 object bit */
 
 static SEXP GetObject(RCNTXT *cptr)
@@ -195,11 +196,13 @@ static SEXP findFunWithBaseEnvAfterGlobalEnv(SEXP symbol, SEXP rho)
 {
     SEXP vl;
     while(rho != R_EmptyEnv) {
-	vl = R_findVarInFrame(rho, symbol);
+	SEXP frame = rho == R_GlobalEnv && R_thread_worker ?
+	    R_thread_method_scope() : rho;
+	vl = R_findVarInFrame(frame, symbol);
 	if (vl != R_UnboundValue) {
 	    if (TYPEOF(vl) == PROMSXP) {
 		PROTECT(vl);
-		vl = eval(vl, rho);
+		vl = eval(vl, frame);
 		UNPROTECT(1);
 	    }
 	    if ((TYPEOF(vl) == CLOSXP ||

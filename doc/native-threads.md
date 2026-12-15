@@ -299,10 +299,16 @@ Capture does not evaluate computed names or inspect an explicit target
 frame. `eval()` sees only captured and worker-local bindings. Quoted names
 alone do not request capture.
 
-S3 dispatch uses the worker's base method table and
-methods visible in the reconstructed or task-local environments. Methods
-installed only in the caller's session are not automatically imported. The
-base method table retains its lazy bindings. Data frames, factors, ordered
+S3 dispatch uses the worker's base method table and methods visible in
+the reconstructed or task-local environments. A literal
+`UseMethod("label")` in a user-defined generic captures functions and
+delayed bindings named `label.*` in its lexical and submission frames.
+This includes `label.default` and methods reached by `NextMethod()`.
+Higher-order functions calling the generic from base use the captured
+global frame when S3 lookup reaches the global environment. Worker-local
+methods still take precedence. Package registration tables and methods
+for computed generic names are not imported. The base method table retains
+its lazy bindings. Data frames, factors, ordered
 factors, dates, formulas, terms, QR decompositions, eigendecompositions and
 linear models can cross the bridge. A formula captures its transformation
 functions in its lexical environment. Application-specific classes and S4
