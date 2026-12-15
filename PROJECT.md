@@ -210,10 +210,59 @@ can still delay work. If cold misses dominate after measurement, first
 investigate direct lookup in genuinely immutable, already resolved
 bindings. A locked environment alone is insufficient.
 
+## What belongs to an interpreter
+
+A subinterpreter is the state needed to enter `applyClosure`, allocate,
+unwind and leave. Creating one should never require starting R, loading a
+package, cloning an environment or constructing a second symbol table.
+
+| Lifetime | Contents |
+| --- | --- |
+| Process | Code, immutable primitive metadata, sentinel identities and interned names. The session alone extends intern tables. |
+| Session | Shared object pages, bindings, search path, namespaces, options, DLLs, connections, event handlers, finalizers and the roots of outstanding calls. |
+| Pool thread | Native stack bounds and reusable storage for protection and bytecode stacks. |
+| Invocation | Stack tops, `RCNTXT` chain, promise stack, conditions and restarts, visibility, current expression and source, interrupts, private heap, scratch allocations, caches and cancellation state. |
+
+Bind a single thread-local pointer on entry. Start each job with a fresh
+context. Return through one teardown path on success, R error or
+cancellation. Retain only empty storage across calls. A nonlocal jump
+must never cross threads. An error caught by R should unwind the worker's
+handlers and `on.exit` code there. Deliver only an uncaught condition to
+the future. Today's `R_live_fail` escapes directly to the job boundary
+with a message. Full R unwinding is still work.
+
+Keep the two builds of the same evaluator sources for now.
+[Makefile.in](src/main/Makefile.in) binds worker calls locally on Linux.
+[Rlive.h](src/include/Rlive.h) and
+[Rlivecontext.h](src/include/Rlivecontext.h) redirect state in that build.
+This keeps the serial evaluator and existing exported data symbols usable
+by old packages. It does **not** make a C static private to each worker.
+Audit writable statics and unresolved references in `evaluator.o` from
+each admitted primitive. For example, `do_log_formals` uses thread-local
+storage and needs session-owned formals that outlive a job. Thread-local
+storage alone would still leave a dangling pointer into a previous heap.
+
+### Bytecode is a separate execution path
+
+The direct path currently evaluates `R_BytecodeExpr(e)` in
+[eval.c](src/main/eval.c). A compiled closure producing the right answer
+there says nothing about worker bytecode execution. On a threaded-code
+build, `R_bcEncode` embeds addresses of labels inside the session's
+`bcEval`. The worker's copy has **different addresses**.
+
+First keep the expression path as the reference. Then have the session
+decode a requested code stream with `R_bcDecode`, and the worker encode
+its own instructions once per body per job. Share the rooted constant
+pool, keep binding caches private and never rewrite shared bytecode.
+Audit opcodes that bypass primitive dispatch, particularly native calls,
+binding stores and cached local lookups. Compare compiled and interpreted
+results and verify which evaluator actually executed before measuring
+scaling.
+
 ## Where to resume
 
 The design review is in progress. Start with
 [live-lookup.R](tests/native-thread/live-lookup.R) and
 [live-publication.R](tests/native-thread/live-publication.R).
-Next, identify the interpreter state and hidden writes that have to be
-isolated before widening direct execution.
+Next, check which writes can race even when the worker only reads an
+object and how long each borrowed edge has to survive.
