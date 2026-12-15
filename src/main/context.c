@@ -120,10 +120,24 @@ attribute_hidden void R_thread_enter_native(R_thread_native_scope *scope)
 #ifdef R_LIVE_HEAP
     if (R_live) R_live_fail("native callbacks are unsupported in a shared-heap worker");
 #endif
-    if (!R_thread_native_parent) R_THREAD_MAIN_BARRIER();
+    if (!R_thread_native_parent) {
+        R_THREAD_MAIN_BARRIER();
+#ifdef R_LIVE_OWNER
+        R_live_pause();
+#endif
+    }
     scope->context = R_GlobalContext;
     scope->previous = R_thread_native_parent;
     R_thread_native_parent = scope;
+}
+
+attribute_hidden void R_thread_leave_native(R_thread_native_scope *scope)
+{
+    if (R_thread_native_parent != scope) return;
+    R_thread_native_parent = scope->previous;
+#ifdef R_LIVE_OWNER
+    if (!R_thread_native_parent) R_live_resume();
+#endif
 }
 
 /* R_run_onexits - runs the conexit/cend code for all contexts from
@@ -246,7 +260,7 @@ NORET attribute_hidden void R_jumpctxt(RCNTXT * targetcptr, int mask, SEXP val)
         for (RCNTXT *c = R_GlobalContext; c; c = c->nextcontext) {
             if (c == R_thread_pointer_owner) R_thread_pointer_owner = NULL;
             while (R_thread_native_parent && c == R_thread_native_parent->context)
-                R_thread_native_parent = R_thread_native_parent->previous;
+                R_thread_leave_native(R_thread_native_parent);
             if (c == cptr) break;
         }
     }

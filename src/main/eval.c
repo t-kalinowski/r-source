@@ -2402,10 +2402,6 @@ static R_INLINE SEXP R_execClosure(SEXP call, SEXP newrho, SEXP sysparent,
     begincontext(&cntxt, CTXT_RETURN, call, newrho, sysparent, arglist, op);
 
     body = jitBody(op);
-#ifdef R_LIVE_HEAP
-    if (R_live && (RDEBUG(op) || RSTEP(op) || RTRACE(op)))
-        R_live_fail("cannot debug or trace a shared-heap call");
-#endif
 
     /* Get the srcref record from the closure object. The old srcref was
        saved in cntxt. */

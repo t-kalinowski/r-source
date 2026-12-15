@@ -47,9 +47,6 @@ extern attribute_hidden R_THREAD_LOCAL R_thread_native_scope *R_thread_native_pa
 
 attribute_hidden void R_thread_enter_native(R_thread_native_scope *);
 
-static R_INLINE void R_thread_leave_native(R_thread_native_scope *scope)
-{
-    if (R_thread_native_parent == scope) R_thread_native_parent = scope->previous;
-}
+attribute_hidden void R_thread_leave_native(R_thread_native_scope *);
 
 #endif

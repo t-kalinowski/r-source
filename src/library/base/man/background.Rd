@@ -73,6 +73,11 @@ This experimental path supports a subset of base operations and requires
 method calls on shared ALTREP objects and native callbacks. Warnings
 terminate the invocation. Shared lookups run at session safe points, so
 a long native call in the session can delay progress.
+During a native callback the runtime parks direct readers. A callback
+can inspect completion and request cancellation. It cannot start a direct
+job or block on unfinished work while readers are paused. A non-local
+exit from the callback releases the pause. The debugger runs only in
+the session.
 When a snapshot expression or a \code{then} continuation depends on a
 function call, the session prepares a snapshot of its result for those
 consumers. Direct calls to \code{wait} still return the original object.

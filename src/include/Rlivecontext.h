@@ -78,6 +78,21 @@ struct RLiveContext {
 #define R_BCpc R_LIVE_CTX(R_BCpc, bcpc)
 #define R_jit_enabled R_LIVE_CTX(R_jit_enabled, jit)
 
+/* The debugger belongs to the session. In particular, the session writes
+   the debug flag on its calling frame at the end of every loop. */
+#undef RDEBUG
+#undef RSTEP
+#undef RTRACE
+#undef SET_RDEBUG
+#undef SET_RSTEP
+#undef SET_RTRACE
+#define RDEBUG(x) 0
+#define RSTEP(x) 0
+#define RTRACE(x) 0
+#define SET_RDEBUG(x, v) ((void)0)
+#define SET_RSTEP(x, v) ((void)0)
+#define SET_RTRACE(x, v) ((void)0)
+
 #undef PRIMFUN
 #define PRIMFUN(x) R_live_primitive(x)
 #endif

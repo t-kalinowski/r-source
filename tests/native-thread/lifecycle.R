@@ -81,6 +81,15 @@ if (scenario == "environment") {
     future <- background(repeat {})
     cat("EXIT_READY\n")
     quit(save = "no", status = 0L, runLast = FALSE)
+} else if (scenario == "live_shutdown") {
+    library(threadpolicy)
+    spin <- function() repeat {}
+    future <- background(spin)
+    while (thread_status(future) == "queued") {}
+    native_callback(function() {
+        cat("PASS live_shutdown\n")
+        quit(save = "no", status = 0L, runLast = FALSE)
+    })
 } else if (scenario == "interrupt_select") {
     future <- background(repeat {})
     cat("SIGNAL_READY\n")

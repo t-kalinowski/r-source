@@ -19,7 +19,7 @@ import time
 
 
 SCENARIOS = (
-    "environment", "resize", "cancellation", "shutdown", "interrupt_select",
+    "environment", "resize", "cancellation", "shutdown", "live_shutdown", "interrupt_select",
     "interrupt_barrier", "nested_barrier", "unwind_barrier", "unwind_inner",
     "notification", "fork",
 )

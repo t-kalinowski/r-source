@@ -174,7 +174,7 @@ static void future_finalizer(SEXP);
 /* A running direct evaluator is either reading session objects, parked
    for GC, or waiting for a session operation. Only the first counts as
    a reader. Never hold pool_mutex over a call into the R evaluator. */
-static int live_roots, live_readers, servicing;
+static int live_roots, live_readers, servicing, pause_depth;
 static atomic_int live_paused, requests_pending, publication_pending;
 static RLiveJob *requests;
 static pthread_cond_t live_wake = PTHREAD_COND_INITIALIZER;
@@ -241,8 +241,8 @@ static RTTask *next_for_worker(RTWorker *worker)
 {
     if (worker->index >= pool_limit) return NULL;
     RTTask *next = ready.head;
-    if (worker->index >= snapshot_count)
-        while (next && !next->live) next = next->queue_next;
+    while (next && (next->live ? live_paused : worker->index >= snapshot_count))
+        next = next->queue_next;
     return next;
 }
 
@@ -614,7 +614,14 @@ attribute_hidden int R_live_cancelled(RLiveJob *job)
 
 attribute_hidden void R_live_pause(void)
 {
+    /* A native callback may re-enter R and collect. Only its outermost
+       exit can guarantee that no native pointer remains in use. */
+    if (pause_depth) {
+        ++pause_depth;
+        return;
+    }
     if (!live_roots || pool_pid != getpid()) return;
+    ++pause_depth;
     pthread_mutex_lock(&pool_mutex);
     live_paused = 1;
     while (live_readers) pthread_cond_wait(&main_wake, &pool_mutex);
@@ -623,7 +630,7 @@ attribute_hidden void R_live_pause(void)
 
 attribute_hidden void R_live_resume(void)
 {
-    if (!live_roots || pool_pid != getpid()) return;
+    if (!pause_depth || --pause_depth) return;
     pthread_mutex_lock(&pool_mutex);
     live_paused = 0;
     pthread_cond_broadcast(&live_wake);
@@ -712,6 +719,9 @@ static void shutdown_pool(void)
     if (!pool_started || pool_pid != getpid()) return;
     pthread_mutex_lock(&pool_mutex);
     shutting_down = 1;
+    /* quit() can run inside a native callback that never returns. Release
+       parked workers so they can observe cancellation and exit. */
+    live_paused = 0;
     while (requests) {
         requests->pending = 0;
         requests = requests->next;
@@ -809,7 +819,7 @@ static void *worker_main(void *data)
             pthread_cond_signal(&main_wake);
             continue;
         }
-        RTTask *task = !detaching && !live_paused ? next_for_worker(worker) : NULL;
+        RTTask *task = detaching ? NULL : next_for_worker(worker);
         if (!task) {
             worker->idle = 1;
             if (worker->dirty) {
@@ -1453,6 +1463,20 @@ static SEXP thread_value(SEXP box)
     return VECTOR_ELT(box, 0);
 }
 
+/* The native caller may hold a writable pointer until its callback
+   returns. A future can depend on a parked reader even indirectly. */
+static void wait_for_progress(void)
+{
+    if (live_paused && R_thread_native_parent) {
+        pthread_mutex_unlock(&pool_mutex);
+        error("cannot block inside a native callback while shared-heap workers are paused");
+    }
+    if (!requests && !publication_pending) condition_wait(&main_wake);
+    pthread_mutex_unlock(&pool_mutex);
+    R_CheckUserInterrupt();
+    R_live_service();
+}
+
 SEXP attribute_hidden do_thread_wait(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
@@ -1461,10 +1485,7 @@ SEXP attribute_hidden do_thread_wait(SEXP call, SEXP op, SEXP args, SEXP rho)
     RTTask *task = get_future(future);
     pthread_mutex_lock(&pool_mutex);
     while (!terminal(task->state)) {
-        if (!requests && !publication_pending) condition_wait(&main_wake);
-        pthread_mutex_unlock(&pool_mutex);
-        R_CheckUserInterrupt();
-        R_live_service();
+        wait_for_progress();
         pthread_mutex_lock(&pool_mutex);
     }
     RTState state = task->state;
@@ -1561,10 +1582,7 @@ SEXP attribute_hidden do_thread_wait_any(SEXP call, SEXP op, SEXP args, SEXP rho
             UNPROTECT(1);
             return ScalarReal((double) found + 1);
         }
-        if (!requests && !publication_pending) condition_wait(&main_wake);
-        pthread_mutex_unlock(&pool_mutex);
-        R_CheckUserInterrupt();
-        R_live_service();
+        wait_for_progress();
     }
 }
 
