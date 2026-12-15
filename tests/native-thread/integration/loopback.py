@@ -26,15 +26,17 @@ def burst(server: subprocess.Popen[str], port: int, pid: int, start: int, size: 
     assert response(request(port, f"/hold?n={size}&start={start}")) is True
     jobs = {i: request(port, f"/work?n={i}") for i in range(start, start + size)}
     assert server.stdout.readline().strip() == "QUEUED"
-    # Four blockers, one Shiny task, and a pair of inputs plus a dependent
+    # Four blockers, two Shiny jobs, and a pair of inputs plus a dependent
     # result for every request. None of this work could have finished yet.
-    assert response(request(port, "/release")) == 5 + 3 * size
+    usage = response(request(port, "/release"))
+    assert usage == {"pending": 6 + 3 * size, "snapshot_bytes": 8 * 1024**2}, usage
     for i, client in reversed(jobs.items()):
         if i % 11 == 0:
             assert response(client, 422) == {"id": i, "error": "bad observation"}
         else:
-            assert response(client) == {"pid": pid, "id": i, "value": 4 * i + 1}
-    assert server.stdout.readline().strip() == f"SHINY {start * start}"
+            assert response(client) == {"pid": pid, "id": i, "value": 4 * i + 1,
+                                        "via_hook": i + 1}
+    assert server.stdout.readline().strip() == f"SHINY {start * start} row-{start}"
 
 
 def main(rscript: str) -> None:
@@ -60,7 +62,8 @@ def main(rscript: str) -> None:
         finally:
             if server.poll() is None:
                 server.kill()
-    print("PASS 384 concurrent HTTP jobs, Shiny, errors and cancellation in one R process")
+    print("PASS 384 HTTP jobs, hooks, Shiny tasks and renderers, one 8 MiB snapshot,"
+          " errors and cancellation")
 
 
 if __name__ == "__main__":

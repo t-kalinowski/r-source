@@ -1,13 +1,14 @@
 diff --git a/NEWS.md b/NEWS.md
-index 0e94cd1e..24e743b6 100644
+index 0e94cd1e..90c173d6 100644
 --- a/NEWS.md
 +++ b/NEWS.md
-@@ -1,5 +1,9 @@
+@@ -1,5 +1,10 @@
  # shiny (development version)
 
-+* `ExtendedTask` accepts native thread futures on experimental R builds with
-+  `background()` and `thread_events()`. Pending tasks on the same {later}
-+  loop share one watcher. This requires {later} 1.4.0 or newer.
++* `ExtendedTask` and render functions such as `renderText()` accept native
++  thread futures on experimental R builds with `background()` and
++  `thread_events()`. Pending tasks and outputs on the same {later} loop
++  share one watcher. This requires {later} 1.4.0 or newer.
 +
  # shiny 1.16.0
 
@@ -85,6 +86,62 @@ index 38664e42..d2819c91 100644
 +    }
 +  })
 +}
+diff --git a/R/shinywrappers.R b/R/shinywrappers.R
+index 46b5a260..25df091c 100644
+--- a/R/shinywrappers.R
++++ b/R/shinywrappers.R
+@@ -601,6 +601,12 @@ isTemp <- function(path, tempDir = tempdir(), mustExist) {
+ #' recommended if you need a monospace font and whitespace preserved) and should
+ #' have the CSS class name `shiny-text-output`.
+ #'
++#' On R builds with native threads and {later} 1.4.0 or newer, `expr`
++#' can return a future from `background()`. Read reactive inputs into local
++#' variables before submitting the work. Shiny formats the returned value
++#' on the main thread. Other sessions can run while this session waits.
++#' Use [ExtendedTask] to keep this session responsive too.
++#'
+ #' @return
+ #' For `renderPrint()`, note the given expression returns `NULL` then `NULL`
+ #' will actually be visible in the output. To display nothing, make your
+diff --git a/R/utils.R b/R/utils.R
+index 336509c6..e748eb93 100644
+--- a/R/utils.R
++++ b/R/utils.R
+@@ -1582,6 +1582,9 @@ hybrid_chain <- function(expr, ..., catch = NULL, finally = NULL,
+       {
+         captureStackTraces({
+           result <- withVisible(force(expr))
++          if (inherits(result$value, "thread_future")) {
++            result$value <- thread_promise(result$value)
++          }
+           if (is.promising(result$value)) {
+             # Purposefully NOT including domain (nor replace), as we're already in
+             # the domain at this point
+diff --git a/inst/skills/shiny-for-r/references/async.md b/inst/skills/shiny-for-r/references/async.md
+index 96fc2fbc..1701c12a 100644
+--- a/inst/skills/shiny-for-r/references/async.md
++++ b/inst/skills/shiny-for-r/references/async.md
+@@ -52,6 +52,20 @@ equivalent: prefer it over a bare `future::future()`, which blocks the main
+ R process once every {future} worker is busy — `future_promise()` instead
+ returns a promise immediately and starts the work when a worker frees up.
+
++## Return a native future from a renderer
++
++On R builds with `background()` and `thread_events()`, Shiny can also
++await a native future with {later} 1.4.0 or newer. Read reactive inputs in
++the renderer and give the worker ordinary values. Shiny formats the
++returned value on the main thread. The same session waits for completion.
++
++```r
++output$result <- shiny::renderText({
++  n <- input$n
++  background(sum(seq_len(n)), shared = FALSE)
++})
++```
++
+ ## Chain steps with `then()`
+
+ `promises::then(promise, onFulfilled, onRejected)` runs `onFulfilled` when
 diff --git a/inst/skills/shiny-for-r/references/extended-tasks.md b/inst/skills/shiny-for-r/references/extended-tasks.md
 index 2e11845d..bf3ecc1c 100644
 --- a/inst/skills/shiny-for-r/references/extended-tasks.md
@@ -125,11 +182,28 @@ index a849ecb1..0ffbbfaa 100644
  It's also important that this logic does not read from any
  reactive inputs/sources, as inputs may change after the function is
  invoked; instead, if the function needs to access reactive inputs, it
+diff --git a/man/renderPrint.Rd b/man/renderPrint.Rd
+index d87a0fe3..aa82b9c5 100644
+--- a/man/renderPrint.Rd
++++ b/man/renderPrint.Rd
+@@ -61,6 +61,12 @@ printed output generated while evaluating \code{expr}.
+ The corresponding HTML output tag can be anything (though \code{pre} is
+ recommended if you need a monospace font and whitespace preserved) and should
+ have the CSS class name \code{shiny-text-output}.
++
++On R builds with native threads and {later} 1.4.0 or newer, \code{expr}
++can return a future from \code{background()}. Read reactive inputs into local
++variables before submitting the work. Shiny formats the returned value
++on the main thread. Other sessions can run while this session waits.
++Use \link{ExtendedTask} to keep this session responsive too.
+ }
+ \examples{
+ isolate({
 diff --git a/memory-bank/architecture.md b/memory-bank/architecture.md
-index 50e84945..568b3561 100644
+index 50e84945..898d5af9 100644
 --- a/memory-bank/architecture.md
 +++ b/memory-bank/architecture.md
-@@ -244,6 +244,12 @@ JS side, in `srcts/src/bindings/`:
+@@ -244,6 +244,14 @@ JS side, in `srcts/src/bindings/`:
    status, value and error. `invoke()` runs `func` under
    `maskReactiveContext()` and queues the call if a run is already active.
    While running, `result()` is `req(FALSE, cancelOutput = "progress")`.
@@ -138,16 +212,18 @@ index 50e84945..568b3561 100644
 +  and its promise callbacks until completion. Registering a separate
 +  `later::later_fd()` callback for every future would start a watcher thread
 +  per invocation. Re-arm the shared watcher before running callbacks, which
-+  can enqueue more tasks. Keep reactive state on the main thread.
++  can enqueue more tasks. `hybrid_chain()` adapts a native future before
++  checking `is.promising()` so a renderer and an `ExtendedTask` share this
++  same watcher. Keep reactive state on the main thread.
  - `bindCache()` (`R/bind-cache.R`) has S3 methods for `reactiveExpr`,
    `shiny.render.function` and `shiny.renderPlot`. The key is
    `rlang::hash(list(keyResult, cacheHint))`. The cache is resolved by
 diff --git a/tests/testthat/test-native-threads.R b/tests/testthat/test-native-threads.R
 new file mode 100644
-index 00000000..8841561b
+index 00000000..69f0a19d
 --- /dev/null
 +++ b/tests/testthat/test-native-threads.R
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,106 @@
 +test_that("ExtendedTask accepts native futures and preserves invocation order", {
 +  skip_if_not(exists("thread_event_fd", baseenv()))
 +  withr::local_options(list(threads = 2L))
@@ -219,4 +295,38 @@ index 00000000..8841561b
 +  task$invoke()
 +  while (isolate(task$status()) == "running") stopifnot(later::run_now(10))
 +  expect_identical(withVisible(isolate(task$result())), withVisible(invisible(42L)))
++})
++
++test_that("render functions await native futures before formatting their values", {
++  skip_if_not(exists("thread_events", baseenv()))
++  withr::local_options(list(threads = 1L))
++  busy <- background(repeat {}, shared = FALSE)
++  on.exit(cancel(busy), add = TRUE)
++  n <- reactiveVal(5L)
++  text <- renderText({
++    x <- n()
++    background(c(x, x * x), shared = FALSE)
++  }, sep = ",")
++  p <- isolate(text())
++  expect_true(promises::is.promising(p))
++  n(6L)
++  expect_true(cancel(busy))
++  result <- NULL
++  promises::then(p, function(value) result <<- value)
++  while (is.null(result)) stopifnot(later::run_now(10))
++  expect_identical(result, "5,25")
++  expect_identical(isolate(renderText("ready")()), "ready")
++})
++
++test_that("native render errors retain their condition class and data", {
++  skip_if_not(exists("thread_events", baseenv()))
++  text <- renderText({
++    background(stop(errorCondition("bad row", row = 7L, class = "bad_row")),
++      shared = FALSE)
++  })
++  err <- NULL
++  promises::then(isolate(text()), onRejected = function(e) err <<- e)
++  while (is.null(err)) stopifnot(later::run_now(10))
++  expect_s3_class(err, "bad_row")
++  expect_identical(err$row, 7L)
 +})

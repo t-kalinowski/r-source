@@ -1,13 +1,36 @@
 # Shiny and Plumber spike
 
 Apply these patches to the indicated package revisions. The adapters accept
-a `background(expr, shared = FALSE)` return value in a Shiny `ExtendedTask`
-or Plumber handler. Each adapter groups pending futures in a
+a `background(expr, shared = FALSE)` return value in a Shiny `ExtendedTask`,
+a renderer such as `renderText()`, or a Plumber handler or hook.
+Each adapter groups pending futures in a
 `thread_events()` set and registers one `later::later_fd()` watcher per
 active loop (later >= 1.4.0). The set retains each future and its promise
 callbacks until completion. The main thread resolves or rejects the promises.
 Only pass plain inputs to the computation. Access request, session and
 reactive objects on the main thread.
+
+## Reuse a dataset across requests
+
+Submit a detached snapshot once at startup and retain the future. A request
+can depend on that future without copying the dataset into its own snapshot.
+The scheduler waits for all inputs before assigning the request to a worker.
+
+```r
+rows <- rep(c(1, 3, 5, 7), 262144L)
+dataset <- background(rows, shared = FALSE)
+api <- plumber::pr() |>
+    plumber::pr_get("/row", function(i) {
+        index <- as.integer(i)
+        background(wait(dataset)[index], shared = FALSE)
+    })
+```
+
+Shiny can use the same `dataset` in a renderer or an `ExtendedTask`. An
+asynchronous renderer still holds up the invoking session's reactive flush.
+Use an `ExtendedTask` to keep that session responsive during the calculation.
+
+## Reproduce the integration test
 
 From the R source root, with the package sources and dependencies available,
 set `SHINY` and `PLUMBER` to clean checkouts of the indicated revisions,
@@ -24,12 +47,15 @@ git -C "$PLUMBER" apply "$dir/plumber.patch"
 timeout 45 python3 "$dir/loopback.py" "$CANDIDATE/bin/Rscript"
 ```
 
+The server snapshots an 8 MiB vector, overwrites the original and collects it.
 The driver keeps one HTTP request open until cancellation. It sends 12
 bursts of 32 requests to the same server. Each burst starts with every
-worker occupied. A control request checks the pending count and releases
-three workers to run a Shiny task and 32 independent pairs of background
-computations. Each response depends on both results. The driver checks
-the process ID, response identity, typed HTTP 422 errors and cancellation
+worker occupied. A control request verifies 102 pending jobs and exactly
+8 MiB in detached buffers before it releases three workers. They run a
+Shiny task, a renderer, and 32 pairs of background computations. Each
+response depends on both results. A preserialization hook runs another
+background calculation on the same data. The driver checks the process ID,
+response identity, typed HTTP 422 errors and cancellation
 with HTTP 409. Closing stdin stops the server, which checks that no tasks
 or input leases remain after collection. Each fork also tests that adding
 23 queued calls to an active loop starts no additional watcher threads.

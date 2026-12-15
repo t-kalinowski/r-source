@@ -1,11 +1,11 @@
 diff --git a/NEWS.md b/NEWS.md
-index ce7cd67..a32177d 100644
+index ce7cd67..45aa56c 100644
 --- a/NEWS.md
 +++ b/NEWS.md
 @@ -1,5 +1,9 @@
  # plumber (development version)
 
-+* Handlers can return a native R thread future on builds with `background()`
++* Handlers and hooks can return a native R thread future on builds with `background()`
 +  and `thread_events()`. Requests on the same {later} loop share one watcher.
 +  This requires {later} 1.4.0 or newer.
 +
@@ -13,10 +13,10 @@ index ce7cd67..a32177d 100644
 
  ## Bug fixes and minor improvements
 diff --git a/R/async.R b/R/async.R
-index 9d2d4ac..07474bf 100644
+index 9d2d4ac..8af25b7 100644
 --- a/R/async.R
 +++ b/R/async.R
-@@ -1,4 +1,37 @@
+@@ -1,4 +1,38 @@
 
 +# One subscription per active later loop, regardless of the number of
 +# pending jobs. Let a discarded loop take its pending callbacks with it.
@@ -35,14 +35,15 @@ index 9d2d4ac..07474bf 100644
 +  }, readfds = events$fd, loop = loop)
 +}
 +
-+thread_promise <- function(future) {
++step_result <- function(value) {
++  if (!inherits(value, "thread_future")) return(value)
 +  promises::promise(function(resolve, reject) {
 +    loop <- later::current_loop()
 +    key <- as.character(loop$id)
 +    ref <- thread_loops[[key]]
 +    events <- if (is.null(ref)) baseenv()$thread_events() else rlang::wref_value(ref)
-+    events$add(future, function() {
-+      tryCatch(resolve(baseenv()$wait(future)), error = reject)
++    events$add(value, function() {
++      tryCatch(resolve(baseenv()$wait(value)), error = reject)
 +    })
 +    if (is.null(ref)) {
 +      watch_thread_events(events, loop)
@@ -54,22 +55,39 @@ index 9d2d4ac..07474bf 100644
  runStepsIfForwarding <- function(initialValue, errorHandlerStep, steps) {
    runStepsUntil(
      initialValue = initialValue,
-diff --git a/R/plumber-step.R b/R/plumber-step.R
-index 1a192c9..bf81c9f 100644
---- a/R/plumber-step.R
-+++ b/R/plumber-step.R
-@@ -94,7 +94,8 @@ PlumberStep <- R6Class(
-       execStep <- function(...) {
-         private$runHooksAround("aroundexec", args_for_formal_matching(), .next = function(...) {
-           relevant_args <- getRelevantArgs(list(...), func = private$func)
--          do.call(private$func, relevant_args, envir = private$envir)
-+          result <- do.call(private$func, relevant_args, envir = private$envir)
-+          if (inherits(result, "thread_future")) thread_promise(result) else result
-         })
+diff --git a/R/hookable.R b/R/hookable.R
+index 43c0ed8..b2e9d5c 100644
+--- a/R/hookable.R
++++ b/R/hookable.R
+@@ -50,7 +50,8 @@ Hookable <- R6Class(
+                 stageHookArgs <<- getRelevantArgs(args, func = stageHook)
+               },
+               function(...) {
+-                do.call(stageHook, stageHookArgs) #TODO: envir=private$envir?
++                result <- do.call(stageHook, stageHookArgs)
++                step_result(result)
+               },
+               # `do.call` could return a promise. Wait for it's return value
+               # if "value" exists in the original args, overwrite it for futher execution
+@@ -82,7 +83,7 @@ Hookable <- R6Class(
+
+       # Execute the specified (i) hook. If i == 0, execute the .next continuation.
+       execHook <- function(i, hookArgs) {
+-        if (i == 0) {
++        result <- if (i == 0) {
+           do.call(.next, getRelevantArgs(hookArgs, func = .next))
+         } else {
+           # Need to pass continuation to the hook
+@@ -90,6 +91,7 @@ Hookable <- R6Class(
+           stageHook <- stageHooks[[i]]
+           do.call(stageHook, getRelevantArgs(hookArgs, func = stageHook))
+         }
++        step_result(result)
        }
-       postexecStep <- function(value, ...) {
+
+       nextHook <- function(i) {
 diff --git a/R/pr.R b/R/pr.R
-index 55cc0db..99bf511 100644
+index 55cc0db..7fa84fa 100644
 --- a/R/pr.R
 +++ b/R/pr.R
 @@ -54,6 +54,13 @@ pr <- function(file = NULL,
@@ -100,6 +118,18 @@ index 55cc0db..99bf511 100644
  #' pr() %>%
  #'   pr_get("/hi", function() "Hello World") %>%
  #'   pr_post("/echo", function(req, res) {
+@@ -257,6 +271,11 @@ pr_mount <- function(pr,
+ #' named `value`, whatever your hook returns will be used as the new value
+ #' for the response.
+ #'
++#' On experimental R builds with native thread futures and {later} 1.4.0
++#' or newer, a hook can return `background(expr, shared = FALSE)`. Plumber
++#' waits for the result before running the next hook. Keep `req` and `res`
++#' on the main thread and pass plain values to the worker.
++#'
+ #' You can add hooks using the `pr_hook`, or you can add multiple
+ #' hooks at once using `pr_hooks`, which takes a named list in
+ #' which the names are the names of the hooks, and the values are the
 diff --git a/man/pr_handle.Rd b/man/pr_handle.Rd
 index f00026a..f167569 100644
 --- a/man/pr_handle.Rd
@@ -132,12 +162,28 @@ index f00026a..f167569 100644
  pr() \%>\%
    pr_get("/hi", function() "Hello World") \%>\%
    pr_post("/echo", function(req, res) {
+diff --git a/man/pr_hook.Rd b/man/pr_hook.Rd
+index ec77f2b..16e42b6 100644
+--- a/man/pr_hook.Rd
++++ b/man/pr_hook.Rd
+@@ -45,6 +45,11 @@ mutated value. But in either case, if your hook accepts a parameter
+ named \code{value}, whatever your hook returns will be used as the new value
+ for the response.
+
++On experimental R builds with native thread futures and {later} 1.4.0
++or newer, a hook can return \code{background(expr, shared = FALSE)}. Plumber
++waits for the result before running the next hook. Keep \code{req} and \code{res}
++on the main thread and pass plain values to the worker.
++
+ You can add hooks using the \code{pr_hook}, or you can add multiple
+ hooks at once using \code{pr_hooks}, which takes a named list in
+ which the names are the names of the hooks, and the values are the
 diff --git a/tests/testthat/test-native-threads.R b/tests/testthat/test-native-threads.R
 new file mode 100644
-index 0000000..248243d
+index 0000000..7fd9498
 --- /dev/null
 +++ b/tests/testthat/test-native-threads.R
-@@ -0,0 +1,79 @@
+@@ -0,0 +1,115 @@
 +await_response <- function(response) {
 +  expect_true(promises::is.promising(response))
 +  result <- NULL
@@ -216,4 +262,40 @@ index 0000000..248243d
 +    jsonlite::fromJSON(result$body)
 +  }, 0L)
 +  expect_identical(ids, seq_along(responses))
++})
++
++test_that("native hook results flow to the next hook before serialization", {
++  skip_if_not(exists("thread_events", baseenv()))
++  seen <- NULL
++  api <- pr() %>%
++    pr_get("/double", function() 21L) %>%
++    pr_hook("preserialize", function(value) {
++      background(value * 2L, shared = FALSE)
++    }) %>%
++    pr_hook("preserialize", function(value) {
++      seen <<- value
++      value + 1L
++    }) %>%
++    pr_set_serializer(serializer_json(auto_unbox = TRUE))
++  response <- await_response(api$call(make_req("GET", "/double")))
++  expect_identical(seen, 42L)
++  expect_identical(response$status, 200L)
++  expect_identical(jsonlite::fromJSON(response$body), 43L)
++})
++
++test_that("a failed native hook reaches the request error handler", {
++  skip_if_not(exists("thread_events", baseenv()))
++  api <- pr() %>%
++    pr_get("/bad", function() "unused") %>%
++    pr_hook("preroute", function() {
++      background(stop(errorCondition("invalid", code = 422L)), shared = FALSE)
++    }) %>%
++    pr_set_error(function(req, res, err) {
++      res$status <- err$code
++      conditionMessage(err)
++    }) %>%
++    pr_set_serializer(serializer_identity())
++  response <- await_response(api$call(make_req("GET", "/bad")))
++  expect_identical(response$status, 422L)
++  expect_identical(response$body, "invalid")
 +})

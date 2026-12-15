@@ -488,10 +488,15 @@ subscription records and holds the associated R data in a private environment.
 
 The [Shiny and Plumber spike](../tests/native-thread/integration/README.md)
 uses `later::later_fd()` to resolve promises in the main event loop.
-Return a future from a Shiny `ExtendedTask` or a Plumber handler. Read
+Return a future from a Shiny `ExtendedTask`, a renderer such as
+`renderText()`, or a Plumber handler or hook. Read
 reactive values and request objects on the main thread first. Use
 `background(expr, shared = FALSE)` to permit progress alongside native
-callbacks. This explicitly pays the snapshot cost at submission.
+callbacks. This explicitly pays the snapshot cost at submission. For
+repeated requests, store `dataset <- background(rows, shared = FALSE)`
+at startup and use `background(wait(dataset)[i], shared = FALSE)` in the
+handler. Each worker reads the same detached buffer. The scheduler handles
+the dependency even if the dataset is still being prepared.
 
 ## Known limits and next work
 
