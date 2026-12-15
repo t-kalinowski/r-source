@@ -196,8 +196,12 @@ assignment.
 Ordinary unforced promises are reconstructed, including their code and captured
 environment. They are forced privately if used. Capturing a promise does not
 force the original promise on the main interpreter. Side effects that reach
-captured bindings are rejected. Lazy package bindings must first be resolved on
-the main interpreter and may still have unsupported dependencies.
+captured bindings are rejected. A literal `pkg::name` can import a resolved
+export from an already loaded package. This walks the export mapping and its
+lexical dependencies and gives the job its own lookup table. Capture never
+forces a lazy package promise or runs a package loader. A caller may need to
+resolve those dependencies first. A continuation receiving a closure also
+receives its imports. Arbitrary native symbols cannot cross the bridge.
 
 Static lexical capture is not a complete dynamic environment snapshot.
 `eval()` sees only captured and worker-local bindings. Quoted names alone do

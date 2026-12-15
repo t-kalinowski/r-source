@@ -33,7 +33,7 @@ for fixture in nativecompat threadpolicy; do
 done
 
 for test in thread-core scheduler lapply-compat map bridge-semantics methods stats lazy shared-payload compact \
-            gc-torture nativecompat threadpolicy policy detached queued events retained-snapshot buffers custom-resource-gates; do
+            gc-torture nativecompat exports threadpolicy policy detached queued events retained-snapshot buffers custom-resource-gates; do
   timeout 90 "$thread_rscript" --vanilla "$thread_tests/$test.R" \
     > "$thread_results/$test.log" 2>&1
   echo "PASS $test"
@@ -51,6 +51,14 @@ if "$thread_rscript" --vanilla -e \
   timeout 90 "$thread_rscript" --vanilla "$thread_tests/packages.R" \
     > "$thread_results/packages.log" 2>&1
   echo "PASS unchanged CRAN package binaries"
+fi
+
+if "$thread_rscript" --vanilla -e \
+  'quit(status = !all(vapply(c("xfun", "assertthat", "magrittr", "RColorBrewer"), requireNamespace, logical(1), quietly=TRUE)))' \
+  > /dev/null 2>&1; then
+  timeout 90 "$thread_rscript" --vanilla "$thread_tests/package-exports.R" \
+    > "$thread_results/package-exports.log" 2>&1
+  echo "PASS unchanged CRAN package exports in workers"
 fi
 
 echo "Results: $thread_results"

@@ -621,6 +621,7 @@ static void execute_task(void *data)
 {
     RTExecution *run = data;
     SEXP expr, env;
+    PROTECT(R_thread_begin_imports(run->input, run->dependency));
     R_thread_restore_task(run->input, &expr, &env);
     PROTECT(expr);
     PROTECT(env);
@@ -631,7 +632,7 @@ static void execute_task(void *data)
     }
     SEXP value = PROTECT(R_tryEvalSilent(expr, env, &run->error));
     if (!run->error) run->result = R_thread_capture_value(value);
-    UNPROTECT(3);
+    UNPROTECT(4);
 }
 
 attribute_visible int R_thread_worker_execute(RTGraph *input, RTGraph *dependency,
@@ -644,6 +645,7 @@ attribute_visible int R_thread_worker_execute(RTGraph *input, RTGraph *dependenc
     int show = R_ShowErrorMessages;
     R_ShowErrorMessages = 0;
     Rboolean ok = R_ToplevelExec(execute_task, &run);
+    R_thread_end_imports();
     if (!ok || run.error)
         snprintf(message, capacity, "%s", R_curErrorBuf());
     R_ShowErrorMessages = show;

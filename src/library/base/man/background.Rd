@@ -75,6 +75,14 @@ restricted to its registered \code{cor}, \code{cov}, \code{dnorm},
 Each worker resolves its own addresses. This supports, for example,
 \code{stats::sd(x)} and \code{stats::dnorm(x)}.
 
+A literal \code{pkg::name} can also capture an already resolved R export
+from a loaded namespace. Resolve the function and its dependencies in the
+caller first. Workers import these values for the current task without
+loading the package or its DLL. Active bindings, unresolved package
+promises, arbitrary native symbols and private package lookups are
+unsupported. Calling a function once on representative input often
+resolves its lazy dependencies.
+
 \code{then} schedules its function after a successful predecessor, without
 blocking a worker. It inherits the predecessor's input sharing policy.
 Nested worker submission is unsupported. Cancellation is

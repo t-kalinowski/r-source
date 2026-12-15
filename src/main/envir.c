@@ -93,6 +93,7 @@
 
 #define R_USE_SIGNALS 1
 #include <Defn.h>
+#include <Rthreadbridge.h>
 #include <Internal.h>
 #include <R_ext/ObjectTable.h>
 
@@ -4481,6 +4482,14 @@ attribute_hidden SEXP R_getNSValue(SEXP call, SEXP ns, SEXP name, int exported)
     else {
 	SEXP pkg = checkNSname(call, ns);
 	ns = R_findVarInFrame(R_NamespaceRegistry, pkg);
+	if (R_thread_worker) {
+	    SEXP value = exported ?
+		R_thread_export(pkg, checkVarName(call, name)) : R_UnboundValue;
+	    if (value != R_UnboundValue) return value;
+	    if (ns == R_UnboundValue)
+		errorcall(call, "namespace export from '%s' was not captured",
+			  EncodeChar(PRINTNAME(pkg)));
+	}
 	if (ns == R_UnboundValue)
 	    ns = callR1(R_loadNamespaceSymbol, pkg);
 	PROTECT(ns);

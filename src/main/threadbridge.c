@@ -29,6 +29,11 @@ typedef struct {
     int locked, missing;
 } RTBinding;
 
+typedef struct RTImport {
+    size_t package, name, value;
+    struct RTImport *next;
+} RTImport;
+
 typedef struct RTBuffer RTBuffer;
 struct RTBuffer {
     RTRelease release;
@@ -57,6 +62,7 @@ typedef struct {
 struct RTGraph {
     RTRelease release;
     unsigned long generation;
+    RTImport *imports;
     RTNode *nodes;
     size_t count, capacity, root, environment;
     size_t descriptor_bytes, shared_bytes;
@@ -89,6 +95,7 @@ typedef struct { RTGraph *graph; SEXP cache; int depth; } RTRestore;
 static R_altrep_class_t rt_integer, rt_real, rt_logical, rt_raw, rt_complex;
 static RTEnqueue rt_enqueue;
 static void *rt_origin;
+static SEXP rt_imports;
 #define RT_BUCKETS 1024
 static RTBuffer *rt_pinned[RT_BUCKETS];
 static size_t rt_pinned_bytes, rt_detached_bytes;
@@ -295,6 +302,11 @@ attribute_hidden size_t R_thread_detached_bytes(void) { return rt_detached_bytes
 static void rt_destroy_graph(RTRelease *item)
 {
     RTGraph *g = (RTGraph *) item;
+    while (g->imports) {
+        RTImport *entry = g->imports;
+        g->imports = entry->next;
+        free(entry);
+    }
     for (size_t i = 0; i < g->count; i++) {
         RTNode *n = g->nodes + i;
         free(n->text);
@@ -468,7 +480,7 @@ static void rt_lookup(RTCapture *c, SEXP sym, SEXP env, int function_position)
         error("thread capture cannot access .GlobalEnv dynamically; reference lexical variables directly");
     for (SEXP rho = env; rho != R_EmptyEnv && rho != R_NilValue;
          rho = ENCLOS(rho)) {
-        if (rho == R_BaseEnv || rho == R_BaseNamespace) return;
+        if (rho == R_BaseEnv || rho == R_BaseNamespace || rho == c->stats) return;
         if (RT_USER_DATABASE(rho))
             error("thread capture does not support database environments");
         R_BindingType_t kind = R_GetBindingType(sym, rho);
@@ -488,6 +500,87 @@ static void rt_lookup(RTCapture *c, SEXP sym, SEXP env, int function_position)
         /* Preserve this data binding and continue: findFun() would skip it. */
     }
     /* A name that is local at evaluation time need not exist at capture time. */
+}
+
+/* Imports are job-local and rooted by execute_task. Never register a
+   namespace, look up a DLL or run a package loader in a worker. */
+attribute_hidden SEXP R_thread_begin_imports(RTGraph *input, RTGraph *dependency)
+{
+    rt_imports = input->imports || (dependency && dependency->imports) ?
+        R_NewEnv(R_EmptyEnv, TRUE, 9) : R_NilValue;
+    return rt_imports;
+}
+
+attribute_hidden void R_thread_end_imports(void) { rt_imports = NULL; }
+
+attribute_hidden SEXP R_thread_export(SEXP pkg, SEXP name)
+{
+    if (!rt_imports || rt_imports == R_NilValue) return R_UnboundValue;
+    SEXP table = findVarInFrame(rt_imports, pkg);
+    return table == R_UnboundValue ? R_UnboundValue : findVarInFrame(table, name);
+}
+
+static SEXP rt_literal_name(SEXP x)
+{
+    if (x != R_UnboundValue && TYPEOF(x) == SYMSXP) return x;
+    if (TYPEOF(x) == STRSXP && XLENGTH(x) == 1 && STRING_ELT(x, 0) != NA_STRING)
+        return installTrChar(STRING_ELT(x, 0));
+    return R_NilValue;
+}
+
+/* Capture must not run an active binding, force a promise or cause package
+   startup as a side effect of inspecting an unevaluated expression. */
+static SEXP rt_resolved_binding(SEXP env, SEXP name)
+{
+    R_BindingType_t type = R_GetBindingType(name, env);
+    if (type == R_BindingTypeUnbound) return R_UnboundValue;
+    if (type == R_BindingTypeActive)
+        error("thread capture does not support active binding '%s'", CHAR(PRINTNAME(name)));
+    SEXP value = R_GetVarLocValue(R_findVarLocInFrame(env, name));
+    if (TYPEOF(value) == PROMSXP) {
+        value = PRVALUE(value);
+        if (value == R_UnboundValue)
+            error("resolve namespace binding '%s' in the caller before submission",
+                  CHAR(PRINTNAME(name)));
+    }
+    return value;
+}
+
+static void rt_capture_import(RTCapture *c, SEXP args)
+{
+    if (length(args) != 2) return;
+    SEXP pkg = rt_literal_name(CAR(args)), name = rt_literal_name(CADR(args));
+    if (pkg == R_NilValue || name == R_NilValue ||
+        pkg == R_BaseSymbol || pkg == install("stats")) return;
+    SEXP ns = findVarInFrame(R_NamespaceRegistry, pkg);
+    SEXP value = R_UnboundValue;
+    if (R_thread_worker) {
+        /* A closure returned to a continuation can use the same imports. */
+        value = R_thread_export(pkg, name);
+    } else if (ns != R_UnboundValue) {
+        SEXP info = rt_resolved_binding(ns, install(".__NAMESPACE__."));
+        SEXP exports = rt_resolved_binding(info, install("exports"));
+        SEXP sym = rt_literal_name(rt_resolved_binding(exports, name));
+        if (sym == R_NilValue)
+            error("'%s' is not exported by '%s'", CHAR(PRINTNAME(name)), CHAR(PRINTNAME(pkg)));
+        for (SEXP env = ns; env != R_EmptyEnv && env != R_GlobalEnv; env = ENCLOS(env)) {
+            value = rt_resolved_binding(env, sym);
+            if (value != R_UnboundValue) break;
+        }
+    }
+    if (value == R_UnboundValue) return;
+    RTGraph *g = c->graph;
+    size_t pid = rt_capture_node(c, pkg), sid = rt_capture_node(c, name);
+    for (RTImport *p = g->imports; p; p = p->next)
+        if (p->package == pid && p->name == sid) return;
+    RTImport *entry = rt_allocate(g, 1, sizeof(*entry));
+    entry->package = pid;
+    entry->name = sid;
+    entry->next = g->imports;
+    g->imports = entry;
+    PROTECT(value);
+    entry->value = rt_capture_node(c, value);
+    UNPROTECT(1);
 }
 
 static void rt_scan(RTCapture *c, SEXP expr, SEXP env, const RTBound *bound)
@@ -522,7 +615,7 @@ static void rt_scan(RTCapture *c, SEXP expr, SEXP env, const RTBound *bound)
                    args != R_NilValue) {
             rt_scan(c, CAR(args), env, bound);
         } else if (RT_IS_PRIMITIVE("::") || RT_IS_PRIMITIVE(":::")) {
-            /* Namespace lookup names are literals, not lexical variables. */
+            if (RT_IS_PRIMITIVE("::")) rt_capture_import(c, args);
         } else if (RT_IS_PRIMITIVE("for") && length(args) == 3) {
             RTBound local = { R_NilValue, CAR(args), bound, NULL, 0 };
             rt_scan(c, CADR(args), env, bound);
@@ -688,7 +781,7 @@ static size_t rt_capture_node(RTCapture *c, SEXP x)
     if (++c->depth > 512) error("thread snapshot is too deeply nested");
     size_t id;
     int type = TYPEOF(x);
-    if (type == EXTPTRSXP)
+    if (type == EXTPTRSXP || (OBJECT(x) && inherits(x, "NativeSymbolInfo")))
         error("thread capture does not support external pointers or futures; use then() for dependencies");
     if (OBJECT(x) && !rt_bytecode_metadata(c, x) && !rt_base_value(x))
         error("thread capture does not support this object class");
@@ -1137,8 +1230,21 @@ static SEXP rt_restore_node(RTRestore *r, size_t id)
     return result;
 }
 
-static void rt_lock_environments(RTRestore *r)
+static void rt_finish_restore(RTRestore *r)
 {
+    if (R_thread_worker) {
+        for (RTImport *p = r->graph->imports; p; p = p->next) {
+            SEXP pkg = rt_restore_node(r, p->package);
+            SEXP name = rt_restore_node(r, p->name);
+            SEXP table = findVarInFrame(rt_imports, pkg);
+            if (table == R_UnboundValue) {
+                table = PROTECT(R_NewEnv(R_EmptyEnv, TRUE, 9));
+                defineVar(pkg, table, rt_imports);
+                UNPROTECT(1);
+            }
+            defineVar(name, rt_restore_node(r, p->value), table);
+        }
+    }
     for (size_t i = 0; i < r->graph->count; i++) {
         RTNode *n = r->graph->nodes + i;
         if (n->type != ENVSXP) continue;
@@ -1161,7 +1267,7 @@ attribute_hidden void R_thread_restore_task(RTGraph *g, SEXP *expr, SEXP *env)
     RTRestore restore = { g, cache, 0 };
     SEXP code = rt_restore_node(&restore, g->root);
     SEXP parent = rt_restore_node(&restore, g->environment);
-    rt_lock_environments(&restore);
+    rt_finish_restore(&restore);
     SEXP scope = PROTECT(R_NewEnv(parent, TRUE, 29));
     *expr = code;
     *env = scope;
@@ -1175,7 +1281,7 @@ attribute_hidden SEXP R_thread_restore_value(RTGraph *g)
     SEXP cache = PROTECT(allocVector(VECSXP, (R_xlen_t)g->count));
     RTRestore restore = { g, cache, 0 };
     SEXP result = rt_restore_node(&restore, g->root);
-    rt_lock_environments(&restore);
+    rt_finish_restore(&restore);
     UNPROTECT(1);
     return result;
 }
