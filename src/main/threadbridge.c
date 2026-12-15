@@ -342,7 +342,10 @@ static void rt_copy_strings(RTBuffer *buffer, char *data)
 
 attribute_hidden void R_thread_graph_drop(RTGraph *g)
 {
-    rt_enqueue(&g->release);
+    /* Submitted graphs already belong to the main interpreter. Only
+       result graphs need a trip back to the producing worker. */
+    if (g->release.origin == rt_origin) g->release.destroy(&g->release);
+    else rt_enqueue(&g->release);
 }
 
 attribute_hidden size_t R_thread_graph_bytes(const RTGraph *g)

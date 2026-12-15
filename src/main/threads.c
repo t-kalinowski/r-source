@@ -86,7 +86,8 @@ struct RTTask {
 };
 struct RTWorker {
     pthread_t thread;
-    int initialized, failed, index, dirty, collect_requested;
+    pthread_cond_t wake;
+    int initialized, failed, index, idle, dirty, collect_requested;
     char error[RT_ERROR_SIZE];
     void *handle;
     int (*initialize)(RTEnqueue, void *, const RTStartup *, char *, size_t);
@@ -99,7 +100,7 @@ struct RTWorker {
 /* Only the original namespace uses this pool. Worker namespace copies remain
    unused. Every state transition is under pool_mutex; cancellation is atomic. */
 static pthread_mutex_t pool_mutex = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t pool_changed = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t main_wake = PTHREAD_COND_INITIALIZER;
 static RTWorker workers[RT_MAX_WORKERS];
 static int worker_count, pool_limit, pool_started, outstanding, reaping, shutting_down;
 static const char *worker_failure;
@@ -124,6 +125,26 @@ static const char *task_error(const RTTask *task)
 }
 
 static void cancel_task_locked(RTTask *);
+
+static void wake_worker_locked(RTWorker *worker)
+{
+    if (!worker->idle) return;
+    worker->idle = 0;
+    pthread_cond_signal(&worker->wake);
+}
+
+/* A submission needs at most one additional worker. Each dequeue hands
+   remaining work to another idle worker, including a whole fan-out from
+   one predecessor. Each worker must also wake for its own release queue. */
+static void dispatch_locked(void)
+{
+    if (detaching || !ready.head) return;
+    for (int i = 0; i < RT_MAX_WORKERS; ++i)
+        if (workers[i].idle && workers[i].index < pool_limit) {
+            wake_worker_locked(&workers[i]);
+            return;
+        }
+}
 
 /* A queued task is either ready to run or linked at its one unfinished
    predecessor. Completion splices the entire waiting list into the FIFO. */
@@ -180,6 +201,7 @@ static RTTask *finish_task_locked(RTTask *task)
     if (task->waiting.head) {
         enqueue_locked(&ready, task->waiting.head, task->waiting.tail);
         task->waiting.head = task->waiting.tail = NULL;
+        dispatch_locked();
     }
     schedule_reap_locked(task);
     /* Registered once, written once, never drained. The event remains
@@ -189,7 +211,7 @@ static RTTask *finish_task_locked(RTTask *task)
     /* Result buffers have independent leases. Release dependencies as soon
        as the consumer finishes, even while its own handle is still live. */
     RTTask *orphan = release_dependency_locked(task);
-    pthread_cond_broadcast(&pool_changed);
+    pthread_cond_signal(&main_wake);
     return orphan;
 }
 
@@ -202,7 +224,6 @@ static void cancel_task_locked(RTTask *task)
         task->state = RT_CANCELLED;
         task = finish_task_locked(task);
     }
-    pthread_cond_broadcast(&pool_changed);
 }
 
 static void notify_main(void)
@@ -224,10 +245,13 @@ static void queue_release(RTRelease *item)
     RTRelease **head = worker ? &worker->releases : &main_releases;
     item->next = *head;
     *head = item;
-    if (worker) worker->dirty = 1;
-    pthread_cond_broadcast(&pool_changed);
+    int notify = !worker && !item->next;
+    if (worker) {
+        worker->dirty = 1;
+        wake_worker_locked(worker);
+    }
     pthread_mutex_unlock(&pool_mutex);
-    if (!worker) notify_main();
+    if (notify) notify_main();
 }
 
 static void reap_main(void)
@@ -280,7 +304,7 @@ static void drain_notifications(void *unused)
     reap_main();
 }
 
-static int condition_wait(void)
+static int condition_wait(pthread_cond_t *condition)
 {
     struct timespec until;
     clock_gettime(CLOCK_REALTIME, &until);
@@ -289,7 +313,7 @@ static int condition_wait(void)
         ++until.tv_sec;
         until.tv_nsec -= 1000000000;
     }
-    return pthread_cond_timedwait(&pool_changed, &pool_mutex, &until);
+    return pthread_cond_timedwait(condition, &pool_mutex, &until);
 }
 
 static void quiesce(int all)
@@ -311,29 +335,29 @@ static void quiesce(int all)
             for (RTTask *task = all_tasks; task; task = task->next)
                 if (!terminal(task->state) && (all || task->borrows_main))
                     cancel_task_locked(task);
-            pthread_cond_broadcast(&pool_changed);
         }
-        condition_wait();
+        condition_wait(&main_wake);
     }
     /* Shutdown also waits for idle collection. Worker views
        borrow for one job, so ordinary native entry needs no worker GC. */
     while (all) {
         int waiting = 0;
         for (int i = 0; i < RT_MAX_WORKERS; ++i) {
-            if (workers[i].dirty || workers[i].releases)
+            if (workers[i].dirty || workers[i].releases) {
                 workers[i].collect_requested = 1;
+                wake_worker_locked(&workers[i]);
+            }
             waiting |= workers[i].collect_requested;
         }
         if (!waiting) break;
-        pthread_cond_broadcast(&pool_changed);
-        condition_wait();
+        condition_wait(&main_wake);
     }
     pthread_mutex_unlock(&pool_mutex);
     reap_main();
     int ok = !R_thread_pinned_bytes() || R_thread_detach_inputs();
     pthread_mutex_lock(&pool_mutex);
     detaching = 0;
-    pthread_cond_broadcast(&pool_changed);
+    dispatch_locked();
     pthread_mutex_unlock(&pool_mutex);
     if (!ok) error("cannot detach shared thread input");
 }
@@ -348,7 +372,7 @@ static void shutdown_pool(void)
     for (RTTask *task = all_tasks; task; task = task->next)
         if (!terminal(task->state))
             atomic_store_explicit(&task->cancel, 1, memory_order_relaxed);
-    pthread_cond_broadcast(&pool_changed);
+    dispatch_locked();
     pthread_mutex_unlock(&pool_mutex);
     quiesce(1);
 }
@@ -384,9 +408,10 @@ static void *worker_main(void *data)
     if (!worker->initialize(queue_release, worker, &startup,
                             worker->error, sizeof(worker->error)))
         goto failed;
+    pthread_cond_init(&worker->wake, NULL);
     pthread_mutex_lock(&pool_mutex);
     worker->initialized = 1;
-    pthread_cond_broadcast(&pool_changed);
+    pthread_cond_signal(&main_wake);
     for (;;) {
         if (worker->releases) {
             RTRelease *items = worker->releases;
@@ -406,17 +431,21 @@ static void *worker_main(void *data)
             worker->collect();
             pthread_mutex_lock(&pool_mutex);
             worker->collect_requested = 0;
-            pthread_cond_broadcast(&pool_changed);
+            pthread_cond_signal(&main_wake);
             continue;
         }
         RTTask *task = !detaching && worker->index < pool_limit ? ready.head : NULL;
         if (!task) {
+            worker->idle = 1;
             if (worker->dirty) {
-                if (condition_wait() == ETIMEDOUT) worker->collect_requested = 1;
-            } else pthread_cond_wait(&pool_changed, &pool_mutex);
+                if (condition_wait(&worker->wake) == ETIMEDOUT)
+                    worker->collect_requested = 1;
+            } else pthread_cond_wait(&worker->wake, &pool_mutex);
+            worker->idle = 0;
             continue;
         }
         dequeue_locked(task);
+        dispatch_locked();
         task->worker = worker;
         if (cancellation_requested(task)) task->state = RT_CANCELLED;
         else if (task->dependency && task->dependency->state != RT_SUCCESS) {
@@ -454,7 +483,7 @@ static void *worker_main(void *data)
 failed:
     pthread_mutex_lock(&pool_mutex);
     worker->failed = worker->initialized = 1;
-    pthread_cond_broadcast(&pool_changed);
+    pthread_cond_signal(&main_wake);
     pthread_mutex_unlock(&pool_mutex);
     return NULL;
 }
@@ -738,7 +767,7 @@ static void grow_pool(int count)
         for (int i = first; i < launched; i++) {
             RTWorker *worker = &workers[i];
             while (!worker->initialized)
-                pthread_cond_wait(&pool_changed, &pool_mutex);
+                pthread_cond_wait(&main_wake, &pool_mutex);
             if (!worker->failed) worker->index = worker_count++;
             else if (!worker_failure) worker_failure = worker->error;
         }
@@ -785,7 +814,7 @@ static void initialize_pool(int count)
     if (pool_limit != count) {
         pthread_mutex_lock(&pool_mutex);
         pool_limit = count;
-        pthread_cond_broadcast(&pool_changed);
+        dispatch_locked();
         pthread_mutex_unlock(&pool_mutex);
     }
 }
@@ -830,7 +859,6 @@ static void future_finalizer(SEXP future)
     if (!terminal(task->state) && !task->dependent_refs)
         cancel_task_locked(task);
     schedule_reap_locked(task);
-    pthread_cond_broadcast(&pool_changed);
     pthread_mutex_unlock(&pool_mutex);
     R_ClearExternalPtr(future);
     notify_main();
@@ -874,7 +902,7 @@ static SEXP submit(SEXP expr, SEXP env, RTTask *dependency, int shared)
     ++live_tasks;
     enqueue_locked(task_queue(task), task, task);
     ++outstanding;
-    pthread_cond_broadcast(&pool_changed);
+    dispatch_locked();
     pthread_mutex_unlock(&pool_mutex);
     UNPROTECT(2);
     return future;
@@ -904,7 +932,7 @@ SEXP attribute_hidden do_thread_wait(SEXP call, SEXP op, SEXP args, SEXP rho)
     RTTask *task = get_future(future);
     pthread_mutex_lock(&pool_mutex);
     while (!terminal(task->state)) {
-        condition_wait();
+        condition_wait(&main_wake);
         pthread_mutex_unlock(&pool_mutex);
         R_CheckUserInterrupt();
         pthread_mutex_lock(&pool_mutex);
@@ -965,7 +993,6 @@ SEXP attribute_hidden do_thread_cancel(SEXP call, SEXP op, SEXP args, SEXP rho)
     pthread_mutex_lock(&pool_mutex);
     int pending = !terminal(task->state);
     if (pending) cancel_task_locked(task);
-    pthread_cond_broadcast(&pool_changed);
     pthread_mutex_unlock(&pool_mutex);
     if (pending) notify_main();
     return ScalarLogical(pending);
@@ -994,7 +1021,7 @@ SEXP attribute_hidden do_thread_wait_any(SEXP call, SEXP op, SEXP args, SEXP rho
             reap_main();
             return ScalarReal((double) found + 1);
         }
-        condition_wait();
+        condition_wait(&main_wake);
         pthread_mutex_unlock(&pool_mutex);
         R_CheckUserInterrupt();
     }

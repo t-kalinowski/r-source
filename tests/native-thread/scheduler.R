@@ -37,4 +37,24 @@ for (i in 1:1000) last <- then(last, function(x) x + 1L)
 stopifnot(identical(wait(last), 1000L), identical(collect(), 1L))
 rm(last)
 stopifnot(identical(collect(), 0L))
+
+# Grow a pool with a queued predecessor. Its completion alone must wake
+# enough workers to run all of the continuations, without further submissions.
+busy <- background(repeat {})
+while (thread_status(busy) == "queued") {}
+root <- background(1L)
+children <- lapply(1:7, function(i) then(root, function(x) repeat {}))
+options(threads = 8L)
+invisible(thread_event_fd())
+while (any(vapply(children, thread_status, "") == "queued")) {}
+stopifnot(all(vapply(children, thread_status, "") == "running"),
+          identical(wait(root), 1L), all(vapply(children, cancel, FALSE)),
+          cancel(busy))
+for (f in c(list(busy), children))
+    stopifnot(inherits(try(wait(f), silent = TRUE), "try-error"))
+options(threads = 1L)
+for (i in 1:50) {
+    f <- background(1L)
+    stopifnot(identical(wait(f), 1L), thread_info(f)[["worker"]] == 1)
+}
 cat("Task lifetimes, queued cancellation, fan-out and chains passed\n")
