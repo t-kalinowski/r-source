@@ -1687,11 +1687,11 @@ static SEXP rt_restore_node(RTRestore *r, size_t id)
 
 /* A worker sees a local, already successful future. There is no address
    for native code to dereference and no route back to the pool mutex. */
-attribute_hidden SEXP R_thread_dependency_value(SEXP future)
+attribute_hidden SEXP R_thread_dependency_box(SEXP future)
 {
     if (!rt_task || TYPEOF(future) != EXTPTRSXP || R_ExternalPtrTag(future) != rt_task)
         error("expected a captured native thread future");
-    return VECTOR_ELT(R_ExternalPtrProtected(future), 0);
+    return R_ExternalPtrProtected(future);
 }
 
 static void rt_finish_restore(RTRestore *r)

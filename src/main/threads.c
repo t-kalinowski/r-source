@@ -1079,11 +1079,18 @@ SEXP attribute_hidden do_thread_then(SEXP call, SEXP op, SEXP args, SEXP rho)
     return submit(CADR(args), CADDR(args), dependency->shared, R_NilValue, 0);
 }
 
+static SEXP thread_value(SEXP box)
+{
+    /* Restore visibility last, including after a reentrant warning handler. */
+    R_Visible = LOGICAL_ELT(VECTOR_ELT(box, 2), 0) == TRUE;
+    return VECTOR_ELT(box, 0);
+}
+
 SEXP attribute_hidden do_thread_wait(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
     SEXP future = CAR(args);
-    if (R_thread_worker) return R_thread_dependency_value(future);
+    if (R_thread_worker) return thread_value(R_thread_dependency_box(future));
     RTTask *task = get_future(future);
     pthread_mutex_lock(&pool_mutex);
     while (!terminal(task->state)) {
@@ -1119,20 +1126,20 @@ SEXP attribute_hidden do_thread_wait(SEXP call, SEXP op, SEXP args, SEXP rho)
             R_signalWarningCondition(VECTOR_ELT(warnings, i));
         UNPROTECT(2);
     }
-    SEXP value = VECTOR_ELT(box, 0);
     if (state == RT_FAILED) {
+        SEXP value = VECTOR_ELT(box, 0);
         if (XLENGTH(value) > 1 && isLanguage(VECTOR_ELT(value, 1)))
             call = VECTOR_ELT(value, 1);
         R_signalErrorCondition(value, call);
     }
-    return value;
+    return thread_value(box);
 }
 
 SEXP attribute_hidden do_thread_status(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
     if (R_thread_worker) {
-        R_thread_dependency_value(CAR(args));
+        R_thread_dependency_box(CAR(args));
         return PRIMVAL(op) == 0 ? R_TrueValue : mkString("succeeded");
     }
     RTTask *task = get_future(CAR(args));

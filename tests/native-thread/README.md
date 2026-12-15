@@ -53,6 +53,7 @@ make -j4 check
 | --- | --- |
 | `startup.R`, `capacity.R`, `width.R` | Launchers, eight workers and configured pool width. |
 | `thread-core.R`, `scheduler.R`, `dependencies.R`, `completion.R` | Concurrent R evaluation, dependency graphs, errors and completion ordering. |
+| `visibility.R`, `warnings.R`, `conditions.R` | Result visibility, reentrant warning delivery and typed errors. |
 | `lapply-compat.R`, `map.R`, `map-capture.R` | Serial and parallel mapping, single capture, alias identity, names, dots, dependencies and failure recovery. |
 | `jit.R` | First-call compilation of background functions, loops and maps, including disabled JIT and lazy bindings. |
 | `lookups.R` | Literal lexical lookups, function lookup past data, explicit environments, promises and masked operators. |

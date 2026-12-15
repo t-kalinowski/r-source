@@ -11,7 +11,7 @@ wait <- function(future) .Internal(threadWait(future))
 .thread_eval <- function(expr) {
     failure <- NULL
     warnings <- list()
-    value <- tryCatch(
+    result <- withVisible(tryCatch(
         withCallingHandlers(expr, warning = function(w) {
             warnings[[length(warnings) + 1L]] <<- w
             tryInvokeRestart("muffleWarning")
@@ -21,8 +21,8 @@ wait <- function(future) .Internal(threadWait(future))
             class(e) <- c("thread_error", class(e))
             e
         }
-    )
-    list(failure, list(value, warnings))
+    ))
+    list(failure, list(result$value, warnings, result$visible))
 }
 
 resolved <- function(future) .Internal(threadResolved(future))

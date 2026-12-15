@@ -120,7 +120,9 @@ wait(both)
 | `thread_events()` | Watch multiple futures on one descriptor. Add a future and optional data with `add()`, retrieve completed registrations with `poll()`, and count remaining futures with `pending()`. |
 | `thread_poll()` | Drain notifications and release completed origin-owned resources on the main interpreter. |
 
-Waiting on a cancelled future signals `thread_cancelled`. Cancellation is
+Waiting preserves the expression's visibility, including on repeated
+waits and when a dependent job reads the result. Waiting on a cancelled
+future signals `thread_cancelled`. Cancellation is
 cooperative through R's interrupt checks. A long primitive may
 finish before observing it. It does not terminate an OS thread or jump across
 interpreters. After an unreachable future is finalized by GC, it requests

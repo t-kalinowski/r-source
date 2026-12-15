@@ -144,10 +144,10 @@ index 50e84945..568b3561 100644
    `rlang::hash(list(keyResult, cacheHint))`. The cache is resolved by
 diff --git a/tests/testthat/test-native-threads.R b/tests/testthat/test-native-threads.R
 new file mode 100644
-index 00000000..db582a51
+index 00000000..8841561b
 --- /dev/null
 +++ b/tests/testthat/test-native-threads.R
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,72 @@
 +test_that("ExtendedTask accepts native futures and preserves invocation order", {
 +  skip_if_not(exists("thread_event_fd", baseenv()))
 +  withr::local_options(list(threads = 2L))
@@ -211,4 +211,12 @@ index 00000000..db582a51
 +  }
 +  values <- vapply(tasks, function(task) isolate(task$result()), 0L)
 +  expect_identical(values, seq_along(tasks) * seq_along(tasks))
++})
++
++test_that("ExtendedTask preserves invisible native results", {
++  skip_if_not(exists("thread_events", baseenv()))
++  task <- ExtendedTask$new(function() background(invisible(42L), shared = FALSE))
++  task$invoke()
++  while (isolate(task$status()) == "running") stopifnot(later::run_now(10))
++  expect_identical(withVisible(isolate(task$result())), withVisible(invisible(42L)))
 +})

@@ -155,7 +155,8 @@ document \file{doc/native-threads.md} for build instructions and limitations.
 }
 \value{
 \code{background} and \code{then} return a \code{thread_future} external pointer.
-\code{wait} returns the result or signals a \code{thread_error}. Ordinary
+\code{wait} returns the result with the expression's original visibility,
+including on repeated waits, or signals a \code{thread_error}. Ordinary
 list-based errors retain their original classes, call, message and fields
 when those fields can cross the bridge. Tracebacks are not collected.
 Cancellation signals \code{thread_cancelled}. If a predecessor failed or
