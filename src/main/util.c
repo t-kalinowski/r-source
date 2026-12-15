@@ -2765,7 +2765,7 @@ attribute_hidden SEXP do_crc64(SEXP call, SEXP op, SEXP args, SEXP rho)
 }
 
 static void
-bincode(double *x, R_xlen_t n, double *breaks, int nb,
+bincode(const double *x, R_xlen_t n, const double *breaks, int nb,
 	int *code, int right, int include_border)
 {
     int lo, hi, nb1 = nb - 1, new;
@@ -2818,7 +2818,7 @@ attribute_hidden SEXP do_bincode(SEXP call, SEXP op, SEXP args, SEXP rho)
     if (sl == NA_INTEGER) error(_("invalid '%s' argument"), "include.lowest");
     SEXP codes;
     PROTECT(codes = allocVector(INTSXP, n));
-    bincode(REAL(x), n, REAL(breaks), nB, INTEGER(codes), sr, sl);
+    bincode(REAL_RO(x), n, REAL_RO(breaks), nB, INTEGER(codes), sr, sl);
     UNPROTECT(3);
     return codes;
 }
@@ -2832,7 +2832,7 @@ attribute_hidden SEXP do_tabulate(SEXP call, SEXP op, SEXP args, SEXP rho)
     int nb = asInteger(nbin);
     if (nb == NA_INTEGER || nb < 0)
 	error(_("invalid '%s' argument"), "nbin");
-    int *x = INTEGER(in);
+    const int *x = INTEGER_RO(in);
     SEXP ans;
 #ifdef LONG_VECTOR_SUPPORT
     if (n > INT_MAX) {

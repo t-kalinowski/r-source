@@ -698,7 +698,7 @@ static const char * const thread_primitives[] = {
     "tanpi", "atan2", "lbeta", "beta", "lchoose", "choose", "psigamma",
     "Re", "Im", "Mod", "Arg", "Conj", "sum", "min", "max", "prod", "mean",
     "range", "cumsum", "cumprod", "cummax", "cummin", "colSums",
-    "colMeans", "rowSums", "rowMeans", "tabulate", "findInterval",
+    "colMeans", "rowSums", "rowMeans", "bincode", "tabulate", "findInterval",
     "as.character", "as.integer", "as.double", "as.numeric", "as.complex",
     "as.logical", "as.raw", "as.call", "storage.mode<-",
     "asCharacterFactor", "as.vector", "paste", "paste0", "nchar", "nzchar",

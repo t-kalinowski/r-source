@@ -334,7 +334,7 @@ Higher-order functions calling the generic from base use the captured
 global frame when S3 lookup reaches the global environment. Worker-local
 methods still take precedence. Package registration tables and methods
 for computed generic names are not imported. The base method table retains
-its lazy bindings. Data frames, factors, ordered
+its lazy bindings. Data frames, frequency tables, numeric summaries, factors, ordered
 factors, dates, timestamps, durations, formulas, terms, QR decompositions, eigendecompositions and
 linear and generalized linear models can cross the bridge, including
 their summaries and the family closures in a GLM. A formula captures its transformation
@@ -370,6 +370,10 @@ access to the original vectors and write to new output vectors.
 Callbacks from `optim()`, `optimize()`, `uniroot()` and `integrate()` run
 in the same worker as the numerical routine and follow the same effect
 policy. Simulated annealing requires an explicit seed in that job.
+Workers can compute bins and frequency tables with `cut()`, `tabulate()`
+and `table()`. Radix ordering reads numeric and logical keys in place.
+It uses private storage for tie groups and a worker-local table of
+string pointers for character keys.
 The worker checks routine identity and arity.
 The `.External` and `.External2` interfaces share a registration type, so
 the worker also checks the calling convention. A package can opt in

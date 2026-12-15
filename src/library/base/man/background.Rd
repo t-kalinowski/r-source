@@ -76,7 +76,7 @@ Workers use the upstream evaluator and private collectors. S3 dispatch uses
 worker-local methods. A user-defined generic with a literal call such as
 \code{UseMethod("label")} also captures \code{label.*} method bindings
 from ordinary lexical frames, including \code{label.default}.
-Supported values include data frames, factors, dates,
+Supported values include data frames, tables, numeric summaries, factors, dates,
 formulas, linear and generalized linear models, their summaries,
 QR decompositions and eigendecompositions.
 Application classes, S4 dispatch, native extension

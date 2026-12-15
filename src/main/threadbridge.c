@@ -1127,6 +1127,8 @@ static int rt_base_value(SEXP x)
         const char *first = CHAR(STRING_ELT(cls, 0)), *last = CHAR(STRING_ELT(cls, 1));
         return (TYPEOF(x) == INTSXP && !strcmp(first, "ordered") && !strcmp(last, "factor")) ||
                (numeric && !strcmp(first, "POSIXct") && !strcmp(last, "POSIXt")) ||
+               (numeric && !strcmp(last, "table") &&
+                (!strcmp(first, "summaryDefault") || !strcmp(first, "xtabs"))) ||
                (TYPEOF(x) == VECSXP && !strcmp(last, "lm") &&
                 (!strcmp(first, "mlm") || !strcmp(first, "glm"))) ||
                (TYPEOF(x) == LANGSXP && !strcmp(first, "terms") && !strcmp(last, "formula"));
@@ -1143,6 +1145,7 @@ static int rt_base_value(SEXP x)
         return 0;
     }
     return (TYPEOF(x) == LANGSXP && !strcmp(name, "formula")) ||
+           ((numeric || TYPEOF(x) == STRSXP) && !strcmp(name, "table")) ||
            (TYPEOF(x) == INTSXP && (!strcmp(name, "omit") || !strcmp(name, "exclude"))) ||
            (TYPEOF(x) == INTSXP && !strcmp(name, "factor")) ||
            (numeric && (!strcmp(name, "Date") || !strcmp(name, "difftime")));
