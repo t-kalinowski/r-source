@@ -11,6 +11,7 @@
 # include <config.h>
 #endif
 #include <Defn.h>
+#include <Internal.h>
 #include <Rthreadbridge.h>
 #include <R_ext/Altrep.h>
 #include <stdint.h>
@@ -162,7 +163,7 @@ static void *rt_allocate(RTGraph *g, size_t n, size_t size)
     size_t bytes = n * size;
     void *p = calloc(bytes ? bytes : 1, 1);
     if (!p) error("cannot allocate thread snapshot");
-    g->descriptor_bytes += bytes;
+    if (g) g->descriptor_bytes += bytes;
     return p;
 }
 
@@ -295,13 +296,19 @@ static void rt_drop(RTBuffer *buffer)
     else rt_enqueue(&buffer->release);
 }
 
-static RTBuffer *rt_new_buffer(RTGraph *g, RTNode *node)
+static RTBuffer *rt_alloc_buffer(RTGraph *g, R_xlen_t length)
 {
     RTBuffer *buffer = rt_allocate(g, 1, sizeof(*buffer));
     buffer->release.origin = rt_origin;
     buffer->release.destroy = rt_destroy_buffer;
     buffer->references = 1;
-    buffer->length = (R_xlen_t) node->length;
+    buffer->length = length;
+    return buffer;
+}
+
+static RTBuffer *rt_new_buffer(RTGraph *g, RTNode *node)
+{
+    RTBuffer *buffer = rt_alloc_buffer(g, (R_xlen_t)node->length);
     buffer->bytes = node->bytes;
     node->buffer = buffer;
     return buffer;
@@ -1085,12 +1092,11 @@ static int rt_base_value(SEXP x)
            ((TYPEOF(x) == REALSXP || TYPEOF(x) == INTSXP) && !strcmp(name, "Date"));
 }
 
-static char *rt_alloc_scalars(RTGraph *g, RTNode *n, int type)
+static char *rt_alloc_scalars(RTGraph *g, RTBuffer *buffer, int type)
 {
     size_t size = rt_element_size(type);
-    n->bytes = n->length * size;
-    RTBuffer *buffer = rt_new_buffer(g, n);
-    char *data = rt_allocate(g, n->length, size);
+    char *data = rt_allocate(g, buffer->length, size);
+    buffer->bytes = buffer->length * size;
     buffer->scalar_type = type;
     buffer->data = data;
     rt_snapshot_bytes += buffer->bytes;
@@ -1111,7 +1117,7 @@ static int rt_capture_scalars(RTGraph *g, RTNode *n, SEXP list)
     for (size_t i = 0; i < n->length; i++)
         if (!rt_plain_scalar(items[i], type)) return 0;
     size_t size = rt_element_size(type);
-    char *data = rt_alloc_scalars(g, n, type);
+    char *data = rt_alloc_scalars(g, rt_new_buffer(g, n), type);
     for (size_t i = 0; i < n->length; i++)
         memcpy(data + i * size, DATAPTR_RO(items[i]), size);
     return 1;
@@ -1144,7 +1150,8 @@ static int rt_capture_list_view(RTCapture *c, RTNode *n, SEXP x)
         n->buffer = buffer;
         c->graph->shared_bytes += buffer->bytes;
     } else {
-        char *data = rt_alloc_scalars(c->graph, n, buffer->scalar_type);
+        RTBuffer *copy = rt_new_buffer(c->graph, n);
+        char *data = rt_alloc_scalars(c->graph, copy, buffer->scalar_type);
         memcpy(data, buffer->data, buffer->bytes);
     }
     return 1;
@@ -1475,6 +1482,56 @@ static void rt_lease_finalizer(SEXP ptr)
     if (!buffer) return;
     R_ClearExternalPtr(ptr);
     rt_drop(buffer);
+}
+
+/* Batches arrive in completion order, but mtlapply stores them in input
+   order. Concatenate packed results without allocating scalar headers.
+   Other batches contain ordinary local references, including NULLs. */
+SEXP attribute_hidden do_thread_combine(SEXP call, SEXP op, SEXP args, SEXP rho)
+{
+    checkArity(op, args);
+    SEXP parts = CAR(args), labels = CADR(args);
+    R_xlen_t count = XLENGTH(parts), length = 0;
+    int type = 0;
+    for (R_xlen_t i = 0; i < count; i++) {
+        SEXP part = VECTOR_ELT(parts, i);
+        if (TYPEOF(part) != VECSXP || XLENGTH(part) > R_XLEN_T_MAX - length)
+            error("invalid native thread map result");
+        length += XLENGTH(part);
+        int packed = ALTREP(part) && R_altrep_inherits(part, rt_list) &&
+            R_altrep_data2(part) == R_NilValue ? rt_buffer(part)->scalar_type : 0;
+        if (!i) type = packed;
+        else if (type != packed) type = 0;
+    }
+    SEXP result;
+    if (type) {
+        SEXP ptr = PROTECT(R_MakeExternalPtr(NULL, R_NilValue, R_NilValue));
+        R_RegisterCFinalizerEx(ptr, rt_lease_finalizer, TRUE);
+        RTBuffer *buffer = rt_alloc_buffer(NULL, length);
+        R_SetExternalPtrAddr(ptr, buffer);
+        char *data = rt_alloc_scalars(NULL, buffer, type);
+        for (R_xlen_t i = 0; i < count; i++) {
+            RTBuffer *part = rt_buffer(VECTOR_ELT(parts, i));
+            memcpy(data, part->data, part->bytes);
+            data += part->bytes;
+        }
+        result = R_new_altrep(rt_list, ptr, R_NilValue);
+        UNPROTECT(1);
+    } else {
+        result = PROTECT(allocVector(VECSXP, length));
+        R_xlen_t at = 0;
+        for (R_xlen_t i = 0; i < count; i++) {
+            SEXP part = VECTOR_ELT(parts, i);
+            R_xlen_t n = XLENGTH(part);
+            for (R_xlen_t j = 0; j < n; j++)
+                SET_VECTOR_ELT(result, at++, VECTOR_ELT(part, j));
+        }
+        UNPROTECT(1);
+    }
+    PROTECT(result);
+    if (labels != R_NilValue) setAttrib(result, R_NamesSymbol, labels);
+    UNPROTECT(1);
+    return result;
 }
 
 /* Materialization clears data1. Until then, data2 may contain a partial

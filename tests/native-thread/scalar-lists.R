@@ -82,6 +82,24 @@ names(observed) <- as.character(seq_along(observed))
 stopifnot(identical(unserialize(serialize(observed, NULL)), observed))
 options(threads = 2L)
 
+# Assembling ordered batches must not unpack every result on the caller.
+# A fresh downstream job can reuse the joined payload.
+before <- used()
+mapped <- mtlapply(items, function(i) i + 1L)
+stopifnot(mapped[[1L]] == 2L, mapped[[n]] == n + 1L,
+          all(used() - before < n / 8))
+next_job <- background(mapped[[n]])
+stopifnot(wait(next_job) == n + 1L,
+          thread_info(next_job)[["input_shared_bytes"]] == n * 4,
+          thread_info(next_job)[["input_snapshot_bytes"]] < 16384L)
+mapped[[n]] <- 0L
+stopifnot(wait(next_job) == n + 1L, mapped[[n]] == 0L)
+ids <- setNames(1:1025, rep(c("a", NA, "b"), length.out = 1025L))
+for (fun in list(identity, function(i) if (i <= 129L) i else as.double(i),
+                 function(i) if (i <= 1000L) i else NULL)) {
+    stopifnot(identical(mtlapply(ids, fun), lapply(ids, fun)))
+}
+
 # A single non-scalar or attributed element must retain its representation.
 x <- as.list(1:128)
 for (item in list(NULL, 8, c(a = 12L), 1:2, factor("a"), as.Date("2025-01-01"))) {

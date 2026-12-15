@@ -83,21 +83,21 @@ mtlapply <- function(X, FUN, ...) {
     # Capture X, FUN and ... together once. Batches share the snapshot
     # but have their own evaluation frames, promises and cancellation.
     size <- ceiling(n / (4 * width))
-    answer <- vector("list", n)
-    names(answer) <- names(X)
-    starts <- seq.int(1, n, by = size)
+    labels <- names(X)
     pending <- .Internal(threadMap(quote(.Internal(threadLapply(
         .thread_values, FUN, .thread_offset, .thread_count, ...
     ))), environment(), X, size))
     on.exit(for (f in pending) cancel(f))
+    slots <- seq_along(pending)
+    parts <- vector("list", length(pending))
     while (length(pending)) {
         slot <- wait_any(pending)
-        start <- starts[[slot]]
-        answer[seq.int(start, min(start + size - 1, n))] <- wait(pending[[slot]])
+        # [[<- checks the entire RHS for cycles and would force lazy lists.
+        parts[slots[[slot]]] <- list(wait(pending[[slot]]))
         pending[[slot]] <- NULL
-        starts <- starts[-slot]
+        slots <- slots[-slot]
     }
-    answer
+    .Internal(threadCombine(parts, labels))
 }
 
 print.thread_future <- function(x, ...) {

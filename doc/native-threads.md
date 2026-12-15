@@ -191,6 +191,13 @@ function also references the whole list, the worker restores it in full.
 This avoids repeated capture even inside a native callback where borrowing
 input storage is disabled.
 
+The caller observes completions as they arrive, cancels pending siblings
+on failure and joins successful batches in input order. When every batch
+is a packed list of the same type, one contiguous copy of the packed
+values forms the answer. This avoids creating a scalar header per result
+until the caller reads those elements. Other batches contribute references
+to an ordinary list, including any `NULL` elements.
+
 ### No shared R object headers
 
 **A worker never reads another interpreter's SEXP header.** Ordinary R reads can
