@@ -918,6 +918,7 @@ static int rt_base_value(SEXP x)
     if (XLENGTH(cls) != 1) return 0;
     const char *name = CHAR(STRING_ELT(cls, 0));
     return (TYPEOF(x) == VECSXP && !strcmp(name, "data.frame")) ||
+           (TYPEOF(x) == VECSXP && !strcmp(name, "qr")) ||
            (TYPEOF(x) == INTSXP && !strcmp(name, "factor")) ||
            ((TYPEOF(x) == REALSXP || TYPEOF(x) == INTSXP) && !strcmp(name, "Date"));
 }

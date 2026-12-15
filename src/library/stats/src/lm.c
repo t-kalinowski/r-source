@@ -66,11 +66,11 @@ SEXP Cdqrls(SEXP x, SEXP y, SEXP tol, SEXP chk)
 	nprotect++;
     }
 
-    double *rptr = REAL(x);
+    const double *rptr = REAL_RO(x);
     for (R_xlen_t i = 0 ; i < XLENGTH(x) ; i++)
 	if(!R_FINITE(rptr[i])) error(_("NA/NaN/Inf in '%s'"), "x");
 
-    rptr = REAL(y);
+    rptr = REAL_RO(y);
     for (R_xlen_t i = 0 ; i < XLENGTH(y) ; i++)
 	if(!R_FINITE(rptr[i])) error(_("NA/NaN/Inf in '%s'"), "y");
 
@@ -92,7 +92,9 @@ SEXP Cdqrls(SEXP x, SEXP y, SEXP tol, SEXP chk)
     SET_VECTOR_ELT(ans, 7, tol);
 
     work = (double *) R_alloc(2 * p, sizeof(double));
-    F77_CALL(dqrls)(REAL(qr), &n, &p, REAL(y), &ny, &rtol,
+    /* dqrls and dqrsl only read y. The public Fortran declaration of
+       dqrls predates const-qualified inputs. */
+    F77_CALL(dqrls)(REAL(qr), &n, &p, (double *) REAL_RO(y), &ny, &rtol,
 		    REAL(coefficients), REAL(residuals), REAL(effects),
 		    &rank, INTEGER(pivot), REAL(qraux), work);
     SET_VECTOR_ELT(ans, 4, ScalarInteger(rank));

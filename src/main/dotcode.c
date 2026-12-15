@@ -758,7 +758,7 @@ static struct {
     DL_FUNC fun;
     int arity;
 } worker_calls[] = {
-    {"C_cor"}, {"C_cov"},
+    {"C_cor"}, {"C_cov"}, {"C_Cdqrls"},
     THREAD_DPQR("chisq"), THREAD_DPQR("exp"), THREAD_DPQR("geom"),
     THREAD_DPQR("pois"), THREAD_DPQR("t"), THREAD_DPQR("beta"),
     THREAD_DPQR("binom"), THREAD_DPQR("cauchy"), THREAD_DPQR("f"),
