@@ -737,6 +737,13 @@ static SEXP GetSrcLoc(SEXP srcref)
 
 static char errbuf[BUFSIZE + 1]; /* add 1 to leave room for a null byte */
 
+attribute_hidden void R_thread_reset_errors(void)
+{
+    errbuf[0] = '\0';
+    R_CollectWarnings = 0;
+    R_Warnings = R_NilValue;
+}
+
 #define ERRBUFCAT(txt) Rstrncat(errbuf, txt, BUFSIZE - strlen(errbuf))
 
 const char *R_curErrorBuf(void) {

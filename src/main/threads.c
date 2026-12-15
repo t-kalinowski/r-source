@@ -726,6 +726,10 @@ attribute_visible int R_thread_worker_execute(RTGraph *input, RTGraph *dependenc
     *copy_bytes = R_thread_end_task();
     if (!ok)
         snprintf(message, capacity, "%s", R_curErrorBuf());
+    /* A job can change these settings even when it leaves by a jump.
+       Reset before the next job or an idle collection can observe them. */
+    R_thread_reset_errors();
+    R_thread_reset_gc();
     R_ShowErrorMessages = show;
     worker_cancelled = NULL;
     worker_cancel_data = NULL;

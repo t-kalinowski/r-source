@@ -27,15 +27,15 @@ run_main_torture <- function() {
 run_main_torture()
 cat("PASS: main gctorture2(10), three captures/waits, compiled closure and lease graphs\n")
 
-# Leave torture enabled through worker result capture, then reset it in a
-# separate task on the same single-worker pool.
+# Leave torture enabled through result capture. The next job must start
+# with the ordinary worker settings.
 pending <- background({
     gctorture2(10)
     compiled(input)
 })
 result <- wait(pending)
 stopifnot(identical(result, expected))
-invisible(wait(background(gctorture2(0))))
+stopifnot(identical(wait(background(gctorture2(0))), 0L))
 rm(pending, result)
 gc()
 cat("PASS: worker gctorture2(10), compiled evaluation and result capture\n")

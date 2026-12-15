@@ -3191,6 +3191,15 @@ static void R_gc_no_finalizers(R_size_t size_needed)
 static double gctimes[5], gcstarttimes[5];
 static Rboolean gctime_enabled = FALSE;
 
+attribute_hidden void R_thread_reset_gc(void)
+{
+    gc_reporting = R_Verbose;
+    gctime_enabled = FALSE;
+    memset(gctimes, 0, sizeof(gctimes));
+    R_gc_torture(0, 0, FALSE);
+    init_gctorture();
+}
+
 /* this is primitive */
 attribute_hidden SEXP do_gctime(SEXP call, SEXP op, SEXP args, SEXP env)
 {
