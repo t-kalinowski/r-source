@@ -6,6 +6,16 @@ background <- function(expr, envir = parent.frame(), shared = TRUE)
 
 wait <- function(future) .Internal(threadWait(future))
 
+# The status bit distinguishes a thrown error from an error object returned
+# as ordinary data. Keep user handlers inside the evaluation boundary.
+.thread_eval <- function(expr) {
+    tryCatch(list(TRUE, expr), error = function(e) {
+        message <- conditionMessage(e)
+        class(e) <- c("thread_error", class(e))
+        list(FALSE, e, message)
+    })
+}
+
 resolved <- function(future) .Internal(threadResolved(future))
 
 cancel <- function(future) .Internal(threadCancel(future))

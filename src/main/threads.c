@@ -73,12 +73,12 @@ struct RTTask {
     atomic_int cancel;
     RTState state;
     int handle, dependent_refs, reap_queued, event_fd;
-    int shared, borrows_main;
+    int shared, borrows_main, dependency_failed;
     unsigned long sequence;
     size_t input_shared_bytes, input_snapshot_bytes;
     size_t result_shared_bytes, result_snapshot_bytes;
     RTWorker *worker;
-    char error[RT_ERROR_SIZE];
+    char *error;
 };
 struct RTWorker {
     pthread_t thread;
@@ -111,6 +111,12 @@ static pid_t pool_pid;
 static void future_finalizer(SEXP);
 
 static int terminal(RTState state) { return state >= RT_SUCCESS; }
+
+static const char *task_error(const RTTask *task)
+{
+    if (task->state == RT_CANCELLED) return "cancelled";
+    return task->error ? task->error : "could not allocate worker error message";
+}
 
 static void cancel_task_locked(RTTask *);
 
@@ -252,6 +258,7 @@ static void reap_main(void)
         else if (input || dead) {
             if (input) R_thread_graph_drop(input);
             if (result) R_thread_graph_drop(result);
+            if (dead) free(dead->error);
             free(dead);
         } else break;
     }
@@ -407,9 +414,10 @@ static void *worker_main(void *data)
         if (cancellation_requested(task)) task->state = RT_CANCELLED;
         else if (task->dependency && task->dependency->state != RT_SUCCESS) {
             task->state = RT_FAILED;
-            snprintf(task->error, sizeof(task->error), "dependency failed: %.4000s",
-                     task->dependency->state == RT_CANCELLED ? "cancelled" :
-                     task->dependency->error);
+            task->dependency_failed = 1;
+            snprintf(worker->error, sizeof(worker->error), "dependency failed: %.4000s",
+                     task_error(task->dependency));
+            task->error = strdup(worker->error);
         } else {
             task->state = RT_RUNNING;
             RTGraph *dependency = task->dependency ? task->dependency->result : NULL;
@@ -418,8 +426,9 @@ static void *worker_main(void *data)
             readers += task->borrows_main;
             pthread_mutex_unlock(&pool_mutex);
             int ok = worker->execute(task->input, dependency, &task->result,
-                                     task->error, sizeof(task->error),
+                                     worker->error, sizeof(worker->error),
                                      cancellation_requested, task);
+            if (!ok) task->error = strdup(worker->error);
             task->result_shared_bytes = R_thread_graph_shared_bytes(task->result);
             task->result_snapshot_bytes = R_thread_graph_bytes(task->result);
             pthread_mutex_lock(&pool_mutex);
@@ -597,6 +606,8 @@ attribute_visible int R_thread_worker_initialize(RTEnqueue enqueue, void *origin
 
 typedef struct {
     RTGraph *input, *dependency, *result;
+    char *message;
+    size_t capacity;
     int error;
 } RTExecution;
 
@@ -613,23 +624,29 @@ static void execute_task(void *data)
         defineVar(install(".thread_dependency_value"), value, env);
         UNPROTECT(1);
     }
-    SEXP value = PROTECT(R_tryEvalSilent(expr, env, &run->error));
-    if (!run->error) run->result = R_thread_capture_value(value);
-    UNPROTECT(4);
+    SEXP wrapper = PROTECT(eval(install(".thread_eval"), R_BaseNamespace));
+    SEXP call = PROTECT(lang2(wrapper, expr));
+    SEXP outcome = PROTECT(eval(call, env));
+    run->error = !asLogical(VECTOR_ELT(outcome, 0));
+    if (run->error)
+        snprintf(run->message, run->capacity, "%s",
+                 translateChar(STRING_ELT(VECTOR_ELT(outcome, 2), 0)));
+    run->result = R_thread_capture_value(VECTOR_ELT(outcome, 1));
+    UNPROTECT(6);
 }
 
 attribute_visible int R_thread_worker_execute(RTGraph *input, RTGraph *dependency,
         RTGraph **result, char *message, size_t capacity,
         int (*cancel)(void *), void *cancel_data)
 {
-    RTExecution run = {input, dependency, NULL, 0};
+    RTExecution run = {input, dependency, NULL, message, capacity, 0};
     worker_cancelled = cancel;
     worker_cancel_data = cancel_data;
     int show = R_ShowErrorMessages;
     R_ShowErrorMessages = 0;
     Rboolean ok = R_ToplevelExec(execute_task, &run);
     R_thread_end_task();
-    if (!ok || run.error)
+    if (!ok)
         snprintf(message, capacity, "%s", R_curErrorBuf());
     R_ShowErrorMessages = show;
     worker_cancelled = NULL;
@@ -872,8 +889,22 @@ SEXP attribute_hidden do_thread_wait(SEXP call, SEXP op, SEXP args, SEXP rho)
     RTState state = task->state;
     pthread_mutex_unlock(&pool_mutex);
     reap_main();
-    if (state == RT_CANCELLED) error("background evaluation was cancelled");
-    if (state == RT_FAILED) error("background evaluation failed: %s", task->error);
+    if (state == RT_CANCELLED || state == RT_FAILED) {
+        SEXP condition;
+        if (state == RT_CANCELLED)
+            condition = PROTECT(R_makeErrorCondition(call, "thread_error", "thread_cancelled",
+                                  0, "background evaluation was cancelled"));
+        else if (task->result) {
+            condition = PROTECT(R_thread_restore_value(task->result));
+            if (XLENGTH(condition) > 1 && isLanguage(VECTOR_ELT(condition, 1)))
+                call = VECTOR_ELT(condition, 1);
+        } else {
+            const char *kind = task->dependency_failed ? "thread_dependency_error" : NULL;
+            condition = PROTECT(R_makeErrorCondition(call, "thread_error", kind,
+                                  0, "background evaluation failed: %s", task_error(task)));
+        }
+        R_signalErrorCondition(condition, call);
+    }
     SEXP cached = R_ExternalPtrProtected(future);
     if (cached != R_NilValue) return VECTOR_ELT(cached, 0);
     SEXP box = PROTECT(allocVector(VECSXP, 1));

@@ -91,18 +91,19 @@ wait(g)                # 43
 | Primitive | Behavior |
 | --- | --- |
 | `background(expr, envir = parent.frame(), shared = TRUE)` | Capture lexical dependencies, enqueue work, return a future. Use `shared = FALSE` inside native callbacks. Initial pool creation is synchronous. |
-| `wait(future)` | Block for the result, report worker error text or cancellation, and cache the reconstructed result in the future. Original condition classes, calls and tracebacks are not transferred. |
+| `wait(future)` | Block for the result and cache the reconstructed value. Signal a `thread_error` on failure. Ordinary list-based conditions retain their classes, message, call and supported fields. |
 | `resolved(future)` | Nonblocking terminal-state check; true for success, failure, or cancellation. |
 | `wait_any(futures)` | Return the one-based position of the earliest completed member of a list. An empty list returns `NULL`. Remove handled members before waiting again. |
 | `cancel(future)` | Request cooperative cancellation. Return false if already terminal. |
-| `then(future, FUN, ...)` | Schedule a dependency without occupying a worker while its predecessor runs. A failed or cancelled predecessor gives the dependent future a dependency-failure error. |
+| `then(future, FUN, ...)` | Schedule a dependency without occupying a worker while its predecessor runs. A failed or cancelled predecessor gives the dependent future a `thread_dependency_error`. |
 | `mtlapply(X, FUN, ...)` | Run ordinary `lapply` on the calling thread at width one. Otherwise schedule bounded batches and preserve order, names and list results. Each batch has its own promises for `...`. |
 | `thread_status(future)` | Report queued, running, succeeded, failed, or cancelled. |
 | `thread_info(future = NULL)` | Report backend/pool state, or capture/result memory counters for one future. |
 | `thread_event_fd(future = NULL)` | Borrow a descriptor for one future or for the whole pool. Do not read or close it. |
 | `thread_poll()` | Drain notifications and release completed origin-owned resources on the main interpreter. |
 
-Cancellation is cooperative through R's interrupt checks. A long primitive may
+Waiting on a cancelled future signals `thread_cancelled`. Cancellation is
+cooperative through R's interrupt checks. A long primitive may
 finish before observing it. It does not terminate an OS thread or jump across
 interpreters. After an unreachable future is finalized by GC, it requests
 cancellation when no dependent task still needs it. Process cleanup requests

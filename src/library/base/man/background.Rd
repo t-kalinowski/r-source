@@ -113,9 +113,12 @@ document \file{doc/native-threads.md} for build instructions and limitations.
 }
 \value{
 \code{background} and \code{then} return a \code{thread_future} external pointer.
-\code{wait} returns the result or signals an error containing the worker's error
-text or cancellation message. Original condition classes, calls and tracebacks
-are not transferred.
+\code{wait} returns the result or signals a \code{thread_error}. Ordinary
+list-based errors retain their original classes, call, message and fields
+when those fields can cross the bridge. Tracebacks are not collected.
+Cancellation signals \code{thread_cancelled}. If a predecessor failed or
+was cancelled, the dependent signals \code{thread_dependency_error}.
+Both inherit from \code{thread_error}.
 \code{resolved} returns whether the future is terminal, and \code{cancel}
 returns whether a request was accepted for a nonterminal future.
 \code{wait_any} returns the one-based position of the earliest completed future

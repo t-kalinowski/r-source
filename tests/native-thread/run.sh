@@ -32,7 +32,7 @@ for fixture in nativecompat threadpolicy; do
     > "$thread_results/install-$fixture.log" 2>&1
 done
 
-for test in inline-bindings thread-core scheduler lapply-compat map bridge-semantics methods stats lazy isolation shared-payload compact \
+for test in inline-bindings thread-core conditions scheduler lapply-compat map bridge-semantics methods stats lazy isolation shared-payload compact \
             environment-attributes gc-torture nativecompat exports threadpolicy policy detached queued \
             events retained-snapshot buffers task-storage custom-resource-gates; do
   timeout 90 "$thread_rscript" --vanilla "$thread_tests/$test.R" \
