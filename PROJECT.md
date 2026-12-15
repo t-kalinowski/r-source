@@ -156,10 +156,64 @@ This is a diagnostic, without a clean rebuild or a stock R comparison.
 The extra 4,096 lookups matter more than the timings. The current design
 adds a session allocation and a synchronization point for each one.
 
+## Lookup design
+
+**Resolve on demand. Cache successful shared reads for a short interval.**
+Keep the existing session resolver for the first implementation. That
+avoids adding locks to every serial assignment and avoids teaching a
+second thread to walk hash chains while R can resize them.
+
+For `function(y) y + x`, the worker starts in the call frame, with its
+parent set to the closure's `CLOENV`. The frame contains a forced promise
+for a supplied `y`. Only if execution reaches `x` does lookup leave private
+frames. A definition in a private frame always wins on the next lookup,
+including one added after a cache hit.
+
+1. Search the private part of the environment chain as R normally would.
+   At the first shared frame, key the cache by that frame's identity,
+   the interned symbol and the lookup mode. A frame-only lookup stops in
+   that frame. A value lookup follows parents. A function lookup skips
+   non-functions and respects a missing argument.
+2. On a hit return the borrowed pointer. On a miss use `R_live_request`.
+   The session resolves the name, roots the starting frame and selected
+   object, then signals the worker under the pool mutex. No other worker
+   has to stop. Never run R while holding the pool mutex.
+3. Cache ordinary successful reads only. Keep misses, errors, active
+   bindings and unforced promises out of the cache. Reject unsupported
+   bindings only if reached. Treat `...` and `..n` as R argument mechanisms.
+4. Expire entries at the worker's periodic `R_thread_eval_interrupt`,
+   on return from a park for session mutation and at job exit. The
+   evaluator already polls after a bounded number of evaluations. Do
+   **not** expire entries after each individual lookup response. Repeated
+   reads may see the earlier value until a refresh. This gives no wall
+   clock bound and makes polling an R variable unsuitable for coordination.
+
+Cache eviction never releases a borrow. A worker may still have the old
+value on its stack or inside a local list. Keep a session-owned set of
+distinct borrowed pointers per job, visited by `RunGenCollect`. Use the
+existing preserved call for initial arguments. Hold exactly one root for
+each additional distinct object, independent of how many cache misses
+selected it. Release them together at publication or discard. Measure the
+peak number of distinct roots before considering finer reclamation.
+
+**Why keep a session request on a miss?** `R_HashResize` relinks the
+chains. `BINDING_VALUE` can expand an immediate scalar. Symbol hash
+computation, active bindings and promise forcing can also write. A
+version check after following ordinary C pointers cannot make those reads
+safe. The proposed cache contains values whose lifetime is already secured.
+It contains no location that the owner can unlink.
+
+The cost is progress on cold names. A worker can wait until the session
+services the request. The session must service requests while evaluating
+R, waiting on futures and running an event loop. A blocking foreign call
+can still delay work. If cold misses dominate after measurement, first
+investigate direct lookup in genuinely immutable, already resolved
+bindings. A locked environment alone is insufficient.
+
 ## Where to resume
 
 The design review is in progress. Start with
 [live-lookup.R](tests/native-thread/live-lookup.R) and
 [live-publication.R](tests/native-thread/live-publication.R).
-Next, choose how a worker can reuse a shared lookup without caching an
-unsafe location. Account for mutations hidden in apparently read-only code.
+Next, identify the interpreter state and hidden writes that have to be
+isolated before widening direct execution.
