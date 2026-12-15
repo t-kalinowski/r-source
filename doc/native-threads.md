@@ -245,11 +245,16 @@ values and input copies already counted at submission.
 
 ### Lifetime and result transfer
 
-Each large buffer has an atomic reference count. The origin indexes pinned
-vectors by identity so several tasks can share one preserved root. The input
-and result graphs and each main-thread ALTREP view hold independent references.
-A last drop queues a release record embedded in the resource. Only the origin
-releases its R roots and frees its storage.
+Each large buffer has an atomic reference count. The origin's identity
+table doubles as the collector's root set. Several tasks can pin the same
+vector without adding cons cells to R's preserve list. The collector traces
+the table directly. Only the origin changes it, so collection needs no
+scheduler lock.
+
+Input and result graphs and each main-thread ALTREP view hold independent
+references. The origin can release its last reference immediately. A last
+drop elsewhere queues a record embedded in the buffer. The root stays live
+until its owner processes the record and frees the storage.
 
 Worker-created large, ordinary materialized atomic-vector results return through
 the same bridge without copying their payloads. Forwarding a view retains its

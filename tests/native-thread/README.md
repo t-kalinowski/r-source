@@ -93,6 +93,14 @@ startup, scheduling, transfer and RSS. Worker JIT is disabled, but compiled
 functions retain bytecode. RSS includes retained loader instances and allocator
 caches.
 
+`lease-roots.R` checks that queued inputs and returned views stay live
+across collections in their owners. It also checks the extra cons cells
+used to pin thousands of distinct vectors. With the stock-built
+`threadpolicy` fixture on the library path, run
+`Rscript --vanilla tests/native-thread/lease-benchmark.R` to measure
+capture, native-call detachment and release separately. The benchmark
+holds the only worker busy to control when queued inputs are released.
+
 `evidence/` contains the measured outputs used by the implementation report.
 These are observations from one development host, not CI performance gates.
 The [integration guide](integration/README.md) covers the Shiny and Plumber

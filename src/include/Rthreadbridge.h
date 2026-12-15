@@ -73,6 +73,7 @@ int R_thread_graph_borrows_main(const RTGraph *);
    Restored vectors retain only their buffers. */
 void R_thread_graph_retain(RTGraph *);
 void R_thread_graph_drop(RTGraph *);
+void R_thread_visit_roots(void (*visit)(SEXP, SEXP *), SEXP *);
 size_t R_thread_pinned_bytes(void);
 size_t R_thread_detached_bytes(void);
 size_t R_thread_snapshot_bytes(void);

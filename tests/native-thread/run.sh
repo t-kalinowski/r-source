@@ -37,7 +37,7 @@ done
 
 for test in width inline-bindings members thread-core conditions warnings visibility completion scheduler dependencies lapply-compat map map-capture jit bridge-semantics methods s3-lookup stats lazy lazy-list isolation job-state shared-payload compact \
             text characters matrices lapack reductions random distributions regression models local-scope lookups environment-attributes gc-torture nativecompat native-workers exports threadpolicy policy detached queued \
-            events event-sets checkpoints retained-snapshot buffers task-storage metadata scalar-lists worker-copies custom-resource-gates; do
+            events event-sets checkpoints retained-snapshot buffers task-storage lease-roots metadata scalar-lists worker-copies custom-resource-gates; do
   timeout 90 "$thread_rscript" --vanilla "$thread_tests/$test.R" \
     > "$thread_results/$test.log" 2>&1
   echo "PASS $test"

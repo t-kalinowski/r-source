@@ -1710,6 +1710,13 @@ attribute_hidden SEXP do_regFinaliz(SEXP call, SEXP op, SEXP args, SEXP rho)
 
 static Rboolean freeze_bootstrap = FALSE;
 
+static void ForwardThreadRoot(SEXP root, SEXP *list)
+{
+    SEXP forwarded_nodes = *list;
+    FORWARD_NODE(root);
+    *list = forwarded_nodes;
+}
+
 static int RunGenCollect(R_size_t size_needed)
 {
     int i, gen, gens_collected;
@@ -1869,6 +1876,7 @@ static int RunGenCollect(R_size_t size_needed)
     }
 
     FORWARD_NODE(R_PreciousList);
+    R_thread_visit_roots(ForwardThreadRoot, &forwarded_nodes);
 
     for (i = 0; i < R_PPStackTop; i++)	   /* Protected pointers */
 	FORWARD_NODE(R_PPStack[i]);

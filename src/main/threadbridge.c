@@ -120,8 +120,8 @@ static RTEnqueue rt_enqueue;
 static void *rt_origin;
 static SEXP rt_task;
 static size_t rt_worker_copy_bytes;
-#define RT_BUCKETS 1024
-static RTBuffer *rt_pinned[RT_BUCKETS];
+static RTBuffer **rt_pinned;
+static size_t rt_pinned_count, rt_bucket_count;
 static size_t rt_pinned_bytes, rt_detached_bytes, rt_snapshot_bytes;
 /* Zero denotes private storage. One detachment redirects all current main
    buffers, including views forwarded through completed result graphs. */
@@ -240,13 +240,27 @@ static size_t rt_new_node(RTCapture *c, int type)
     return id;
 }
 
+/* The identity table is also the collector's root set. Only the origin
+   inserts and removes entries, even when the last view dies elsewhere.
+   A queued release remains a root until the owner processes it. */
+attribute_hidden void R_thread_visit_roots(void (*visit)(SEXP, SEXP *), SEXP *list)
+{
+    for (size_t i = 0; i < rt_bucket_count; i++)
+        for (RTBuffer *p = rt_pinned[i]; p; p = p->next)
+            visit(p->root, list);
+}
+
 static void rt_unpin(RTBuffer *buffer)
 {
     *buffer->previous = buffer->next;
     if (buffer->next) buffer->next->previous = buffer->previous;
     rt_pinned_bytes -= buffer->bytes;
-    R_ReleaseObject(buffer->root);
     buffer->root = NULL;
+    if (!--rt_pinned_count) {
+        free(rt_pinned);
+        rt_pinned = NULL;
+        rt_bucket_count = 0;
+    }
 }
 
 static void rt_destroy_buffer(RTRelease *item)
@@ -272,8 +286,11 @@ static void rt_retain(RTBuffer *buffer)
 
 static void rt_drop(RTBuffer *buffer)
 {
-    if (__atomic_sub_fetch(&buffer->references, 1U, __ATOMIC_ACQ_REL) == 0)
-        rt_enqueue(&buffer->release);
+    if (__atomic_sub_fetch(&buffer->references, 1U, __ATOMIC_ACQ_REL)) return;
+    /* Removing an owned root cannot allocate or enter R. Only a last
+       drop from another interpreter needs to wake the origin. */
+    if (buffer->release.origin == rt_origin) rt_destroy_buffer(&buffer->release);
+    else rt_enqueue(&buffer->release);
 }
 
 static RTBuffer *rt_new_buffer(RTGraph *g, RTNode *node)
@@ -290,7 +307,8 @@ static RTBuffer *rt_new_buffer(RTGraph *g, RTNode *node)
 
 static RTBuffer *rt_existing(SEXP x)
 {
-    RTBuffer **bucket = &rt_pinned[rt_hash(x) % RT_BUCKETS];
+    if (!rt_pinned_count) return NULL;
+    RTBuffer **bucket = &rt_pinned[rt_hash(x) & (rt_bucket_count - 1)];
     for (RTBuffer *p = *bucket; p; p = p->next) {
         if (p->root != x) continue;
         /* A final drop on another interpreter may already have queued this
@@ -306,17 +324,37 @@ static RTBuffer *rt_existing(SEXP x)
     return NULL;
 }
 
-static void rt_pin(RTBuffer *buffer, SEXP x)
+static void rt_link_root(RTBuffer **table, size_t size, RTBuffer *buffer)
 {
-    RTBuffer **bucket = &rt_pinned[rt_hash(x) % RT_BUCKETS];
-    R_PreserveObject(x);
-    MARK_NOT_MUTABLE(x);
-    buffer->root = x;
-    if (!rt_origin) buffer->generation = rt_generation;
+    RTBuffer **bucket = &table[rt_hash(buffer->root) & (size - 1)];
     buffer->previous = bucket;
     buffer->next = *bucket;
     if (*bucket) (*bucket)->previous = &buffer->next;
     *bucket = buffer;
+}
+
+static void rt_pin(RTBuffer *buffer, SEXP x)
+{
+    if (rt_pinned_count == rt_bucket_count) {
+        size_t size = rt_bucket_count ? rt_bucket_count * 2 : 32;
+        RTBuffer **table = calloc(size, sizeof(*table));
+        if (!table) error("cannot grow thread root table");
+        for (size_t i = 0; i < rt_bucket_count; i++) {
+            RTBuffer *next;
+            for (RTBuffer *p = rt_pinned[i]; p; p = next) {
+                next = p->next;
+                rt_link_root(table, size, p);
+            }
+        }
+        free(rt_pinned);
+        rt_pinned = table;
+        rt_bucket_count = size;
+    }
+    MARK_NOT_MUTABLE(x);
+    buffer->root = x;
+    if (!rt_origin) buffer->generation = rt_generation;
+    rt_link_root(rt_pinned, rt_bucket_count, buffer);
+    rt_pinned_count++;
     rt_pinned_bytes += buffer->bytes;
 }
 
@@ -395,18 +433,17 @@ attribute_hidden int R_thread_detach_inputs(void)
 {
     /* No worker is reading these buffers. Redirect every alias at once and
        immediately let the collector reclaim the original vector. */
-    for (size_t i = 0; i < RT_BUCKETS; i++) {
-        while (rt_pinned[i]) {
-            RTBuffer *buffer = rt_pinned[i];
-            void *copy = malloc(buffer->bytes);
-            if (!copy) return 0;
-            if (buffer->strings) rt_copy_strings(buffer, copy);
-            else memcpy(copy, buffer->data, buffer->bytes);
-            buffer->data = copy;
-            rt_detached_bytes += buffer->bytes;
-            rt_snapshot_bytes += buffer->bytes;
-            rt_unpin(buffer);
-        }
+    for (size_t i = 0; i < rt_bucket_count; ) {
+        RTBuffer *buffer = rt_pinned[i];
+        if (!buffer) { i++; continue; }
+        void *copy = malloc(buffer->bytes);
+        if (!copy) return 0;
+        if (buffer->strings) rt_copy_strings(buffer, copy);
+        else memcpy(copy, buffer->data, buffer->bytes);
+        buffer->data = copy;
+        rt_detached_bytes += buffer->bytes;
+        rt_snapshot_bytes += buffer->bytes;
+        rt_unpin(buffer);
     }
     rt_generation++;
     return 1;
