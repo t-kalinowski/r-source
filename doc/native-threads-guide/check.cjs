@@ -1,0 +1,111 @@
+// Run the offline document in a real browser. Only exercise visible controls.
+const { chromium } = require("playwright");
+const { pathToFileURL } = require("node:url");
+const path = require("node:path");
+const assert = require("node:assert/strict");
+const { readFile } = require("node:fs/promises");
+const { execFileSync } = require("node:child_process");
+
+async function main() {
+    const browser = await chromium.launch({
+        executablePath: process.env.CHROME,
+        args: ["--password-store=basic"]
+    });
+    try {
+        const page = await browser.newPage({ reducedMotion: "reduce" });
+        await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+        const errors = [];
+        page.on("pageerror", e => errors.push(e.message));
+        page.on("request", req => {
+            if (/^https?:/.test(req.url())) errors.push(req.url());
+        });
+        const url = pathToFileURL(path.join(__dirname, "_site", "index.html")).href;
+        await page.goto(url);
+        await page.context().setOffline(true);
+        page.setDefaultTimeout(3000);
+        const button = name => page.getByRole("button", { name, exact: true });
+        const click = name => button(name).click();
+        const visible = text => page.getByText(text).first().waitFor();
+        const screenshot = async name => {
+            if (process.argv[2])
+                await page.screenshot({ path: path.join(process.argv[2], name + ".png") });
+        };
+        async function example(index, check) {
+            await button("Copy code").nth(index).click();
+            await page.getByText("Copied", {exact: true}).waitFor();
+            const code = await page.evaluate(() => navigator.clipboard.readText());
+            assert.match(code, /^options\(threads =/);
+            if (process.env.NATIVE_RSCRIPT) {
+                execFileSync(process.env.NATIVE_RSCRIPT, ["--vanilla", "-"], {
+                    input: "options(warn = 2)\nanswer <- tryCatch({\n" + code +
+                        "\n}, error = identity)\n" + check + "\n",
+                    timeout: 30000
+                });
+            }
+            await page.getByText("Copied", {exact: true}).waitFor({state: "hidden"});
+        }
+        for (const width of [1440, 900, 390, 320]) {
+            await page.setViewportSize({ width, height: width > 900 ? 960 : 844 });
+            await page.goto(url);
+            await page.reload();
+            await page.getByRole("heading", {name: "Native threads in R", exact: true}).waitFor();
+            assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+            await screenshot("guide-" + width);
+            await click("3 Write");
+            await visible(/copy-on-modify/);
+            await click("Native write");
+            await visible(/checkpoint/);
+            await screenshot("native-" + width);
+            await click("Copy at submission");
+            await visible(/64 MB/);
+            await click("4 Wait");
+            await visible(/8,000,000/);
+            await click("1 Allocate");
+            await click("R assignment");
+            await click("2 Share");
+            await click("One worker");
+            await click("Parent fails");
+            await visible(/thread_dependency_error/);
+            await click("Both succeed");
+            await click("Two workers");
+            await visible(/other work here/);
+            await screenshot("schedule-" + width);
+            await click("Tiny maps");
+            await visible(/100 batches/);
+            await click("Explicit GC");
+            await visible(/full collection/);
+            await click("Allocation");
+            await click("R loops");
+            await screenshot("timings-" + width);
+            await page.getByText("Serial overhead", {exact: true}).click();
+            await visible("Environment lookup");
+            await page.getByText("Shiny and Plumber", {exact: true}).click();
+            await visible(/ExtendedTask/);
+            assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+        }
+        await page.setViewportSize({width: 1350, height: 920});
+        await page.goto(url);
+        await page.reload();
+        for (const mode of ["R assignment", "Native write", "Copy at submission"]) {
+            await click(mode);
+            await example(0, "stopifnot(identical(answer, c(8e6, 9, 2)))");
+        }
+        for (const workers of ["One worker", "Two workers"]) {
+            await click(workers);
+            await example(1, "stopifnot(answer == 97L)");
+        }
+        await click("Parent fails");
+        await example(1, 'stopifnot(inherits(answer, "thread_dependency_error"))');
+        await page.getByText("How to reproduce the comparison", {exact: true}).click();
+        const saved = page.waitForEvent("download");
+        await click("Save benchmark medians as CSV");
+        const csv = await readFile(await (await saved).path(), "utf8");
+        assert.equal(csv.trim().split("\n").length, 25);
+        assert.match(csv, /loop,0,.*?,1\.000000,/);
+        assert.deepEqual(errors, []);
+        console.log("Offline guide passed at four widths. No script errors or network requests.");
+    } finally {
+        await browser.close();
+    }
+}
+main().catch(e => { console.error(e); process.exitCode = 1; });

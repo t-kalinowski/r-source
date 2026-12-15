@@ -1,5 +1,8 @@
 # Native multithreading in R 4.6.2
 
+The [interactive Quarto guide](native-threads-guide/README.md) walks
+through memory ownership, job dependencies, measurements and limits.
+
 ## Status
 
 This branch starts at the unmodified **R 4.6.2 release** in `wch/r-source`,

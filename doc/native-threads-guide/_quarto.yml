@@ -1,0 +1,22 @@
+project:
+  type: default
+  output-dir: _site
+  render:
+    - index.qmd
+  pre-render: python3 prepare.py
+
+format:
+  html:
+    minimal: true
+    embed-resources: true
+    theme: none
+    toc: false
+    anchor-sections: false
+    code-copy: false
+    highlight-style: none
+    include-in-header: style.html
+    include-after-body:
+      - _measurements.html
+      - interactions.html
+
+lang: en

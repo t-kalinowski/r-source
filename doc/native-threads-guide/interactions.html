@@ -1,0 +1,253 @@
+<script>
+"use strict";
+{
+const $ = id => document.getElementById(id);
+const state = { mode: "r", step: "2", workers: "2", outcome: "ok", workload: "loop" };
+const data = JSON.parse($("measurements").textContent);
+const fmt = n => n.toLocaleString("en-US", {maximumFractionDigits: 1});
+const ms = seconds => fmt(seconds * 1000);
+const escape = text => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+
+function code(id, lines, current) {
+    const pre = $(id);
+    pre.innerHTML = "";
+    for (const [step, text] of lines) {
+        const line = document.createElement("span");
+        line.className = step === current ? "line current" : "line";
+        const highlighted = escape(text)
+            .replace(/\b([A-Za-z_.]+)(?=\()/g, '<span class="fn">$1</span>')
+            .replace(/\b(\d+(?:e\d+)?L?|FALSE)\b/g, '<span class="literal">$1</span>');
+        line.innerHTML = text.startsWith("#") ? '<span class="comment">' + highlighted + '</span>' : highlighted;
+        pre.append(line);
+    }
+}
+
+function wire(from, to, color) {
+    return '<path d="M' + from + ',0 C' + from + ',28 ' + to + ',26 ' + to + ',50"' +
+        ' fill="none" stroke="' + color + '" stroke-width="1.65" vector-effect="non-scaling-stroke"/>' +
+        '<path d="M' + (to - 5) + ',45 l5,7 5,-7" fill="none" stroke="' + color +
+        '" stroke-width="1.65" vector-effect="non-scaling-stroke"/>';
+}
+
+function memory() {
+    const step = Number(state.step);
+    const native = state.mode === "native";
+    const copy = state.mode === "copy";
+    const active = step > 1;
+    const changed = step > 2;
+    const done = step === 4;
+    const policy = copy ? ", shared = FALSE" : "";
+    const lines = [
+        [1, "options(threads = 2L)"],
+        ...(native ? [[1, "# Requires the threadpolicy test fixture"]] : []),
+        [1, "x <- rep(2, 4e6)"],
+        [2, "a <- background(sum(x)" + policy + ")"],
+        [2, "b <- background(x" + policy + ")"],
+        [3, native ? "threadpolicy::native_mutate(x, 9)" : "x[1] <- 9"],
+        [4, "y <- wait(b)"],
+        [4, "c(wait(a), x[1], y[1])"]
+    ];
+    code("r-example", lines, step);
+    const heads = [
+        ["main", "Caller", changed ? "x[1] = 9" : "x[1] = 2"],
+        [active ? "worker" : "idle", "Worker 1", !active ? "idle" : done ? "a ready" : "sum(x)"],
+        [active ? "worker" : "idle", "Worker 2", !active ? "idle" : done ? "b ready" : "return x"]
+    ];
+    let buffers = [["main", "Original · 32 MB", "[2, 2, …, 2]"]];
+    let routes = [[96, 300, "var(--blue)"]];
+    if (active && copy) {
+        buffers = [["main", "x · 32 MB", changed ? "[9, 2, …]" : "[2, 2, …]"],
+            ["copy", "a · 32 MB", "[2, 2, …]"], ["copy", "b · 32 MB", "[2, 2, …]"]];
+        routes = [[96, 96, "var(--blue)"], [300, 300, "var(--gold)"], [504, 504, "var(--gold)"]];
+    } else if (changed) {
+        buffers = [["main", native ? "Original · 32 MB" : "New x · 32 MB", "[9, 2, …, 2]"],
+                   [native ? "copy" : "worker", native ? "Snapshot · 32 MB" : "Original · 32 MB", "[2, 2, …, 2]"]];
+        routes = [[96, 147, "var(--blue)"], [300, 411, "var(--teal)"], [504, 495, "var(--teal)"]];
+    } else if (active) {
+        buffers = [["worker", "Shared data · 32 MB", "[2, 2, …, 2]"]];
+        routes = [[96, 210, "var(--blue)"], [300, 300, "var(--teal)"], [504, 390, "var(--teal)"]];
+    }
+    if (done) {
+        // y keeps the second job's immutable payload alive on the caller.
+        heads[0][2] = "x[1]=9 y[1]=2";
+        heads[1] = ["idle", "Worker 1", "finished"];
+        heads[2] = ["idle", "Worker 2", "finished"];
+        buffers = [buffers[0], [buffers.at(-1)[0], "y · 32 MB", "[2, 2, …, 2]"]];
+        routes = [[72, 147, "var(--blue)"], [120, 452, "var(--teal)"]];
+    }
+    const row = (items, cls) => '<div class="row">' + items.map(([tone, title, detail]) =>
+        '<div class="' + cls + '" data-tone="' + tone + '"><b>' + title + '</b><code>' + detail +
+        '</code></div>').join("") + '</div>';
+    $("heaps").innerHTML = row(heads, "interpreter") +
+        '<svg class="wires" aria-hidden="true" viewBox="0 0 600 54" preserveAspectRatio="none">' +
+        routes.map(route => wire(...route)).join("") + '</svg>' + row(buffers, "payload");
+    $("payload-note").textContent = !active ? "No jobs submitted" :
+        copy ? "64 MB copied at submission" : changed ? "32 MB copied on write" : "0 payload bytes copied";
+    let heading, detail;
+    if (step === 1) {
+        heading = "Four million doubles, eight bytes each";
+        detail = "The caller owns the vector and its R header. The worker pool starts when the first job is submitted.";
+    } else if (step === 2 && copy) {
+        heading = "Each submission takes a private snapshot";
+        detail = "Two submissions copy 64 MB in total. Each worker can read its own copy while the caller keeps the original.";
+    } else if (step === 2) {
+        heading = "Three local headers, one data buffer";
+        detail = "Both workers read the same vector data. The caller keeps the vector alive while its own garbage collector continues to run.";
+    } else if (done) {
+        heading = "The result is 8,000,000 · 9 · 2";
+        detail = "The sum uses the original values. The caller sees 9 in x and 2 in y. Returning y adds a local view, so the 32 MB payload stays in place.";
+    } else if (copy) {
+        heading = "The caller can change x independently";
+        detail = "The bridge has already copied both inputs. No additional snapshot or worker checkpoint is needed for this assignment.";
+    } else if (native) {
+        heading = "One snapshot protects both readers";
+        detail = "Before the test package writes through a pointer, active readers pause at a safe checkpoint. The bridge redirects them to one copy. This example uses the threadpolicy test fixture.";
+    } else {
+        heading = "R makes a private copy for the caller";
+        detail = "The bridge marked the original vector as shared. Ordinary copy-on-modify gives the caller a new x. Both workers keep reading the original storage.";
+    }
+    $("memory-state").innerHTML = "<strong>" + heading + "</strong>" + detail;
+}
+
+function scheduling() {
+    const two = state.workers === "2";
+    const fail = state.outcome === "fail";
+    const startB = two ? 1 : 4;
+    const startJoin = two ? 4 : 6;
+    code("dag-example", [
+        [0, "options(threads = " + state.workers + "L)"],
+        [1, "a <- background(sum(1:10))"],
+        [2, fail ? 'b <- background(stop("failed"))' : "b <- background(6L * 7L)"],
+        [3, "total <- background({"],
+        [3, "    wait(a) + wait(b)"],
+        [3, "})"],
+        [0, "# Do other work here before waiting."],
+        [4, "wait(total)"]
+    ], fail ? 2 : 3);
+    const block = (name, start, span, style) =>
+        '<b data-tone="worker" class="' + style + '" style="grid-column:' +
+        start + ' / span ' + span + '">' + name + '</b>';
+    const lane = (name, work) => '<div class="lane"><div class="label">' + name +
+        '</div><div class="track">' + work + '</div></div>';
+    const a = block("a", 1, 3, "");
+    const b = block(fail ? "b fails" : "b", startB, 2, fail ? "failure" : "");
+    const join = fail ? "" : block("join", startJoin, 1, "join");
+    $("lanes").innerHTML = lane("Caller", block("Available for other work", 1, 6, "free")) +
+        lane("Worker 1", a + (two ? "" : b) + join) + (two ? lane("Worker 2", b) : "");
+    $("schedule-state").innerHTML = fail ?
+        "<strong>The dependent job never runs</strong>Waiting for total signals a <code>thread_dependency_error</code>. The independent job a can still finish." :
+        "<strong>The result is 97</strong>" +
+        (two ? "The two parents can overlap. The join becomes runnable when the slower parent finishes." :
+               "The parents run in sequence. The join uses the same worker after both results are ready.");
+}
+
+const parallel = data.parallel;
+const widths = [0, 1, 2, 4, 6, 8];
+const workloads = {
+    loop: "24 independent R loops of 500,000 iterations, each accumulating i %% 97.",
+    allocate: "24 jobs, each allocating and summing 30,000 vectors of 128 doubles.",
+    allocate_and_collect: "The allocation workload plus one explicit full collection per job.",
+    map_200: "100 batches of 200 trivial integer additions. Elapsed time covers all 100 maps."
+};
+
+function performanceChart() {
+    const samples = parallel[state.workload];
+    const best = widths.reduce((a, b) => samples[a].elapsed <= samples[b].elapsed ? a : b);
+    const max = Math.max(1, samples[best].speedup);
+    $("workload").textContent = workloads[state.workload];
+    $("parallel").innerHTML = widths.map(width => {
+        const s = samples[width];
+        const label = width || "Stock";
+        const style = width === 0 ? "stock" : s.speedup < 0.995 ? "slower" : "";
+        return '<tr class="' + style + '"><th scope="row">' + label + '</th><td>' +
+            '<div class="bar"><div><i style="--pct:' + (s.speedup / max * 100) + '%"></i></div><b>' +
+            s.speedup.toFixed(2) + '×</b></div></td><td>' + ms(s.elapsed) +
+            ' ms</td><td>' + Math.round(s.rss_kib / 1024) + ' MiB</td></tr>';
+    }).join("");
+    $("finding").textContent = best > 1 ?
+        "The shortest median time was " + ms(samples[best].elapsed) + " ms with " + best +
+        " workers. That run used " + Math.round(samples[best].rss_kib / 1024) +
+        " MiB of resident memory, compared with " + Math.round(samples[0].rss_kib / 1024) + " MiB for stock R." :
+        "At this size, scheduling costs more than parallelism saves. Eight workers took " +
+        ms(samples[8].elapsed) + " ms compared with " + ms(samples[0].elapsed) + " ms for stock R.";
+}
+
+function evidence() {
+    const names = {
+        arithmetic_loop: "Arithmetic loop", closures: "Closures", allocations: "Allocations",
+        vector_arithmetic: "Vector arithmetic", environment_lookup: "Environment lookup"
+    };
+    $("serial").innerHTML = Object.entries(names).map(([id, name]) => {
+        const base = data.serial.baseline[id].median_seconds;
+        const test = data.serial.candidate[id].median_seconds;
+        return '<tr><th scope="row">' + name + '</th><td>' + ms(base) +
+            '</td><td>' + ms(test) + '</td><td>' + (test / base).toFixed(3) + '×</td></tr>';
+    }).join("");
+    $("startup").textContent = "One cold start, including the first result, took " +
+        ms(parallel.startup[1].elapsed) + " ms for one worker and " +
+        ms(parallel.startup[8].elapsed) + " ms for eight. With one warm worker, submitting 2,000 jobs took about " +
+        fmt(parallel.submit[1].us_per_unit) + " µs per submission. Repeating submit and wait 1,000 times took about " +
+        fmt(parallel.round_trip[1].us_per_unit) + " µs per round trip.";
+    const view = parallel.share[1];
+    const snapshot = parallel.copy[1];
+    $("transfer").textContent = "For one 32 MB numeric vector, the bridge reported " +
+        fmt(view.copied_input_and_metadata) + " bytes of input metadata, " +
+        fmt(view.copied_result_and_metadata) + " bytes of result metadata and " +
+        fmt(view.worker_copy) + " payload bytes copied by the worker. A detached submission used " +
+        fmt(snapshot.copied_input_and_metadata) + " bytes at capture, including metadata. These are bridge counters, separate from process RSS.";
+    $("experiment").textContent = "Benchmark source revision " + data.run.slice(11) +
+        ", measured on " + data.run.slice(0, 10) + ". Set STOCK and BUILD to the two configured build directories and start in the R source root.";
+}
+
+function download() {
+    const columns = ["workload", "workers", "elapsed_seconds", "speedup", "rss_kib"];
+    const rows = [columns.join(",")];
+    for (const workload of Object.keys(workloads)) {
+        for (const width of widths) {
+            const s = parallel[workload][width];
+            rows.push([workload, width, s.elapsed.toFixed(6), s.speedup.toFixed(6), s.rss_kib].join(","));
+        }
+    }
+    const url = URL.createObjectURL(new Blob([rows.join("\n") + "\n"], {type:"text/csv"}));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "r-native-threads-" + data.run + ".csv";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+const render = {mode: memory, step: memory, workers: scheduling, outcome: scheduling, workload: performanceChart};
+for (const group of document.querySelectorAll("[data-controls]")) {
+    const key = group.dataset.controls;
+    group.addEventListener("click", event => {
+        const choice = event.target.closest("button");
+        if (!choice) return;
+        state[key] = choice.dataset.value;
+        for (const button of group.querySelectorAll("button"))
+            button.setAttribute("aria-pressed", String(button === choice));
+        render[key]();
+    });
+}
+
+for (const button of document.querySelectorAll("[data-copy]")) {
+    button.addEventListener("click", async () => {
+        const lines = Array.from($(button.dataset.copy).children, line => line.textContent);
+        try {
+            await navigator.clipboard.writeText(lines.join("\n"));
+            button.textContent = "Copied";
+        } catch {
+            button.textContent = "Clipboard unavailable";
+        }
+        setTimeout(() => { button.textContent = "Copy code"; }, 2000);
+    });
+}
+$("download").addEventListener("click", download);
+for (const link of document.querySelectorAll('a[href="#glossary"]'))
+    link.addEventListener("click", () => { $("glossary").open = true; });
+
+memory();
+scheduling();
+evidence();
+performanceChart();
+}
+</script>

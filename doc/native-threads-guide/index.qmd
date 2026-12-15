@@ -1,0 +1,242 @@
+---
+pagetitle: Native threads in R
+description: An interactive guide to the experimental Linux native-thread implementation in R 4.6.2.
+---
+
+```{=html}
+<a href="#overview" class="skip">Skip to content</a>
+<header class="top">
+  <div class="wrap mast">
+    <a href="#overview" class="brand" aria-label="R runtime guide, top">
+      <svg width="42" height="34" viewBox="0 0 42 34" aria-hidden="true">
+        <g fill="none" stroke="currentColor" stroke-width="2.9" stroke-linecap="round">
+          <path d="M3 17H39"/><path d="M3 6H12C21 6 21 28 30 28H39"/>
+          <path d="M3 28H12C21 28 21 6 30 6H39" stroke="var(--teal)"/>
+        </g>
+      </svg>
+      <span>R 4.6.2 <b>/</b> Runtime guide</span>
+    </a>
+    <nav aria-label="Chapters">
+      <a href="#ownership">Memory</a><a href="#scheduling">Futures</a>
+      <a href="#performance">Benchmarks</a><a href="#boundaries">Limits</a>
+    </nav>
+  </div>
+</header>
+<main class="wrap" id="overview">
+<div class="hero">
+  <div class="eyebrow"><span class="dot"></span> Experimental build <span class="split">/</span> Linux · glibc</div>
+  <h1>Native threads in R</h1>
+  <p>One R process can run ordinary R code on several CPU cores. Each worker owns its evaluator and garbage collector. Large vectors can share the same underlying data.</p>
+</div>
+<section id="ownership" class="chapter first">
+  <div class="section-head">
+    <h2><span class="idx">01</span> Follow a 32 MB vector</h2>
+    <div class="switch" role="group" aria-label="How the caller handles the input" data-controls="mode">
+      <button data-value="r" aria-pressed="true">R assignment</button>
+      <button data-value="native" aria-pressed="false">Native write</button>
+      <button data-value="copy" aria-pressed="false">Copy at submission</button>
+    </div>
+  </div>
+  <div class="lab">
+    <div class="lab-stage">
+      <div class="process-label"><span>One process</span><span id="payload-note"></span></div>
+      <div id="heaps"></div>
+      <div id="memory-state" aria-live="polite"></div>
+    </div>
+    <div class="lab-code">
+      <div class="code-top"><span>R console</span><button class="copy" data-copy="r-example">Copy code</button></div>
+      <pre id="r-example" class="code-steps"></pre>
+      <div class="step-controls" role="group" aria-label="Step through the example" data-controls="step">
+        <button data-value="1" aria-pressed="false"><span>1</span> Allocate</button>
+        <button data-value="2" aria-pressed="true"><span>2</span> Share</button>
+        <button data-value="3" aria-pressed="false"><span>3</span> Write</button>
+        <button data-value="4" aria-pressed="false"><span>4</span> Wait</button>
+      </div>
+    </div>
+  </div>
+  <p class="note">Illustration of one possible execution order. Choose a step or switch the write policy. Counts cover vector data only. The browser does not run R.</p>
+</section>
+```
+
+::: {.reading}
+### Why share the data but keep the headers private?
+
+Even a read can change an R object's reference count, force a promise or populate a cache. Sharing the entire object would let one interpreter write to memory another interpreter's collector is inspecting.
+
+The bridge copies the necessary bindings, closures and object headers into the worker. For a large ordinary numeric vector it keeps the original storage alive in the owner's heap. A local [ALTREP](#glossary) view lets R read that storage. A worker that writes gets a private copy. Each collector follows its own roots. The last reader releases the buffer through its owner.
+
+A worker can also return a newly allocated vector this way. The caller receives a view, so the worker's heap can keep the payload alive without serializing or copying it back.
+:::
+
+```{=html}
+<section id="scheduling" class="chapter">
+  <h2><span class="idx">02</span> When does a future run?</h2>
+  <p class="intro">The caller can keep working after submission. A job that uses two other futures enters the runnable queue only when both have succeeded. No worker waits for a dependency.</p>
+  <div class="lab scheduler">
+    <div class="lab-stage">
+      <div class="sched-controls">
+        <div class="switch" data-controls="workers" role="group" aria-label="Pool size">
+          <button data-value="1" aria-pressed="false">One worker</button>
+          <button data-value="2" aria-pressed="true">Two workers</button>
+        </div>
+        <div class="switch" data-controls="outcome" role="group" aria-label="Parent outcome">
+          <button data-value="ok" aria-pressed="true">Both succeed</button>
+          <button data-value="fail" aria-pressed="false">Parent fails</button>
+        </div>
+      </div>
+      <div id="lanes"></div>
+      <div id="schedule-state" aria-live="polite"></div>
+    </div>
+    <div class="lab-code">
+      <div class="code-top"><span>R console</span><button class="copy" data-copy="dag-example">Copy code</button></div>
+      <pre id="dag-example" class="code-steps"></pre>
+      <div class="code-foot">The scheduler discovers references to futures when it captures the expression.</div>
+    </div>
+  </div>
+  <p class="note">The timeline shows dependency order using illustrative durations. For measured wall times, see <a href="#performance">benchmarks</a>.</p>
+</section>
+```
+
+::: {.reading}
+### Choosing an API
+
+Use `mtlapply(X, FUN, ...)` when calls are independent. It captures the inputs once, splits the work into batches and puts results back in order. At width one it calls the ordinary `lapply` implementation on the caller.
+
+```r
+options(threads = 4L)
+mtlapply(1:8, function(i) sum(sqrt(seq_len(i * 100000L))))
+```
+
+Use `background(expr)` when the caller has other work. `resolved(f)` checks readiness, `wait(f)` returns a value or signals an error, and `wait_any(list(a, b))` returns the index of the first completion. `cancel(f)` requests cooperative cancellation. `then(f, fun)` is shorthand for a one-parent job.
+
+All captured futures are prerequisites, even in an unused branch. A worker cannot submit another job. Build the dependency graph on the caller.
+:::
+
+```{=html}
+<section id="performance" class="chapter">
+  <h2><span class="idx">03</span> What do extra workers buy?</h2>
+  <p class="intro">The comparison uses an unmodified build of R 4.6.2 on the same machine. Switch workloads to see how the cost of scheduling changes the answer.</p>
+  <div class="results">
+    <div class="switch" role="group" aria-label="Benchmark workload" data-controls="workload">
+      <button data-value="loop" aria-pressed="true">R loops</button>
+      <button data-value="allocate" aria-pressed="false">Allocation</button>
+      <button data-value="allocate_and_collect" aria-pressed="false">Explicit GC</button>
+      <button data-value="map_200" aria-pressed="false">Tiny maps</button>
+    </div>
+    <p id="workload" aria-live="polite"></p>
+    <table class="speed">
+      <caption class="visually-hidden">Speedup, elapsed time and process resident memory by worker count</caption>
+      <thead><tr><th>Workers</th><th>Speedup vs stock</th><th>Elapsed</th><th>RSS</th></tr></thead>
+      <tbody id="parallel"></tbody>
+    </table>
+    <p id="finding"></p>
+  </div>
+  <p class="note">Median of five warmed runs per width. Stock uses <code>lapply()</code>. Width one uses the same serial path with a pool already initialized. RSS is total resident memory after the workload, including previous allocations and the loader.</p>
+  <div class="reading">
+    <details>
+      <summary>Serial overhead</summary>
+      <p>These tests start fresh processes without initializing a worker pool. Each row compares 14 warmed samples per build in stock, candidate, candidate, stock order. Elapsed time is the median in milliseconds. Small differences can be noise.</p>
+      <table class="serial">
+        <caption class="visually-hidden">Serial performance in milliseconds</caption>
+        <thead><tr><th>Workload</th><th>Stock</th><th>Candidate</th><th>Ratio</th></tr></thead>
+        <tbody id="serial"></tbody>
+      </table>
+    </details>
+    <details>
+      <summary>Startup, scheduling and data movement</summary>
+      <p id="startup"></p>
+      <p id="transfer"></p>
+    </details>
+    <details>
+      <summary>How to reproduce the comparison</summary>
+      <p id="experiment"></p>
+      <p>Both builds use GCC, a shared libR and R's reference BLAS. The serial comparison uses one logical CPU. The parallel benchmark launches a fresh process at each width on a six-core Intel i7-8700K with twelve hardware threads. The timings describe this host and workload.</p>
+      <pre><code>cd tests/native-thread
+taskset -c 4 python3 run-serial-comparison.py &#92;
+  "$STOCK/bin/Rscript" "$BUILD/bin/Rscript" --output serial
+./run-parallel.sh "$BUILD/bin/Rscript" "$STOCK/bin/Rscript" parallel</code></pre>
+      <button class="download" id="download">Save benchmark medians as CSV</button>
+    </details>
+  </div>
+</section>
+<section id="boundaries" class="chapter">
+  <h2><span class="idx">04</span> Where are the boundaries?</h2>
+  <p class="intro">Each permanent OS thread loads its own instance of <code>libR.so</code> through glibc's <code>dlmopen()</code>. This gives each worker private interpreter state without adding a global interpreter lock or changing the public R object layout.</p>
+</section>
+```
+
+::: {.reading}
+Each instance has its own evaluation contexts, protection stack, bytecode stack, errors, allocator and collector. This makes independent collection possible today. It also duplicates runtime metadata and base namespaces. The first submission starts the requested pool synchronously. The pool can grow to eight workers, and its loader instances stay resident for the session.
+
+<details>
+<summary>Local writes and shared bindings</summary>
+
+A job runs in a new mutable frame above locked captured bindings. A closure can use `<<-` to update an environment it created in the worker. It cannot use `<<-` to change a captured binding. An ordinary promise is reconstructed and forced privately. Active bindings and arbitrary lookup by computed name are restricted.
+
+```r
+counter <- 0L
+f <- background({
+    n <- 0L
+    increment <- function() n <<- n + 1L
+    increment()
+    n
+})
+wait(f)  # 1
+# background(counter <<- 1L) fails when evaluated
+```
+
+Each job needs its own `set.seed()` before drawing random numbers. New packages, changes to global options and working-directory changes belong on the caller.
+
+</details>
+
+<details>
+<summary>Packages, classes and native calls</summary>
+
+Existing packages can run in the main interpreter. Worker calls have a narrower contract. Base and selected `stats` operations, including ordinary linear models, run in workers. Resolved exports of loaded packages can be captured with their lexical dependencies. A worker cannot load an arbitrary package to obtain missing bindings.
+
+Some S3 methods and classes cross the bridge. General S4 dispatch, external pointers and application-specific reference objects remain outside the supported contract. Audited registered native routines can opt in individually. Other native routines stay on the main thread. A native routine that retains a pointer during nested evaluation can delay a checkpoint.
+
+</details>
+
+<details>
+<summary>Shiny and Plumber</summary>
+
+The experimental forks let a Shiny `ExtendedTask` or a Plumber handler return a future. Each adapter registers one `later_fd()` watcher per active event loop. A `thread_events()` set signals completions through a file descriptor, so the loop can serve requests while the workers run. Promise resolution, HTTP responses and reactive updates stay on the caller.
+
+```r
+task <- shiny::ExtendedTask$new(function(n) {
+    background(n * n, shared = FALSE)
+})
+
+api <- plumber::pr() |>
+    plumber::pr_get("/square", function(n) {
+        background(as.integer(n)^2, shared = FALSE)
+    })
+```
+
+Extract plain values from the request or session first. A detached submission pays the copy cost up front. The fork patches and the concurrent HTTP test live under `tests/native-thread/integration/`.
+
+</details>
+
+<details id="glossary">
+<summary>Terms used here</summary>
+
+**ALTREP** is R's alternative representation interface. It lets ordinary code read a vector through methods that can obtain elements on demand.
+
+**Root** means an object the collector must keep alive. Each interpreter tracks the vectors it lends through its own table of roots.
+
+**Checkpoint** means a place in evaluation where a worker can pause without leaving a borrowed data pointer in use.
+
+**RSS** is the process's resident set size. It includes more than R objects, so it differs from the byte counters reported by `thread_info()`.
+
+</details>
+
+### Where the design is headed
+
+The goal is to keep the R API and the ownership rules while moving interpreter state into explicit per-thread structures. That work would remove the dependency on separate loader namespaces. Other open work includes broader method and package support, less metadata reconstruction, and validation on more platforms. Those are design goals. The implementation described here remains experimental.
+:::
+
+```{=html}
+<footer><span>R 4.6.2 · native-threads-r-4.6.2</span><a href="#overview">Back to top ↑</a></footer>
+</main>
+```
