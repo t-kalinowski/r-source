@@ -507,7 +507,8 @@ static const char *rt_resolved_primitive(SEXP op, SEXP env,
     return NULL;
 }
 
-static void rt_capture_binding(RTCapture *c, SEXP env, SEXP symbol)
+static void rt_capture_binding(RTCapture *c, SEXP env, SEXP symbol,
+                               int function_position)
 {
     if (R_BindingIsActive(symbol, env))
         error("thread capture does not support active binding '%s'",
@@ -533,6 +534,8 @@ static void rt_capture_binding(RTCapture *c, SEXP env, SEXP symbol)
     R_varloc_t location = R_findVarLocInFrame(env, symbol);
     n->bindings[at].missing = R_GetVarLocMISSING(location);
     SEXP value = PROTECT(R_GetVarLocValue(location));
+    if (function_position && g->task)
+        R_thread_prepare_function(TYPEOF(value) == PROMSXP ? PRVALUE(value) : value);
     size_t vid;
     if (TYPEOF(value) == PROMSXP && PRVALUE(value) == R_UnboundValue &&
         c->stats != R_UnboundValue && findVarInFrame(c->stats, symbol) == value) {
@@ -562,7 +565,7 @@ static void rt_lookup(RTCapture *c, SEXP sym, SEXP env, int function_position)
         if (kind == R_BindingTypeActive)
             error("thread capture does not support active binding '%s'",
                   CHAR(PRINTNAME(sym)));
-        rt_capture_binding(c, rho, sym);
+        rt_capture_binding(c, rho, sym, function_position);
         if (!function_position) return;
         SEXP value = R_GetVarLocValue(R_findVarLocInFrame(rho, sym));
         if (TYPEOF(value) == PROMSXP) {
@@ -758,7 +761,7 @@ static size_t rt_capture_env(RTCapture *c, SEXP env, int complete)
         g->nodes[id].complete_env = 1;
         SEXP names = PROTECT(R_lsInternal3(env, TRUE, FALSE));
         for (R_xlen_t i = 0; i < XLENGTH(names); i++)
-            rt_capture_binding(c, env, installChar(STRING_ELT(names, i)));
+            rt_capture_binding(c, env, installChar(STRING_ELT(names, i)), 0);
         UNPROTECT(1);
     }
     return id;
@@ -1043,7 +1046,8 @@ static size_t rt_capture_node(RTCapture *c, SEXP x)
     }
     if (type == EXTPTRSXP || (OBJECT(x) && inherits(x, "NativeSymbolInfo")))
         error("thread capture does not support external pointers");
-    if (OBJECT(x) && !rt_bytecode_metadata(c, x) && !rt_base_value(x))
+    int metadata = OBJECT(x) && rt_bytecode_metadata(c, x);
+    if (OBJECT(x) && !metadata && !rt_base_value(x))
         error("thread capture does not support this object class");
     if (type == ENVSXP) {
         id = rt_capture_env(c, x, 1);
@@ -1073,11 +1077,13 @@ static size_t rt_capture_node(RTCapture *c, SEXP x)
         if (info != R_NilValue) {
             size_t sequence = rt_capture_node(c, info);
             g->nodes[id].a = sequence;
-        } else if (c->shared && view && R_altrep_data2(storage) == R_NilValue) {
+        } else if (c->shared && !metadata && view && R_altrep_data2(storage) == R_NilValue) {
             g->nodes[id].buffer = rt_buffer(storage);
             rt_retain(g->nodes[id].buffer);
             g->shared_bytes += (size_t)len * size;
-        } else if (len <= 16) {
+        } else if (len <= 16 || metadata) {
+            /* Location tables are part of the receiving interpreter's
+               bytecode. Keep them local just like the opcode stream. */
             void *data = rt_allocate(g, (size_t)len, size);
             g->nodes[id].payload = data;
             rt_copy_atomic(x, data, len);
@@ -1216,11 +1222,13 @@ static SEXP rt_capture_body(void *data)
     rt_capture_node(c, R_NilValue);
     if (c->graph->task) {
         c->graph->environment = rt_capture_env(c, c->environment, 0);
-        c->graph->root = rt_capture_node(c, c->value);
         RTBound bound = { R_NilValue, R_NilValue, NULL, NULL, 0 };
         rt_collect_assignments(c->value, &bound, 0);
         rt_scan(c, c->value, c->environment, &bound);
+        SEXP code = PROTECT(R_thread_prepare_expression(c->value, c->environment));
+        c->graph->root = rt_capture_node(c, code);
         c->graph->values = rt_capture_node(c, c->values);
+        UNPROTECT(1);
     } else c->graph->root = rt_capture_node(c, c->value);
     c->succeeded = 1;
     UNPROTECT(3);

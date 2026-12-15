@@ -33,6 +33,8 @@ struct RTRelease {
 typedef void (*RTEnqueue)(RTRelease *);
 
 typedef struct { R_xlen_t offset, count; } RTSlice;
+void R_thread_prepare_function(SEXP);
+SEXP R_thread_prepare_expression(SEXP, SEXP);
 RTGraph *R_thread_capture(SEXP expr, SEXP env, int shared, SEXP values);
 void R_thread_restore_task(RTGraph *, RTSlice, SEXP *expr, SEXP *env);
 RTGraph *R_thread_capture_value(SEXP value);

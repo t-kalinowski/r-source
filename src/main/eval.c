@@ -26,6 +26,7 @@
 #define R_USE_SIGNALS 1
 #include <Defn.h>
 #include <Internal.h>
+#include <Rthreadbridge.h>
 #include <Rinterface.h>
 #include <Fileio.h>
 #include <R_ext/Print.h>
@@ -1920,15 +1921,19 @@ static R_INLINE SEXP jitBody(SEXP fun)
     return body;
 }
 
-/* Workers do not run the compiler. Apply the ordinary first-call JIT
-   policy once in the submitting interpreter, before batching the map. */
+/* Workers never run the compiler. Prepare a statically resolved call
+   target using the submitting interpreter's ordinary first-call policy. */
+attribute_hidden void R_thread_prepare_function(SEXP fun)
+{
+    if (TYPEOF(fun) == CLOSXP) jitBody(fun);
+}
+
 attribute_hidden SEXP do_thread_prepare(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
     int width = R_thread_width();
     if (width == 1 || xlength(CADR(args)) == 0) return ScalarInteger(1);
-    SEXP fun = CAR(args);
-    if (TYPEOF(fun) == CLOSXP) jitBody(fun);
+    R_thread_prepare_function(CAR(args));
     return ScalarInteger(width);
 }
 
@@ -1950,6 +1955,20 @@ static SEXP R_compileExpr(SEXP expr, SEXP rho)
     UNPROTECT(3);
     R_Visible = old_visible;
     return val;
+}
+
+/* A background expression executes in a fresh frame, so the worker
+   never reaches the global-environment JIT in do_for and do_while. */
+attribute_hidden SEXP R_thread_prepare_expression(SEXP expr, SEXP rho)
+{
+    if (R_jit_enabled <= 2 || R_disable_bytecode || TYPEOF(expr) != LANGSXP ||
+        JIT_score(expr) < MIN_JIT_SCORE)
+        return expr;
+    int old_enabled = R_jit_enabled;
+    R_jit_enabled = 0;
+    SEXP code = R_compileExpr(expr, rho);
+    R_jit_enabled = old_enabled;
+    return code;
 }
 
 static Rboolean R_compileAndExecute(SEXP call, SEXP rho)

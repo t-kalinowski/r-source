@@ -170,9 +170,13 @@ the API and memory contract, not the final portable state-isolation design.
 Already compiled closures and promises retain their bytecode. The bridge
 decodes instructions to portable opcode numbers and re-encodes them with the
 receiving interpreter's instruction addresses; it never shares threaded opcode
-pointers. Before dispatching a parallel map, the caller applies the usual R
-first-call JIT policy to the function once. Workers interpret any remaining
-uncompiled expressions and never start a compiler.
+pointers. The caller applies R's first-call JIT policy to the map function
+and to statically identified calls to bound closures. It never forces an
+unresolved promise to find a compilation target. At JIT level three, the
+caller also compiles background expressions that reach R's JIT score
+threshold, including loops. Location tables are copied with the bytecode.
+Workers interpret any remaining uncompiled expressions and never start a
+compiler.
 
 A parallel map captures the function, arguments and input vector in one
 graph. Up to four batches per worker share that graph. Each batch has its
