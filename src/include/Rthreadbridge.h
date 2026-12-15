@@ -39,6 +39,7 @@ static R_INLINE void R_thread_freeze_frame(SEXP env)
     R_LockEnvironment(env, TRUE);
     SET_ENVFLAGS(env, ENVFLAGS(env) | RT_READONLY_ENV);
 }
+SEXP R_thread_vector_data(SEXP, SEXP *);
 SEXP R_thread_sequence_info(SEXP);
 SEXP R_thread_make_sequence(int, SEXP);
 

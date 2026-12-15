@@ -171,9 +171,15 @@ collector can operate independently because the receiver only accesses its
 stable element storage. Receiver-local ALTREP headers supply accessors. Writable
 access materializes a private vector.
 
+Matrix products and row and column summaries request read-only input pointers.
+The reference BLAS shipped with R was tested. External BLAS libraries and
+their thread settings need separate validation. For ordinary vectors inside
+base attribute wrappers, the bridge pins the backing vector or the first
+wrapper that has locked its backing storage.
+
 Small constants (at most 16 elements) are copied. Unexpanded compact sequences
-transfer their length, start and step. Expanded sequences and other supported
-wrappers are copied into detached storage. Strings and graph edges
+transfer their length, start and step. Expanded sequences are copied into
+detached storage. Strings and graph edges
 are reconstructed. Memory counters distinguish initially borrowed bytes from
 snapshot storage; they are not total-process RSS or a guarantee that subsequent
 native-boundary detachment will never copy.

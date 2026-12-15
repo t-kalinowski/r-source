@@ -654,7 +654,7 @@ attribute_hidden SEXP do_rowscols(SEXP call, SEXP op, SEXP args, SEXP rho)
 
  The present version is imprecise, but faster.
 */
-static bool mayHaveNaNOrInf(double *x, R_xlen_t n)
+static bool mayHaveNaNOrInf(const double *x, R_xlen_t n)
 {
     if ((n&1) != 0 && !R_FINITE(x[0]))
 	return true;
@@ -682,7 +682,7 @@ static bool mayHaveNaNOrInf(double *x, R_xlen_t n)
  safe here, because the result is only used for an imprecise test for
  the presence of NaN and Inf values.
 */
-static bool mayHaveNaNOrInf_simd(double *x, R_xlen_t n)
+static bool mayHaveNaNOrInf_simd(const double *x, R_xlen_t n)
 {
     double s = 0;
     /* SIMD reduction is supported since OpenMP 4.0. The value of _OPENMP is
@@ -697,7 +697,7 @@ static bool mayHaveNaNOrInf_simd(double *x, R_xlen_t n)
     return !R_FINITE(s);
 }
 
-static bool cmayHaveNaNOrInf(Rcomplex *x, R_xlen_t n)
+static bool cmayHaveNaNOrInf(const Rcomplex *x, R_xlen_t n)
 {
     /* With HAVE_FORTRAN_DOUBLE_COMPLEX set, it should be clear that
        Rcomplex has no padding, so we could probably use mayHaveNaNOrInf,
@@ -711,7 +711,7 @@ static bool cmayHaveNaNOrInf(Rcomplex *x, R_xlen_t n)
 }
 
 /* experimental version for SIMD hardware (see also mayHaveNaNOrInf_simd) */
-static bool cmayHaveNaNOrInf_simd(Rcomplex *x, R_xlen_t n)
+static bool cmayHaveNaNOrInf_simd(const Rcomplex *x, R_xlen_t n)
 {
     double s = 0;
     /* _OPENMP >= 201307 - see mayHaveNaNOrInf_simd */
@@ -725,8 +725,8 @@ static bool cmayHaveNaNOrInf_simd(Rcomplex *x, R_xlen_t n)
     return !R_FINITE(s);
 }
 
-static void internal_matprod(double *x, int nrx, int ncx,
-                             double *y, int nry, int ncy, double *z)
+static void internal_matprod(const double *x, int nrx, int ncx,
+                             const double *y, int nry, int ncy, double *z)
 {
     LDOUBLE sum;
 #define MATPROD_BODY					\
@@ -741,15 +741,15 @@ static void internal_matprod(double *x, int nrx, int ncx,
     MATPROD_BODY;
 }
 
-static void simple_matprod(double *x, int nrx, int ncx,
-                           double *y, int nry, int ncy, double *z)
+static void simple_matprod(const double *x, int nrx, int ncx,
+                           const double *y, int nry, int ncy, double *z)
 {
     double sum;
     MATPROD_BODY;
 }
 
-static void internal_crossprod(double *x, int nrx, int ncx,
-                               double *y, int nry, int ncy, double *z)
+static void internal_crossprod(const double *x, int nrx, int ncx,
+                               const double *y, int nry, int ncy, double *z)
 {
     LDOUBLE sum;
 #define CROSSPROD_BODY					\
@@ -764,15 +764,15 @@ static void internal_crossprod(double *x, int nrx, int ncx,
     CROSSPROD_BODY;
 }
 
-static void simple_crossprod(double *x, int nrx, int ncx,
-                             double *y, int nry, int ncy, double *z)
+static void simple_crossprod(const double *x, int nrx, int ncx,
+                             const double *y, int nry, int ncy, double *z)
 {
     double sum;
     CROSSPROD_BODY;
 }
 
-static void internal_tcrossprod(double *x, int nrx, int ncx,
-                                double *y, int nry, int ncy, double *z)
+static void internal_tcrossprod(const double *x, int nrx, int ncx,
+                                const double *y, int nry, int ncy, double *z)
 {
     LDOUBLE sum;
 #define TCROSSPROD_BODY					\
@@ -787,16 +787,16 @@ static void internal_tcrossprod(double *x, int nrx, int ncx,
     TCROSSPROD_BODY;
 }
 
-static void simple_tcrossprod(double *x, int nrx, int ncx,
-                              double *y, int nry, int ncy, double *z)
+static void simple_tcrossprod(const double *x, int nrx, int ncx,
+                              const double *y, int nry, int ncy, double *z)
 {
     double sum;
     TCROSSPROD_BODY;
 }
 
 
-static void matprod(double *x, int nrx, int ncx,
-		    double *y, int nry, int ncy, double *z)
+static void matprod(const double *x, int nrx, int ncx,
+		    const double *y, int nry, int ncy, double *z)
 {
     R_xlen_t NRX = nrx, NRY = nry;
     if (nrx == 0 || ncx == 0 || nry == 0 || ncy == 0) {
@@ -851,8 +851,8 @@ static void matprod(double *x, int nrx, int ncx,
 			&nrx, y, &nry, &zero, z, &nrx FCONE FCONE);
 }
 
-static void internal_cmatprod(Rcomplex *x, int nrx, int ncx,
-                              Rcomplex *y, int nry, int ncy, Rcomplex *z)
+static void internal_cmatprod(const Rcomplex *x, int nrx, int ncx,
+                              const Rcomplex *y, int nry, int ncy, Rcomplex *z)
 {
     LDOUBLE sum_i, sum_r;
 #define CMATPROD_BODY					    \
@@ -875,15 +875,15 @@ static void internal_cmatprod(Rcomplex *x, int nrx, int ncx,
     CMATPROD_BODY;
 }
 
-static void simple_cmatprod(Rcomplex *x, int nrx, int ncx,
-                            Rcomplex *y, int nry, int ncy, Rcomplex *z)
+static void simple_cmatprod(const Rcomplex *x, int nrx, int ncx,
+                            const Rcomplex *y, int nry, int ncy, Rcomplex *z)
 {
     double sum_i, sum_r;
     CMATPROD_BODY;
 }
 
-static void internal_ccrossprod(Rcomplex *x, int nrx, int ncx,
-                                Rcomplex *y, int nry, int ncy, Rcomplex *z)
+static void internal_ccrossprod(const Rcomplex *x, int nrx, int ncx,
+                                const Rcomplex *y, int nry, int ncy, Rcomplex *z)
 {
     LDOUBLE sum_i, sum_r;
 #define CCROSSPROD_BODY					    \
@@ -906,15 +906,15 @@ static void internal_ccrossprod(Rcomplex *x, int nrx, int ncx,
     CCROSSPROD_BODY;
 }
 
-static void simple_ccrossprod(Rcomplex *x, int nrx, int ncx,
-                              Rcomplex *y, int nry, int ncy, Rcomplex *z)
+static void simple_ccrossprod(const Rcomplex *x, int nrx, int ncx,
+                              const Rcomplex *y, int nry, int ncy, Rcomplex *z)
 {
     double sum_i, sum_r;
     CCROSSPROD_BODY;
 }
 
-static void internal_tccrossprod(Rcomplex *x, int nrx, int ncx,
-                                 Rcomplex *y, int nry, int ncy, Rcomplex *z)
+static void internal_tccrossprod(const Rcomplex *x, int nrx, int ncx,
+                                 const Rcomplex *y, int nry, int ncy, Rcomplex *z)
 {
     LDOUBLE sum_i, sum_r;
 #define TCCROSSPROD_BODY				    \
@@ -937,15 +937,15 @@ static void internal_tccrossprod(Rcomplex *x, int nrx, int ncx,
     TCCROSSPROD_BODY;
 }
 
-static void simple_tccrossprod(Rcomplex *x, int nrx, int ncx,
-                               Rcomplex *y, int nry, int ncy, Rcomplex *z)
+static void simple_tccrossprod(const Rcomplex *x, int nrx, int ncx,
+                               const Rcomplex *y, int nry, int ncy, Rcomplex *z)
 {
     double sum_i, sum_r;
     TCCROSSPROD_BODY;
 }
 
-static void cmatprod(Rcomplex *x, int nrx, int ncx,
-		     Rcomplex *y, int nry, int ncy, Rcomplex *z)
+static void cmatprod(const Rcomplex *x, int nrx, int ncx,
+		     const Rcomplex *y, int nry, int ncy, Rcomplex *z)
 {
     R_xlen_t NRX = nrx, NRY = nry;
     if (nrx == 0 || ncx == 0 || nry == 0 || ncy == 0) {
@@ -990,7 +990,7 @@ static void cmatprod(Rcomplex *x, int nrx, int ncx,
 #endif
 }
 
-static void symcrossprod(double *x, int nr, int nc, double *z)
+static void symcrossprod(const double *x, int nr, int nc, double *z)
 {
     R_xlen_t NR = nr, NC = nc;
     if (nr == 0 || nc == 0) {
@@ -1029,8 +1029,8 @@ static void symcrossprod(double *x, int nr, int nc, double *z)
 	for (int j = 0; j < i; j++) z[i + NC *j] = z[j + NC * i];
 }
 
-static void crossprod(double *x, int nrx, int ncx,
-		      double *y, int nry, int ncy, double *z)
+static void crossprod(const double *x, int nrx, int ncx,
+		      const double *y, int nry, int ncy, double *z)
 {
     R_xlen_t NRX = nrx, NRY = nry;
     if (nrx == 0 || ncx == 0 || nry == 0 || ncy == 0) {
@@ -1079,8 +1079,8 @@ static void crossprod(double *x, int nrx, int ncx,
 		        x, &nrx, y, &nry, &zero, z, &ncx FCONE FCONE);
 }
 
-static void ccrossprod(Rcomplex *x, int nrx, int ncx,
-		       Rcomplex *y, int nry, int ncy, Rcomplex *z)
+static void ccrossprod(const Rcomplex *x, int nrx, int ncx,
+		       const Rcomplex *y, int nry, int ncy, Rcomplex *z)
 {
     R_xlen_t NRX = nrx, NRY = nry;
     if (nrx == 0 || ncx == 0 || nry == 0 || ncy == 0) {
@@ -1126,7 +1126,7 @@ static void ccrossprod(Rcomplex *x, int nrx, int ncx,
 #endif
 }
 
-static void symtcrossprod(double *x, int nr, int nc, double *z)
+static void symtcrossprod(const double *x, int nr, int nc, double *z)
 {
     R_xlen_t NR = nr;
     if (nr == 0 || nc == 0) {
@@ -1165,8 +1165,8 @@ static void symtcrossprod(double *x, int nr, int nc, double *z)
 	for (int j = 0; j < i; j++) z[i + nr *j] = z[j + nr * i];
 }
 
-static void tcrossprod(double *x, int nrx, int ncx,
-		      double *y, int nry, int ncy, double *z)
+static void tcrossprod(const double *x, int nrx, int ncx,
+		      const double *y, int nry, int ncy, double *z)
 {
     R_xlen_t NRX = nrx, NRY = nry;
     if (nrx == 0 || ncx == 0 || nry == 0 || ncy == 0) {
@@ -1213,8 +1213,8 @@ static void tcrossprod(double *x, int nrx, int ncx,
 			x, &nrx, y, &nry, &zero, z, &nrx FCONE FCONE);
 }
 
-static void tccrossprod(Rcomplex *x, int nrx, int ncx,
-			Rcomplex *y, int nry, int ncy, Rcomplex *z)
+static void tccrossprod(const Rcomplex *x, int nrx, int ncx,
+			const Rcomplex *y, int nry, int ncy, Rcomplex *z)
 {
     R_xlen_t NRX = nrx, NRY = nry;
     if (nrx == 0 || ncx == 0 || nry == 0 || ncy == 0) {
@@ -1431,11 +1431,11 @@ attribute_hidden SEXP do_matprod(SEXP call, SEXP op, SEXP args, SEXP rho)
 
 	PROTECT(ans = allocMatrix(mode, nrx, ncy));
 	if (mode == CPLXSXP)
-	    cmatprod(COMPLEX(x), nrx, ncx,
-		     COMPLEX(y), nry, ncy, COMPLEX(ans));
+	    cmatprod(COMPLEX_RO(x), nrx, ncx,
+		     COMPLEX_RO(y), nry, ncy, COMPLEX(ans));
 	else
-	    matprod(REAL(x), nrx, ncx,
-		    REAL(y), nry, ncy, REAL(ans));
+	    matprod(REAL_RO(x), nrx, ncx,
+		    REAL_RO(y), nry, ncy, REAL(ans));
 
 	PROTECT(xdims = getAttrib(x, R_DimNamesSymbol));
 	PROTECT(ydims = getAttrib(y, R_DimNamesSymbol));
@@ -1494,17 +1494,17 @@ attribute_hidden SEXP do_matprod(SEXP call, SEXP op, SEXP args, SEXP rho)
 	PROTECT(ans = allocMatrix(mode, ncx, ncy));
 	if (mode == CPLXSXP)
 	    if(sym)
-		ccrossprod(COMPLEX(x), nrx, ncx,
-			   COMPLEX(x), nry, ncy, COMPLEX(ans));
+		ccrossprod(COMPLEX_RO(x), nrx, ncx,
+			   COMPLEX_RO(x), nry, ncy, COMPLEX(ans));
 	    else
-		ccrossprod(COMPLEX(x), nrx, ncx,
-			   COMPLEX(y), nry, ncy, COMPLEX(ans));
+		ccrossprod(COMPLEX_RO(x), nrx, ncx,
+			   COMPLEX_RO(y), nry, ncy, COMPLEX(ans));
 	else {
 	    if(sym)
-		symcrossprod(REAL(x), nrx, ncx, REAL(ans));
+		symcrossprod(REAL_RO(x), nrx, ncx, REAL(ans));
 	    else
-		crossprod(REAL(x), nrx, ncx,
-			  REAL(y), nry, ncy, REAL(ans));
+		crossprod(REAL_RO(x), nrx, ncx,
+			  REAL_RO(y), nry, ncy, REAL(ans));
 	}
 
 	PROTECT(xdims = getAttrib(x, R_DimNamesSymbol));
@@ -1534,17 +1534,17 @@ attribute_hidden SEXP do_matprod(SEXP call, SEXP op, SEXP args, SEXP rho)
 	PROTECT(ans = allocMatrix(mode, nrx, nry));
 	if (mode == CPLXSXP)
 	    if(sym)
-		tccrossprod(COMPLEX(x), nrx, ncx,
-			    COMPLEX(x), nry, ncy, COMPLEX(ans));
+		tccrossprod(COMPLEX_RO(x), nrx, ncx,
+			    COMPLEX_RO(x), nry, ncy, COMPLEX(ans));
 	    else
-		tccrossprod(COMPLEX(x), nrx, ncx,
-			    COMPLEX(y), nry, ncy, COMPLEX(ans));
+		tccrossprod(COMPLEX_RO(x), nrx, ncx,
+			    COMPLEX_RO(y), nry, ncy, COMPLEX(ans));
 	else {
 	    if(sym)
-		symtcrossprod(REAL(x), nrx, ncx, REAL(ans));
+		symtcrossprod(REAL_RO(x), nrx, ncx, REAL(ans));
 	    else
-		tcrossprod(REAL(x), nrx, ncx,
-			   REAL(y), nry, ncy, REAL(ans));
+		tcrossprod(REAL_RO(x), nrx, ncx,
+			   REAL_RO(y), nry, ncy, REAL(ans));
 	}
 
 	PROTECT(xdims = getAttrib(x, R_DimNamesSymbol));
@@ -1931,6 +1931,9 @@ attribute_hidden SEXP do_colsum(SEXP call, SEXP op, SEXP args, SEXP rho)
     if ((double)n * (double)p > XLENGTH(x))
 	error(_("'x' is too short")); /* PR#16367 */
 
+    /* Resolve an ALTREP data pointer once on the owning R thread, before
+       entering the OpenMP region. Neither reduction writes its input. */
+    const void *data = p ? DATAPTR_RO(x) : NULL;
     SEXP ans = R_NilValue;
     int OP = PRIMVAL(op);
     if (OP == 0 || OP == 1) { /* columns */
@@ -1943,7 +1946,7 @@ attribute_hidden SEXP do_colsum(SEXP call, SEXP op, SEXP args, SEXP rho)
 	else
 	    nthreads = 1; /* for now */
 #pragma omp parallel for num_threads(nthreads) default(none) \
-    firstprivate(x, ans, n, p, type, NaRm, keepNA, R_NaReal, R_NaInt, OP)
+    firstprivate(data, ans, n, p, type, NaRm, keepNA, R_NaReal, R_NaInt, OP)
 #endif
 	for (R_xlen_t j = 0; j < p; j++) {
 	    R_xlen_t i, cnt = n; // number of non-NA entries per col.
@@ -1951,7 +1954,7 @@ attribute_hidden SEXP do_colsum(SEXP call, SEXP op, SEXP args, SEXP rho)
 	    switch (type) {
 	    case REALSXP:
 	    {
-		double *rx = REAL(x) + (R_xlen_t)n*j;
+		const double *rx = (const double *)data + (R_xlen_t)n*j;
 		if (keepNA)
 		    for (sum = 0., i = 0; i < n; i++) sum += *rx++;
 		else {
@@ -1963,7 +1966,7 @@ attribute_hidden SEXP do_colsum(SEXP call, SEXP op, SEXP args, SEXP rho)
 	    }
 	    case INTSXP:
 	    {
-		int *ix = INTEGER(x) + (R_xlen_t)n*j;
+		const int *ix = (const int *)data + (R_xlen_t)n*j;
 		for (cnt = 0, sum = 0., i = 0; i < n; i++, ix++)
 		    if (*ix != NA_INTEGER) {cnt++; sum += *ix;}
 		    else if (keepNA) {sum = NA_REAL; break;}
@@ -1971,7 +1974,7 @@ attribute_hidden SEXP do_colsum(SEXP call, SEXP op, SEXP args, SEXP rho)
 	    }
 	    case LGLSXP:
 	    {
-		int *ix = LOGICAL(x) + (R_xlen_t)n*j;
+		const int *ix = (const int *)data + (R_xlen_t)n*j;
 		for (cnt = 0, sum = 0., i = 0; i < n; i++, ix++)
 		    if (*ix != NA_LOGICAL) {cnt++; sum += *ix;}
 		    else if (keepNA) {sum = NA_REAL; break;}
@@ -1980,7 +1983,7 @@ attribute_hidden SEXP do_colsum(SEXP call, SEXP op, SEXP args, SEXP rho)
 	    case CPLXSXP:
 	    {
 		LDOUBLE i_sum = 0.;
-		Rcomplex *cx = COMPLEX(x) + (R_xlen_t)n*j;
+		const Rcomplex *cx = (const Rcomplex *)data + (R_xlen_t)n*j;
 		if (keepNA)
 		    for (sum = 0., i = 0; i < n; i++, cx++) {
 			sum   += cx->r;
@@ -2036,7 +2039,7 @@ attribute_hidden SEXP do_colsum(SEXP call, SEXP op, SEXP args, SEXP rho)
 	    switch (type) {
 	    case REALSXP:
 	    {
-		double *rx = REAL(x) + (R_xlen_t)n * j;
+		const double *rx = (const double *)data + (R_xlen_t)n * j;
 		if (keepNA)
 		    for (R_xlen_t i = 0; i < n; i++) *ra++ += *rx++;
 		else
@@ -2049,7 +2052,7 @@ attribute_hidden SEXP do_colsum(SEXP call, SEXP op, SEXP args, SEXP rho)
 	    }
 	    case INTSXP:
 	    {
-		int *ix = INTEGER(x) + (R_xlen_t)n * j;
+		const int *ix = (const int *)data + (R_xlen_t)n * j;
 		for (R_xlen_t i = 0; i < n; i++, ra++, ix++)
 		    if (keepNA) {
 			if (*ix != NA_INTEGER) *ra += *ix;
@@ -2063,7 +2066,7 @@ attribute_hidden SEXP do_colsum(SEXP call, SEXP op, SEXP args, SEXP rho)
 	    }
 	    case LGLSXP:
 	    {
-		int *ix = LOGICAL(x) + (R_xlen_t)n * j;
+		const int *ix = (const int *)data + (R_xlen_t)n * j;
 		for (R_xlen_t i = 0; i < n; i++, ra++, ix++)
 		    if (keepNA) {
 			if (*ix != NA_LOGICAL) *ra += *ix;
@@ -2078,7 +2081,7 @@ attribute_hidden SEXP do_colsum(SEXP call, SEXP op, SEXP args, SEXP rho)
 	    case CPLXSXP:
 	    {
 		LDOUBLE *ia = ians;
-		Rcomplex *cx = COMPLEX(x) + (R_xlen_t)n * j;
+		const Rcomplex *cx = (const Rcomplex *)data + (R_xlen_t)n * j;
 
 		if (keepNA)
 		    for (R_xlen_t i = 0; i < n; i++, cx++) {

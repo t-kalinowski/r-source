@@ -2007,20 +2007,31 @@ static R_INLINE int is_wrapper(SEXP x)
     else return FALSE;
 }
 
+/* An unlocked attribute wrapper duplicates shared data before writing.
+   After a pointer request, its backing object must stay exclusively owned.
+   Pin the first locked wrapper itself in that case, never its private data. */
+attribute_hidden SEXP R_thread_vector_data(SEXP x, SEXP *owner)
+{
+    *owner = x;
+    while (is_wrapper(x)) {
+        SEXP data = WRAPPER_WRAPPED(x);
+        if (*owner == x && !WRAPPER_DATA_IS_LOCKED(x)) *owner = data;
+        x = data;
+    }
+    return x;
+}
+
 /* Only an unexpanded compact sequence can be reconstructed from its three
    parameters. Expanded storage may have been written through a native pointer.
    Attribute wrappers do not change the sequence, and the bridge copies their
    attributes separately. Compare class objects, not user-supplied names. */
-attribute_hidden SEXP R_thread_sequence_info(SEXP x)
+attribute_hidden SEXP R_thread_sequence_info(SEXP data)
 {
-    SEXP data = x;
-    while (is_wrapper(data)) data = WRAPPER_WRAPPED(data);
     if (ALTREP(data) && (R_altrep_inherits(data, R_compact_intseq_class) ||
                          R_altrep_inherits(data, R_compact_realseq_class)))
         return COMPACT_SEQ_EXPANDED(data) == R_NilValue ?
             COMPACT_SEQ_INFO(data) : R_NilValue;
-    if (data == x) error("thread capture does not support this ALTREP class");
-    return R_NilValue;
+    error("thread capture does not support this ALTREP class");
 }
 
 attribute_hidden SEXP R_thread_make_sequence(int type, SEXP info)

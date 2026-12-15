@@ -818,20 +818,22 @@ static size_t rt_capture_node(RTCapture *c, SEXP x)
             error("thread vector is too large");
         g->nodes[id].length = (size_t)len;
         g->nodes[id].bytes = (size_t)len * size;
-        int view = ALTREP(x) && rt_own_altrep(x);
-        SEXP info = ALTREP(x) && !view ? R_thread_sequence_info(x) : R_NilValue;
+        SEXP owner = x, storage = ALTREP(x) ? R_thread_vector_data(x, &owner) : x;
+        int view = ALTREP(storage) && rt_own_altrep(storage);
+        SEXP info = ALTREP(storage) && !view ?
+            R_thread_sequence_info(storage) : R_NilValue;
         if (info != R_NilValue) {
             size_t sequence = rt_capture_node(c, info);
             g->nodes[id].a = sequence;
-        } else if (c->shared && view && R_altrep_data2(x) == R_NilValue) {
-            g->nodes[id].buffer = rt_buffer(x);
+        } else if (c->shared && view && R_altrep_data2(storage) == R_NilValue) {
+            g->nodes[id].buffer = rt_buffer(storage);
             rt_retain(g->nodes[id].buffer);
             g->shared_bytes += (size_t)len * size;
         } else if (len <= 16) {
             void *data = rt_allocate(g, (size_t)len, size);
             g->nodes[id].payload = data;
             rt_copy_atomic(x, data, len);
-        } else if (!c->shared || (ALTREP(x) && !view)) {
+        } else if (!c->shared || (ALTREP(storage) && !view)) {
             /* A detached task must also copy views of earlier results. */
             RTBuffer *buffer = rt_new_buffer(g, g->nodes + id);
             void *data = rt_allocate(g, (size_t)len, size);
@@ -839,8 +841,8 @@ static size_t rt_capture_node(RTCapture *c, SEXP x)
             rt_snapshot_bytes += buffer->bytes;
             rt_copy_atomic(x, data, len);
         } else {
-            if (view) MARK_NOT_MUTABLE(x);
-            rt_borrow(g, g->nodes + id, view ? R_altrep_data2(x) : x);
+            if (view) MARK_NOT_MUTABLE(owner);
+            rt_borrow(g, g->nodes + id, view ? R_altrep_data2(storage) : owner);
             g->shared_bytes += (size_t)len * size;
         }
         RTBuffer *buffer = g->nodes[id].buffer;

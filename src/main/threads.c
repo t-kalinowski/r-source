@@ -478,6 +478,7 @@ static const char * const thread_primitives[] = {
     "geterrmessage", "seterrmessage", "interruptsSuspended",
     "C_tryCatchHelper", "getOption",
     "+", "-", "*", "/", "^", "%%", "%/%", "==", "!=", "<", "<=", ">=",
+    "%*%", "crossprod", "tcrossprod",
     ">", "&", "|", "!", "&&", "||", ":", "~", "all", "any",
     ".subset", ".subset2", "[", "[[", "$", "[<-", "[[<-", "$<-",
     "...elt", "...length", "...names", "length", "length<-", "lengths",
