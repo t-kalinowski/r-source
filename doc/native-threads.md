@@ -198,6 +198,11 @@ list edges, symbols, strings, closures, promises, attributes, and environment
 bindings receive local representations. This is graph reconstruction without
 serialization; it is not zero-copy sharing of complete R objects.
 
+Lists of more than 16 plain scalars of one numeric, logical, complex or
+raw type use a contiguous payload. An element with attributes or a different
+type keeps the entire list on the general graph path. This keeps a large
+scalar map from exhausting the one-million-node limit on general snapshots.
+
 Large ordinary integer, real, logical, complex, and raw vector **payloads** are
 borrowed. The originating R object is preserved and marked nonmutable; its
 collector can operate independently because the receiver only accesses its

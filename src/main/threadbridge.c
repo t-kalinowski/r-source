@@ -60,7 +60,8 @@ struct RTBuffer {
 
 typedef struct {
     int type;
-    unsigned char object, encoding, complete_env, lock_env;
+    unsigned char object, complete_env, lock_env;
+    union { unsigned char encoding, scalar_type; };
     size_t attr, a;
     /* The node type determines the remaining edges and owned storage.
        Even a scalar job includes the caller's enclosing frames. */
@@ -946,6 +947,26 @@ static int rt_base_value(SEXP x)
            ((TYPEOF(x) == REALSXP || TYPEOF(x) == INTSXP) && !strcmp(name, "Date"));
 }
 
+/* A common list input or map result is a vector of unadorned numbers.
+   They have value semantics, so one flat payload suffices. Anything with
+   its own metadata or reference semantics still uses the identity map. */
+static int rt_capture_scalars(RTGraph *g, RTNode *n, SEXP list)
+{
+    const SEXP *items = VECTOR_PTR_RO(list);
+    int type = TYPEOF(items[0]);
+    if (!rt_atomic_type(type)) return 0;
+    for (size_t i = 0; i < n->length; i++)
+        if (!IS_SIMPLE_SCALAR(items[i], type) || ALTREP(items[i]) ||
+            IS_S4_OBJECT(items[i])) return 0;
+    size_t size = rt_element_size(type);
+    char *data = rt_allocate(g, n->length, size);
+    n->scalar_type = type;
+    n->payload = data;
+    for (size_t i = 0; i < n->length; i++)
+        memcpy(data + i * size, DATAPTR_RO(items[i]), size);
+    return 1;
+}
+
 static size_t rt_capture_instructions(RTCapture *c, SEXP bytes)
 {
     if (TYPEOF(bytes) != INTSXP)
@@ -1112,6 +1133,8 @@ static size_t rt_capture_node(RTCapture *c, SEXP x)
                       c->temporary_index);
             UNPROTECT(1);
         }
+        if (type == VECSXP && len > 16 &&
+            rt_capture_scalars(g, g->nodes + id, elements)) break;
         g->nodes[id].elements = rt_allocate(g, (size_t)len, sizeof(size_t));
         for (R_xlen_t i = 0; i < len; i++) {
             SEXP element = type == STRSXP ? STRING_ELT(elements, i) : VECTOR_ELT(elements, i);
@@ -1477,6 +1500,23 @@ static SEXP rt_restore_atomic(RTRestore *r, size_t id)
     return result;
 }
 
+static void rt_restore_list(RTRestore *r, RTNode *n, SEXP values, size_t start)
+{
+    size_t count = (size_t)XLENGTH(values);
+    if (n->scalar_type) {
+        size_t size = rt_element_size(n->scalar_type);
+        const char *data = n->payload;
+        for (size_t i = 0; i < count; i++) {
+            SEXP item = allocVector(n->scalar_type, 1);
+            memcpy(DATAPTR_RW(item), data + (start + i) * size, size);
+            SET_VECTOR_ELT(values, i, item);
+        }
+    } else {
+        for (size_t i = 0; i < count; i++)
+            SET_VECTOR_ELT(values, i, rt_restore_node(r, n->elements[start + i]));
+    }
+}
+
 static SEXP rt_restore_node(RTRestore *r, size_t id)
 {
     if (id >= r->graph->count) error("invalid thread snapshot edge");
@@ -1579,8 +1619,7 @@ static SEXP rt_restore_node(RTRestore *r, size_t id)
             SET_STRING_ELT(result, (R_xlen_t)i, rt_restore_node(r, n->elements[i]));
         break;
     case VECSXP: case EXPRSXP:
-        for (size_t i = 0; i < n->length; i++)
-            SET_VECTOR_ELT(result, (R_xlen_t)i, rt_restore_node(r, n->elements[i]));
+        rt_restore_list(r, n, result, 0);
         break;
     }
     if (n->attr) SET_ATTRIB(result, rt_restore_node(r, n->attr));
@@ -1637,11 +1676,10 @@ static void rt_restore_slice(RTRestore *r, RTSlice slice, SEXP env)
     RTNode *n = r->graph->nodes + id;
     SEXP values;
     if (n->type == VECSXP || n->type == EXPRSXP) {
-        if (slice.offset + slice.count > n->length)
+        if ((size_t)(slice.offset + slice.count) > n->length)
             error("list length changed during thread capture");
         values = PROTECT(allocVector(n->type, slice.count));
-        for (R_xlen_t i = 0; i < slice.count; i++)
-            SET_VECTOR_ELT(values, i, rt_restore_node(r, n->elements[slice.offset + i]));
+        rt_restore_list(r, n, values, slice.offset);
         slice.offset = 0;
     } else values = PROTECT(rt_restore_node(r, id));
     defineVar(install(".thread_values"), values, env);
