@@ -1273,15 +1273,14 @@ attribute_hidden SEXP do_subset3(SEXP call, SEXP op, SEXP args, SEXP env)
     return ans;
 }
 
-/* also used in eval.c */
+/* The bytecode evaluator already has a symbol. Keep it for exact
+   environment lookup instead of translating and interning it again. */
 attribute_hidden SEXP R_subset3_dflt(SEXP x, SEXP input, SEXP call)
 {
     SEXP y;
     PROTECT(input);
     PROTECT(x);
 
-    /* Optimisation to prevent repeated recalculation */
-    size_t slen = strlen(translateChar(input));
     /* The mechanism to allow a class extending "environment" */
     if( IS_S4_OBJECT(x) && TYPEOF(x) == OBJSXP ){
 	x = R_getS4DataSlot(x, ANYSXP);
@@ -1290,6 +1289,12 @@ attribute_hidden SEXP R_subset3_dflt(SEXP x, SEXP input, SEXP call)
 
 	UNPROTECT(1); /* x */
 	PROTECT(x);
+    }
+
+    size_t slen = 0;
+    if (!isEnvironment(x)) {
+	if (isSymbol(input)) input = PRINTNAME(input);
+	slen = strlen(translateChar(input));
     }
 
     // isPairList(x)  but *not* <DOTSXP> :
@@ -1398,7 +1403,7 @@ attribute_hidden SEXP R_subset3_dflt(SEXP x, SEXP input, SEXP call)
 	return R_NilValue;
     }
     else if( isEnvironment(x) ){
-	y = R_findVarInFrame(x, installTrChar(input));
+	y = R_findVarInFrame(x, isSymbol(input) ? input : installTrChar(input));
 	if( TYPEOF(y) == PROMSXP ) {
 	    PROTECT(y);
 	    y = eval(y, R_GlobalEnv);

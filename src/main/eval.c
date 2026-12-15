@@ -8327,7 +8327,7 @@ static SEXP bcEval_loop(struct bcEval_locals *ploc)
 	if (dispatched)
 	    SETSTACK(-1, value);
 	else
-	    SETSTACK(-1, R_subset3_dflt(x, PRINTNAME(symbol), call));
+	    SETSTACK(-1, R_subset3_dflt(x, symbol, call));
 	R_Visible = TRUE;
 	NEXT();
       }
