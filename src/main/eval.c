@@ -57,7 +57,7 @@ static const char * const thread_primitives[] = {
     "<-", "=", "<<-", "{", "(", "switch", ".Internal", ".Primitive",
     "call", "quote", "substitute", "missing", "nargs", "on.exit",
     "forceAndCall", "Recall", "delayedAssign", "as.function.default",
-    "do.call", "expression", "withVisible", "invisible",
+    "do.call", "eval", "expression", "withVisible", "invisible", "UseMethod", "NextMethod",
     "stop", "warning", "gettext", "ngettext", ".addCondHands",
     ".resetCondHands", ".signalCondition", ".dfltStop", ".dfltWarn",
     ".addRestart", ".getRestart", ".invokeRestart", ".addTryHandlers",
@@ -115,6 +115,7 @@ static const char * const thread_primitives[] = {
     "isNamespaceEnv", "getRegisteredNamespace", "isRegisteredNamespace",
     "getNamespaceValue", "::", ":::", "inherits",
     "sort", "is.unsorted", "sorted_fpass", "psort", "qsort", "radixsort",
+    "wrap_meta", "tryWrap", "deparse", "make.names",
     "order", "rank", "t.default", "aperm", "xtfrm", "shortRowNames",
     "copyDFattr", "bitwiseAnd", "bitwiseNot", "bitwiseOr", "bitwiseXor",
     "bitwiseShiftL", "bitwiseShiftR", "gc", "gcinfo", "gctorture",
@@ -4305,8 +4306,6 @@ int DispatchOrEval(SEXP call, SEXP op, const char *generic, SEXP args,
     }
 	/* try to dispatch on the object */
     if( isObject(x) ) {
-	if (R_thread_worker)
-	    error("class-based method dispatch is not supported in a background interpreter");
 	/* Try for formal method. */
 	if(IS_S4_OBJECT(x) && R_has_methods(op)) {
 	    SEXP value, argValue;
@@ -4512,9 +4511,6 @@ int DispatchGroup(const char* group, SEXP call, SEXP op, SEXP args, SEXP rho,
     if (args != R_NilValue && ! isObject(CAR(args)) &&
 	(CDR(args) == R_NilValue || ! isObject(CADR(args))))
 	return 0;
-
-    if (R_thread_worker)
-	error("class-based method dispatch is not supported in a background interpreter");
 
     SEXP s;
     Rboolean isOps = strcmp(group, "Ops") == 0 || strcmp(group, "matrixOps") == 0;

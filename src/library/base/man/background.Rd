@@ -59,9 +59,11 @@ are shared through local headers. Metadata, strings, small constants and certain
 ALTREP values are copied. Unexpanded compact sequences retain their compact
 representation. Results can share worker payloads without serialization.
 
-Workers use the upstream evaluator and private collectors. Native extension
-calls, process effects, classed objects, S3/S4 dispatch, and dynamic name lookup
-or evaluation are restricted. Unsupported operations signal errors. Existing
+Workers use the upstream evaluator and private collectors. S3 dispatch uses
+worker-local methods. Data frames, factors, ordered factors and dates can
+cross the boundary. Other application classes, S4 dispatch, native extension
+calls, process effects and dynamic name lookup are restricted. Local
+\code{eval} sees only the worker's bindings. Unsupported operations signal errors. Existing
 native packages remain usable serially subject to the experimental runtime's
 validation limits.
 

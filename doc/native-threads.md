@@ -196,10 +196,14 @@ force the original promise on the main interpreter. Side effects that reach
 captured bindings are rejected. Lazy package bindings must first be resolved on
 the main interpreter and may still have unsupported dependencies.
 
-Static lexical capture is not a complete dynamic environment snapshot. Dynamic
-name lookup/evaluation and S3/S4 dispatch are conservatively restricted to avoid
-silently selecting a different binding or method. Debugging source-file
-attributes are omitted from snapshots.
+Static lexical capture is not a complete dynamic environment snapshot.
+`eval()` sees only captured and worker-local bindings. Quoted names alone do
+not request capture. S3 dispatch uses the worker's base method table and
+methods visible in the reconstructed or task-local environments. Methods
+installed only in the caller's session are not automatically imported. The
+base method table is resolved and locked before jobs run. Data frames,
+factors, ordered factors and dates can cross the bridge. Application-specific
+classes and S4 remain unsupported. Debugging source-file attributes are omitted.
 
 Worker session options and RNG state are not inherited from the main session.
 Console output and warning delivery to the caller are not implemented; returned

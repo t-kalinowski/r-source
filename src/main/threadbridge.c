@@ -612,6 +612,23 @@ static int rt_bytecode_metadata(RTCapture *c, SEXP x)
            !strcmp(name, "srcref");
 }
 
+/* These value classes use the S3 methods shipped in the worker's base
+   namespace. In particular, a data.frame subclass can require a package
+   method or contain reference state, so check the entire class vector. */
+static int rt_base_value(SEXP x)
+{
+    SEXP cls = getAttrib(x, R_ClassSymbol);
+    if (TYPEOF(cls) != STRSXP) return 0;
+    if (XLENGTH(cls) == 2)
+        return TYPEOF(x) == INTSXP && !strcmp(CHAR(STRING_ELT(cls, 0)), "ordered") &&
+               !strcmp(CHAR(STRING_ELT(cls, 1)), "factor");
+    if (XLENGTH(cls) != 1) return 0;
+    const char *name = CHAR(STRING_ELT(cls, 0));
+    return (TYPEOF(x) == VECSXP && !strcmp(name, "data.frame")) ||
+           (TYPEOF(x) == INTSXP && !strcmp(name, "factor")) ||
+           ((TYPEOF(x) == REALSXP || TYPEOF(x) == INTSXP) && !strcmp(name, "Date"));
+}
+
 static size_t rt_capture_instructions(RTCapture *c, SEXP bytes)
 {
     if (TYPEOF(bytes) != INTSXP)
@@ -636,8 +653,8 @@ static size_t rt_capture_node(RTCapture *c, SEXP x)
     int type = TYPEOF(x);
     if (type == EXTPTRSXP)
         error("thread capture does not support external pointers or futures; use then() for dependencies");
-    if (OBJECT(x) && !rt_bytecode_metadata(c, x))
-        error("thread capture does not yet support classed objects or S3 dispatch");
+    if (OBJECT(x) && !rt_bytecode_metadata(c, x) && !rt_base_value(x))
+        error("thread capture does not support this object class");
     if (type == ENVSXP) {
         id = rt_capture_env(c, x, 1);
         c->depth--;

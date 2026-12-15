@@ -426,8 +426,9 @@ static void quiet_console(const char *text, int len, int type)
 static void prepare_base_bindings(void *unused)
 {
     (void) unused;
-    SEXP envs[] = {R_BaseEnv, R_BaseNamespace};
-    for (int which = 0; which < 2; ++which) {
+    SEXP table = PROTECT(eval(install(".__S3MethodsTable__."), R_BaseNamespace));
+    SEXP envs[] = {R_BaseEnv, R_BaseNamespace, table};
+    for (int which = 0; which < 3; ++which) {
         SEXP env = envs[which];
         SEXP names = PROTECT(R_lsInternal3(env, TRUE, FALSE));
         for (R_xlen_t i = 0; i < XLENGTH(names); ++i) {
@@ -437,6 +438,10 @@ static void prepare_base_bindings(void *unused)
         }
         UNPROTECT(1);
     }
+    /* The registry persists across jobs. Only task-local methods may be
+       installed by workers. Resolve the binding before locking its value. */
+    R_LockEnvironment(table, TRUE);
+    UNPROTECT(1);
 }
 
 /* Called through dlsym ON the worker's permanent OS thread. None of the R
