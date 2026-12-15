@@ -4498,6 +4498,7 @@ attribute_hidden void R_expand_binding_value(SEXP b)
     }
     R_GCEnabled = enabled;
 #endif
+    if (BINDING_IS_LOCKED(b)) MARK_NOT_MUTABLE(CAR0(b));
 }
 
 #ifdef IMMEDIATE_PROMISE_VALUES
