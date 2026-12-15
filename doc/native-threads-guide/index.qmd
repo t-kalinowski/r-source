@@ -17,7 +17,7 @@ description: An interactive guide to the experimental Linux native-thread implem
       <span>R 4.6.2 <b>/</b> Runtime guide</span>
     </a>
     <nav aria-label="Chapters">
-      <a href="#ownership">Memory</a><a href="#scheduling">Futures</a>
+      <a href="#runtime">Design</a><a href="#ownership">Memory</a><a href="#scheduling">Futures</a>
       <a href="#performance">Benchmarks</a><a href="#boundaries">Limits</a>
     </nav>
   </div>
@@ -26,11 +26,66 @@ description: An interactive guide to the experimental Linux native-thread implem
 <div class="hero">
   <div class="eyebrow"><span class="dot"></span> Experimental build <span class="split">/</span> Linux · glibc</div>
   <h1>Native threads in R</h1>
-  <p>One R process can run ordinary R code on several CPU cores. Each worker owns its evaluator and garbage collector. Large vectors can share the same underlying data.</p>
+  <p>Run ordinary R code on several cores in one process. Each worker has its own R interpreter and garbage collector. Workers can read the same vector data while the caller keeps working.</p>
 </div>
-<section id="ownership" class="chapter first">
+<section id="runtime" class="chapter first">
   <div class="section-head">
-    <h2><span class="idx">01</span> Follow a 32 MB vector</h2>
+    <h2><span class="idx">01</span> One process, separate heaps</h2>
+    <div class="switch" role="group" aria-label="How to run the calculation" data-controls="api">
+      <button data-value="serial" aria-pressed="false">Serial map</button>
+      <button data-value="parallel" aria-pressed="true">Parallel map</button>
+      <button data-value="async" aria-pressed="false">Background</button>
+    </div>
+  </div>
+  <div class="lab runtime">
+    <div class="lab-stage">
+      <div class="process-label"><span>One R session</span><span id="pool-size"></span></div>
+      <div id="flow"></div>
+      <div id="runtime-state" aria-live="polite"></div>
+    </div>
+    <div class="lab-code">
+      <div class="code-top"><span>R console</span><button class="copy" data-copy="api-example">Copy code</button></div>
+      <pre id="api-example" class="code-steps"></pre>
+      <div class="code-foot" id="api-answer"></div>
+    </div>
+  </div>
+  <p class="note">Switch examples to compare the caller and workers in a fresh session. Diagrams show possible schedules. Copy the code into the experimental R build to run it.</p>
+</section>
+```
+
+::: {.reading}
+### What crosses a thread boundary?
+
+**Data can stay in place.** The caller finds the bindings that the expression and its closures use. It records a snapshot of their structure. Here, all four calls can read one 4 MB integer buffer. Each interpreter has its own header for `x`.
+
+**R state stays private.** Each pool thread loads a separate instance of `libR.so` with glibc's `dlmopen()`. This isolates the evaluator, protection and bytecode stacks, error handlers, symbol table, allocator and collector. Workers reconstruct captured bindings in locked frames. They have their own base and stats namespaces and can mutate environments they create.
+
+**Coordination happens at specific points.** A mutex protects the queue and future state. Workers release it before evaluating R code. A collector traces only its own heap, including any vectors it has lent out. A native call on the caller can pause readers and copy borrowed buffers before it runs.
+
+<details>
+<summary>Build and run the examples</summary>
+
+Use a Linux system with glibc and R's build dependencies. Start in the source root of `native-threads-r-4.6.2`. This builds a separate R executable and leaves the system installation alone.
+
+```sh
+mkdir ../r-thread-build
+cd ../r-thread-build
+../r-source/configure --enable-R-shlib --with-x=no \
+  --without-recommended-packages --with-readline=no \
+  --with-tcltk=no --without-aqua --disable-java
+make -j6 R
+bin/R --vanilla
+```
+
+Run `thread_info()` to inspect the backend. The default width is two. The first submission waits for worker startup. Increasing the width can start more workers, up to eight if the loader has capacity. Reducing the width limits dispatch. Previously created interpreters stay resident. See `?background` in a build with help installed.
+
+</details>
+:::
+
+```{=html}
+<section id="ownership" class="chapter">
+  <div class="section-head">
+    <h2><span class="idx">02</span> Follow a 32 MB vector</h2>
     <div class="switch" role="group" aria-label="How the caller handles the input" data-controls="mode">
       <button data-value="r" aria-pressed="true">R assignment</button>
       <button data-value="native" aria-pressed="false">Native write</button>
@@ -54,7 +109,7 @@ description: An interactive guide to the experimental Linux native-thread implem
       </div>
     </div>
   </div>
-  <p class="note">Illustration of one possible execution order. Choose a step or switch the write policy. Counts cover vector data only. The browser does not run R.</p>
+  <p class="note">Choose a step or switch the write policy. Counts cover the illustrated vector payloads only. The native example requires the threadpolicy test package.</p>
 </section>
 ```
 
@@ -63,14 +118,23 @@ description: An interactive guide to the experimental Linux native-thread implem
 
 Even a read can change an R object's reference count, force a promise or populate a cache. Sharing the entire object would let one interpreter write to memory another interpreter's collector is inspecting.
 
-The bridge copies the necessary bindings, closures and object headers into the worker. For a large ordinary numeric vector it keeps the original storage alive in the owner's heap. A local [ALTREP](#glossary) view lets R read that storage. A worker that writes gets a private copy. Each collector follows its own roots. The last reader releases the buffer through its owner.
+The bridge reconstructs bindings, closures and object headers in the worker. For an ordinary numeric vector longer than 16 elements it can keep the original storage alive in the owner's heap. A local [ALTREP](#glossary) view lets R read that storage. A worker that writes gets a private copy. When the last reference goes away, the owner can release its root and eventually collect the vector.
 
-A worker can also return a newly allocated vector this way. The caller receives a view, so the worker's heap can keep the payload alive without serializing or copying it back.
+A worker can also return a newly allocated vector this way. The caller receives a view, so the worker's heap can keep the payload alive without serializing or copying it back. A cached future result or another view can extend that lifetime beyond `wait()`.
+
+<details>
+<summary>Which objects need a copy?</summary>
+
+Small numeric constants travel with the snapshot. Compact sequences such as `1:1000000` can travel as a start, length and step. A large ordinary character vector needs an index of distinct strings. Workers intern the strings they read in their own caches. General lists need an entry per element. Homogeneous lists of plain numeric, logical, complex or raw scalars can travel in a packed buffer after an initial copy.
+
+`shared = FALSE` copies input data at capture. Submitting inside a native callback also selects this policy. This protects against a callback writing through an existing pointer after submission. The worker can still return a shared result.
+
+</details>
 :::
 
 ```{=html}
 <section id="scheduling" class="chapter">
-  <h2><span class="idx">02</span> When does a future run?</h2>
+  <h2><span class="idx">03</span> When does a future run?</h2>
   <p class="intro">The caller can keep working after submission. A job that uses two other futures enters the runnable queue only when both have succeeded. No worker waits for a dependency.</p>
   <div class="lab scheduler">
     <div class="lab-stage">
@@ -100,21 +164,21 @@ A worker can also return a newly allocated vector this way. The caller receives 
 ::: {.reading}
 ### Choosing an API
 
-Use `mtlapply(X, FUN, ...)` when calls are independent. It captures the inputs once, splits the work into batches and puts results back in order. At width one it calls the ordinary `lapply` implementation on the caller.
+Use `mtlapply(X, FUN, ...)` for independent calls. In parallel it captures the inputs once, schedules up to four batches per worker and restores names and order. Each batch has its own promises for `...`. At width one, or for empty input, the caller uses the ordinary `lapply` implementation.
 
 ```r
 options(threads = 4L)
 mtlapply(1:8, function(i) sum(sqrt(seq_len(i * 100000L))))
 ```
 
-Use `background(expr)` when the caller has other work. `resolved(f)` checks readiness, `wait(f)` returns a value or signals an error, and `wait_any(list(a, b))` returns the index of the first completion. `cancel(f)` requests cooperative cancellation. `then(f, fun)` is shorthand for a one-parent job.
+Use `background(expr)` when the caller has other work. `resolved(f)` reports success, failure and cancellation as complete. `wait(f)` returns the cached value or signals an error. It delivers unhandled warnings on the first wait. `wait_any(list(a, b))` returns the index of the earliest completion. Remove handled futures before calling it again. `cancel(f)` requests cooperative cancellation at an interrupt check. `then(f, fun)` schedules a one-parent job and inherits its sharing policy.
 
 All captured futures are prerequisites, even in an unused branch. A worker cannot submit another job. Build the dependency graph on the caller.
 :::
 
 ```{=html}
 <section id="performance" class="chapter">
-  <h2><span class="idx">03</span> What do extra workers buy?</h2>
+  <h2><span class="idx">04</span> What do extra workers buy?</h2>
   <p class="intro">The comparison uses an unmodified build of R 4.6.2 on the same machine. Switch workloads to see how the cost of scheduling changes the answer.</p>
   <div class="results">
     <div class="switch" role="group" aria-label="Benchmark workload" data-controls="workload">
@@ -131,8 +195,18 @@ All captured futures are prerequisites, even in an unused branch. A worker canno
     </table>
     <p id="finding"></p>
   </div>
-  <p class="note">Median of five warmed runs per width. Stock uses <code>lapply()</code>. Width one uses the same serial path with a pool already initialized. RSS is total resident memory after the workload, including previous allocations and the loader.</p>
+  <p class="note" id="run-note"></p>
   <div class="reading">
+    <details>
+      <summary>CPU time and sample ranges</summary>
+      <p id="cpu-note"></p>
+      <table class="samples">
+        <caption class="visually-hidden">Warmed elapsed ranges and median process CPU time by worker count</caption>
+        <thead id="sample-head"><tr><th>Workers</th><th>Elapsed range</th><th>CPU</th></tr></thead>
+        <tbody id="samples"></tbody>
+      </table>
+      <p id="gc-note"></p>
+    </details>
     <details>
       <summary>Serial overhead</summary>
       <p>These tests start fresh processes without initializing a worker pool. Each row compares 14 warmed samples per build in stock, candidate, candidate, stock order. Elapsed time is the median in milliseconds. Small differences can be noise.</p>
@@ -160,13 +234,13 @@ taskset -c 4 python3 run-serial-comparison.py &#92;
   </div>
 </section>
 <section id="boundaries" class="chapter">
-  <h2><span class="idx">04</span> Where are the boundaries?</h2>
-  <p class="intro">Each permanent OS thread loads its own instance of <code>libR.so</code> through glibc's <code>dlmopen()</code>. This gives each worker private interpreter state without adding a global interpreter lock or changing the public R object layout.</p>
+  <h2><span class="idx">05</span> Where are the boundaries?</h2>
+  <p class="intro">The current build targets Linux with glibc and a shared libR. Serial R retains the public object layout. Worker code has a narrower set of supported operations.</p>
 </section>
 ```
 
 ::: {.reading}
-Each instance has its own evaluation contexts, protection stack, bytecode stack, errors, allocator and collector. This makes independent collection possible today. It also duplicates runtime metadata and base namespaces. The first submission starts the requested pool synchronously. The pool can grow to eight workers, and its loader instances stay resident for the session.
+Use ordinary R values as inputs and results. Unsupported captures can fail at submission. Evaluation and result-transfer errors surface at `wait()`. Package binaries that work on the caller still need separate review before their native routines can run on workers.
 
 <details>
 <summary>Local writes and shared bindings</summary>
@@ -194,7 +268,9 @@ Each job needs its own `set.seed()` before drawing random numbers. New packages,
 
 Existing packages can run in the main interpreter. Worker calls have a narrower contract. Base and selected `stats` operations, including ordinary linear models, run in workers. Resolved exports of loaded packages can be captured with their lexical dependencies. A worker cannot load an arbitrary package to obtain missing bindings.
 
-Some S3 methods and classes cross the bridge, including data frames with timestamp and duration columns. Workers can call \`Sys.time()\`. Calendar conversion and formatting stay on the caller because they may change process time-zone state. General S4 dispatch, external pointers and application-specific reference objects remain outside the supported contract. Audited registered native routines can opt in individually. Other native routines stay on the main thread. A native routine that retains a pointer during nested evaluation can delay a checkpoint.
+Some S3 methods and classes cross the bridge, including data frames with timestamp and duration columns. Workers can call `Sys.time()`. Calendar conversion and formatting stay on the caller because they may change process time-zone state. General S4 dispatch, external pointers and application-specific reference objects remain outside the supported contract.
+
+Package authors can opt in audited, registered `.Call` routines through `R_ThreadCallMethods_v1`. The worker loads a private copy of the library and checks the routine and arity. Unsupported calls fail in the worker. There is no automatic retry on the caller. A native routine that retains a pointer during nested evaluation can delay a checkpoint.
 
 </details>
 
@@ -233,7 +309,9 @@ Extract plain values from the request or session first. A detached submission pa
 
 ### Where the design is headed
 
-The goal is to keep the R API and the ownership rules while moving interpreter state into explicit per-thread structures. That work would remove the dependency on separate loader namespaces. Other open work includes broader method and package support, less metadata reconstruction, and validation on more platforms. Those are design goals. The implementation described here remains experimental.
+Keep one owner per heap and keep ordinary evaluation independent. The next priorities are to reduce repeated work when capturing and restoring R objects, broaden support for ordinary closures and package code, and measure how often callers wait for native callbacks.
+
+Longer term, moving interpreter state into explicit per-thread structures could replace loader namespaces. That would require accounting for R's exported global variables and existing binary packages. Portability, full package compatibility and linear speedup remain open goals.
 :::
 
 ```{=html}

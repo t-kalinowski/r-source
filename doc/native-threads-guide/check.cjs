@@ -51,6 +51,14 @@ async function main() {
             await page.getByRole("heading", {name: "Native threads in R", exact: true}).waitFor();
             assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
             await screenshot("guide-" + width);
+            await click("Serial map");
+            await visible(/No worker starts/);
+            await click("Background");
+            await visible(/two futures/);
+            await click("Parallel map");
+            await visible(/four batches/);
+            await page.getByRole("link", {name: "Memory"}).click();
+            await screenshot("share-" + width);
             await click("3 Write");
             await visible(/copy-on-modify/);
             await click("Native write");
@@ -74,11 +82,17 @@ async function main() {
             await visible(/100 batches/);
             await click("Explicit GC");
             await visible(/full collection/);
+            await page.getByText("CPU time and sample ranges", {exact: true}).click();
+            await visible(/Summed GC/);
             await click("Allocation");
             await click("R loops");
+            await visible(/process CPU time/);
+            await page.getByText("CPU time and sample ranges", {exact: true}).click();
             await screenshot("timings-" + width);
             await page.getByText("Serial overhead", {exact: true}).click();
             await visible("Environment lookup");
+            await page.getByText("Packages, classes and native calls", {exact: true}).click();
+            await page.getByText("Sys.time()", {exact: true}).waitFor();
             await page.getByText("Shiny and Plumber", {exact: true}).click();
             await visible(/ExtendedTask/);
             assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
@@ -86,22 +100,29 @@ async function main() {
         await page.setViewportSize({width: 1350, height: 920});
         await page.goto(url);
         await page.reload();
+        for (const mode of ["Serial map", "Parallel map", "Background"]) {
+            await click(mode);
+            await example(0, mode === "Background" ?
+                "stopifnot(identical(answer, c(750000L, 250000L)))" :
+                "stopifnot(identical(answer, as.list(c(1000000L, 750000L, 500000L, 250000L))))");
+        }
         for (const mode of ["R assignment", "Native write", "Copy at submission"]) {
             await click(mode);
-            await example(0, "stopifnot(identical(answer, c(8e6, 9, 2)))");
+            await example(1, "stopifnot(identical(answer, c(8e6, 9, 2)))");
         }
         for (const workers of ["One worker", "Two workers"]) {
             await click(workers);
-            await example(1, "stopifnot(answer == 97L)");
+            await example(2, "stopifnot(answer == 97L)");
         }
         await click("Parent fails");
-        await example(1, 'stopifnot(inherits(answer, "thread_dependency_error"))');
+        await example(2, 'stopifnot(inherits(answer, "thread_dependency_error"))');
         await page.getByText("How to reproduce the comparison", {exact: true}).click();
         const saved = page.waitForEvent("download");
         await click("Save benchmark medians as CSV");
         const csv = await readFile(await (await saved).path(), "utf8");
         assert.equal(csv.trim().split("\n").length, 25);
         assert.match(csv, /loop,0,.*?,1\.000000,/);
+        assert.match(csv, /min_seconds,max_seconds,cpu_seconds,sum_gc_seconds/);
         assert.deepEqual(errors, []);
         console.log("Offline guide passed at four widths. No script errors or network requests.");
     } finally {

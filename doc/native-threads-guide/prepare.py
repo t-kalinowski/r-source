@@ -2,7 +2,9 @@
 
 import csv
 import json
+import math
 from pathlib import Path
+from statistics import median
 
 PROJECT = Path(__file__).resolve().parent
 RUN = "2026-12-15-5b762a2d2c"
@@ -16,8 +18,18 @@ def read_parallel() -> dict[str, dict[int, dict[str, float]]]:
             sample = {key: float(value) for key, value in row.items()
                       if key not in ("threads", "workload") and value != "NA"}
             series.setdefault(row["workload"], {})[int(row["threads"])] = sample
-    for workload in ("loop", "allocate", "allocate_and_collect", "map_200"):
-        assert set(series[workload]) == {0, 1, 2, 4, 6, 8}
+    for width in (0, 1, 2, 4, 6, 8):
+        with (EVIDENCE / f"parallel/runtime-{width}.csv").open() as handle:
+            rows = list(csv.DictReader(handle))
+        for workload in ("loop", "allocate", "allocate_and_collect", "map_200"):
+            run = [row for row in rows if row["workload"] == workload]
+            assert [int(row["iteration"]) for row in run] == [1, 2, 3, 4, 5]
+            sample = series[workload][width]
+            elapsed = [float(row["elapsed"]) for row in run]
+            assert math.isclose(median(elapsed), sample["elapsed"])
+            assert math.isclose(sample["speedup"],
+                                series[workload][0]["elapsed"] / sample["elapsed"])
+            sample.update(min_seconds=min(elapsed), max_seconds=max(elapsed))
     return series
 
 

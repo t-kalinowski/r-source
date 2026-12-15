@@ -2,7 +2,7 @@
 "use strict";
 {
 const $ = id => document.getElementById(id);
-const state = { mode: "r", step: "2", workers: "2", outcome: "ok", workload: "loop" };
+const state = { api: "parallel", mode: "r", step: "2", workers: "2", outcome: "ok", workload: "loop" };
 const data = JSON.parse($("measurements").textContent);
 const fmt = n => n.toLocaleString("en-US", {maximumFractionDigits: 1});
 const ms = seconds => fmt(seconds * 1000);
@@ -27,6 +27,43 @@ function wire(from, to, color) {
         ' fill="none" stroke="' + color + '" stroke-width="1.65" vector-effect="non-scaling-stroke"/>' +
         '<path d="M' + (to - 5) + ',45 l5,7 5,-7" fill="none" stroke="' + color +
         '" stroke-width="1.65" vector-effect="non-scaling-stroke"/>';
+}
+
+function runtime() {
+    const serial = state.api === "serial";
+    const background = state.api === "async";
+    code("api-example", [
+        [0, "options(threads = " + (serial ? 1 : 2) + "L)"],
+        [0, "x <- rep(1:4, 250000L)"],
+        [0, "count <- function(i) sum(x >= i)"],
+        [0, ""],
+        ...(background ? [
+            [1, "a <- background(count(2L))"],
+            [1, "b <- background(count(4L))"],
+            [0, "x <- NULL"],
+            [0, "c(wait(a), wait(b))"]
+        ] : [[1, "mtlapply(1:4, count)"]])
+    ], 1);
+    $("pool-size").textContent = serial ? "1 thread · 1 heap" : "Caller + 2 workers · 3 heaps";
+    const lane = (label, tone, items) => '<div class="flow-line" data-tone="' + tone +
+        '"><b>' + label + '</b>' + items.map(s => '<span>' + s + '</span>').join("") + '</div>';
+    const call = i => '<code>count(' + i + ')</code>';
+    const caller = lane("Caller", "main", serial ? [1,2,3,4].map(call) : background ?
+        ["Submit", "Other R code", "Wait"] : ["Capture", "Wait for batches", "Join"]);
+    const workers = background ?
+        lane("Worker 1", "worker", [call(2)]) + lane("Worker 2", "worker", [call(4)]) :
+        lane("Worker 1", "worker", [call(1), call(3)]) + lane("Worker 2", "worker", [call(2), call(4)]);
+    $("flow").innerHTML = caller + (serial ? "" : workers) +
+        '<div class="flow-buffer"><b>x</b> 1, 2, 3, 4, … <span>4 MB · ' +
+        (serial ? "private" : "read-only input") + '</span></div>';
+    $("runtime-state").textContent = serial ?
+        "No worker starts. At width one the caller runs all four calls in sequence using R’s lapply loop." :
+        background ?
+        "The caller gets two futures. Even after it drops x, both jobs can finish reading the original data. Each wait retrieves one count." :
+        "The caller captures x and count once. Two workers take four batches from one queue. The caller waits and returns the counts in input order.";
+    $("api-answer").innerHTML = background ?
+        "Returned vector<code>c(750000L, 250000L)</code>" :
+        "Returned list<code>list(1000000L, 750000L, 500000L, 250000L)</code>";
 }
 
 function memory() {
@@ -166,10 +203,23 @@ function performanceChart() {
     }).join("");
     $("finding").textContent = best > 1 ?
         "The shortest median time was " + ms(samples[best].elapsed) + " ms with " + best +
-        " workers. That run used " + Math.round(samples[best].rss_kib / 1024) +
-        " MiB of resident memory, compared with " + Math.round(samples[0].rss_kib / 1024) + " MiB for stock R." :
+        " workers. Median resident memory at that width was " + Math.round(samples[best].rss_kib / 1024) +
+        " MiB, compared with " + Math.round(samples[0].rss_kib / 1024) + " MiB for stock R." :
         "At this size, scheduling costs more than parallelism saves. Eight workers took " +
         ms(samples[8].elapsed) + " ms compared with " + ms(samples[0].elapsed) + " ms for stock R.";
+    const gc = "sum_gc_elapsed" in samples[0];
+    $("cpu-note").textContent = "Each range spans five elapsed times in milliseconds. Median process CPU time adds user and system time across all threads. It can exceed wall time when work overlaps.";
+    $("sample-head").innerHTML = "<tr><th>Workers</th><th>Elapsed range</th><th>CPU</th>" +
+        (gc ? "<th>Summed GC</th>" : "") + "</tr>";
+    $("samples").innerHTML = widths.map(w => {
+        const s = samples[w];
+        return '<tr><th scope="row">' + (w || "Stock") + "</th><td>" +
+            ms(s.min_seconds) + "–" + ms(s.max_seconds) + " ms</td><td>" +
+            ms(s.cpu) + " ms</td>" + (gc ? "<td>" + ms(s.sum_gc_elapsed) + " ms</td>" : "") + "</tr>";
+    }).join("");
+    $("gc-note").textContent = gc ?
+        "Summed GC is the median of each run’s total time in collection across jobs. Collections can overlap. This column cannot tell us how long all threads were stopped." :
+        "Collection time was recorded only for the two allocation workloads.";
 }
 
 function evidence() {
@@ -195,17 +245,21 @@ function evidence() {
         fmt(view.copied_result_and_metadata) + " bytes of result metadata and " +
         fmt(view.worker_copy) + " payload bytes copied by the worker. A detached submission used " +
         fmt(snapshot.copied_input_and_metadata) + " bytes at capture, including metadata. These are bridge counters, separate from process RSS.";
-    $("experiment").textContent = "Benchmark source revision " + data.run.slice(11) +
-        ", measured on " + data.run.slice(0, 10) + ". Set STOCK and BUILD to the two configured build directories and start in the R source root.";
+    $("run-note").textContent = "Five warmed runs per width · " + data.run.slice(0, 10) +
+        " · build " + data.run.slice(11) + ". Stock uses lapply(). Width one maps serially with a pool already started. RSS is median process memory after the workload, including earlier allocations and the loader.";
+    $("experiment").textContent = "Set STOCK and BUILD to the unmodified R 4.6.2 and experimental build directories. Start in the R source root.";
 }
 
 function download() {
-    const columns = ["workload", "workers", "elapsed_seconds", "speedup", "rss_kib"];
+    const columns = ["workload", "workers", "elapsed_seconds", "speedup", "rss_kib",
+                     "min_seconds", "max_seconds", "cpu_seconds", "sum_gc_seconds"];
     const rows = [columns.join(",")];
     for (const workload of Object.keys(workloads)) {
         for (const width of widths) {
             const s = parallel[workload][width];
-            rows.push([workload, width, s.elapsed.toFixed(6), s.speedup.toFixed(6), s.rss_kib].join(","));
+            rows.push([workload, width, s.elapsed.toFixed(6), s.speedup.toFixed(6), s.rss_kib,
+                       s.min_seconds.toFixed(6), s.max_seconds.toFixed(6), s.cpu.toFixed(6),
+                       s.sum_gc_elapsed?.toFixed(6)].join(","));
         }
     }
     const url = URL.createObjectURL(new Blob([rows.join("\n") + "\n"], {type:"text/csv"}));
@@ -216,7 +270,7 @@ function download() {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-const render = {mode: memory, step: memory, workers: scheduling, outcome: scheduling, workload: performanceChart};
+const render = {api: runtime, mode: memory, step: memory, workers: scheduling, outcome: scheduling, workload: performanceChart};
 for (const group of document.querySelectorAll("[data-controls]")) {
     const key = group.dataset.controls;
     group.addEventListener("click", event => {
@@ -245,6 +299,7 @@ $("download").addEventListener("click", download);
 for (const link of document.querySelectorAll('a[href="#glossary"]'))
     link.addEventListener("click", () => { $("glossary").open = true; });
 
+runtime();
 memory();
 scheduling();
 evidence();

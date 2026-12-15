@@ -2,8 +2,10 @@
 
 Open `_site/index.html` in a browser after rendering. The page contains
 the diagrams, benchmark data and code examples. It works offline without
-an R process or a web server. The memory and scheduling diagrams illustrate
-execution order. Only the benchmark tables contain measured timings.
+an R process or a web server. Switch between a serial map, a parallel map
+and background calls, then follow a vector or a dependent job. Diagrams
+show possible execution orders. The benchmarks show measured times,
+sample ranges, CPU use, collection times and resident memory.
 
 ## Render
 
@@ -15,7 +17,9 @@ quarto render doc/native-threads-guide
 
 The pre-render script reads the [matched stock and candidate measurements](../../tests/native-thread/evidence/2026-12-15-5b762a2d2c/README.md).
 Keep that directory when moving the project. To use a new run, change
-`RUN` in `prepare.py` after recording both benchmark summaries.
+`RUN` in `prepare.py` after recording both summaries and the raw
+`runtime-*.csv` files. Rendering checks the medians and speedups against
+the five timed samples at each width.
 
 ## Verify
 
