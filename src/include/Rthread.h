@@ -7,8 +7,8 @@
 #define R_THREAD_INTERNAL_H
 
 extern attribute_hidden int R_thread_worker;
-extern attribute_hidden int R_thread_pointer_live;
-extern attribute_hidden void *R_thread_native_parent;
+struct RCNTXT;
+extern attribute_hidden struct RCNTXT *R_thread_pointer_owner;
 extern attribute_hidden int R_thread_custom_connections;
 extern attribute_hidden size_t R_thread_custom_allocations;
 extern attribute_hidden void (*R_thread_main_native_barrier)(void);
@@ -16,7 +16,7 @@ extern attribute_hidden void (*R_thread_completion_handler)(void *);
 extern attribute_hidden void (*R_thread_prepare_exit)(void);
 
 attribute_hidden void R_thread_check_cancel(void);
-attribute_hidden void R_thread_eval_interrupt(int);
+attribute_hidden void R_thread_eval_interrupt(struct RCNTXT *);
 attribute_hidden int R_thread_width(void);
 attribute_hidden void R_thread_reset_rng(void);
 attribute_hidden void R_thread_reset_errors(void);
@@ -32,15 +32,19 @@ void R_thread_run_polled_events(int);
     if (R_thread_main_native_barrier) R_thread_main_native_barrier(); \
 } while (0)
 
-/* Track the outer native call. A nested callback cannot publish any
- * borrowed storage until the outermost native caller has returned. */
-typedef struct { int active; } R_thread_native_scope;
+/* A native routine can re-enter R and invoke another native routine.
+ * A jump past the inner call must leave the outer call intact. */
+typedef struct R_thread_native_scope {
+    struct RCNTXT *context;
+    struct R_thread_native_scope *previous;
+} R_thread_native_scope;
+extern attribute_hidden R_thread_native_scope *R_thread_native_parent;
 
 attribute_hidden void R_thread_enter_native(R_thread_native_scope *);
 
 static R_INLINE void R_thread_leave_native(R_thread_native_scope *scope)
 {
-    if (scope->active) R_thread_native_parent = NULL;
+    if (R_thread_native_parent == scope) R_thread_native_parent = scope->previous;
 }
 
 #endif

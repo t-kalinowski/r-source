@@ -24,7 +24,7 @@
 
 /* These ordinary globals are private to one link map. */
 attribute_hidden int R_thread_worker;
-attribute_hidden int R_thread_pointer_live;
+attribute_hidden struct RCNTXT *R_thread_pointer_owner;
 attribute_hidden void (*R_thread_main_native_barrier)(void);
 attribute_hidden void (*R_thread_completion_handler)(void *);
 attribute_hidden void (*R_thread_prepare_exit)(void);
@@ -35,11 +35,11 @@ static void *worker_cancel_data;
 /* Only the evaluator calls this, between expressions or instructions.
    Raw payload pointers do not survive a bytecode instruction. Preserve
    any pointer held by an enclosing C caller across nested R evaluation. */
-attribute_hidden void R_thread_eval_interrupt(int pointer_live)
+attribute_hidden void R_thread_eval_interrupt(struct RCNTXT *pointer_owner)
 {
     if (worker_cancel_data) {
-        R_thread_pointer_live = pointer_live;
-        if (!pointer_live) worker_checkpoint(worker_cancel_data);
+        R_thread_pointer_owner = pointer_owner;
+        if (!pointer_owner) worker_checkpoint(worker_cancel_data);
     }
     R_CheckUserInterrupt();
 }
@@ -882,7 +882,7 @@ attribute_visible int R_thread_worker_execute(RTGraph *input, RTSlice slice,
     int show = R_ShowErrorMessages;
     R_ShowErrorMessages = 0;
     Rboolean ok = R_ToplevelExec(execute_task, &run);
-    R_thread_pointer_live = 0;
+    R_thread_pointer_owner = NULL;
     *copy_bytes = R_thread_end_task();
     if (!ok)
         snprintf(message, capacity, "%s", R_curErrorBuf());

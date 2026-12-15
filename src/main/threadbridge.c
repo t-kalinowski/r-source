@@ -10,6 +10,7 @@
 #ifdef HAVE_CONFIG_H
 # include <config.h>
 #endif
+#define R_USE_SIGNALS 1
 #include <Defn.h>
 #include <Internal.h>
 #include <Rthreadbridge.h>
@@ -1558,8 +1559,13 @@ static const void *rt_read_data(SEXP x)
    fact until the evaluator that dispatched the caller regains control. */
 static const void *rt_expose_data(SEXP x)
 {
-    if (rt_task && R_altrep_data2(x) == R_NilValue && rt_buffer(x)->generation)
-        R_thread_pointer_live = 1;
+    /* The outermost borrow dominates nested calls. A tryCatch inside the
+       borrowing routine must keep the pointer live. A jump past that
+       routine releases it even when normal evaluator cleanup is skipped. */
+    if (rt_task && !R_thread_pointer_owner &&
+        R_altrep_data2(x) == R_NilValue && rt_buffer(x)->generation)
+        R_thread_pointer_owner = R_thread_native_parent ?
+            R_thread_native_parent->context : R_GlobalContext;
     return rt_read_data(x);
 }
 
@@ -1568,7 +1574,8 @@ static void *rt_dataptr(SEXP x, Rboolean writable)
     /* An unaudited native caller may keep the first pointer and then
        request write access. Give it a stable, private address from the
        outset. Audited worker code uses read-only pointers as declared. */
-    if (!writable && !R_thread_native_parent) return (void *)rt_expose_data(x);
+    if (!writable && (R_thread_worker || !R_thread_native_parent))
+        return (void *)rt_expose_data(x);
     SEXP local = R_altrep_data2(x);
     if (local == R_NilValue) {
         RTBuffer *buffer = rt_buffer(x);
@@ -1585,7 +1592,7 @@ static void *rt_dataptr(SEXP x, Rboolean writable)
 
 static const void *rt_dataptr_or_null(SEXP x)
 {
-    if (R_thread_native_parent && R_altrep_data2(x) == R_NilValue)
+    if (!R_thread_worker && R_thread_native_parent && R_altrep_data2(x) == R_NilValue)
         return NULL;
     return rt_expose_data(x);
 }

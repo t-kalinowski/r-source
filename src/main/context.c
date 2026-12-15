@@ -111,18 +111,16 @@
 #include <Defn.h>
 #include <Internal.h>
 
-/* Native code can re-enter R with writable pointers into the heap. Mark
-   the outer call's enclosing R context. Normal return clears the marker.
-   R_jumpctxt clears it only if the transfer exits that native call. */
-attribute_hidden void *R_thread_native_parent;
+/* Only the outermost call needs a main-heap barrier. Keep the enclosing
+   R context of each native activation for nonlocal exits on either heap. */
+attribute_hidden R_thread_native_scope *R_thread_native_parent;
 
 attribute_hidden void R_thread_enter_native(R_thread_native_scope *scope)
 {
-    scope->active = !R_thread_worker && !R_thread_native_parent;
-    if (scope->active) {
-        R_THREAD_MAIN_BARRIER();
-        R_thread_native_parent = R_GlobalContext;
-    }
+    if (!R_thread_native_parent) R_THREAD_MAIN_BARRIER();
+    scope->context = R_GlobalContext;
+    scope->previous = R_thread_native_parent;
+    R_thread_native_parent = scope;
 }
 
 /* R_run_onexits - runs the conexit/cend code for all contexts from
@@ -241,12 +239,11 @@ NORET attribute_hidden void R_jumpctxt(RCNTXT * targetcptr, int mask, SEXP val)
     R_run_onexits(cptr);
     R_Visible = savevis;
 
-    if (R_thread_native_parent) {
+    if (R_thread_native_parent || R_thread_pointer_owner) {
         for (RCNTXT *c = R_GlobalContext; c; c = c->nextcontext) {
-            if (c == R_thread_native_parent) {
-                R_thread_native_parent = NULL;
-                break;
-            }
+            if (c == R_thread_pointer_owner) R_thread_pointer_owner = NULL;
+            while (R_thread_native_parent && c == R_thread_native_parent->context)
+                R_thread_native_parent = R_thread_native_parent->previous;
             if (c == cptr) break;
         }
     }
@@ -351,6 +348,9 @@ void endcontext(RCNTXT * cptr)
 	/* cptr->returnValue is undefined */
 	R_jumpctxt(jumptarget, cptr->jumpmask, R_ReturnedValue);
 
+    /* A normal return from an internal context can leave its C caller
+       holding a pointer until the enclosing expression returns. */
+    if (R_thread_pointer_owner == cptr) R_thread_pointer_owner = cptr->nextcontext;
     R_GlobalContext = cptr->nextcontext;
 }
 

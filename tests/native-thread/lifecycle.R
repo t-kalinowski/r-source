@@ -88,14 +88,48 @@ if (scenario == "environment") {
     stopifnot(caught)
     cancel(future)
     expect_error(wait(future), "cancelled")
-} else if (scenario == "interrupt_barrier") {
+} else if (scenario %in% c("unwind_barrier", "unwind_inner")) {
+    # Throw past the routine that borrowed x. Its error handler needs the
+    # caller to finish a native write before it can resume.
+    library(nativecompat)
+    library(threadpolicy)
+    invisible(native_hold)
+    invisible(native_ready)
+    invisible(native_apply)
+    invisible(compiler::enableJIT(0))
+    input <- file("stdin", open = "r")
+    gate <- background(repeat {}, shared = FALSE)
+    fd <- thread_event_fd(gate)
+    x <- rep(5, 100000L)
+    handler <- function(e) {
+        while (!native_ready(fd)) {
+            if (x[[1L]] != 5) stop("observed a native write")
+        }
+        x[[1L]]
+    }
+    invoke <- function(x) tryCatch(
+        native_hold(x, function() stop("release")), error = handler)
+    reader <- if (scenario == "unwind_barrier") background(invoke(x))
+    else {
+        invoke <- compiler::cmpfun(invoke)
+        background(native_apply(invoke, x))
+    }
+    stopifnot(identical(readLines(input, n = 1L), "resume"))
+    native_mutate(x, 9)
+    stopifnot(!resolved(reader), cancel(gate), wait(reader) == 5, x[1L] == 9)
+} else if (scenario %in% c("interrupt_barrier", "nested_barrier")) {
     # A registered routine holds a raw pointer while calling back into R.
     # The worker must not acknowledge detachment inside that nested call.
     library(nativecompat)
     invisible(native_hold)
     input <- file("stdin", open = "r")
     x <- rep(1, 1000L)
-    future <- background(native_hold(x, function() repeat {}))
+    future <- if (scenario == "interrupt_barrier")
+        background(native_hold(x, function() repeat {}))
+    else
+        background(native_hold(x, function() {
+            tryCatch(stop("stay inside"), error = function(e) repeat {})
+        }))
     stopifnot(thread_info(future)[["input_shared_bytes"]] == 8000)
     stopifnot(identical(readLines(input, n = 1L), "resume"))
     cat("SIGNAL_READY\n")

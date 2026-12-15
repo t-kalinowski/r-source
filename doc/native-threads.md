@@ -20,9 +20,9 @@ or when retrieving the result. The [validation report](native-thread-validation.
 describes the tested configurations, performance and remaining limits.
 
 The serial interpreter retains the upstream evaluator, `SEXPREC` and
-`RCNTXT` layouts and public C API. Native entry records the enclosing R
-context of the outer callback. Normal return or a jump past that context
-clears the marker. A jump caught inside the callback keeps it active.
+`RCNTXT` layouts and public C API. Each native activation records its
+enclosing R context. Normal return or a jump past that context removes
+the activation. A jump caught inside the callback keeps it active.
 
 ## Build
 
@@ -421,10 +421,12 @@ Element and region methods consume pointers within the call. A raw data
 pointer can stay live through a nested R call. The worker records that
 exposure and preserves it across nested evaluation. It can clear the
 record when the dispatching expression returns or the bytecode loop
-reaches an instruction boundary. Only a worker with no outstanding
-pointer can pause. A long primitive, a nonlocal exit that leaves the
-record set, or an extension retaining a pointer during an R callback can
-still delay a native write. Task teardown clears the record on all exits.
+reaches an instruction boundary. A jump out of the borrowing activation
+also clears the record before the handler runs. A jump caught inside the
+activation keeps the outer borrow live. Only a worker with no outstanding
+pointer can pause. A long primitive or an extension retaining a pointer
+during an R callback can still delay a native write. Task teardown clears
+the record on all exits.
 
 The gate includes native calls, custom ALTREP methods, C finalizers, user database
 callbacks, S4 method-provider callbacks, and nonstandard host/event callbacks.
