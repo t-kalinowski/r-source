@@ -224,7 +224,9 @@ referenced closures. Captured environment bindings are locked in the receiver.
 The task runs in a new mutable child environment. New environments and local
 closure state support ordinary mutation and local `<<-`. The worker's persistent
 global environment is locked to prevent state leaking through fallback global
-assignment.
+assignment. A direct local assignment in a block shadows an outer data
+binding for subsequent statements. Its right-hand side, conditional
+assignments and scopes with explicit removal are scanned conservatively.
 
 Ordinary unforced promises are reconstructed, including their code and captured
 environment. They are forced privately if used. Capturing a promise does not

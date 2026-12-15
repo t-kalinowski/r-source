@@ -438,6 +438,9 @@ static void rt_collect_assignments(SEXP expr, RTBound *scope, int depth)
     if (TYPEOF(expr) != LANGSXP) return;
     SEXP op = CAR(expr), args = CDR(expr);
     if (rt_symbol_named(op, "function")) return;
+    /* Removing a binding can expose an outer value of the same name. */
+    if (rt_symbol_named(op, "rm") || rt_symbol_named(op, "remove"))
+        scope->dynamic_assignment = 1;
     if ((rt_symbol_named(op, "<-") || rt_symbol_named(op, "=") ||
          rt_symbol_named(op, "<<-")) && args != R_NilValue &&
         TYPEOF(CAR(args)) == SYMSXP)
@@ -657,6 +660,22 @@ static void rt_scan(RTCapture *c, SEXP expr, SEXP env, const RTBound *bound)
 #define RT_IS_PRIMITIVE(name) (primitive && !strcmp(primitive, (name)))
         if (RT_IS_PRIMITIVE("quote") || RT_IS_PRIMITIVE("expression")) {
             /* Quoted symbols are data. */
+        } else if (RT_IS_PRIMITIVE("{")) {
+            /* Only a direct assignment in an ordinary block definitely
+               binds a local name for the statements that follow. Scan its
+               right-hand side in the previous scope. A function-position
+               lookup still has to search past non-function bindings. */
+            for (SEXP p = args; p != R_NilValue; p = CDR(p)) {
+                SEXP stmt = CAR(p);
+                rt_scan(c, stmt, env, bound);
+                if (TYPEOF(stmt) != LANGSXP || CDR(stmt) == R_NilValue ||
+                    TYPEOF(CADR(stmt)) != SYMSXP) continue;
+                const char *fn = rt_resolved_primitive(CAR(stmt), env, bound);
+                if (!fn || (strcmp(fn, "<-") && strcmp(fn, "="))) continue;
+                RTBound *local = (RTBound *)R_alloc(1, sizeof(*local));
+                *local = (RTBound){ R_NilValue, CADR(stmt), bound, NULL, 0 };
+                bound = local;
+            }
         } else if (RT_IS_PRIMITIVE("function") && args != R_NilValue &&
                    CDR(args) != R_NilValue) {
             SEXP formals = CAR(args);
