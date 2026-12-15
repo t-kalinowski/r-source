@@ -29,6 +29,15 @@ also checks serial use of them. To reproduce the binary-compatibility test,
 compile/install those packages using pristine R, then run the candidate against
 that unchanged library. The report identifies the tested versions.
 
+Compare the exported C ABI symbol names and types with:
+
+```sh
+python3 tests/native-thread/compare-symbols.py \
+  /path/to/upstream/lib/libR.so /path/to/candidate/lib/libR.so
+```
+
+This check does not establish binary compatibility of layouts or behavior.
+
 For upstream's full suite after a minimal no-LaTeX build, run from each build
 directory:
 
