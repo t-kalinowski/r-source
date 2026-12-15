@@ -85,7 +85,7 @@ struct RTWorker {
     int initialized, failed, index, dirty, collect_requested;
     char error[RT_ERROR_SIZE];
     void *handle;
-    int (*initialize)(RTEnqueue, void *);
+    int (*initialize)(RTEnqueue, void *, char *, size_t);
     int (*execute)(RTGraph *, RTGraph *, RTGraph **, char *, size_t,
                    int (*)(void *), void *);
     void (*collect)(void);
@@ -354,7 +354,8 @@ static void *worker_main(void *data)
     RTWorker *worker = data;
     worker->handle = dlmopen(LM_ID_NEWLM, worker_library, RTLD_NOW | RTLD_LOCAL);
     if (!worker->handle) {
-        snprintf(worker->error, sizeof(worker->error), "%s", dlerror());
+        snprintf(worker->error, sizeof(worker->error),
+                 "cannot load isolated libR (check glibc namespace/TLS capacity): %s", dlerror());
         goto failed;
     }
 #define LOAD_WORKER(field, symbol) do { \
@@ -369,10 +370,8 @@ static void *worker_main(void *data)
     LOAD_WORKER(execute, "R_thread_worker_execute");
     LOAD_WORKER(collect, "R_thread_worker_collect");
 #undef LOAD_WORKER
-    if (!worker->initialize(queue_release, worker)) {
-        snprintf(worker->error, sizeof(worker->error), "worker R initialization failed");
+    if (!worker->initialize(queue_release, worker, worker->error, sizeof(worker->error)))
         goto failed;
-    }
     pthread_mutex_lock(&pool_mutex);
     worker->initialized = 1;
     pthread_cond_broadcast(&pool_changed);
@@ -477,7 +476,8 @@ static const char * const thread_primitives[] = {
     "names", "names<-", "dimnames", "dimnames<-", "dim", "dim<-",
     "attributes", "attributes<-", "attr", "attr<-", "levels<-",
     "all.names", "comment", "comment<-", "identical", "typeof",
-    "assign", "list2env", "remove", "exists",
+    "assign", "list2env", "remove", "exists", "get", "get0", "mget",
+    "as.environment", "pos.to.env",
     "duplicated", "unique", "anyDuplicated", "anyNA", "which",
     "which.min", "which.max", "pmin", "pmax", "match", "pmatch",
     "charmatch", "match.call", "split", "asplit", "lapply", "vapply",
@@ -546,17 +546,6 @@ static void restrict_primitives(void)
 static void quiet_console(const char *text, int len, int type)
 { (void) text; (void) len; (void) type; }
 
-static void force_bindings(SEXP env)
-{
-    SEXP names = PROTECT(R_lsInternal3(env, TRUE, FALSE));
-    for (R_xlen_t i = 0; i < XLENGTH(names); ++i) {
-        SEXP symbol = installChar(STRING_ELT(names, i));
-        SEXP value = findVarInFrame(env, symbol);
-        if (TYPEOF(value) == PROMSXP) eval(symbol, env);
-    }
-    UNPROTECT(1);
-}
-
 static void prepare_namespaces(void *unused)
 {
     (void) unused;
@@ -566,23 +555,17 @@ static void prepare_namespaces(void *unused)
     SEXP stats = PROTECT(R_FindNamespace(mkString("stats")));
     R_thread_register_loaders(R_BaseEnv);
     R_thread_register_loaders(stats);
-    SEXP namespaces[] = {R_BaseNamespace, stats};
-    for (int i = 0; i < 2; i++) {
-        /* The registry persists across jobs. Resolve delayed methods before
-           switching on the primitive policy, then prevent registration. */
-        SEXP table = PROTECT(eval(install(".__S3MethodsTable__."), namespaces[i]));
-        force_bindings(table);
-        R_LockEnvironment(table, TRUE);
-        UNPROTECT(1);
-    }
     R_thread_init_calls(stats);
     UNPROTECT(2);
+    R_thread_freeze_bootstrap();
 }
 
 /* Called through dlsym ON the worker's permanent OS thread. None of the R
    objects/variables in these functions belong to the original libR instance. */
-attribute_visible int R_thread_worker_initialize(RTEnqueue enqueue, void *origin)
+attribute_visible int R_thread_worker_initialize(RTEnqueue enqueue, void *origin,
+                                                 char *message, size_t capacity)
 {
+    snprintf(message, capacity, "worker R initialization failed");
     char *argv[] = {"R-native-thread", "--vanilla", "--silent", "--no-readline",
                     "--no-save", "--no-restore", NULL};
     R_SignalHandlers = 0;
@@ -604,9 +587,11 @@ attribute_visible int R_thread_worker_initialize(RTEnqueue enqueue, void *origin
     ptr_R_WriteConsoleEx = quiet_console;
     setup_Rmainloop();
     /* Load only the trusted distribution before enabling the effect policy. */
-    if (!R_ToplevelExec(prepare_namespaces, NULL)) return 0;
+    if (!R_ToplevelExec(prepare_namespaces, NULL)) {
+        snprintf(message, capacity, "%s", R_curErrorBuf());
+        return 0;
+    }
     R_thread_bridge_init(enqueue, origin);
-    R_LockEnvironment(R_GlobalEnv, TRUE);
     restrict_primitives();
     R_thread_worker = 1;
     return 1;
@@ -766,8 +751,7 @@ static void initialize_pool(int count)
     else unsetenv("R_ENABLE_JIT");
     if (locale) { setlocale(LC_ALL, locale); free(locale); }
     if (failed)
-        error("cannot initialize native thread %d: %s; isolated libR needs glibc namespace/TLS capacity",
-              worker_count + 1, failure);
+        error("cannot initialize native thread %d: %s", worker_count + 1, failure);
 }
 
 static int requested_threads(void)

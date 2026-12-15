@@ -65,7 +65,9 @@ Workers use the upstream evaluator and private collectors. S3 dispatch uses
 worker-local methods. Data frames, factors, ordered factors and dates can
 cross the boundary. Other application classes, S4 dispatch, native extension
 calls, process effects and dynamic name lookup are restricted. Local
-\code{eval} sees only the worker's bindings. Unsupported operations signal errors. Existing
+\code{eval} and \code{get} can see bindings captured from the caller and
+bindings local to the worker. Naming a variable only inside a string
+does not request its capture. Unsupported operations signal errors. Existing
 native packages remain usable serially subject to the experimental runtime's
 validation limits.
 

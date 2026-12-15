@@ -82,6 +82,7 @@
 
 #define R_USE_SIGNALS 1
 #include <Defn.h>
+#include <Rthreadbridge.h>
 #include <Internal.h>
 #include <R_ext/GraphicsEngine.h> /* GEDevDesc, GEgetDevice */
 #include <R_ext/Rdynload.h>
@@ -1707,6 +1708,8 @@ attribute_hidden SEXP do_regFinaliz(SEXP call, SEXP op, SEXP args, SEXP rho)
     } \
 } while (0)
 
+static Rboolean freeze_bootstrap = FALSE;
+
 static int RunGenCollect(R_size_t size_needed)
 {
     int i, gen, gens_collected;
@@ -1822,6 +1825,20 @@ static int RunGenCollect(R_size_t size_needed)
 		if (ATTRIB(CAR(s)) != R_NilValue)
 		    gc_error("****found a symbol with attributes\n");
 	}
+
+    /* Once per worker, trace R-visible roots before internal C roots such
+       as the evaluator's replacement-function cache. This full collection
+       starts with empty old generations. Locking a frame only sets bits. */
+    if (freeze_bootstrap) {
+        FORWARD_NODE(R_NamespaceRegistry);
+        PROCESS_NODES();
+        for (gen = 0; gen < NUM_OLD_GENERATIONS; gen++)
+            for (i = 0; i < NUM_NODE_CLASSES; i++) {
+                SEXP head = R_GenHeap[i].Old[gen];
+                for (s = NEXT_NODE(head); s != head; s = NEXT_NODE(s))
+                    if (TYPEOF(s) == ENVSXP) R_LockEnvironment(s, TRUE);
+            }
+    }
 
     if (R_CurrentExpr != NULL)	           /* Current expression */
 	FORWARD_NODE(R_CurrentExpr);
@@ -3397,6 +3414,13 @@ static void R_gc_internal(R_size_t size_needed)
     }
 }
 
+
+attribute_hidden void R_thread_freeze_bootstrap(void)
+{
+    freeze_bootstrap = TRUE;
+    R_gc_no_finalizers(0);
+    freeze_bootstrap = FALSE;
+}
 
 attribute_hidden SEXP do_memoryprofile(SEXP call, SEXP op, SEXP args, SEXP env)
 {

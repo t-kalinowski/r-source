@@ -29,6 +29,7 @@ SEXP R_thread_export(SEXP, SEXP);
 void R_thread_bridge_init(RTEnqueue, void *);
 void R_thread_init_calls(SEXP stats);
 void R_thread_register_loaders(SEXP env);
+void R_thread_freeze_bootstrap(void);
 SEXP R_thread_sequence_info(SEXP);
 SEXP R_thread_make_sequence(int, SEXP);
 

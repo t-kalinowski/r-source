@@ -128,6 +128,10 @@ main interpreter and other workers are idle. Startup prepares the base and
 `stats` namespaces from the distribution library. It records the exact
 lazy-load promises, resolves their environment index and locks their database
 frames. Only a registered pending promise can fetch its database entry.
+A full collection traces the namespace registry and R-visible startup roots
+before the runtime's internal roots. The worker locks these reachable
+environments once, including namespace metadata and method tables. Private
+evaluator caches, such as the replacement-function cache, stay writable.
 
 This isolates existing global variables without changing exported R data
 symbols to TLS or changing `SEXPREC`. It also duplicates runtime metadata and
@@ -208,7 +212,7 @@ Static lexical capture is not a complete dynamic environment snapshot.
 not request capture. S3 dispatch uses the worker's base method table and
 methods visible in the reconstructed or task-local environments. Methods
 installed only in the caller's session are not automatically imported. The
-base method table is resolved and locked before jobs run. Data frames,
+base method table retains its lazy bindings. Data frames,
 factors, ordered factors and dates can cross the bridge. Application-specific
 classes and S4 remain unsupported. Debugging source-file attributes are omitted.
 
