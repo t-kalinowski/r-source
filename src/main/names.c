@@ -664,7 +664,7 @@ FUNTAB R_FunTab[] =
 {"threadStatus", do_thread_status, 1, 11, 1, {PP_FUNCALL, PREC_FN, 0}},
 {"threadCancel", do_thread_cancel, 0, 11, 1, {PP_FUNCALL, PREC_FN, 0}},
 {"threadWaitAny", do_thread_wait_any, 0, 11, 1, {PP_FUNCALL, PREC_FN, 0}},
-{"threadEventFd", do_thread_info, 0, 11, 0, {PP_FUNCALL, PREC_FN, 0}},
+{"threadEventFd", do_thread_info, 0, 11, 1, {PP_FUNCALL, PREC_FN, 0}},
 {"threadPoll", do_thread_info, 1, 11, 0, {PP_FUNCALL, PREC_FN, 0}},
 {"threadInfo", do_thread_info, 2, 11, 1, {PP_FUNCALL, PREC_FN, 0}},
 {"vapply",	do_vapply,	0,	10,	4,	{PP_FUNCALL, PREC_FN,	0}},

@@ -95,7 +95,7 @@ wait(g)                # 43
 | `mtlapply(X, FUN, ...)` | Bounded scheduling with `lapply`-like ordering, names, argument matching, and list results. |
 | `thread_status(future)` | Report queued, running, succeeded, failed, or cancelled. |
 | `thread_info(future = NULL)` | Report backend/pool state, or capture/result memory counters for one future. |
-| `thread_event_fd()` | Return a borrowed, nonblocking completion-notification descriptor. Do not close it. |
+| `thread_event_fd(future = NULL)` | Borrow a descriptor for one future or for the whole pool. Do not read or close it. |
 | `thread_poll()` | Drain notifications and release completed origin-owned resources on the main interpreter. |
 
 Cancellation is cooperative through R's interrupt checks. A long primitive may
@@ -238,10 +238,12 @@ It coalesces notifications when full and retries interrupted writes. R's ordinar
 input-handler loop drains the pipe; `thread_poll()` also services it. No busy
 polling is needed to detect completion.
 
-This is the mechanism needed by an event-loop adapter. A Shiny integration is
-**not implemented**: scheduling inside unaudited native event callbacks is
-currently rejected and needs a reviewed adapter or a safe copying submission
-path. The descriptor alone is not a complete `promises`/`later` integration.
+An event loop can use `thread_event_fd(future)` for independent subscriptions.
+The runtime allocates a Linux eventfd only on request. Registration and the
+terminal transition use the same mutex, so the descriptor stays readable even
+for late subscribers and when R drains the pool pipe. Watch it once for
+readability and call `wait(future)` on the main interpreter. Keep the future
+reachable until the callback runs. Its finalizer closes the descriptor.
 
 ## Known limits and next work
 

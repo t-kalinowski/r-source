@@ -14,7 +14,7 @@ wait_any <- function(futures) .Internal(threadWaitAny(futures))
 
 thread_status <- function(future) .Internal(threadStatus(future))
 
-thread_event_fd <- function() .Internal(threadEventFd())
+thread_event_fd <- function(future = NULL) .Internal(threadEventFd(future))
 
 thread_poll <- function() invisible(.Internal(threadPoll()))
 

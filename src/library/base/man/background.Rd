@@ -28,7 +28,7 @@ then(future, FUN, ...)
 mtlapply(X, FUN, ...)
 thread_status(future)
 thread_info(future = NULL)
-thread_event_fd()
+thread_event_fd(future = NULL)
 thread_poll()
 }
 \arguments{
@@ -37,7 +37,7 @@ thread_poll()
   \item{shared}{May the worker borrow storage from the main interpreter?
     Use \code{FALSE} to copy inputs for an event loop or native callback.}
   \item{future}{A future from \code{background} or \code{then}. For
-    \code{thread_info}, \code{NULL} requests pool information.}
+    \code{thread_info} and \code{thread_event_fd}, \code{NULL} selects the pool.}
   \item{futures}{A list of futures.}
   \item{FUN}{A function, or a specification accepted by \code{match.fun}.}
   \item{X}{The input to parallel application.}
@@ -65,10 +65,13 @@ blocking a worker. It inherits the predecessor's input sharing policy.
 Nested worker submission is unsupported. Cancellation is
 cooperative and may be delayed by a long primitive.
 
-\code{thread_event_fd} returns a borrowed descriptor for an event-loop adapter;
-it must not be closed. The normal R input handler services notifications, and
-\code{thread_poll} can drain them explicitly. This is not a complete Shiny
-adapter.
+\code{thread_event_fd(future)} returns a borrowed integer file descriptor.
+It becomes readable when the future succeeds, fails or is cancelled, even if
+it finished before registration. Keep the future alive while watching the
+descriptor. Do not read or close it. The descriptor stays readable until the
+future is finalized. Without an argument, the descriptor signals pool
+activity. The normal R input handler and \code{thread_poll} drain only the
+pool descriptor.
 
 Before unaudited main-thread native callbacks, the runtime waits for jobs
 borrowing main-interpreter memory and detaches retained input snapshots.
@@ -101,6 +104,11 @@ f <- background({ total <- 0; for (i in 1:100000) total <- total + i; total })
 g <- then(f, function(x) x / 100000)
 wait(g)
 mtlapply(1:4, function(x) x * x)
+
+f <- background(sum(1:1000000), shared = FALSE)
+later::later_fd(function(ready) {
+    if (isTRUE(ready)) print(wait(f))
+}, readfds = thread_event_fd(f))
 }
 }
 \keyword{programming}

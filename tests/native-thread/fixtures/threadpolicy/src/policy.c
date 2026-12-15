@@ -7,6 +7,7 @@
 #include <R_ext/Connections.h>
 #include <stdlib.h>
 #include <stdint.h>
+#include <poll.h>
 
 #if R_CONNECTIONS_VERSION != 1
 # error "This fixture requires R connection ABI version 1"
@@ -126,7 +127,14 @@ static SEXP native_callback(SEXP f) {
     UNPROTECT(1);
     return out;
 }
+static SEXP native_readable(SEXP fd) {
+    struct pollfd p = { Rf_asInteger(fd), POLLIN, 0 };
+    if (poll(&p, 1, 0) < 0 || (p.revents & (POLLERR | POLLNVAL)))
+        Rf_error("invalid completion descriptor");
+    return Rf_ScalarLogical((p.revents & POLLIN) != 0);
+}
 static const R_CallMethodDef methods[] = {
+    {"native_readable", (DL_FUNC) &native_readable, 1},
     {"native_mutate", (DL_FUNC) &native_mutate, 2},
     {"native_callback", (DL_FUNC) &native_callback, 1},
     {"native_custom_vector", (DL_FUNC) &native_custom_vector, 2},

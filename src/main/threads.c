@@ -33,6 +33,7 @@
 #include <errno.h>
 #include <locale.h>
 #include <signal.h>
+#include <sys/eventfd.h>
 #include <R_ext/eventloop.h>
 
 #define RT_MAX_WORKERS 8
@@ -52,7 +53,7 @@ struct RTTask {
     RTTask *dependency, *next, *queue_next;
     atomic_int cancel;
     RTState state;
-    int handle, dependent_refs, dependency_released;
+    int handle, dependent_refs, dependency_released, event_fd;
     int shared, borrows_main;
     unsigned long sequence;
     size_t input_shared_bytes, input_snapshot_bytes;
@@ -109,6 +110,10 @@ static RTTask *finish_task_locked(RTTask *task)
     task->sequence = ++completed_sequence;
     --outstanding;
     readers -= task->borrows_main;
+    /* Registered once, written once, never drained. The event remains
+       readable for all subscribers until the future is finalized. */
+    if (task->event_fd >= 0)
+        while (eventfd_write(task->event_fd, 1) < 0 && errno == EINTR) {}
     /* A result graph owns any payload leases it needs independently of the
        predecessor's task record. Release scheduler dependencies immediately,
        so waiting at a native boundary cannot prevent orphan cancellation. */
@@ -653,6 +658,10 @@ static void future_finalizer(SEXP future)
     }
     pthread_mutex_lock(&pool_mutex);
     task->handle = 0;
+    if (task->event_fd >= 0) {
+        close(task->event_fd);
+        task->event_fd = -1;
+    }
     if (!terminal(task->state) && !task->dependent_refs)
         cancel_task_locked(task);
     pthread_cond_broadcast(&pool_changed);
@@ -692,6 +701,7 @@ static SEXP submit(SEXP expr, SEXP env, RTTask *dependency, int shared)
     task->borrows_main = task->input_shared_bytes != 0 ||
         (dependency && dependency->borrows_main);
     task->handle = 1;
+    task->event_fd = -1;
     atomic_init(&task->cancel, 0);
     R_SetExternalPtrAddr(future, task);
     pthread_mutex_lock(&pool_mutex);
@@ -814,6 +824,19 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
     if (pool_started && pool_pid != getpid())
         error("a native thread pool cannot be reused after fork");
     if (PRIMVAL(op) == 0) {
+        if (CAR(args) != R_NilValue) {
+            RTTask *task = get_future(CAR(args));
+            /* Registration and terminal transitions use the same lock.
+               A late subscriber gets an already-readable descriptor. */
+            pthread_mutex_lock(&pool_mutex);
+            if (task->event_fd < 0)
+                task->event_fd = eventfd(terminal(task->state),
+                                         EFD_NONBLOCK | EFD_CLOEXEC);
+            int fd = task->event_fd;
+            pthread_mutex_unlock(&pool_mutex);
+            if (fd < 0) error("cannot create a future notification descriptor");
+            return ScalarInteger(fd);
+        }
         initialize_pool(requested_threads());
         return ScalarInteger(notification_pipe[0]);
     }
