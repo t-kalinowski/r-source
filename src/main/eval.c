@@ -1905,6 +1905,29 @@ static void R_cmpfun(SEXP fun)
     }
 }
 
+static R_INLINE SEXP jitBody(SEXP fun)
+{
+    SEXP body = BODY(fun);
+    if (R_CheckJIT(fun)) {
+	int old_enabled = R_jit_enabled;
+	R_jit_enabled = 0;
+	R_cmpfun(fun);
+	body = BODY(fun);
+	R_jit_enabled = old_enabled;
+    }
+    return body;
+}
+
+/* Workers do not run the compiler. Apply the ordinary first-call JIT
+   policy once in the submitting interpreter, before batching the map. */
+attribute_hidden SEXP do_thread_prepare(SEXP call, SEXP op, SEXP args, SEXP rho)
+{
+    checkArity(op, args);
+    SEXP fun = CAR(args);
+    if (TYPEOF(fun) == CLOSXP) jitBody(fun);
+    return fun;
+}
+
 static SEXP R_compileExpr(SEXP expr, SEXP rho)
 {
     Rboolean old_visible = R_Visible;
@@ -2340,14 +2363,7 @@ static R_INLINE SEXP R_execClosure(SEXP call, SEXP newrho, SEXP sysparent,
 
     begincontext(&cntxt, CTXT_RETURN, call, newrho, sysparent, arglist, op);
 
-    body = BODY(op);
-    if (R_CheckJIT(op)) {
-	int old_enabled = R_jit_enabled;
-	R_jit_enabled = 0;
-	R_cmpfun(op);
-	body = BODY(op);
-	R_jit_enabled = old_enabled;
-    }
+    body = jitBody(op);
 
     /* Get the srcref record from the closure object. The old srcref was
        saved in cntxt. */

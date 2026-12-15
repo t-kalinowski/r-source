@@ -59,6 +59,7 @@ mtlapply <- function(X, FUN, ...) {
         stop("options(threads=) must be an integer from 1 to 8")
     n <- length(X)
     if (width == 1L || !n) return(.Internal(lapply(X, FUN)))
+    FUN <- .Internal(threadPrepare(FUN))
 
     # Amortize capture and scheduling while leaving several batches per
     # worker for load balancing. Bound both batch size and in-flight work.
