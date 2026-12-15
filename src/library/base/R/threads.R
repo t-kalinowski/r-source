@@ -52,14 +52,9 @@ then <- function(future, FUN, ...) {
 mtlapply <- function(X, FUN, ...) {
     FUN <- match.fun(FUN)
     if (!is.vector(X) || is.object(X)) X <- as.list(X)
-    width <- getOption("threads", 2L)
-    if (is.object(width) || !is.numeric(width) || length(width) != 1L ||
-        is.na(width) || width < 1L || width > 8L ||
-        width != as.integer(width))
-        stop("options(threads=) must be an integer from 1 to 8")
+    width <- .Internal(threadPrepare(FUN, X))
+    if (width == 1L) return(.Internal(lapply(X, FUN)))
     n <- length(X)
-    if (width == 1L || !n) return(.Internal(lapply(X, FUN)))
-    FUN <- .Internal(threadPrepare(FUN))
 
     # Amortize capture and scheduling while leaving several batches per
     # worker for load balancing. Bound both batch size and in-flight work.

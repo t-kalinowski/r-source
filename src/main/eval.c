@@ -1923,9 +1923,11 @@ static R_INLINE SEXP jitBody(SEXP fun)
 attribute_hidden SEXP do_thread_prepare(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
+    int width = R_thread_width();
+    if (width == 1 || xlength(CADR(args)) == 0) return ScalarInteger(1);
     SEXP fun = CAR(args);
     if (TYPEOF(fun) == CLOSXP) jitBody(fun);
-    return fun;
+    return ScalarInteger(width);
 }
 
 static SEXP R_compileExpr(SEXP expr, SEXP rho)

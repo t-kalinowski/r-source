@@ -657,7 +657,7 @@ FUNTAB R_FunTab[] =
 /* .Internal */
 {"eapply",	do_eapply,	0,	10,	4,	{PP_FUNCALL, PREC_FN,	0}},
 {"lapply",	do_lapply,	0,	10,	2,	{PP_FUNCALL, PREC_FN,	0}},
-{"threadPrepare", do_thread_prepare, 0, 11, 1, {PP_FUNCALL, PREC_FN, 0}},
+{"threadPrepare", do_thread_prepare, 0, 11, 2, {PP_FUNCALL, PREC_FN, 0}},
 {"threadBackground", do_thread_background, 0, 11, 3, {PP_FUNCALL, PREC_FN, 0}},
 {"threadThen", do_thread_then, 0, 11, 3, {PP_FUNCALL, PREC_FN, 0}},
 {"threadWait", do_thread_wait, 0, 11, 1, {PP_FUNCALL, PREC_FN, 0}},

@@ -15,6 +15,7 @@ extern attribute_hidden void (*R_thread_completion_handler)(void *);
 extern attribute_hidden void (*R_thread_prepare_exit)(void);
 
 attribute_hidden void R_thread_check_cancel(void);
+attribute_hidden int R_thread_width(void);
 attribute_hidden void R_thread_reset_rng(void);
 attribute_hidden void R_thread_reset_errors(void);
 attribute_hidden void R_thread_reset_gc(void);

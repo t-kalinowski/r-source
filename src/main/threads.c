@@ -43,6 +43,21 @@ attribute_hidden void R_thread_native_barrier(void)
     R_THREAD_MAIN_BARRIER();
 }
 
+#define RT_MAX_WORKERS 8
+
+attribute_hidden int R_thread_width(void)
+{
+    SEXP setting = GetOption1(install("threads"));
+    if (isNull(setting)) return 2;
+    double n;
+    if (OBJECT(setting) || (TYPEOF(setting) != INTSXP && TYPEOF(setting) != REALSXP) ||
+        XLENGTH(setting) != 1 || !R_FINITE(n = asReal(setting)) ||
+        n < 1 || n > RT_MAX_WORKERS || n != (int)n)
+        error("options(threads=) must be an integer from 1 to %d in this experimental backend",
+              RT_MAX_WORKERS);
+    return (int)n;
+}
+
 #if defined(__linux__) && defined(__GLIBC__) && defined(HAVE_PTHREAD)
 #define R_NATIVE_THREADS 1
 #include <pthread.h>
@@ -57,7 +72,6 @@ attribute_hidden void R_thread_native_barrier(void)
 #include <sys/eventfd.h>
 #include <R_ext/eventloop.h>
 
-#define RT_MAX_WORKERS 8
 #define RT_ERROR_SIZE 4096
 
 typedef enum { RT_QUEUED, RT_RUNNING, RT_SUCCESS, RT_FAILED, RT_CANCELLED } RTState;
@@ -828,19 +842,6 @@ static void initialize_pool(int count)
     }
 }
 
-static int requested_threads(void)
-{
-    SEXP setting = GetOption1(install("threads"));
-    if (isNull(setting)) return 2;
-    double n;
-    if (OBJECT(setting) || (TYPEOF(setting) != INTSXP && TYPEOF(setting) != REALSXP) ||
-        XLENGTH(setting) != 1 || !R_FINITE(n = asReal(setting)) ||
-        n < 1 || n > RT_MAX_WORKERS || n != (int)n)
-        error("options(threads=) must be an integer from 1 to %d in this experimental backend",
-              RT_MAX_WORKERS);
-    return (int)n;
-}
-
 static RTTask *get_future(SEXP future)
 {
     if (pool_started && pool_pid != getpid())
@@ -878,7 +879,7 @@ static SEXP submit(SEXP expr, SEXP env, RTTask *dependency, int shared)
     if (TYPEOF(env) != ENVSXP) error("'envir' must be an environment");
     if (shared && R_thread_native_parent)
         error("cannot share inputs from a native callback; use background(..., shared = FALSE)");
-    initialize_pool(requested_threads());
+    initialize_pool(R_thread_width());
     reap_main();
     /* Allocate all R objects before publication; a GC error cannot leave an
        inaccessible live task. The bridge cleans up failed capture itself. */
@@ -1055,7 +1056,7 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
             if (fd < 0) error("cannot create a future notification descriptor");
             return ScalarInteger(fd);
         }
-        initialize_pool(requested_threads());
+        initialize_pool(R_thread_width());
         return ScalarInteger(notification_pipe[0]);
     }
     if (PRIMVAL(op) == 1) {
