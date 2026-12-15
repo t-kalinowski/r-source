@@ -1134,6 +1134,7 @@ static int rt_base_value(SEXP x)
            (TYPEOF(x) == VECSXP && !strcmp(name, "qr")) ||
            (TYPEOF(x) == VECSXP && !strcmp(name, "eigen")) ||
            (TYPEOF(x) == VECSXP && !strcmp(name, "lm")) ||
+           (TYPEOF(x) == VECSXP && !strcmp(name, "integrate")) ||
            (TYPEOF(x) == LANGSXP && !strcmp(name, "formula")) ||
            (TYPEOF(x) == INTSXP && (!strcmp(name, "omit") || !strcmp(name, "exclude"))) ||
            (TYPEOF(x) == INTSXP && !strcmp(name, "factor")) ||

@@ -554,7 +554,11 @@ static struct {
     DL_FUNC fun;
 } worker_external[] = {
     {"C_termsform", 0}, {"C_compcases", 0},
-    {"C_modelframe", 1}, {"C_modelmatrix", 1}
+    {"C_modelframe", 1}, {"C_modelmatrix", 1},
+    /* The objective and integrand callbacks re-enter the evaluator
+       in this worker's libR. The optimizer and RNG state are local. */
+    {"C_optim", 1}, {"C_optimhess", 1}, {"C_do_fmin", 1}, {"C_zeroin2", 1},
+    {"C_call_dqags", 0}, {"C_call_dqagi", 0}
 };
 
 attribute_hidden SEXP do_External(SEXP call, SEXP op, SEXP args, SEXP env)

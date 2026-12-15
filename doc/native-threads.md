@@ -361,7 +361,11 @@ process-global effects, package loading, graphics and unaudited callbacks are
 rejected. The worker can use the LAPACK module from its R installation and
 selected registered routines in the distribution's `stats` library. These
 include distributions, covariance, complete cases, model frames, design
-matrices and least squares. The worker checks routine identity and arity.
+matrices, least squares, optimization, root finding and numerical integration.
+Callbacks from `optim()`, `optimize()`, `uniroot()` and `integrate()` run
+in the same worker as the numerical routine and follow the same effect
+policy. Simulated annealing requires an explicit seed in that job.
+The worker checks routine identity and arity.
 The `.External` and `.External2` interfaces share a registration type, so
 the worker also checks the calling convention. A package can opt in
 individual registered `.Call` routines as described below.

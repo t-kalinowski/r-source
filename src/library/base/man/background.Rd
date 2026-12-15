@@ -97,6 +97,8 @@ file access remain restricted.
 Workers have access to the distribution's LAPACK module and selected
 registered \pkg{stats} routines. Supported operations include covariance,
 many probability distributions, complete cases and least-squares fits.
+The R functions supplied to \code{optim}, \code{optimize}, \code{uniroot}
+and \code{integrate} run in the worker that makes the call.
 For example, a worker can evaluate \code{stats::sd(x)},
 \code{stats::lm(y ~ x, data = df)} and \code{solve(m)}.
 Each worker resolves its own routine addresses. A threaded BLAS can
