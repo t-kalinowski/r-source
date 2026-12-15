@@ -98,6 +98,11 @@ wait(f)                # 1000000
 f <- background({ z <- 21L; z * 2L })
 g <- then(f, function(value, offset) value + offset, offset = 1L)
 wait(g)                # 43
+
+left <- background(sum(x[1:500000]))
+right <- background(sum(x[500001:1000000]))
+both <- background(wait(left) + wait(right))
+wait(both)
 ```
 
 | Primitive | Behavior |
@@ -125,8 +130,13 @@ Code that deliberately suspends interrupts or repeatedly catches cancellation er
 cancellation and shutdown indefinitely. The backend does not forcibly kill a
 worker inside the process.
 
-Nested submission from a worker is rejected. Dependencies use `then()` in this
-milestone; capturing a future external pointer in another task is rejected.
+Each future in the captured graph is a dependency, including a reference
+inside a closure, list or conditional branch. All must succeed before the
+job runs. `wait()`, `resolved()` and `thread_status()` see local, successful
+futures on the worker. Repeated waits return the same private reconstruction.
+The first failed or cancelled input fails the child even if another input
+never finishes. Nested submission, cancellation from a worker and returning
+a future handle (including inside a closure) are unsupported.
 
 ## Architecture and invariants
 
@@ -224,9 +234,12 @@ the same bridge without copying their payloads. Forwarding a view retains its
 buffer directly, so intermediate task records, unrelated data and wrapper
 objects can be collected. Copy-on-write materialization remains local.
 
-The pool has a FIFO of runnable jobs. A continuation waits on its
-predecessor without occupying a thread. Completion moves the waiting
-list to the FIFO in one operation. Each dequeue can wake another idle
+The pool has a FIFO of runnable jobs. Submission links a job to each
+distinct predecessor. It joins the FIFO when its last input becomes
+available. Each edge keeps the predecessor's graph alive until the child
+finishes. Failure and orphan cancellation propagate iteratively under the
+scheduler mutex, without recursive calls or consuming worker slots.
+Each dequeue can wake another idle
 worker. Origin-specific release queues wake only their owning workers.
 The main thread uses a separate condition variable for waits.
 
@@ -279,8 +292,8 @@ one, `mtlapply()` retains normal serial RNG side effects.
 Error messages, deferred warnings, GC reporting, timing and torture
 controls are reset after each job, including after a nonlocal exit.
 The first `wait()` on a future signals that job's unhandled warnings on the
-main interpreter, using the caller's warning policy. A continuation receives
-only the predecessor's value. Console output is not forwarded.
+main interpreter, using the caller's warning policy. A dependent job receives
+only its predecessors' values. Console output is not forwarded.
 
 ### Native and process effects
 

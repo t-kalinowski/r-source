@@ -39,14 +39,14 @@ thread_poll <- function() invisible(.Internal(threadPoll()))
 
 thread_info <- function(future = NULL) .Internal(threadInfo(future))
 
-# Dependencies are scheduled in the pool, without occupying a worker that is
-# waiting for its predecessor. The predecessor value is installed by the bridge
-# in the new job's private evaluation frame.
+# Use the same scheduler edges as ordinary calls to wait() in background().
+# A continuation also inherits its predecessor's input sharing policy.
 then <- function(future, FUN, ...) {
     .thread_dependency_fun <- match.fun(FUN)
-    .Internal(threadThen(future,
-        quote(.thread_dependency_fun(.thread_dependency_value, ...)),
-        environment()))
+    .Internal(threadThen(future, quote({
+        .thread_dependency_value <- wait(future)
+        .thread_dependency_fun(.thread_dependency_value, ...)
+    }), environment()))
 }
 
 mtlapply <- function(X, FUN, ...) {

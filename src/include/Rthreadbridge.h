@@ -7,6 +7,20 @@
 #include <Rinternals.h>
 
 typedef struct RTGraph RTGraph;
+typedef struct RTTask RTTask;
+typedef struct RTDependency RTDependency;
+
+/* Each captured future owns one edge. The scheduler alone touches the
+   task links. The receiving interpreter sees only the completed graph. */
+struct RTDependency {
+    RTGraph *result;
+    RTTask *parent, *child;
+    RTDependency *next;                 /* inputs of the same child */
+    RTDependency *previous, *following; /* consumers of the same parent */
+};
+RTTask *R_thread_future(SEXP);
+RTDependency *R_thread_dependencies(RTGraph *);
+SEXP R_thread_dependency_value(SEXP);
 
 /* Every resource embeds its own queue entry. A last drop must work inside a
    finalizer, including when memory is scarce. Only the origin thread invokes

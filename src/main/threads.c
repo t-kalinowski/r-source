@@ -75,7 +75,6 @@ attribute_hidden int R_thread_width(void)
 #define RT_ERROR_SIZE 4096
 
 typedef enum { RT_QUEUED, RT_RUNNING, RT_SUCCESS, RT_FAILED, RT_CANCELLED } RTState;
-typedef struct RTTask RTTask;
 typedef struct RTWorker RTWorker;
 typedef struct { RTTask *head, *tail; } RTQueue;
 typedef struct {
@@ -85,12 +84,13 @@ typedef struct {
 
 struct RTTask {
     RTGraph *input, *result;
-    RTTask *dependency, *next, **previous, *reap_next;
+    RTTask *next, **previous, *reap_next;
     RTTask *queue_next, *queue_previous;
-    RTQueue waiting;
+    RTDependency *consumers, *last_consumer;
+    size_t remaining;
     atomic_int cancel;
     RTState state;
-    int handle, dependent_refs, reap_queued, event_fd;
+    int handle, reap_queued, event_fd;
     int shared, borrows_main, dependency_failed;
     unsigned long sequence;
     size_t input_shared_bytes, input_snapshot_bytes;
@@ -106,7 +106,7 @@ struct RTWorker {
     char error[RT_ERROR_SIZE];
     void *handle;
     int (*initialize)(RTEnqueue, void *, const RTStartup *, char *, size_t);
-    int (*execute)(RTGraph *, RTGraph *, RTGraph **, size_t *, char *, size_t,
+    int (*execute)(RTGraph *, RTGraph **, size_t *, char *, size_t,
                    int (*)(void *), void *);
     void (*collect)(void);
     RTRelease *releases;
@@ -139,8 +139,6 @@ static const char *task_error(const RTTask *task)
     return task->error ? task->error : "could not allocate worker error message";
 }
 
-static void cancel_task_locked(RTTask *);
-
 static void wake_worker_locked(RTWorker *worker)
 {
     if (!worker->idle) return;
@@ -161,83 +159,132 @@ static void dispatch_locked(void)
         }
 }
 
-/* A queued task is either ready to run or linked at its one unfinished
-   predecessor. Completion splices the entire waiting list into the FIFO. */
-static RTQueue *task_queue(RTTask *task)
+/* A queued task with no missing inputs is in the FIFO. Otherwise each
+   predecessor has a link to it. Keep those links until evaluation and
+   result capture have finished, even after the last R handle dies. */
+static void enqueue_locked(RTTask *task)
 {
-    RTTask *parent = task->dependency;
-    return parent && !terminal(parent->state) ? &parent->waiting : &ready;
-}
-
-static void enqueue_locked(RTQueue *queue, RTTask *first, RTTask *last)
-{
-    first->queue_previous = queue->tail;
-    if (queue->tail) queue->tail->queue_next = first;
-    else queue->head = first;
-    queue->tail = last;
+    task->queue_previous = ready.tail;
+    if (ready.tail) ready.tail->queue_next = task;
+    else ready.head = task;
+    ready.tail = task;
 }
 
 static void dequeue_locked(RTTask *task)
 {
-    RTQueue *queue = task_queue(task);
     RTTask *prev = task->queue_previous, *next = task->queue_next;
     if (prev) prev->queue_next = next;
-    else queue->head = next;
+    else ready.head = next;
     if (next) next->queue_previous = prev;
-    else queue->tail = prev;
+    else ready.tail = prev;
     task->queue_next = task->queue_previous = NULL;
 }
 
 static void schedule_reap_locked(RTTask *task)
 {
     if (task->reap_queued || !terminal(task->state)) return;
-    if (!task->input && (task->handle || task->dependent_refs)) return;
+    if (!task->input && (task->handle || task->consumers)) return;
     task->reap_queued = 1;
     task->reap_next = reap_tasks;
     reap_tasks = task;
 }
 
-static RTTask *release_dependency_locked(RTTask *task)
+static void fail_dependency(RTTask *child, const RTTask *parent)
 {
-    RTTask *parent = task->dependency;
-    if (!parent) return NULL;
-    task->dependency = NULL;
-    --parent->dependent_refs;
-    if (!parent->dependent_refs && !parent->handle && !terminal(parent->state))
-        return parent;
-    schedule_reap_locked(parent);
-    return NULL;
+    child->dependency_failed = 1;
+    child->error = malloc(RT_ERROR_SIZE);
+    if (child->error)
+        snprintf(child->error, RT_ERROR_SIZE, "%s%s",
+                 parent->dependency_failed ? "" : "dependency failed: ", task_error(parent));
 }
 
-static RTTask *finish_task_locked(RTTask *task)
+/* Queue terminal transitions on a local work list. Failure can travel
+   down a graph and cancellation back up it, without recursion or needing
+   an idle worker. A state becomes terminal before processing its edges,
+   so a diamond can enqueue its common descendant only once. */
+static void retire_locked(RTTask **todo, RTTask *task, RTState state)
 {
-    task->sequence = ++completed_sequence;
-    --outstanding;
-    if (task->waiting.head) {
-        enqueue_locked(&ready, task->waiting.head, task->waiting.tail);
-        task->waiting.head = task->waiting.tail = NULL;
-        dispatch_locked();
+    if (task->state == RT_QUEUED && !task->remaining) dequeue_locked(task);
+    task->state = state;
+    task->queue_next = *todo;
+    *todo = task;
+}
+
+static void request_cancel_locked(RTTask **todo, RTTask *task)
+{
+    if (terminal(task->state)) return;
+    atomic_store_explicit(&task->cancel, 1, memory_order_relaxed);
+    if (task->state == RT_QUEUED) retire_locked(todo, task, RT_CANCELLED);
+}
+
+static void finish_task_locked(RTTask *first, RTState state)
+{
+    RTTask *todo = NULL;
+    retire_locked(&todo, first, state);
+    while (todo) {
+        RTTask *task = todo;
+        todo = task->queue_next;
+        task->queue_next = NULL;
+        task->sequence = ++completed_sequence;
+        --outstanding;
+        for (RTDependency *e = task->consumers; e; e = e->following) {
+            RTTask *child = e->child;
+            if (terminal(child->state)) continue;
+            if (task->state == RT_SUCCESS) {
+                e->result = task->result;
+                if (--child->remaining == 0) enqueue_locked(child);
+            } else {
+                fail_dependency(child, task);
+                retire_locked(&todo, child, RT_FAILED);
+            }
+        }
+        for (RTDependency *e = R_thread_dependencies(task->input); e; e = e->next) {
+            RTTask *parent = e->parent;
+            if (e->previous) e->previous->following = e->following;
+            else parent->consumers = e->following;
+            if (e->following) e->following->previous = e->previous;
+            else parent->last_consumer = e->previous;
+            if (!parent->consumers && !parent->handle)
+                request_cancel_locked(&todo, parent);
+            schedule_reap_locked(parent);
+        }
+        schedule_reap_locked(task);
+        /* Registered once, written once, never drained. The event remains
+           readable for all subscribers until the future is finalized. */
+        if (task->event_fd >= 0)
+            while (eventfd_write(task->event_fd, 1) < 0 && errno == EINTR) {}
     }
-    schedule_reap_locked(task);
-    /* Registered once, written once, never drained. The event remains
-       readable for all subscribers until the future is finalized. */
-    if (task->event_fd >= 0)
-        while (eventfd_write(task->event_fd, 1) < 0 && errno == EINTR) {}
-    /* Result buffers have independent leases. Release dependencies as soon
-       as the consumer finishes, even while its own handle is still live. */
-    RTTask *orphan = release_dependency_locked(task);
+    dispatch_locked();
     pthread_cond_signal(&main_wake);
-    return orphan;
 }
 
 static void cancel_task_locked(RTTask *task)
 {
-    while (task && !terminal(task->state)) {
+    if (task->state == RT_QUEUED) finish_task_locked(task, RT_CANCELLED);
+    else if (task->state == RT_RUNNING)
         atomic_store_explicit(&task->cancel, 1, memory_order_relaxed);
-        if (task->state != RT_QUEUED) break;
-        dequeue_locked(task);
-        task->state = RT_CANCELLED;
-        task = finish_task_locked(task);
+}
+
+static void schedule_task_locked(RTTask *task)
+{
+    for (RTDependency *e = R_thread_dependencies(task->input); e; e = e->next) {
+        RTTask *parent = e->parent;
+        e->child = task;
+        e->previous = parent->last_consumer;
+        if (e->previous) e->previous->following = e;
+        else parent->consumers = e;
+        parent->last_consumer = e;
+        if (parent->state == RT_SUCCESS) e->result = parent->result;
+        else {
+            ++task->remaining;
+            if (terminal(parent->state) && !task->dependency_failed)
+                fail_dependency(task, parent);
+        }
+    }
+    if (task->dependency_failed) finish_task_locked(task, RT_FAILED);
+    else if (!task->remaining) {
+        enqueue_locked(task);
+        dispatch_locked();
     }
 }
 
@@ -289,7 +336,7 @@ static void reap_main(void)
             task->reap_queued = 0;
             input = task->input;
             task->input = NULL;
-            if (!task->handle && !task->dependent_refs) {
+            if (!task->handle && !task->consumers) {
                 *task->previous = task->next;
                 if (task->next) task->next->previous = task->previous;
                 --live_tasks;
@@ -462,21 +509,15 @@ static void *worker_main(void *data)
         dequeue_locked(task);
         dispatch_locked();
         task->worker = worker;
-        if (cancellation_requested(task)) task->state = RT_CANCELLED;
-        else if (task->dependency && task->dependency->state != RT_SUCCESS) {
-            task->state = RT_FAILED;
-            task->dependency_failed = 1;
-            snprintf(worker->error, sizeof(worker->error), "dependency failed: %.4000s",
-                     task_error(task->dependency));
-            task->error = strdup(worker->error);
-        } else {
-            task->state = RT_RUNNING;
-            RTGraph *dependency = task->dependency ? task->dependency->result : NULL;
-            task->borrows_main = R_thread_graph_borrows_main(task->input) ||
-                                 R_thread_graph_borrows_main(dependency);
+        task->state = RT_RUNNING;
+        if (cancellation_requested(task)) finish_task_locked(task, RT_CANCELLED);
+        else {
+            task->borrows_main = R_thread_graph_borrows_main(task->input);
+            for (RTDependency *e = R_thread_dependencies(task->input); e; e = e->next)
+                task->borrows_main |= R_thread_graph_borrows_main(e->result);
             readers += task->borrows_main;
             pthread_mutex_unlock(&pool_mutex);
-            int ok = worker->execute(task->input, dependency, &task->result,
+            int ok = worker->execute(task->input, &task->result,
                                      &task->worker_copy_bytes,
                                      worker->error, sizeof(worker->error),
                                      cancellation_requested, task);
@@ -486,11 +527,9 @@ static void *worker_main(void *data)
             pthread_mutex_lock(&pool_mutex);
             readers -= task->borrows_main;
             worker->dirty = 1;
-            task->state = cancellation_requested(task) ? RT_CANCELLED :
-                          ok ? RT_SUCCESS : RT_FAILED;
+            finish_task_locked(task, cancellation_requested(task) ? RT_CANCELLED :
+                               ok ? RT_SUCCESS : RT_FAILED);
         }
-        RTTask *orphan = finish_task_locked(task);
-        if (orphan) cancel_task_locked(orphan);
         pthread_mutex_unlock(&pool_mutex);
         notify_main();
         pthread_mutex_lock(&pool_mutex);
@@ -524,7 +563,7 @@ static const char * const thread_primitives[] = {
     ".addRestart", ".getRestart", ".invokeRestart", ".addTryHandlers",
     "geterrmessage", "seterrmessage", "interruptsSuspended",
     "set.seed", "RNGkind", "sample", "sample2",
-    "C_tryCatchHelper", "getOption",
+    "C_tryCatchHelper", "getOption", "threadWait", "threadResolved", "threadStatus",
     "+", "-", "*", "/", "^", "%%", "%/%", "==", "!=", "<", "<=", ">=",
     "%*%", "crossprod", "tcrossprod",
     ">", "&", "|", "!", "&&", "||", ":", "~", "all", "any",
@@ -695,7 +734,7 @@ attribute_visible int R_thread_worker_initialize(RTEnqueue enqueue, void *origin
 }
 
 typedef struct {
-    RTGraph *input, *dependency, *result;
+    RTGraph *input, *result;
     char *message;
     size_t capacity;
     int error;
@@ -709,11 +748,6 @@ static void execute_task(void *data)
     R_thread_restore_task(run->input, &expr, &env);
     PROTECT(expr);
     PROTECT(env);
-    if (run->dependency) {
-        SEXP box = PROTECT(R_thread_restore_value(run->dependency));
-        defineVar(install(".thread_dependency_value"), VECTOR_ELT(box, 0), env);
-        UNPROTECT(1);
-    }
     SEXP wrapper = PROTECT(eval(install(".thread_eval"), R_BaseNamespace));
     SEXP call = PROTECT(lang2(wrapper, expr));
     SEXP outcome = PROTECT(eval(call, env));
@@ -726,11 +760,11 @@ static void execute_task(void *data)
     UNPROTECT(6);
 }
 
-attribute_visible int R_thread_worker_execute(RTGraph *input, RTGraph *dependency,
+attribute_visible int R_thread_worker_execute(RTGraph *input,
         RTGraph **result, size_t *copy_bytes, char *message, size_t capacity,
         int (*cancel)(void *), void *cancel_data)
 {
-    RTExecution run = {input, dependency, NULL, message, capacity, 0};
+    RTExecution run = {input, NULL, message, capacity, 0};
     R_thread_reset_rng();
     worker_cancelled = cancel;
     worker_cancel_data = cancel_data;
@@ -848,12 +882,18 @@ static void check_future_process(void)
         error("a native thread future cannot be reused after fork");
 }
 
-static RTTask *future_task(SEXP future)
+attribute_hidden RTTask *R_thread_future(SEXP future)
 {
     if (!pool_started || TYPEOF(future) != EXTPTRSXP ||
-        R_ExternalPtrTag(future) != future_tag || !R_ExternalPtrAddr(future))
-        error("expected a live native thread future");
+        R_ExternalPtrTag(future) != future_tag) return NULL;
     return R_ExternalPtrAddr(future);
+}
+
+static RTTask *future_task(SEXP future)
+{
+    RTTask *task = R_thread_future(future);
+    if (!task) error("expected a live native thread future");
+    return task;
 }
 
 static RTTask *get_future(SEXP future)
@@ -876,7 +916,7 @@ static void future_finalizer(SEXP future)
         close(task->event_fd);
         task->event_fd = -1;
     }
-    if (!terminal(task->state) && !task->dependent_refs)
+    if (!terminal(task->state) && !task->consumers)
         cancel_task_locked(task);
     schedule_reap_locked(task);
     pthread_mutex_unlock(&pool_mutex);
@@ -884,7 +924,7 @@ static void future_finalizer(SEXP future)
     notify_main();
 }
 
-static SEXP submit(SEXP expr, SEXP env, RTTask *dependency, int shared)
+static SEXP submit(SEXP expr, SEXP env, int shared)
 {
     if (TYPEOF(env) != ENVSXP) error("'envir' must be an environment");
     /* The embedding host may be running this R expression inside .Call.
@@ -909,23 +949,22 @@ static SEXP submit(SEXP expr, SEXP env, RTTask *dependency, int shared)
     task->input = input;
     task->input_shared_bytes = R_thread_graph_shared_bytes(input);
     task->input_snapshot_bytes = R_thread_graph_bytes(input);
-    task->dependency = dependency;
     task->shared = shared;
     task->handle = 1;
     task->event_fd = -1;
     atomic_init(&task->cancel, 0);
     R_SetExternalPtrAddr(future, task);
     pthread_mutex_lock(&pool_mutex);
-    if (dependency) ++dependency->dependent_refs;
     task->previous = &all_tasks;
     task->next = all_tasks;
     if (all_tasks) all_tasks->previous = &task->next;
     all_tasks = task;
     ++live_tasks;
-    enqueue_locked(task_queue(task), task, task);
     ++outstanding;
-    dispatch_locked();
+    schedule_task_locked(task);
+    int failed = task->dependency_failed;
     pthread_mutex_unlock(&pool_mutex);
+    if (failed) notify_main();
     UNPROTECT(2);
     return future;
 }
@@ -937,20 +976,21 @@ SEXP attribute_hidden do_thread_background(SEXP call, SEXP op, SEXP args, SEXP r
     if (TYPEOF(shared) != LGLSXP || XLENGTH(shared) != 1 ||
         LOGICAL_ELT(shared, 0) == NA_LOGICAL)
         error("'shared' must be TRUE or FALSE");
-    return submit(CAR(args), CADR(args), NULL, LOGICAL_ELT(shared, 0));
+    return submit(CAR(args), CADR(args), LOGICAL_ELT(shared, 0));
 }
 
 SEXP attribute_hidden do_thread_then(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
     RTTask *dependency = get_future(CAR(args));
-    return submit(CADR(args), CADDR(args), dependency, dependency->shared);
+    return submit(CADR(args), CADDR(args), dependency->shared);
 }
 
 SEXP attribute_hidden do_thread_wait(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
     SEXP future = CAR(args);
+    if (R_thread_worker) return R_thread_dependency_value(future);
     RTTask *task = get_future(future);
     pthread_mutex_lock(&pool_mutex);
     while (!terminal(task->state)) {
@@ -998,6 +1038,10 @@ SEXP attribute_hidden do_thread_wait(SEXP call, SEXP op, SEXP args, SEXP rho)
 SEXP attribute_hidden do_thread_status(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
+    if (R_thread_worker) {
+        R_thread_dependency_value(CAR(args));
+        return PRIMVAL(op) == 0 ? R_TrueValue : mkString("succeeded");
+    }
     RTTask *task = get_future(CAR(args));
     pthread_mutex_lock(&pool_mutex);
     RTState state = task->state;
@@ -1126,6 +1170,7 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
 
 #else
 /* The serial interpreter remains buildable on unsupported platforms. */
+attribute_hidden RTTask *R_thread_future(SEXP future) { return NULL; }
 #define UNAVAILABLE(name) \
 SEXP attribute_hidden name(SEXP call, SEXP op, SEXP args, SEXP rho) \
 { error("native thread backend requires Linux/glibc and a shared libR build"); }

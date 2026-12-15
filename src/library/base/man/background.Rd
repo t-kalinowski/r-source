@@ -104,9 +104,14 @@ promises, arbitrary native symbols and private package lookups are
 unsupported. Calling a function once on representative input often
 resolves its lazy dependencies.
 
-\code{then} schedules its function after a successful predecessor, without
-blocking a worker. It inherits the predecessor's input sharing policy.
-Nested worker submission is unsupported. Cancellation is
+Every future captured by \code{background} is a dependency, including
+futures inside lists and closures. The expression runs once they all
+succeed, without occupying a worker while it waits. This applies even
+to references inside branches that may never run. Use \code{wait} to
+read each value. Repeated waits within the job return the same local
+value. The job cannot cancel or return a captured future.
+\code{then} applies a function to a predecessor's value and inherits
+its input sharing policy. Nested worker submission is unsupported. Cancellation is
 cooperative and may be delayed by a long primitive.
 
 \code{thread_event_fd(future)} returns a borrowed integer file descriptor.
@@ -142,7 +147,8 @@ Both inherit from \code{thread_error}.
 The first \code{wait} on a future signals that job's unhandled warnings
 on the calling thread before returning the result or signaling an error.
 Subsequent waits on the same future do not repeat these warnings.
-A continuation consumes only its predecessor's value.
+A dependent job consumes only its predecessors' values. Their warnings
+remain available to the first caller-side wait on each original future.
 \code{resolved} returns whether the future is terminal, and \code{cancel}
 returns whether a request was accepted for a nonterminal future.
 \code{wait_any} returns the one-based position of the earliest completed future
@@ -169,6 +175,9 @@ options(threads = 2L)
 f <- background({ total <- 0; for (i in 1:100000) total <- total + i; total })
 g <- then(f, function(x) x / 100000)
 wait(g)
+a <- background(sum(1:100))
+b <- background(sum(101:200))
+wait(background(wait(a) + wait(b)))
 mtlapply(1:4, function(x) x * x)
 mtlapply(1:4, function(i) {
     set.seed(i)

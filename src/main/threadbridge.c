@@ -21,7 +21,7 @@
 
 enum {
     RT_BASE_ENV = 100, RT_BASE_NS, RT_EMPTY_ENV, RT_STATS_NS, RT_STATS_BINDING,
-    RT_MISSING, RT_UNBOUND, RT_NA_STRING, RT_NATIVE_CALL
+    RT_MISSING, RT_UNBOUND, RT_NA_STRING, RT_NATIVE_CALL, RT_FUTURE
 };
 
 typedef struct {
@@ -82,6 +82,7 @@ struct RTGraph {
     RTRelease release;
     unsigned long generation;
     RTImport *imports;
+    RTDependency *dependencies;
     RTNode *nodes;
     size_t count, capacity, root, environment;
     size_t descriptor_bytes, shared_bytes;
@@ -355,6 +356,9 @@ attribute_hidden size_t R_thread_graph_bytes(const RTGraph *g)
 
 attribute_hidden size_t R_thread_graph_shared_bytes(const RTGraph *g)
 { return g ? g->shared_bytes : 0; }
+
+attribute_hidden RTDependency *R_thread_dependencies(RTGraph *g)
+{ return g->dependencies; }
 
 attribute_hidden size_t R_thread_pinned_bytes(void) { return rt_pinned_bytes; }
 attribute_hidden size_t R_thread_detached_bytes(void) { return rt_detached_bytes; }
@@ -992,8 +996,28 @@ static size_t rt_capture_node(RTCapture *c, SEXP x)
             return id;
         }
     }
+    if (type == EXTPTRSXP && c->graph->task) {
+        if (rt_map_find(c, x, &id)) { c->depth--; return id; }
+        RTTask *parent = R_thread_future(x);
+        if (parent) {
+            /* A later ALTREP element can reenter R and remove the
+               original binding. Keep the handle until publication. */
+            REPROTECT(c->temporaries = CONS(x, c->temporaries),
+                      c->temporary_index);
+            RTGraph *g = c->graph;
+            id = rt_new_node(c, RT_FUTURE);
+            rt_map_insert(c, x, id);
+            RTDependency *edge = rt_allocate(g, 1, sizeof(*edge));
+            g->nodes[id].payload = edge;
+            edge->parent = parent;
+            edge->next = g->dependencies;
+            g->dependencies = edge;
+            c->depth--;
+            return id;
+        }
+    }
     if (type == EXTPTRSXP || (OBJECT(x) && inherits(x, "NativeSymbolInfo")))
-        error("thread capture does not support external pointers or futures; use then() for dependencies");
+        error("thread capture does not support external pointers");
     if (OBJECT(x) && !rt_bytecode_metadata(c, x) && !rt_base_value(x))
         error("thread capture does not support this object class");
     if (type == ENVSXP) {
@@ -1140,9 +1164,6 @@ static size_t rt_capture_node(RTCapture *c, SEXP x)
         }
         break;
     }
-    case EXTPTRSXP:
-        error("thread capture does not support external pointers or futures; use then() for dependencies");
-        break;
     case WEAKREFSXP:
         error("thread capture does not support weak references");
         break;
@@ -1449,6 +1470,15 @@ static SEXP rt_restore_node(RTRestore *r, size_t id)
     if (rt_atomic_type(n->type) || n->buffer) result = rt_restore_atomic(r, id);
     else switch (n->type) {
     case RT_BASE_ENV: result = R_BaseEnv; break;
+    case RT_FUTURE: {
+        RTDependency *edge = n->payload;
+        SEXP box = PROTECT(R_thread_restore_value(edge->result));
+        result = PROTECT(R_MakeExternalPtr(NULL, rt_task, box));
+        SEXP klass = PROTECT(mkString("thread_future"));
+        classgets(result, klass);
+        UNPROTECT(3);
+        break;
+    }
     case RT_NATIVE_CALL: {
         SEXP name = rt_restore_node(r, n->a);
         result = R_thread_import_call(n->text, CHAR(PRINTNAME(name)), (int)n->b);
@@ -1538,6 +1568,15 @@ static SEXP rt_restore_node(RTRestore *r, size_t id)
     if (n->object) SET_OBJECT(result, 1);
     r->depth--;
     return result;
+}
+
+/* A worker sees a local, already successful future. There is no address
+   for native code to dereference and no route back to the pool mutex. */
+attribute_hidden SEXP R_thread_dependency_value(SEXP future)
+{
+    if (!rt_task || TYPEOF(future) != EXTPTRSXP || R_ExternalPtrTag(future) != rt_task)
+        error("expected a captured native thread future");
+    return VECTOR_ELT(R_ExternalPtrProtected(future), 0);
 }
 
 static void rt_finish_restore(RTRestore *r)
