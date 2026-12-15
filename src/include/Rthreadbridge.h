@@ -10,13 +10,12 @@ typedef struct RTGraph RTGraph;
 typedef struct RTTask RTTask;
 typedef struct RTDependency RTDependency;
 
-/* Each captured future owns one edge. The scheduler alone touches the
-   task links. The receiving interpreter sees only the completed graph. */
+/* A map shares a single snapshot across tasks. The scheduler publishes
+   each dependency's result once, before any reader can start. */
 struct RTDependency {
     RTGraph *result;
-    RTTask *parent, *child;
-    RTDependency *next;                 /* inputs of the same child */
-    RTDependency *previous, *following; /* consumers of the same parent */
+    RTTask *parent;
+    RTDependency *next;
 };
 RTTask *R_thread_future(SEXP);
 RTDependency *R_thread_dependencies(RTGraph *);
@@ -33,8 +32,9 @@ struct RTRelease {
 };
 typedef void (*RTEnqueue)(RTRelease *);
 
-RTGraph *R_thread_capture(SEXP expr, SEXP env, int shared);
-void R_thread_restore_task(RTGraph *, SEXP *expr, SEXP *env);
+typedef struct { R_xlen_t offset, count; } RTSlice;
+RTGraph *R_thread_capture(SEXP expr, SEXP env, int shared, SEXP values);
+void R_thread_restore_task(RTGraph *, RTSlice, SEXP *expr, SEXP *env);
 RTGraph *R_thread_capture_value(SEXP value);
 SEXP R_thread_restore_value(RTGraph *);
 SEXP R_thread_begin_task(void);
@@ -66,7 +66,9 @@ SEXP R_thread_stable_elements(SEXP, R_xlen_t);
 int R_thread_detach_inputs(void);
 int R_thread_graph_borrows_main(const RTGraph *);
 
-/* The scheduler owns each graph. Restored vectors retain only their buffers. */
+/* Only the scheduler takes and drops references to complete graphs.
+   Restored vectors retain only their buffers. */
+void R_thread_graph_retain(RTGraph *);
 void R_thread_graph_drop(RTGraph *);
 size_t R_thread_pinned_bytes(void);
 size_t R_thread_detached_bytes(void);

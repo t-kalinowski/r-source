@@ -91,6 +91,11 @@ attribute_hidden int R_thread_width(void)
 typedef enum { RT_QUEUED, RT_RUNNING, RT_SUCCESS, RT_FAILED, RT_CANCELLED } RTState;
 typedef struct RTWorker RTWorker;
 typedef struct { RTTask *head, *tail; } RTQueue;
+typedef struct RTLink {
+    RTTask *child;
+    RTDependency *input;
+    struct RTLink *previous, *following;
+} RTLink;
 typedef struct {
     char ***environment;
     const char *home, *tempdir;
@@ -99,9 +104,10 @@ typedef struct {
 
 struct RTTask {
     RTGraph *input, *result;
+    RTSlice slice;
     RTTask *next, **previous, *reap_next;
     RTTask *queue_next, *queue_previous;
-    RTDependency *consumers, *last_consumer;
+    RTLink *consumers, *last_consumer;
     size_t remaining;
     atomic_int cancel;
     RTState state;
@@ -113,6 +119,7 @@ struct RTTask {
     size_t worker_copy_bytes;
     RTWorker *worker;
     char *error;
+    RTLink links[]; /* one per dependency, in snapshot order */
 };
 struct RTWorker {
     pthread_t thread;
@@ -121,7 +128,7 @@ struct RTWorker {
     char error[RT_ERROR_SIZE];
     void *handle;
     int (*initialize)(RTEnqueue, void *, const RTStartup *, char *, size_t);
-    int (*execute)(RTGraph *, RTGraph **, size_t *, char *, size_t,
+    int (*execute)(RTGraph *, RTSlice, RTGraph **, size_t *, char *, size_t,
                    int (*)(void *), void *);
     void (*collect)(void);
     RTRelease *releases;
@@ -244,19 +251,20 @@ static void finish_task_locked(RTTask *first, RTState state)
         task->queue_next = NULL;
         task->sequence = ++completed_sequence;
         --outstanding;
-        for (RTDependency *e = task->consumers; e; e = e->following) {
+        for (RTLink *e = task->consumers; e; e = e->following) {
             RTTask *child = e->child;
             if (terminal(child->state)) continue;
             if (task->state == RT_SUCCESS) {
-                e->result = task->result;
+                if (!e->input->result) e->input->result = task->result;
                 if (--child->remaining == 0) enqueue_locked(child);
             } else {
                 fail_dependency(child, task);
                 retire_locked(&todo, child, RT_FAILED);
             }
         }
-        for (RTDependency *e = R_thread_dependencies(task->input); e; e = e->next) {
-            RTTask *parent = e->parent;
+        RTLink *e = task->links;
+        for (RTDependency *d = R_thread_dependencies(task->input); d; d = d->next, e++) {
+            RTTask *parent = d->parent;
             if (e->previous) e->previous->following = e->following;
             else parent->consumers = e->following;
             if (e->following) e->following->previous = e->previous;
@@ -284,15 +292,18 @@ static void cancel_task_locked(RTTask *task)
 
 static void schedule_task_locked(RTTask *task)
 {
-    for (RTDependency *e = R_thread_dependencies(task->input); e; e = e->next) {
-        RTTask *parent = e->parent;
+    RTLink *e = task->links;
+    for (RTDependency *d = R_thread_dependencies(task->input); d; d = d->next, e++) {
+        RTTask *parent = d->parent;
+        e->input = d;
         e->child = task;
         e->previous = parent->last_consumer;
         if (e->previous) e->previous->following = e;
         else parent->consumers = e;
         parent->last_consumer = e;
-        if (parent->state == RT_SUCCESS) e->result = parent->result;
-        else {
+        if (parent->state == RT_SUCCESS) {
+            if (!d->result) d->result = parent->result;
+        } else {
             ++task->remaining;
             if (terminal(parent->state) && !task->dependency_failed)
                 fail_dependency(task, parent);
@@ -559,7 +570,7 @@ static void *worker_main(void *data)
         else {
             start_read_locked(task);
             pthread_mutex_unlock(&pool_mutex);
-            int ok = worker->execute(task->input, &task->result,
+            int ok = worker->execute(task->input, task->slice, &task->result,
                                      &task->worker_copy_bytes,
                                      worker->error, sizeof(worker->error),
                                      cancellation_requested, task);
@@ -623,7 +634,7 @@ static const char * const thread_primitives[] = {
     "duplicated", "unique", "anyDuplicated", "anyNA", "which",
     "which.min", "which.max", "pmin", "pmax", "match", "pmatch",
     "charmatch", "match.call", "split", "asplit", "lapply", "vapply",
-    "mapply", "rapply", "islistfactor",
+    "mapply", "rapply", "islistfactor", "threadLapply",
     "round", "signif", "log", "log10", "log2", "abs", "floor", "ceiling",
     "sqrt", "sign", "trunc", "exp", "expm1", "log1p", "cos", "sin", "tan",
     "acos", "asin", "atan", "cosh", "sinh", "tanh", "acosh", "asinh",
@@ -778,6 +789,7 @@ attribute_visible int R_thread_worker_initialize(RTEnqueue enqueue, void *origin
 
 typedef struct {
     RTGraph *input, *result;
+    RTSlice slice;
     char *message;
     size_t capacity;
     int error;
@@ -788,7 +800,7 @@ static void execute_task(void *data)
     RTExecution *run = data;
     SEXP expr, env;
     PROTECT(R_thread_begin_task());
-    R_thread_restore_task(run->input, &expr, &env);
+    R_thread_restore_task(run->input, run->slice, &expr, &env);
     PROTECT(expr);
     PROTECT(env);
     SEXP wrapper = PROTECT(eval(install(".thread_eval"), R_BaseNamespace));
@@ -803,11 +815,11 @@ static void execute_task(void *data)
     UNPROTECT(6);
 }
 
-attribute_visible int R_thread_worker_execute(RTGraph *input,
+attribute_visible int R_thread_worker_execute(RTGraph *input, RTSlice slice,
         RTGraph **result, size_t *copy_bytes, char *message, size_t capacity,
         int (*cancel)(void *), void *cancel_data)
 {
-    RTExecution run = {input, NULL, message, capacity, 0};
+    RTExecution run = {input, NULL, slice, message, capacity, 0};
     R_thread_reset_rng();
     worker_cancelled = cancel;
     worker_cancel_data = cancel_data;
@@ -968,9 +980,22 @@ static void future_finalizer(SEXP future)
     notify_main();
 }
 
-static SEXP submit(SEXP expr, SEXP env, int shared)
+static SEXP new_future(SEXP klass)
+{
+    SEXP future = PROTECT(R_MakeExternalPtr(NULL, future_tag, R_NilValue));
+    classgets(future, klass);
+    R_RegisterCFinalizerEx(future, future_finalizer, TRUE);
+    UNPROTECT(1);
+    return future;
+}
+
+static SEXP submit(SEXP expr, SEXP env, int shared, SEXP values, R_xlen_t size)
 {
     if (TYPEOF(env) != ENVSXP) error("'envir' must be an environment");
+    R_xlen_t n = xlength(values);
+    R_xlen_t count = size ? 1 + (n - 1) / size : 1;
+    RTTask *tasks[4 * RT_MAX_WORKERS];
+    if (count > 4 * RT_MAX_WORKERS) error("too many native thread batches");
     /* The embedding host may be running this R expression inside .Call.
        Its native frame can retain or write pointers after submission.
        Snapshot these inputs before returning control to that frame. */
@@ -979,55 +1004,78 @@ static SEXP submit(SEXP expr, SEXP env, int shared)
     reap_main();
     /* Allocate all R objects before publication; a GC error cannot leave an
        inaccessible live task. The bridge cleans up failed capture itself. */
-    SEXP future = PROTECT(R_MakeExternalPtr(NULL, future_tag, R_NilValue));
     SEXP klass = PROTECT(mkString("thread_future"));
-    classgets(future, klass);
-    R_RegisterCFinalizerEx(future, future_finalizer, TRUE);
-    RTGraph *input = R_thread_capture(expr, env, shared);
-    RTTask *task = calloc(1, sizeof(*task));
-    if (!task) {
-        R_thread_graph_drop(input);
-        reap_main();
-        error("cannot allocate native thread task");
+    SEXP futures = PROTECT(size ? allocVector(VECSXP, count) : new_future(klass));
+    if (size)
+        for (int i = 0; i < count; i++)
+            SET_VECTOR_ELT(futures, i, new_future(klass));
+    RTGraph *input = R_thread_capture(expr, env, shared, values);
+    size_t bytes = sizeof(RTTask);
+    for (RTDependency *d = R_thread_dependencies(input); d; d = d->next)
+        bytes += sizeof(RTLink);
+    for (int i = 0; i < count; i++) {
+        tasks[i] = calloc(1, bytes);
+        if (!tasks[i]) {
+            for (int j = 0; j < i; j++) free(tasks[j]);
+            R_thread_graph_drop(input);
+            reap_main();
+            error("cannot allocate native thread task");
+        }
     }
-    task->input = input;
-    task->input_shared_bytes = R_thread_graph_shared_bytes(input);
-    task->input_snapshot_bytes = R_thread_graph_bytes(input);
-    task->shared = shared;
-    task->handle = 1;
-    task->event_fd = -1;
-    atomic_init(&task->cancel, 0);
-    R_SetExternalPtrAddr(future, task);
+    for (int i = 0; i < count; i++) {
+        RTTask *task = tasks[i];
+        if (i) R_thread_graph_retain(input);
+        task->input = input;
+        task->input_shared_bytes = R_thread_graph_shared_bytes(input);
+        task->input_snapshot_bytes = R_thread_graph_bytes(input);
+        task->slice.offset = i * size;
+        task->slice.count = i + 1 == count ? n - i * size : size;
+        task->shared = shared;
+        task->handle = 1;
+        task->event_fd = -1;
+        atomic_init(&task->cancel, 0);
+        R_SetExternalPtrAddr(size ? VECTOR_ELT(futures, i) : futures, task);
+    }
+    int failed = 0;
     pthread_mutex_lock(&pool_mutex);
-    task->previous = &all_tasks;
-    task->next = all_tasks;
-    if (all_tasks) all_tasks->previous = &task->next;
-    all_tasks = task;
-    ++live_tasks;
-    ++outstanding;
-    schedule_task_locked(task);
-    int failed = task->dependency_failed;
+    for (int i = 0; i < count; i++) {
+        RTTask *task = tasks[i];
+        task->previous = &all_tasks;
+        task->next = all_tasks;
+        if (all_tasks) all_tasks->previous = &task->next;
+        all_tasks = task;
+        ++live_tasks;
+        ++outstanding;
+        schedule_task_locked(task);
+        failed |= task->dependency_failed;
+    }
     pthread_mutex_unlock(&pool_mutex);
     if (failed) notify_main();
     UNPROTECT(2);
-    return future;
+    return futures;
 }
 
 SEXP attribute_hidden do_thread_background(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
+    if (PRIMVAL(op)) {
+        R_xlen_t size = asXLength(CADDDR(args));
+        if (size <= 0 || !isVector(CADDR(args)) || !xlength(CADDR(args)))
+            error("invalid native thread map");
+        return submit(CAR(args), CADR(args), 1, CADDR(args), size);
+    }
     SEXP shared = CADDR(args);
     if (TYPEOF(shared) != LGLSXP || XLENGTH(shared) != 1 ||
         LOGICAL_ELT(shared, 0) == NA_LOGICAL)
         error("'shared' must be TRUE or FALSE");
-    return submit(CAR(args), CADR(args), LOGICAL_ELT(shared, 0));
+    return submit(CAR(args), CADR(args), LOGICAL_ELT(shared, 0), R_NilValue, 0);
 }
 
 SEXP attribute_hidden do_thread_then(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
     RTTask *dependency = get_future(CAR(args));
-    return submit(CADR(args), CADDR(args), dependency->shared);
+    return submit(CADR(args), CADDR(args), dependency->shared, R_NilValue, 0);
 }
 
 SEXP attribute_hidden do_thread_wait(SEXP call, SEXP op, SEXP args, SEXP rho)

@@ -113,7 +113,7 @@ wait(both)
 | `wait_any(futures)` | Return the one-based position of the earliest completed member of a list. An empty list returns `NULL`. Remove handled members before waiting again. |
 | `cancel(future)` | Request cooperative cancellation. Return false if already terminal. |
 | `then(future, FUN, ...)` | Schedule a dependency without occupying a worker while its predecessor runs. A failed or cancelled predecessor gives the dependent future a `thread_dependency_error`. |
-| `mtlapply(X, FUN, ...)` | Run ordinary `lapply` on the calling thread at width one. Otherwise schedule bounded batches and preserve order, names and list results. Each batch has its own promises for `...`. |
+| `mtlapply(X, FUN, ...)` | Run ordinary `lapply` on the calling thread at width one. Otherwise capture the inputs once, schedule contiguous batches and preserve order, names and list results. Each batch has its own promises for `...`. |
 | `thread_status(future)` | Report queued, running, succeeded, failed, or cancelled. |
 | `thread_info(future = NULL)` | Report backend/pool state, or capture/result memory counters for one future. |
 | `thread_event_fd(future = NULL)` | Borrow a descriptor for one future or for the whole pool. Do not read or close it. |
@@ -173,6 +173,16 @@ receiving interpreter's instruction addresses; it never shares threaded opcode
 pointers. Before dispatching a parallel map, the caller applies the usual R
 first-call JIT policy to the function once. Workers interpret any remaining
 uncompiled expressions and never start a compiler.
+
+A parallel map captures the function, arguments and input vector in one
+graph. Up to four batches per worker share that graph. Each batch has its
+own scheduler links, so cancellation and completion release one reference
+at a time. Atomic inputs use the ordinary `lapply` loop with an offset and
+count. For list inputs, a worker restores the elements in its range using
+the same identity table as the function's captured bindings. If the
+function also references the whole list, the worker restores it in full.
+This avoids repeated capture even inside a native callback where borrowing
+input storage is disabled.
 
 ### No shared R object headers
 

@@ -53,7 +53,7 @@ make -j4 check
 | --- | --- |
 | `startup.R`, `capacity.R`, `width.R` | Launchers, eight workers and configured pool width. |
 | `thread-core.R`, `scheduler.R`, `dependencies.R`, `completion.R` | Concurrent R evaluation, dependency graphs, errors and completion ordering. |
-| `lapply-compat.R`, `map.R` | Serial and parallel mapping semantics, batching, names, dots and failure recovery. |
+| `lapply-compat.R`, `map.R`, `map-capture.R` | Serial and parallel mapping, single capture, alias identity, names, dots, dependencies and failure recovery. |
 | `methods.R`, `stats.R`, `models.R`, `regression.R` | Supported S3, distributions, LAPACK and formula-based model evaluation. |
 | `bridge-semantics.R`, `lazy-list.R`, `shared-payload.R`, `compact.R` | Lexical capture, lazy values, aliases, ownership and large-vector sharing. |
 | `checkpoints.R`, `detached.R`, `threadpolicy.R`, `policy.R` | Active-reader checkpoints, native callback snapshots, pointer mutation barriers and worker primitive limits. |

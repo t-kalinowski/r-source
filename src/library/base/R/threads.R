@@ -56,29 +56,22 @@ mtlapply <- function(X, FUN, ...) {
     if (width == 1L) return(.Internal(lapply(X, FUN)))
     n <- length(X)
 
-    # Amortize capture and scheduling while leaving several batches per
-    # worker for load balancing. Bound both batch size and in-flight work.
-    size <- min(256L, ceiling(n / (4 * width)))
+    # Capture X, FUN and ... together once. Batches share the snapshot
+    # but have their own evaluation frames, promises and cancellation.
+    size <- ceiling(n / (4 * width))
     answer <- vector("list", n)
     names(answer) <- names(X)
-    pending <- indices <- list()
+    starts <- seq.int(1, n, by = size)
+    pending <- .Internal(threadMap(quote(.Internal(threadLapply(
+        .thread_values, FUN, .thread_offset, .thread_count, ...
+    ))), environment(), X, size))
     on.exit(for (f in pending) cancel(f))
-    start <- 1
-    while (start <= n || length(pending)) {
-        if (start > n || length(pending) == width) {
-            slot <- wait_any(pending)
-            answer[indices[[slot]]] <- wait(pending[[slot]])
-            if (start > n) {
-                pending[[slot]] <- NULL
-                indices[[slot]] <- NULL
-                next
-            }
-        } else slot <- length(pending) + 1L
-        at <- seq.int(start, min(start + size - 1, n))
-        values <- X[at]
-        pending[[slot]] <- background(lapply(values, FUN, ...))
-        indices[[slot]] <- at
-        start <- start + size
+    while (length(pending)) {
+        slot <- wait_any(pending)
+        start <- starts[[slot]]
+        answer[seq.int(start, min(start + size - 1, n))] <- wait(pending[[slot]])
+        pending[[slot]] <- NULL
+        starts <- starts[-slot]
     }
     answer
 }

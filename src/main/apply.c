@@ -50,9 +50,22 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
     FUN = checkArgIsSymbol(CADR(args));
     bool realIndx = n > INT_MAX;
 
+    /* A parallel map supplies a contiguous range. Keep one indexable
+       input view and let the calling interpreter assign names once. */
+    R_xlen_t offset = 0;
+    if (PRIMVAL(op)) {
+	offset = asXLength(PROTECT(eval(CADDR(args), rho)));
+	R_xlen_t count = asXLength(PROTECT(eval(CADDDR(args), rho)));
+	UNPROTECT(2);
+	if (offset < 0 || offset > n || count < 0 || count > n - offset)
+	    error("invalid native thread range");
+	n = count;
+    }
     SEXP ans = PROTECT(allocVector(VECSXP, n));
-    SEXP names = getAttrib(XX, R_NamesSymbol);
-    if(!isNull(names)) setAttrib(ans, R_NamesSymbol, names);
+    if (!PRIMVAL(op)) {
+	SEXP names = getAttrib(XX, R_NamesSymbol);
+	if(!isNull(names)) setAttrib(ans, R_NamesSymbol, names);
+    }
 
     /* Build call: FUN(X[[<ind>]], ...) */
     SEXP isym = install("i");
@@ -70,8 +83,8 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 
 
     for(R_xlen_t i = 0; i < n; i++) {
-	if (realIndx) REAL(ind)[0] = (double)(i + 1);
-	else INTEGER(ind)[0] = (int)(i + 1);
+	if (realIndx) REAL(ind)[0] = (double)(offset + i + 1);
+	else INTEGER(ind)[0] = (int)(offset + i + 1);
 	tmp = R_forceAndCall(R_fcall, 1, rho);
 	if (MAYBE_REFERENCED(tmp)) tmp = lazy_duplicate(tmp);
 	SET_VECTOR_ELT(ans, i, tmp);

@@ -84,9 +84,9 @@ struct RTGraph {
     RTImport *imports;
     RTDependency *dependencies;
     RTNode *nodes;
-    size_t count, capacity, root, environment;
+    size_t count, capacity, root, environment, values;
     size_t descriptor_bytes, shared_bytes;
-    int task;
+    int task, references;
 };
 
 typedef struct { SEXP key; size_t id; } RTMapEntry;
@@ -94,7 +94,7 @@ typedef struct {
     RTGraph *graph;
     RTMapEntry *map;
     size_t map_size, map_count;
-    SEXP value, environment, stats;
+    SEXP value, environment, stats, values;
     SEXP temporaries;
     PROTECT_INDEX temporary_index;
     int succeeded, depth, bytecode_constants, shared;
@@ -343,8 +343,12 @@ static void rt_copy_strings(RTBuffer *buffer, char *data)
     }
 }
 
+attribute_hidden void R_thread_graph_retain(RTGraph *g)
+{ ++g->references; }
+
 attribute_hidden void R_thread_graph_drop(RTGraph *g)
 {
+    if (--g->references) return;
     /* Submitted graphs already belong to the main interpreter. Only
        result graphs need a trip back to the producing worker. */
     if (g->release.origin == rt_origin) g->release.destroy(&g->release);
@@ -1193,6 +1197,7 @@ static SEXP rt_capture_body(void *data)
         RTBound bound = { R_NilValue, R_NilValue, NULL, NULL, 0 };
         rt_collect_assignments(c->value, &bound, 0);
         rt_scan(c, c->value, c->environment, &bound);
+        c->graph->values = rt_capture_node(c, c->values);
     } else c->graph->root = rt_capture_node(c, c->value);
     c->succeeded = 1;
     UNPROTECT(3);
@@ -1210,13 +1215,15 @@ static void rt_capture_cleanup(void *data)
     }
 }
 
-static RTGraph *rt_capture(SEXP value, SEXP environment, int task, int shared)
+static RTGraph *rt_capture(SEXP value, SEXP environment, int task, int shared,
+                           SEXP values)
 {
     RTGraph *g = calloc(1, sizeof(*g));
     if (!g) error("cannot allocate thread graph");
     g->release.origin = rt_origin;
     g->release.destroy = rt_destroy_graph;
     g->task = task;
+    g->references = 1;
     g->descriptor_bytes = sizeof(*g);
     RTCapture capture;
     memset(&capture, 0, sizeof(capture));
@@ -1224,18 +1231,20 @@ static RTGraph *rt_capture(SEXP value, SEXP environment, int task, int shared)
     capture.shared = shared;
     capture.value = value;
     capture.environment = environment;
+    capture.values = values;
     R_ExecWithCleanup(rt_capture_body, &capture, rt_capture_cleanup, &capture);
     return capture.graph;
 }
 
-attribute_hidden RTGraph *R_thread_capture(SEXP expr, SEXP env, int shared)
+attribute_hidden RTGraph *R_thread_capture(SEXP expr, SEXP env, int shared,
+                                         SEXP values)
 {
     if (TYPEOF(env) != ENVSXP) error("thread capture requires an environment");
-    return rt_capture(expr, env, 1, shared);
+    return rt_capture(expr, env, 1, shared, values);
 }
 
 attribute_hidden RTGraph *R_thread_capture_value(SEXP value)
-{ return rt_capture(value, R_NilValue, 0, 1); }
+{ return rt_capture(value, R_NilValue, 0, 1, R_NilValue); }
 
 static RTBuffer *rt_buffer(SEXP x)
 {
@@ -1619,15 +1628,41 @@ static void rt_finish_restore(RTRestore *r)
     }
 }
 
-attribute_hidden void R_thread_restore_task(RTGraph *g, SEXP *expr, SEXP *env)
+/* Atomic vectors have cheap, indexable views. Lists instead need local R
+   headers for each element. Restore only this range, using the closure's
+   cache so aliased elements and free variables retain their identity. */
+static void rt_restore_slice(RTRestore *r, RTSlice slice, SEXP env)
+{
+    size_t id = r->graph->values;
+    RTNode *n = r->graph->nodes + id;
+    SEXP values;
+    if (n->type == VECSXP || n->type == EXPRSXP) {
+        if (slice.offset + slice.count > n->length)
+            error("list length changed during thread capture");
+        values = PROTECT(allocVector(n->type, slice.count));
+        for (R_xlen_t i = 0; i < slice.count; i++)
+            SET_VECTOR_ELT(values, i, rt_restore_node(r, n->elements[slice.offset + i]));
+        slice.offset = 0;
+    } else values = PROTECT(rt_restore_node(r, id));
+    defineVar(install(".thread_values"), values, env);
+    SEXP offset = PROTECT(ScalarReal((double)slice.offset));
+    SEXP count = PROTECT(ScalarReal((double)slice.count));
+    defineVar(install(".thread_offset"), offset, env);
+    defineVar(install(".thread_count"), count, env);
+    UNPROTECT(3);
+}
+
+attribute_hidden void R_thread_restore_task(RTGraph *g, RTSlice slice,
+                                           SEXP *expr, SEXP *env)
 {
     if (!g || !g->task) error("not a thread task snapshot");
     SEXP cache = PROTECT(allocVector(VECSXP, (R_xlen_t)g->count));
     RTRestore restore = { g, cache, 0 };
     SEXP code = rt_restore_node(&restore, g->root);
     SEXP parent = rt_restore_node(&restore, g->environment);
-    rt_finish_restore(&restore);
     SEXP scope = PROTECT(R_NewEnv(parent, TRUE, 29));
+    if (slice.count) rt_restore_slice(&restore, slice, scope);
+    rt_finish_restore(&restore);
     *expr = code;
     *env = scope;
     /* There is no allocation between returning and the caller's PROTECTs. */

@@ -50,8 +50,9 @@ two and a prototype limit of eight. Pool startup is synchronous. Subsequent
 submission returns a future while the main interpreter can continue.
 
 At one thread, \code{mtlapply} uses the ordinary \code{lapply} evaluator on
-the calling thread, including its side effects. At higher settings it submits
-bounded batches. Calls should be independent. A worker may evaluate a delayed
+the calling thread, including its side effects. At higher settings it takes
+one snapshot of \code{X}, \code{FUN} and \code{...} and divides the indices
+into batches. Calls should be independent. A worker may evaluate a delayed
 argument once per batch.
 
 Captured bindings are immutable snapshots. Worker-local environments and
