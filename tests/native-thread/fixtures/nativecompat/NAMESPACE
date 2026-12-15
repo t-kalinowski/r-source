@@ -1,4 +1,4 @@
 useDynLib(nativecompat, .registration = TRUE, .fixes = "C_")
-export(native_make, native_apply, native_error, native_pointer, native_trycatch)
+export(native_make, native_apply, native_error, native_pointer, native_trycatch, native_calling_handler)
 export(native_worker)
 export(offset_value, cold_export)

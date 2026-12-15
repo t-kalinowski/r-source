@@ -7,6 +7,7 @@ invisible(native_make)
 invisible(native_worker)
 invisible(native_pointer)
 invisible(native_trycatch)
+invisible(native_calling_handler)
 x <- rep(1.5, 10000L)
 callback <- function(x) {
     gc()
@@ -29,6 +30,8 @@ stopifnot(inherits(failure, "thread_error"),
 stopifnot(identical(wait(background(native_trycatch(identity, 7L))), 7L),
           identical(wait(background(native_trycatch(function(x) stop("x"), 7L))),
                     "caught"))
+stopifnot(isTRUE(native_calling_handler()),
+          isTRUE(wait(background(native_calling_handler()))))
 
 # An R expression cannot use an arbitrary external pointer as a callback
 # record for the internal bridge used by the C tryCatch API.
