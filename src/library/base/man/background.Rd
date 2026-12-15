@@ -85,8 +85,9 @@ This setting is required for submission from a native callback. Live custom
 connections or custom-allocated vectors still prevent submission.
 
 The pool cannot be reused after a fork. Loader namespaces live until process
-exit. For eight workers, glibc may require increased static TLS and namespace
-capacity through \env{GLIBC_TUNABLES} set before R starts. See the source-tree
+exit. The GNU/Linux launchers reserve glibc loader capacity for the pool if
+\env{GLIBC_TUNABLES} is unset. An embedding host may need to reserve additional
+static TLS and namespace capacity before process startup. See the source-tree
 document \file{doc/native-threads.md} for build instructions and limitations.
 }
 \value{

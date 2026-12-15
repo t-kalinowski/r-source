@@ -47,7 +47,11 @@ EOF
 Put that file in the source directory. This metadata matches the chosen release;
 do not reuse it when rebasing to another upstream revision.
 
-For eight workers, start R with sufficient glibc loader capacity:
+On GNU/Linux the standard shared-build `R` and `Rscript` launchers reserve
+loader capacity for eight additional interpreters when `GLIBC_TUNABLES` is
+unset. The executable removes this temporary default before R initialization.
+An embedding host or debugger must arrange loader capacity before process
+startup. An example setting tested on this host is
 
 ```sh
 GLIBC_TUNABLES=glibc.rtld.optional_static_tls=16384:glibc.rtld.nns=16 \
@@ -55,8 +59,8 @@ GLIBC_TUNABLES=glibc.rtld.optional_static_tls=16384:glibc.rtld.nns=16 \
 ```
 
 These are **process-startup settings**. `Sys.setenv()` after R starts cannot
-increase loader capacity. On the development host, four workers worked without
-the setting and the seventh worker failed with a static-TLS allocation error.
+increase loader capacity. With stock glibc defaults the seventh worker
+failed with a static-TLS allocation error on the development host.
 The runtime reports initialization failures and does not silently substitute a
 smaller pool. The prototype accepts `options(threads = 1L)` through `8L` and
 defaults to two. Workers and loader namespaces live until process exit.

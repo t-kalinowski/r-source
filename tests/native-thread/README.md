@@ -19,7 +19,7 @@ tests/native-thread/run.sh \
 
 The script builds two small native fixtures **with pristine R**, then loads the
 same binaries in the candidate. It uses a temporary package library, bounded
-subprocess timeouts, and startup glibc tunables. Logs go to `results/` by default.
+subprocess timeouts, and the normal GNU/Linux launchers. Logs go to `results/` by default.
 The lifecycle driver sends SIGINT only to its own subprocess and kills its own
 process group on timeout. Its notification test observes the completion pipe
 through `/proc` and `select()`.
@@ -42,6 +42,7 @@ make -j4 check
 
 | File | Purpose |
 | --- | --- |
+| `startup.R` | Exercise eight simultaneous workers via both launchers without user-supplied tunables. |
 | `thread-core.R` | Ordinary expressions, closures, control flow, local mutation, dependencies, overlapping allocation/GC, and errors. |
 | `lapply-compat.R` | Ordering, names, dots, laziness, empty inputs and NULL results. |
 | `map.R` | Serial effects without pool creation, uneven parallel batches, names, errors and recovery. |
@@ -68,8 +69,7 @@ result is close to noise or a regression needs checking.
 Run the parallel benchmark as:
 
 ```sh
-GLIBC_TUNABLES=glibc.rtld.optional_static_tls=16384:glibc.rtld.nns=16 \
-  /path/to/candidate/bin/Rscript --vanilla \
+/path/to/candidate/bin/Rscript --vanilla \
   tests/native-thread/parallel-benchmark.R
 ```
 

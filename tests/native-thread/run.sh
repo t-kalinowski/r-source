@@ -15,10 +15,14 @@ thread_tmp=$(mktemp -d)
 trap 'rm -rf -- "$thread_tmp"' EXIT
 mkdir -p "$thread_tmp/library"
 
-# Set before starting each R process. Preserve an explicitly supplied setting.
-export GLIBC_TUNABLES=${GLIBC_TUNABLES:-glibc.rtld.optional_static_tls=16384:glibc.rtld.nns=16}
 export R_LIBS="$thread_tmp/library${R_LIBS:+:$R_LIBS}"
 thread_rscript="$(dirname -- "$thread_candidate")/Rscript"
+
+env -u GLIBC_TUNABLES timeout 30 "$thread_rscript" --vanilla \
+  "$thread_tests/startup.R" > "$thread_results/startup.log" 2>&1
+env -u GLIBC_TUNABLES timeout 30 "$thread_candidate" --vanilla --slave \
+  -f "$thread_tests/startup.R" >> "$thread_results/startup.log" 2>&1
+echo "PASS startup"
 
 # Compile once with pristine R. The candidate loads these exact binaries.
 for fixture in nativecompat threadpolicy; do

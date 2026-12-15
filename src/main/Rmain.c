@@ -21,9 +21,18 @@
 int Rf_initialize_R(int ac, char **av); /* in ../unix/system.c */
 
 #include <Rinterface.h>
+#include <stdlib.h>
 
 int main(int ac, char **av)
 {
+#ifdef __linux__
+    /* Undo the launcher's loader-only setting before reading Renviron or
+       starting any child process. Embedded interpreters supply their own. */
+    if (getenv("_R_THREAD_LOADER_DEFAULT_")) {
+        unsetenv("_R_THREAD_LOADER_DEFAULT_");
+        unsetenv("GLIBC_TUNABLES");
+    }
+#endif
     R_running_as_main_program = 1;
     Rf_initialize_R(ac, av);
     Rf_mainloop(); /* does not return */

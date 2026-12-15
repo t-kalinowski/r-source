@@ -270,6 +270,14 @@ fi
 
 ## Startup
 if test -z "${debugger}"; then
+  ## Reserve loader TLS for eight extra libR link maps. glibc reads this
+  ## only at exec. Respect explicit settings, including an empty value.
+  case "@R_OS@:@WANT_R_SHLIB_TRUE@:${GLIBC_TUNABLES+x}" in
+    linux-gnu*::)
+      export GLIBC_TUNABLES=glibc.rtld.nns=12
+      export _R_THREAD_LOADER_DEFAULT_=1
+      ;;
+  esac
   exec "${R_binary}" @R_BATCHSAVE@ ${args} "${@}"
 else
   ## Ideally, we would like the debugger to start R with additional

@@ -1,4 +1,4 @@
-# Run with startup GLIBC_TUNABLES sufficient for eight isolated libR instances.
+# One thread exercises the serial fast path. Pool startup is timed separately.
 options(warn = 2)
 args <- commandArgs(trailingOnly = TRUE)
 iterations <- if (length(args)) as.integer(args[[1L]]) else 1000000L
