@@ -2536,6 +2536,8 @@ SEXP do_tryCatchHelper(SEXP call, SEXP op, SEXP args, SEXP env)
     SEXP sw = CADR(args);
     SEXP cond = CADDR(args);
 
+    /* These records point to a C stack frame. Never dereference an
+       unrelated external pointer supplied by R code. */
     if (TYPEOF(eptr) != EXTPTRSXP ||
 	trycatch_data_tag == NULL ||
 	R_ExternalPtrTag(eptr) != trycatch_data_tag ||

@@ -333,10 +333,10 @@ of arbitrary machine code. Do not unload or replace the installed DLL
 during the session. Packages without this declaration continue to work
 in the main interpreter under the usual ABI.
 
-The stock C condition APIs `R_tryCatchError()` and `R_tryCatch()` work in
-an opted-in routine. Their internal callback bridge accepts only records
-created by those APIs, so an arbitrary external pointer cannot be used as
-a callback record.
+The stock C condition APIs `R_tryCatchError()`, `R_tryCatch()` and
+`R_withCallingErrorHandler()` work in an opted-in routine. Their internal
+callback bridge accepts only records created by those APIs, so an arbitrary
+external pointer cannot be used as a callback record.
 
 ### Main interpreter and native callbacks
 

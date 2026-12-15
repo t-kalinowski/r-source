@@ -23,6 +23,8 @@ Logs are gzip-compressed without timestamps; CSV and JSON remain plain text.
   -Werror=incompatible-pointer-types -Werror=int-conversion` for C code
   and `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`. No UBSan
   runtime diagnostic appeared in the per-test logs.
+  `candidate-native-workers.log.gz` and
+  `ubsan-native-workers.log.gz` record the nested C handler case.
 - `asan-serial.log.gz` and `asan-startup.log.gz`: serial execution passed
   in the ASan build. Worker startup aborted because a second ASan
   runtime in a `dlmopen` link map overlapped the existing shadow map.

@@ -31,9 +31,9 @@ host's stock R 4.6.2 installation.
 - Small native fixtures were compiled and installed by **pristine R**, then
   loaded without recompilation by the candidate. An opted-in `.Call` routine
   allocated and evaluated R objects on workers. The C `R_tryCatchError()`
-  API worked there. A test first reproduced a worker crash from an unrelated
-  external pointer passed to its internal bridge; the fixed runtime rejects
-  that pointer.
+  and nested `R_withCallingErrorHandler()` APIs worked there. A test first
+  reproduced a worker crash from an unrelated external pointer passed to its
+  internal bridge; the fixed runtime rejects that pointer.
 - Unchanged `digest`, `jsonlite`, `data.table` and other sampled package
   binaries passed the available serial and worker tests. A loaded library of
   296 package entries remained available while background work ran. The
