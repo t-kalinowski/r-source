@@ -441,8 +441,8 @@ static void prepare_namespaces(void *unused)
     SEXP paths = PROTECT(lang3(install(".libPaths"), install(".Library"), R_FalseValue));
     eval(paths, R_BaseNamespace);
     SEXP stats = PROTECT(R_FindNamespace(mkString("stats")));
-    force_bindings(R_BaseEnv);
-    force_bindings(stats);
+    R_thread_register_loaders(R_BaseEnv);
+    R_thread_register_loaders(stats);
     SEXP namespaces[] = {R_BaseNamespace, stats};
     for (int i = 0; i < 2; i++) {
         /* The registry persists across jobs. Resolve delayed methods before
