@@ -152,7 +152,7 @@ then `s`. Each call returned 10,240 for `n = 4096L` and `weight = 2.5`.
 Wall time covers submission through all waits. These are medians of five
 warm batches on one i7-8700K with a four-thread pool. Each job does the full
 loop. The existing `libR.so` SHA-256 starts with `e0d75a4e00479322`.
-This is a diagnostic, without a clean rebuild or a stock R comparison.
+This timing isolates three ways to run a direct job on that build.
 The extra 4,096 lookups matter more than the timings. The current design
 adds a session allocation and a synchronization point for each one.
 
@@ -264,6 +264,29 @@ Audit opcodes that bypass primitive dispatch, particularly native calls,
 binding stores and cached local lookups. Compare compiled and interpreted
 results and verify which evaluator actually executed before measuring
 scaling.
+
+**Why prioritize bytecode?** I repeated the supplied-weight loop with
+12 calls of 131,072 additions each. JIT was off. I passed the same
+`compiler::cmpfun` closure to `lapply` and to direct jobs, verifying the
+answers and `direct` flag. The worker runs its expression as above.
+
+| Fixed total work | Elapsed ms |
+| --- | ---: |
+| Stock R 4.6.2, serial bytecode | 33 |
+| Branch, serial bytecode | 30 |
+| Stock / branch, serial uncompiled expression | 204 / 208–214 |
+| Direct, one worker | 362–377 |
+| Direct, two workers | 191–198 |
+| Direct, four workers | 103–107 |
+| Direct, six workers | 77 |
+
+Each range spans two process medians of five warm runs, in stock,
+branch, branch, stock order, reversing the worker widths on the second
+pass. Times include submitting and waiting for all jobs. Six workers
+were about 4.8 times faster than one and still took 2.3 times as long as
+stock serial bytecode. These are existing builds, GCC `-O2` on the same
+host, with stock `libR.so` hash prefix `d53907969e435c6b`. One loop cannot
+establish general serial overhead.
 
 ## What a read may write
 
