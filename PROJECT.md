@@ -415,10 +415,61 @@ serial calls can remain direct. Exclude access to mutable exported
 globals, retained pointers, callbacks and writes to borrowed inputs.
 No runtime check can make an arbitrary C pointer store safe.
 
+## One scheduler for the R API
+
+Keep [threads.R](src/library/base/R/threads.R) small. Migrate one
+operation at a time, preserving an explicit detached path for callers
+that want isolation. Never switch execution models on an error.
+
+* **Expressions.** Keep the closure invocation forms above. For
+  `background(g())`, execute the expression in a fresh frame enclosing
+  the supplied `envir` (the frame's parent). `background({ g })` returns
+  the closure as data. No free-variable scan. In particular
+  `background(add(x))` can look up `x` later than `background(add, x)`.
+* **Maps.** At width one keep `do_lapply`. Otherwise share `X` and `FUN`
+  once and assign index ranges to jobs. Reuse the index and argument
+  machinery in [apply.c](src/main/apply.c). Unlike explicit arguments to
+  `background`, unused `...` must stay lazy. Allow only the waiting map
+  caller to force one of its own dots on first demand, once for all
+  batches. Keep this separate from arbitrary promise forcing in a
+  lookup callback. Assemble names, order and `NULL` elements on the
+  session thread. On failure cancel only siblings in that map.
+* **Dependencies.** Keep `then(f, fun)` as a scheduler edge. Pass the
+  adopted value as an argument when ready. One thread must suffice for
+  a chain. Ordinary `wait(f)` reached dynamically cannot disclose an
+  untaken dependency in advance. A worker can read a published result.
+  Fail explicitly on an unresolved worker wait until the scheduler can
+  suspend the calling job without occupying the last execution slot.
+  Keep existing snapshot dependency support during this migration.
+* **Completion.** Distinguish worker exit from publication. Today
+  `finish_task_locked` can notify before `reap_main` adopts the result.
+  Make `resolved`, `wait_any`, completion events and consumers observe the
+  same published outcome. Signal cancellation only after cleanup. Waiting
+  on the session must continue to service lookups and publications.
+
+### The event loop has to service requests too
+
+A worker waiting for a name cannot signal completion. A host watching
+only `thread_events()$fd` can therefore sleep forever. Integrate the
+session wakeup pipe (`thread_event_fd()` without a future) as well.
+On readability let the session run `thread_poll()`. Use the completion
+set for delivering results to subscribers. Keep reactive updates and
+HTTP responses on the session.
+
+There is a second constraint. On the measured build, submitting
+`background(g)` inside `later::run_now()` with later 1.4.8 failed with
+`cannot start a shared-heap worker inside a native callback`.
+The [Shiny and Plumber spike](tests/native-thread/integration/README.md)
+uses detached work. To support direct calls, allow a callback to enqueue
+a rooted invocation and defer its start until the outer native scope
+exits. A blocking host loop also needs an audited place to relinquish
+writable pointers and let workers run while it sleeps. Watching another
+descriptor alone cannot release a native pause.
+
 ## Where to resume
 
 The design review is in progress. Start with
 [live-lookup.R](tests/native-thread/live-lookup.R) and
 [live-publication.R](tests/native-thread/live-publication.R).
-Next, map the other public APIs to the same invocation and define how a
-blocked event loop services a cold lexical lookup.
+Next, verify the design against the public tests and establish an ordered
+implementation plan.
