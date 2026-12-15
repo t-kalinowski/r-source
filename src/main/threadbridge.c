@@ -63,9 +63,13 @@ struct RTBuffer {
     RTStrings *strings;
     int scalar_type; /* element type of a packed list */
     size_t bytes;
-    /* Only the originating interpreter uses the following fields. */
+    /* Only the owner uses the root and links in the pin table. */
     SEXP root;
     RTBuffer **previous, *next;
+    /* A joined list owns one immutable buffer per map batch. All
+       batches except the last have the same length. */
+    R_xlen_t stride;
+    RTBuffer *parts[];
 };
 
 typedef struct {
@@ -143,6 +147,7 @@ static size_t rt_capture_attributes(RTCapture *, SEXP);
 static void rt_scan(RTCapture *, SEXP, SEXP, const RTBound *);
 static SEXP rt_restore_node(RTRestore *, size_t);
 static RTBuffer *rt_buffer(SEXP);
+static void rt_drop(RTBuffer *);
 static SEXP rt_local(SEXP);
 
 static size_t rt_element_size(int type)
@@ -273,9 +278,14 @@ static void rt_unpin(RTBuffer *buffer)
     }
 }
 
+static R_xlen_t rt_part_count(const RTBuffer *buffer)
+{ return buffer->stride ? 1 + (buffer->length - 1) / buffer->stride : 0; }
+
 static void rt_destroy_buffer(RTRelease *item)
 {
     RTBuffer *buffer = (RTBuffer *) item;
+    for (R_xlen_t i = 0; i < rt_part_count(buffer); i++)
+        rt_drop(buffer->parts[i]);
     if (buffer->root) rt_unpin(buffer);
     else if (buffer->data) {
         rt_snapshot_bytes -= buffer->bytes;
@@ -303,9 +313,9 @@ static void rt_drop(RTBuffer *buffer)
     else rt_enqueue(&buffer->release);
 }
 
-static RTBuffer *rt_alloc_buffer(RTGraph *g, R_xlen_t length)
+static RTBuffer *rt_alloc_buffer(RTGraph *g, R_xlen_t length, size_t parts)
 {
-    RTBuffer *buffer = rt_allocate(g, 1, sizeof(*buffer));
+    RTBuffer *buffer = rt_allocate(g, 1, sizeof(*buffer) + parts * sizeof(RTBuffer *));
     buffer->release.origin = rt_origin;
     buffer->release.destroy = rt_destroy_buffer;
     buffer->references = 1;
@@ -315,7 +325,7 @@ static RTBuffer *rt_alloc_buffer(RTGraph *g, R_xlen_t length)
 
 static RTBuffer *rt_new_buffer(RTGraph *g, RTNode *node)
 {
-    RTBuffer *buffer = rt_alloc_buffer(g, (R_xlen_t)node->length);
+    RTBuffer *buffer = rt_alloc_buffer(g, (R_xlen_t)node->length, 0);
     buffer->bytes = node->bytes;
     node->buffer = buffer;
     return buffer;
@@ -1141,6 +1151,16 @@ static char *rt_alloc_scalars(RTGraph *g, RTBuffer *buffer, int type)
     return data;
 }
 
+static const char *rt_scalar_data(RTBuffer *buffer, R_xlen_t i, size_t size)
+{
+    if (buffer->stride) {
+        RTBuffer *part = buffer->parts[i / buffer->stride];
+        i %= buffer->stride;
+        buffer = part;
+    }
+    return (const char *) buffer->data + i * size;
+}
+
 static int rt_plain_scalar(SEXP x, int type)
 { return IS_SIMPLE_SCALAR(x, type) && !ALTREP(x) && !IS_S4_OBJECT(x); }
 
@@ -1174,12 +1194,13 @@ static int rt_capture_list_view(RTCapture *c, RTNode *n, SEXP x)
         for (R_xlen_t i = 0; i < XLENGTH(cache); i++) {
             SEXP page = VECTOR_ELT(cache, i);
             if (page == R_NilValue) continue;
-            const char *data = (const char *)buffer->data + i * RT_CACHE_PAGE * size;
             for (R_xlen_t j = 0; j < XLENGTH(page); j++) {
                 SEXP value = VECTOR_ELT(page, j);
+                R_xlen_t at = i * RT_CACHE_PAGE + j;
                 if (value != R_NilValue &&
                     (!rt_plain_scalar(value, buffer->scalar_type) ||
-                     memcmp(DATAPTR_RO(value), data + j * size, size))) return 0;
+                     memcmp(DATAPTR_RO(value), rt_scalar_data(buffer, at, size), size)))
+                    return 0;
             }
         }
     }
@@ -1190,7 +1211,12 @@ static int rt_capture_list_view(RTCapture *c, RTNode *n, SEXP x)
     } else {
         RTBuffer *copy = rt_new_buffer(c->graph, n);
         char *data = rt_alloc_scalars(c->graph, copy, buffer->scalar_type);
-        memcpy(data, buffer->data, buffer->bytes);
+        if (!buffer->stride) memcpy(data, buffer->data, buffer->bytes);
+        for (R_xlen_t i = 0; i < rt_part_count(buffer); i++) {
+            RTBuffer *part = buffer->parts[i];
+            memcpy(data, part->data, part->bytes);
+            data += part->bytes;
+        }
     }
     return 1;
 }
@@ -1524,7 +1550,7 @@ static void rt_lease_finalizer(SEXP ptr)
 }
 
 /* Batches arrive in completion order, but mtlapply stores them in input
-   order. Concatenate packed results without allocating scalar headers.
+   order. Adopt packed results without copying their scalar payloads.
    Other batches contain ordinary local references, including NULLs. */
 SEXP attribute_hidden do_thread_combine(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
@@ -1546,14 +1572,16 @@ SEXP attribute_hidden do_thread_combine(SEXP call, SEXP op, SEXP args, SEXP rho)
     if (type) {
         SEXP ptr = PROTECT(R_MakeExternalPtr(NULL, R_NilValue, R_NilValue));
         R_RegisterCFinalizerEx(ptr, rt_lease_finalizer, TRUE);
-        RTBuffer *buffer = rt_alloc_buffer(NULL, length);
+        RTBuffer *buffer = rt_alloc_buffer(NULL, length, count);
         R_SetExternalPtrAddr(ptr, buffer);
-        char *data = rt_alloc_scalars(NULL, buffer, type);
+        buffer->scalar_type = type;
         for (R_xlen_t i = 0; i < count; i++) {
             RTBuffer *part = rt_buffer(VECTOR_ELT(parts, i));
-            memcpy(data, part->data, part->bytes);
-            data += part->bytes;
+            rt_retain(part);
+            buffer->parts[i] = part;
+            buffer->bytes += part->bytes;
         }
+        buffer->stride = buffer->parts[0]->length;
         result = R_new_altrep(rt_list, ptr, R_NilValue);
         UNPROTECT(1);
     } else {
@@ -1693,7 +1721,7 @@ static SEXP rt_list_elt(SEXP x, R_xlen_t i)
     if (value == R_NilValue) {
         size_t size = rt_element_size(buffer->scalar_type);
         value = allocVector(buffer->scalar_type, 1);
-        memcpy(DATAPTR_RW(value), (const char *)buffer->data + i * size, size);
+        memcpy(DATAPTR_RW(value), rt_scalar_data(buffer, i, size), size);
         SET_VECTOR_ELT(page, offset, value);
     }
     return value;

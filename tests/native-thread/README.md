@@ -60,7 +60,7 @@ make -j4 check
 | `dots.R` | Enclosing variadic arguments in expressions, maps and returned closures. |
 | `methods.R`, `s3-lookup.R`, `stats.R`, `utils.R`, `models.R`, `regression.R` | Lexical S3 dispatch, local package methods, distributions, LAPACK and formula-based model evaluation. |
 | `bridge-semantics.R`, `lazy-list.R`, `shared-payload.R`, `compact.R` | Lexical capture, lazy values, aliases, ownership and large-vector sharing. |
-| `metadata.R`, `scalar-lists.R` | Snapshot size, graph growth, scalar storage modes and million-element maps. |
+| `metadata.R`, `scalar-lists.R`, `batch-results.R` | Snapshot size, graph growth, scalar storage modes, million-element maps and retention of worker batches. |
 | `checkpoints.R`, `detached.R`, `threadpolicy.R`, `policy.R` | Active-reader checkpoints, native callback snapshots, pointer mutation barriers and worker primitive limits. |
 | `native-workers.R`, `exports.R` | Stock-built opt-in native routines, C condition APIs and package exports. |
 | `events.R`, `event-sets.R`, `lifecycle.py`, `lifecycle.R` | Individual and grouped notifications, cancellation, shutdown, SIGINT and fork rejection. |

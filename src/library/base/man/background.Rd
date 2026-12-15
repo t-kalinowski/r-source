@@ -68,7 +68,9 @@ Several jobs reading the same materialized vector retain one buffer.
 Returning a vector keeps that buffer alive independently of other inputs.
 Large lists of plain scalars of one numeric, logical, complex or raw type
 are packed on first capture. A subsequent read creates local elements on
-demand, and a list write materializes a private vector.
+demand, and a list write materializes a private vector. When all batches
+of a parallel map produce packed lists of one type, the returned list
+reuses those buffers without copying their contents into the caller.
 
 Workers use the upstream evaluator and private collectors. S3 dispatch uses
 worker-local methods. A user-defined generic with a literal call such as

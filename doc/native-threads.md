@@ -190,9 +190,11 @@ input storage is disabled.
 
 The caller observes completions as they arrive, cancels pending siblings
 on failure and joins successful batches in input order. When every batch
-is a packed list of the same type, one contiguous copy of the packed
-values forms the answer. This avoids creating a scalar header per result
-until the caller reads those elements. Other batches contribute references
+is a packed list of the same type, the result retains each batch buffer.
+An index selects a batch and an offset by the common batch size. The
+last batch can be shorter. Joining copies no payload bytes and creates
+no individual scalar headers. A subsequent detached submission copies the
+batches into one private buffer. Mixed batches contribute references
 to an ordinary list, including any `NULL` elements.
 
 ### No shared R object headers
