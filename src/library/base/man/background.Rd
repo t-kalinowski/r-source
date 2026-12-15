@@ -136,8 +136,9 @@ the main interpreter (\code{snapshot_bytes}) and cumulative bytes copied at nati
 boundaries (\code{detached_bytes}). \code{thread_info(future)} reports
 shared payload and snapshot bytes at submission and completion, the
 one-based worker index and \code{worker_copy_bytes}. The latter counts
-bytes copied when a worker duplicates or obtains writable access to a
-borrowed view. It excludes allocations for newly computed values.
+bytes copied when a worker obtains writable access to a borrowed view.
+Duplicate headers can share a lease. The count excludes allocations for
+newly computed values.
 Per-future totals can count the same buffer
 in more than one job.
 }

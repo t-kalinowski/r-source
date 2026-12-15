@@ -184,8 +184,9 @@ are reconstructed. Memory counters distinguish initially borrowed bytes from
 snapshot storage; they are not total-process RSS or a guarantee that subsequent
 native-boundary detachment will never copy.
 
-`worker_copy_bytes` counts the bytes copied when a worker duplicates an
-input view or first requests a writable pointer. It excludes allocations
+`worker_copy_bytes` counts the bytes copied when a worker first requests a
+writable pointer to an input view. Duplicate headers can share the original
+lease until either needs writable storage. The counter excludes allocations
 for computed values and input copies already counted at submission.
 
 ### Lifetime and result transfer

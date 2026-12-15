@@ -1064,18 +1064,12 @@ static const void *rt_dataptr_or_null(SEXP x)
 
 static SEXP rt_duplicate(SEXP x, Rboolean deep)
 {
-    PROTECT(x);
-    R_xlen_t len = rt_length(x);
-    SEXP result = PROTECT(allocVector(TYPEOF(x), len));
-    size_t bytes = (size_t)len * rt_element_size(TYPEOF(x));
-    memcpy(DATAPTR_RW(result), rt_read_data(x), bytes);
-    if (rt_task && R_altrep_data2(x) == R_NilValue)
-        rt_worker_copy_bytes += bytes;
-    if (ATTRIB(x) != R_NilValue)
-        SET_ATTRIB(result, deep ? duplicate(ATTRIB(x)) : shallow_duplicate(ATTRIB(x)));
-    SET_OBJECT(result, OBJECT(x));
-    UNPROTECT(2);
-    return result;
+    /* The external pointer owns one immutable lease and can be shared by
+       multiple headers. Writable access replaces only that header's data.
+       Let R copy attributes and handle already materialized vectors. */
+    if (R_altrep_data2(x) != R_NilValue) return NULL;
+    R_altrep_class_t cls = R_SUBTYPE_INIT(ALTREP_CLASS(x));
+    return R_new_altrep(cls, R_altrep_data1(x), R_NilValue);
 }
 
 static int rt_integer_elt(SEXP x, R_xlen_t i)
@@ -1104,7 +1098,7 @@ RT_REGION(rt_complex_region, Rcomplex)
 static void rt_common_methods(R_altrep_class_t cls)
 {
     R_set_altrep_Length_method(cls, rt_length);
-    R_set_altrep_DuplicateEX_method(cls, rt_duplicate);
+    R_set_altrep_Duplicate_method(cls, rt_duplicate);
     R_set_altvec_Dataptr_method(cls, rt_dataptr);
     R_set_altvec_Dataptr_or_null_method(cls, rt_dataptr_or_null);
 }
