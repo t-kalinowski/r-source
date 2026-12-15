@@ -134,14 +134,14 @@ SEXP cov(SEXP x, SEXP y, SEXP na_method, SEXP kendall)
 		ANS(i,j) = NA_REAL
 
 
-static void cov_pairwise1(int n, int ncx, double *x,
+static void cov_pairwise1(int n, int ncx, const double *x,
 			  double *ans, bool *sd_0, bool cor,
 			  bool kendall)
 {
     for (int i = 0 ; i < ncx ; i++) {
-	double *xx = &x[i * n];
+	const double *xx = &x[i * n];
 	for (int j = 0 ; j <= i ; j++) {
-	    double *yy = &x[j * n];
+	    const double *yy = &x[j * n];
 
 	    COV_PAIRWISE_BODY;
 
@@ -150,14 +150,14 @@ static void cov_pairwise1(int n, int ncx, double *x,
     }
 }
 
-static void cov_pairwise2(int n, int ncx, int ncy, double *x, double *y,
+static void cov_pairwise2(int n, int ncx, int ncy, const double *x, const double *y,
 			  double *ans, bool *sd_0, bool cor,
 			  bool kendall)
 {
     for (int i = 0 ; i < ncx ; i++) {
-	double *xx = &x[i * n];
+	const double *xx = &x[i * n];
 	for (int j = 0 ; j < ncy ; j++) {
-	    double *yy = &y[j * n];
+	    const double *yy = &y[j * n];
 
 	    COV_PAIRWISE_BODY;
 	}
@@ -171,7 +171,7 @@ static void cov_pairwise2(int n, int ncx, int ncy, double *x, double *y,
 */
 #define COV_ini_0				\
     LDOUBLE sum, tmp, xxm, yym;			\
-    double *xx, *yy;				\
+    const double *xx, *yy;				\
     R_xlen_t i, j, k, n1=-1/* -Wall */
 
 #define COV_n_le_1(_n_,_k_)			\
@@ -241,7 +241,7 @@ static void cov_pairwise2(int n, int ncx, int ncy, double *x, double *y,
 
 
 static void
-cov_complete1(int n, int ncx, double *x, double *xm,
+cov_complete1(int n, int ncx, const double *x, double *xm,
 	      int *ind, double *ans, bool *sd_0, bool cor,
 	      bool kendall)
 {
@@ -301,7 +301,7 @@ cov_complete1(int n, int ncx, double *x, double *xm,
 } /* cov_complete1 */
 
 static void
-cov_na_1(int n, int ncx, double *x, double *xm,
+cov_na_1(int n, int ncx, const double *x, double *xm,
 	 int *has_na, double *ans, bool *sd_0, bool cor,
 	 bool kendall)
 {
@@ -370,7 +370,7 @@ cov_na_1(int n, int ncx, double *x, double *xm,
 } /* cov_na_1() */
 
 static void
-cov_complete2(int n, int ncx, int ncy, double *x, double *y,
+cov_complete2(int n, int ncx, int ncy, const double *x, const double *y,
 	      double *xm, double *ym, int *ind,
 	      double *ans, bool *sd_0, bool cor, bool kendall)
 {
@@ -452,7 +452,7 @@ cov_complete2(int n, int ncx, int ncy, double *x, double *y,
 #undef COV_SDEV
 
 static void
-cov_na_2(int n, int ncx, int ncy, double *x, double *y,
+cov_na_2(int n, int ncx, int ncy, const double *x, const double *y,
 	 double *xm, double *ym, int *has_na_x, int *has_na_y,
 	 double *ans, bool *sd_0, bool cor, bool kendall)
 {
@@ -565,7 +565,7 @@ cov_na_2(int n, int ncx, int ncy, double *x, double *y,
 	    }
 
 #define COMPLETE_1				\
-    double *z;					\
+    const double *z;					\
     int i, j;					\
     for (i = 0 ; i < n ; i++)			\
 	ind[i] = 1;				\
@@ -574,13 +574,13 @@ cov_na_2(int n, int ncx, int ncy, double *x, double *y,
 	NA_LOOP					\
     }
 
-static void complete1(int n, int ncx, double *x, int *ind, bool na_fail)
+static void complete1(int n, int ncx, const double *x, int *ind, bool na_fail)
 {
     COMPLETE_1
 }
 
 static void
-complete2(int n, int ncx, int ncy, double *x, double *y, int *ind, bool na_fail)
+complete2(int n, int ncx, int ncy, const double *x, const double *y, int *ind, bool na_fail)
 {
     COMPLETE_1
 
@@ -601,17 +601,17 @@ complete2(int n, int ncx, int ncy, double *x, double *y, int *ind, bool na_fail)
     }
 
 
-static void find_na_1(int n, int ncx, double *x, int *has_na)
+static void find_na_1(int n, int ncx, const double *x, int *has_na)
 {
-    double *z;
+    const double *z;
     int i, j;
     HAS_NA_1(x, has_na)
 }
 
 static void
-find_na_2(int n, int ncx, int ncy, double *x, double *y, int *has_na_x, int *has_na_y)
+find_na_2(int n, int ncx, int ncy, const double *x, const double *y, int *has_na_x, int *has_na_y)
 {
-    double *z;
+    const double *z;
     int i, j;
     HAS_NA_1(x, has_na_x)
     HAS_NA_1(y, has_na_y)
@@ -723,16 +723,16 @@ static SEXP corcov(SEXP x, SEXP y, SEXP na_method, SEXP skendall, bool cor)
 	if (everything) { /* NA's are propagated */
 	    PROTECT(xm = allocVector(REALSXP, ncx));
 	    PROTECT(ind = allocVector(LGLSXP, ncx));
-	    find_na_1(n, ncx, REAL(x), /* --> has_na[] = */ LOGICAL(ind));
-	    cov_na_1 (n, ncx, REAL(x), REAL(xm), LOGICAL(ind), REAL(ans), &sd_0, cor, kendall);
+	    find_na_1(n, ncx, REAL_RO(x), /* --> has_na[] = */ LOGICAL(ind));
+	    cov_na_1 (n, ncx, REAL_RO(x), REAL(xm), LOGICAL(ind), REAL(ans), &sd_0, cor, kendall);
 
 	    UNPROTECT(2);
 	}
 	else if (!pair) { /* all | complete "var" */
 	    PROTECT(xm = allocVector(REALSXP, ncx));
 	    PROTECT(ind = allocVector(INTSXP, n));
-	    complete1(n, ncx, REAL(x), INTEGER(ind), na_fail);
-	    cov_complete1(n, ncx, REAL(x), REAL(xm),
+	    complete1(n, ncx, REAL_RO(x), INTEGER(ind), na_fail);
+	    cov_complete1(n, ncx, REAL_RO(x), REAL(xm),
 			  INTEGER(ind), REAL(ans), &sd_0, cor, kendall);
 	    if(empty_err) {
 		bool indany = false;
@@ -744,7 +744,7 @@ static SEXP corcov(SEXP x, SEXP y, SEXP na_method, SEXP skendall, bool cor)
 	    UNPROTECT(2);
 	}
 	else {		/* pairwise "var" */
-	    cov_pairwise1(n, ncx, REAL(x), REAL(ans), &sd_0, cor, kendall);
+	    cov_pairwise1(n, ncx, REAL_RO(x), REAL(ans), &sd_0, cor, kendall);
 	}
     }
     else { /* Co[vr] (x, y) */
@@ -755,8 +755,8 @@ static SEXP corcov(SEXP x, SEXP y, SEXP na_method, SEXP skendall, bool cor)
 	    PROTECT(ind      = allocVector(LGLSXP, ncx));
 	    PROTECT(has_na_y = allocVector(LGLSXP, ncy));
 
-	    find_na_2(n, ncx, ncy, REAL(x), REAL(y), INTEGER(ind), INTEGER(has_na_y));
-	    cov_na_2 (n, ncx, ncy, REAL(x), REAL(y), REAL(xm), REAL(ym),
+	    find_na_2(n, ncx, ncy, REAL_RO(x), REAL_RO(y), INTEGER(ind), INTEGER(has_na_y));
+	    cov_na_2 (n, ncx, ncy, REAL_RO(x), REAL_RO(y), REAL(xm), REAL(ym),
 		      INTEGER(ind), INTEGER(has_na_y), REAL(ans), &sd_0, cor, kendall);
 	    UNPROTECT(4);
 	}
@@ -764,8 +764,8 @@ static SEXP corcov(SEXP x, SEXP y, SEXP na_method, SEXP skendall, bool cor)
 	    PROTECT(xm = allocVector(REALSXP, ncx));
 	    PROTECT(ym = allocVector(REALSXP, ncy));
 	    PROTECT(ind = allocVector(INTSXP, n));
-	    complete2(n, ncx, ncy, REAL(x), REAL(y), INTEGER(ind), na_fail);
-	    cov_complete2(n, ncx, ncy, REAL(x), REAL(y), REAL(xm), REAL(ym),
+	    complete2(n, ncx, ncy, REAL_RO(x), REAL_RO(y), INTEGER(ind), na_fail);
+	    cov_complete2(n, ncx, ncy, REAL_RO(x), REAL_RO(y), REAL(xm), REAL(ym),
 			  INTEGER(ind), REAL(ans), &sd_0, cor, kendall);
 	    if(empty_err) {
 		bool indany = false;
@@ -777,7 +777,7 @@ static SEXP corcov(SEXP x, SEXP y, SEXP na_method, SEXP skendall, bool cor)
 	    UNPROTECT(3);
 	}
 	else {		/* pairwise */
-	    cov_pairwise2(n, ncx, ncy, REAL(x), REAL(y), REAL(ans),
+	    cov_pairwise2(n, ncx, ncy, REAL_RO(x), REAL_RO(y), REAL(ans),
 			  &sd_0, cor, kendall);
 	}
     }

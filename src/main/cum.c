@@ -31,7 +31,8 @@ static SEXP handleNaN(SEXP x, SEXP s)
 {
     bool hasNA = false;
     bool hasNaN = false;
-    double *rx = REAL(x), *rs = REAL(s);
+    const double *rx = REAL_RO(x);
+    double *rs = REAL(s);
 
     for (R_xlen_t i = 0 ; i < XLENGTH(x) ; i++) {
 	hasNaN = hasNaN || ISNAN(rx[i]);
@@ -48,7 +49,8 @@ static SEXP handleNaN(SEXP x, SEXP s)
 static SEXP cumsum(SEXP x, SEXP s)
 {
     LDOUBLE sum = 0.;
-    double *rx = REAL(x), *rs = REAL(s);
+    const double *rx = REAL_RO(x);
+    double *rs = REAL(s);
     for (R_xlen_t i = 0 ; i < XLENGTH(x) ; i++) {
 	sum += rx[i]; /* NA and NaN propagated */
 	rs[i] = (double) sum;
@@ -59,7 +61,8 @@ static SEXP cumsum(SEXP x, SEXP s)
 /* We need to ensure that overflow gives NA here */
 static SEXP icumsum(SEXP x, SEXP s)
 {
-    int *ix = INTEGER(x), *is = INTEGER(s);
+    const int *ix = INTEGER_RO(x);
+    int *is = INTEGER(s);
     double sum = 0.0;
     for (R_xlen_t i = 0 ; i < XLENGTH(x) ; i++) {
 	if (ix[i] == NA_INTEGER) break;
@@ -77,13 +80,14 @@ static SEXP icumsum(SEXP x, SEXP s)
    (speed optimized for the case of *no* NA|NaN) : */
 static SEXP chandleNaN(SEXP x, SEXP s, bool r_isN, bool i_isN)
 {
+    const Rcomplex *cx = COMPLEX_RO(x);
     bool hasNA = false;
     bool hasNaN = false;
 
     for (R_xlen_t i = 0 ; i < XLENGTH(x) ; i++) {
-	hasNaN = hasNaN || ISNAN(COMPLEX(x)[i].r) || ISNAN(COMPLEX(x)[i].i);
-	hasNA = hasNA || (hasNaN && (R_IsNA(COMPLEX(x)[i].r) ||
-				     R_IsNA(COMPLEX(x)[i].i)));
+	hasNaN = hasNaN || ISNAN(cx[i].r) || ISNAN(cx[i].i);
+	hasNA = hasNA || (hasNaN && (R_IsNA(cx[i].r) ||
+				     R_IsNA(cx[i].i)));
 	if (hasNA) {
 	    if(r_isN) COMPLEX(s)[i].r = NA_REAL;
 	    if(i_isN) COMPLEX(s)[i].i = NA_REAL;
@@ -97,12 +101,13 @@ static SEXP chandleNaN(SEXP x, SEXP s, bool r_isN, bool i_isN)
 
 static SEXP ccumsum(SEXP x, SEXP s)
 {
+    const Rcomplex *cx = COMPLEX_RO(x);
     Rcomplex sum;
     sum.r = 0;
     sum.i = 0;
     for (R_xlen_t i = 0 ; i < XLENGTH(x) ; i++) {
-	sum.r += COMPLEX(x)[i].r;
-	sum.i += COMPLEX(x)[i].i;
+	sum.r += cx[i].r;
+	sum.i += cx[i].i;
 	COMPLEX(s)[i].r = sum.r;
 	COMPLEX(s)[i].i = sum.i;
     }
@@ -112,7 +117,8 @@ static SEXP ccumsum(SEXP x, SEXP s)
 static SEXP cumprod(SEXP x, SEXP s)
 {
     LDOUBLE prod;
-    double *rx = REAL(x), *rs = REAL(s);
+    const double *rx = REAL_RO(x);
+    double *rs = REAL(s);
     prod = 1.0;
     for (R_xlen_t i = 0 ; i < XLENGTH(x) ; i++) {
 	prod *= rx[i]; /* NA and NaN propagated */
@@ -123,14 +129,15 @@ static SEXP cumprod(SEXP x, SEXP s)
 
 static SEXP ccumprod(SEXP x, SEXP s)
 {
+    const Rcomplex *cx = COMPLEX_RO(x);
     Rcomplex prod, tmp;
     prod.r = 1;
     prod.i = 0;
     for (R_xlen_t i = 0 ; i < XLENGTH(x) ; i++) {
 	tmp.r = prod.r;
 	tmp.i = prod.i;
-	prod.r = COMPLEX(x)[i].r * tmp.r - COMPLEX(x)[i].i * tmp.i;
-	prod.i = COMPLEX(x)[i].r * tmp.i + COMPLEX(x)[i].i * tmp.r;
+	prod.r = cx[i].r * tmp.r - cx[i].i * tmp.i;
+	prod.i = cx[i].r * tmp.i + cx[i].i * tmp.r;
 	COMPLEX(s)[i].r = prod.r;
 	COMPLEX(s)[i].i = prod.i;
     }
@@ -139,7 +146,8 @@ static SEXP ccumprod(SEXP x, SEXP s)
 
 static SEXP cummax(SEXP x, SEXP s)
 {
-    double max, *rx = REAL(x), *rs = REAL(s);
+    const double *rx = REAL_RO(x);
+    double max, *rs = REAL(s);
     max = R_NegInf;
     for (R_xlen_t i = 0 ; i < XLENGTH(x) ; i++) {
 	if (ISNAN(rx[i]))
@@ -153,7 +161,8 @@ static SEXP cummax(SEXP x, SEXP s)
 
 static SEXP cummin(SEXP x, SEXP s)
 {
-    double min, *rx = REAL(x), *rs = REAL(s);
+    const double *rx = REAL_RO(x);
+    double min, *rs = REAL(s);
     min = R_PosInf; /* always positive, not NA */
     for (R_xlen_t i = 0 ; i < XLENGTH(x) ; i++ ) {
 	if (ISNAN(rx[i]))
@@ -167,7 +176,7 @@ static SEXP cummin(SEXP x, SEXP s)
 
 static SEXP icummax(SEXP x, SEXP s)
 {
-    int *ix = INTEGER(x);
+    const int *ix = INTEGER_RO(x);
     if(ix[0] == NA_INTEGER)
 	return s; // all NA
     int *is = INTEGER(s), max = ix[0];
@@ -181,7 +190,8 @@ static SEXP icummax(SEXP x, SEXP s)
 
 static SEXP icummin(SEXP x, SEXP s)
 {
-    int *ix = INTEGER(x), *is = INTEGER(s);
+    const int *ix = INTEGER_RO(x);
+    int *is = INTEGER(s);
     int min = ix[0];
     is[0] = min;
     for (R_xlen_t i = 1 ; i < XLENGTH(x) ; i++ ) {
