@@ -120,7 +120,7 @@ static SEXP La_svd(SEXP jobu, SEXP x, SEXP s, SEXP u, SEXP vt)
 	xvals = REAL(x);
     } else {
 	xvals = (double *) R_alloc(n * (size_t) p, sizeof(double));
-	Memcpy(xvals, REAL(x), n * (size_t) p);
+	Memcpy(xvals, REAL_RO(x), n * (size_t) p);
     }
 
     SEXP dims = getAttrib(u, R_DimSymbol);
@@ -189,7 +189,7 @@ static SEXP La_rs(SEXP x, SEXP only_values)
 	rx = REAL(x);
     } else {
 	rx = (double *) R_alloc(n * (size_t) n, sizeof(double));
-	Memcpy(rx, REAL(x), (size_t) n * n);
+	Memcpy(rx, REAL_RO(x), (size_t) n * n);
     }
     PROTECT(x);
     SEXP values = PROTECT(allocVector(REALSXP, n));
@@ -280,7 +280,7 @@ static SEXP La_rg(SEXP x, SEXP only_values)
 	xvals = REAL(x);
     } else {
 	xvals = (double *) R_alloc(n * (size_t)n, sizeof(double));
-	Memcpy(xvals, REAL(x), (size_t) n * n);
+	Memcpy(xvals, REAL_RO(x), (size_t) n * n);
     }
     PROTECT(x);
 
@@ -363,7 +363,7 @@ static SEXP La_dlange(SEXP A, SEXP type)
 
     SEXP val = PROTECT(allocVector(REALSXP, 1));
     if(*typNorm == 'I') work = (double *) R_alloc(m, sizeof(double));
-    REAL(val)[0] = F77_CALL(dlange)(typNorm, &m, &n, REAL(A), &m, work FCONE);
+    REAL(val)[0] = F77_CALL(dlange)(typNorm, &m, &n, REAL_RO(A), &m, work FCONE);
 
     UNPROTECT(nprot);
     return val;
@@ -392,7 +392,7 @@ static SEXP La_dgecon(SEXP A, SEXP norm)
 			      sizeof(double));
     iwork = (int *) R_alloc(m, sizeof(int));
 
-    anorm = F77_CALL(dlange)(typNorm, &m, &n, REAL(A), &m, work FCONE);
+    anorm = F77_CALL(dlange)(typNorm, &m, &n, REAL_RO(A), &m, work FCONE);
 
     /* Compute the LU-decomposition and overwrite 'A' with result :*/
     F77_CALL(dgetrf)(&m, &n, REAL(A), &m, iwork, &info);
@@ -449,7 +449,7 @@ static SEXP La_dtrcon3(SEXP A, SEXP norm, SEXP uplo)
     nprot++;
     SEXP val = PROTECT(allocVector(REALSXP, 1));
 
-    F77_CALL(dtrcon)(typNorm, uploC, "N", &n, REAL(A), &n,
+    F77_CALL(dtrcon)(typNorm, uploC, "N", &n, REAL_RO(A), &n,
 		     REAL(val),
 		     /* work : */ (double *) R_alloc(3*(size_t)n, sizeof(double)),
 		     /* iwork: */ (int *)    R_alloc(n, sizeof(int)),
@@ -484,7 +484,7 @@ static SEXP La_dtrcon(SEXP A, SEXP norm)
     nprot++;
     SEXP val = PROTECT(allocVector(REALSXP, 1));
 
-    F77_CALL(dtrcon)(typNorm, "U", "N", &n, REAL(A), &n,
+    F77_CALL(dtrcon)(typNorm, "U", "N", &n, REAL_RO(A), &n,
 		     REAL(val),
 		     /* work : */ (double *) R_alloc(3*(size_t)n, sizeof(double)),
 		     /* iwork: */ (int *)    R_alloc(n, sizeof(int)),
@@ -515,7 +515,7 @@ static SEXP La_zlange(SEXP A, SEXP type)
 
     SEXP val = PROTECT(allocVector(REALSXP, 1));
     if(*typNorm == 'I') work = (double *) R_alloc((size_t)m, sizeof(Rcomplex));
-    REAL(val)[0] = F77_CALL(zlange)(typNorm, &m, &n, COMPLEX(A), &m, work FCONE);
+    REAL(val)[0] = F77_CALL(zlange)(typNorm, &m, &n, (Rcomplex *) COMPLEX_RO(A), &m, work FCONE);
 
     UNPROTECT(1);
     return val;
@@ -548,12 +548,12 @@ static SEXP La_zgecon(SEXP A, SEXP norm)
     SEXP val = PROTECT(allocVector(REALSXP, 1));
 
     rwork = (double *) R_alloc(2*(size_t)n, sizeof(Rcomplex));
-    anorm = F77_CALL(zlange)(typNorm, &n, &n, COMPLEX(A), &n, rwork FCONE);
+    anorm = F77_CALL(zlange)(typNorm, &n, &n, (Rcomplex *) COMPLEX_RO(A), &n, rwork FCONE);
 
     /* Compute the LU-decomposition and overwrite 'x' with result;
      * working on a copy of A : */
     avals = (Rcomplex *) R_alloc((size_t)n * n, sizeof(Rcomplex));
-    Memcpy(avals, COMPLEX(A), (size_t) n * n);
+    Memcpy(avals, COMPLEX_RO(A), (size_t) n * n);
     F77_CALL(zgetrf)(&n, &n, avals, &n,
 		     /* iwork: */(int *) R_alloc(n, sizeof(int)),
 		     &info);
@@ -603,7 +603,7 @@ static SEXP La_ztrcon(SEXP A, SEXP norm)
 
     val = PROTECT(allocVector(REALSXP, 1));
 
-    F77_CALL(ztrcon)(typNorm, "U", "N", &n, COMPLEX(A), &n,
+    F77_CALL(ztrcon)(typNorm, "U", "N", &n, COMPLEX_RO(A), &n,
 		     REAL(val),
 		     /* work : */ (Rcomplex *) R_alloc(2*(size_t)n, sizeof(Rcomplex)),
 		     /* rwork: */ (double *)   R_alloc(n, sizeof(double)),
@@ -640,7 +640,7 @@ static SEXP La_ztrcon3(SEXP A, SEXP norm, SEXP uplo)
 
     val = PROTECT(allocVector(REALSXP, 1));
 
-    F77_CALL(ztrcon)(typNorm, uploC, "N", &n, COMPLEX(A), &n,
+    F77_CALL(ztrcon)(typNorm, uploC, "N", &n, COMPLEX_RO(A), &n,
 		     REAL(val),
 		     /* work : */ (Rcomplex *) R_alloc(2*(size_t)n, sizeof(Rcomplex)),
 		     /* rwork: */ (double *)   R_alloc(n, sizeof(double)),
@@ -698,7 +698,7 @@ static SEXP La_solve_cmplx(SEXP A, SEXP Bin, SEXP tolin)
 	if (!isNull(Adn)) setAttrib(B, R_NamesSymbol, VECTOR_ELT(Adn, 1));
     }
     Bin = PROTECT(coerceVector(Bin, CPLXSXP));
-    Memcpy(COMPLEX(B), COMPLEX(Bin), nl * p);
+    Memcpy(COMPLEX(B), COMPLEX_RO(Bin), nl * p);
 
     ipiv = (int *) R_alloc(n, sizeof(int));
 
@@ -708,7 +708,7 @@ static SEXP La_solve_cmplx(SEXP A, SEXP Bin, SEXP tolin)
 	avals = COMPLEX(A);
     } else {
 	avals = (Rcomplex *) R_alloc(nl * nl, sizeof(Rcomplex));
-	Memcpy(avals, COMPLEX(A), nl * nl);
+	Memcpy(avals, COMPLEX_RO(A), nl * nl);
     }
     PROTECT(A);
     F77_CALL(zgesv)(&n, &p, avals, &n, ipiv, COMPLEX(B), &n, &info);
@@ -724,7 +724,7 @@ static SEXP La_solve_cmplx(SEXP A, SEXP Bin, SEXP tolin)
     double tol = asReal(tolin);
     if(OK == 1 && tol > 0) {
 	char one[2] = "1";
-	double anorm = F77_CALL(zlange)(one, &n, &n, COMPLEX(A), &n,
+	double anorm = F77_CALL(zlange)(one, &n, &n, (Rcomplex *) COMPLEX_RO(A), &n,
 					(double*) NULL FCONE);
 	Rcomplex *work = (Rcomplex *) R_alloc(2*nl, sizeof(Rcomplex));
 	double *rwork = (double *) R_alloc(2*nl, sizeof(double));
@@ -757,7 +757,7 @@ static SEXP La_qr_cmplx(SEXP Ain)
     Adims = INTEGER(coerceVector(getAttrib(Ain, R_DimSymbol), INTSXP));
     m = Adims[0]; n = Adims[1];
     SEXP A = PROTECT(allocMatrix(CPLXSXP, m, n));
-    Memcpy(COMPLEX(A), COMPLEX(Ain), (size_t)m * n);
+    Memcpy(COMPLEX(A), COMPLEX_RO(Ain), (size_t)m * n);
     rwork = (double *) R_alloc(2*(size_t)n, sizeof(double));
 
     SEXP jpvt = PROTECT(allocVector(INTSXP, n));
@@ -906,7 +906,7 @@ static SEXP La_svd_cmplx(SEXP jobu, SEXP x, SEXP s, SEXP u, SEXP v)
 
     /* work on a copy of x */
     Rcomplex *xvals = (Rcomplex *) R_alloc(n * (size_t) p, sizeof(Rcomplex));
-    Memcpy(xvals, COMPLEX(x), n * (size_t) p);
+    Memcpy(xvals, COMPLEX_RO(x), n * (size_t) p);
 
     int *iwork= (int *) R_alloc(8*(size_t)(n < p ? n : p), sizeof(int));
     size_t mn0 = (n < p ? n : p), mn1 = (n > p ? n : p), lrwork;
@@ -974,7 +974,7 @@ static SEXP La_rs_cmplx(SEXP xin, SEXP only_values)
 
     SEXP x = PROTECT(allocMatrix(CPLXSXP, n, n));
     rx = COMPLEX(x);
-    Memcpy(rx, COMPLEX(xin), (size_t) n * n);
+    Memcpy(rx, COMPLEX_RO(xin), (size_t) n * n);
     SEXP values = PROTECT(allocVector(REALSXP, n));
     rvalues = REAL(values);
 
@@ -1029,7 +1029,7 @@ static SEXP La_rg_cmplx(SEXP x, SEXP only_values)
 
     /* work on a copy of x */
     xvals = (Rcomplex *) R_alloc((size_t)n * n, sizeof(Rcomplex));
-    Memcpy(xvals, COMPLEX(x), (size_t) n * n);
+    Memcpy(xvals, COMPLEX_RO(x), (size_t) n * n);
     ov = asLogical(only_values);
     if (ov == NA_LOGICAL) error(_("invalid '%s' argument"), "only.values");
     left = right = (Rcomplex *) 0;
@@ -1165,9 +1165,10 @@ static SEXP La_chol2inv(SEXP A, SEXP size)
 	if (sz > m) { UNPROTECT(nprot); error(_("'size' cannot exceed nrow(x) = %d"), m); }
 	ans = PROTECT(allocMatrix(REALSXP, sz, sz)); nprot++;
 	size_t M = m, SZ = sz;
+	const double *input = REAL_RO(Amat);
 	for (int j = 0; j < sz; j++) {
 	    for (int i = 0; i <= j; i++)
-		REAL(ans)[i + j * SZ] = REAL(Amat)[i + j * M];
+		REAL(ans)[i + j * SZ] = input[i + j * M];
 	}
 	int info;
 	F77_CALL(dpotri)("U", &sz, REAL(ans), &sz, &info FCONE);
@@ -1235,7 +1236,7 @@ static SEXP La_solve(SEXP A, SEXP Bin, SEXP tolin)
 	if (!isNull(Adn)) setAttrib(B, R_NamesSymbol, VECTOR_ELT(Adn, 1));
     }
     PROTECT(Bin = coerceVector(Bin, REALSXP));
-    Memcpy(REAL(B), REAL(Bin), nl * p);
+    Memcpy(REAL(B), REAL_RO(Bin), nl * p);
 
     int *ipiv = (int *) R_alloc(n, sizeof(int));
 
@@ -1245,7 +1246,7 @@ static SEXP La_solve(SEXP A, SEXP Bin, SEXP tolin)
 	avals = REAL(A);
     } else {
 	avals = (double *) R_alloc(nl * nl, sizeof(double));
-	Memcpy(avals, REAL(A), nl * nl);
+	Memcpy(avals, REAL_RO(A), nl * nl);
     }
     PROTECT(A);
     int info;
@@ -1263,7 +1264,7 @@ static SEXP La_solve(SEXP A, SEXP Bin, SEXP tolin)
     if(OK == 1 && tol > 0) {
 	char one[2] = "1";
 	double rcond;
-	double anorm = F77_CALL(dlange)(one, &n, &n, REAL(A), &n,
+	double anorm = F77_CALL(dlange)(one, &n, &n, REAL_RO(A), &n,
 					(double*) NULL FCONE);
 	double *work = (double *) R_alloc(4*nl, sizeof(double));
 	F77_CALL(dgecon)(one, &n, avals, &n, &anorm, &rcond, work, ipiv,
@@ -1290,7 +1291,7 @@ static SEXP La_qr(SEXP Ain)
 	A = PROTECT(coerceVector(Ain, REALSXP));
     } else {
 	A = PROTECT(allocMatrix(REALSXP, m, n));
-	Memcpy(REAL(A), REAL(Ain), (size_t)m * n);
+	Memcpy(REAL(A), REAL_RO(Ain), (size_t)m * n);
     }
 
     SEXP jpvt = PROTECT(allocVector(INTSXP, n));

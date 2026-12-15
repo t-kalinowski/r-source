@@ -41,6 +41,15 @@ b[3, 4] <- NA_real_
 cases <- rep(list(a, b, a + 3i, a[0, ], a[, 0], matrix(1:30, 6)), 4L)
 stopifnot(identical(mtlapply(cases, products), lapply(cases, products)))
 stopifnot(identical(wait(background((1:3) %*% (1:3))), (1:3) %*% (1:3)))
+for (values in list(rep(c(TRUE, FALSE, NA), 16L), rep.int(1:4, 12L),
+                    rep(c(.5, NA_real_), 24L), rep(1 + 3i, 48L),
+                    as.raw(1:48), rep(letters[1:4], 12L))) {
+    mat <- matrix(values, 6L, dimnames = list(letters[1:6], LETTERS[1:8]))
+    cube <- array(values, c(2L, 4L, 6L))
+    job <- background(list(t(mat), aperm(cube, c(2L, 3L, 1L))))
+    stopifnot(identical(wait(job), list(t(mat), aperm(cube, c(2L, 3L, 1L)))),
+              thread_info(job)[["worker_copy_bytes"]] == 0)
+}
 err <- tryCatch(wait(background(x %*% x)), error = conditionMessage)
 stopifnot(grepl("non-conformable arguments", err, fixed = TRUE))
 cat("Read-only matrix products, complex inputs and dimnames passed\n")

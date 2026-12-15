@@ -1631,27 +1631,22 @@ attribute_hidden SEXP do_transpose(SEXP call, SEXP op, SEXP args, SEXP rho)
     PROTECT(dimnamesnames);
     PROTECT(r = allocVector(TYPEOF(a), len));
     R_xlen_t i, j, l_1 = len-1;
+    /* Read the input row-wise and fill the result column-wise. */
+#define TRANSPOSE(type) do {                                    \
+    const type *src = DATAPTR_RO(a);                             \
+    type *dst = DATAPTR(r);                                      \
+    for (i = 0, j = 0; i < len; i++, j += nrow) {               \
+        if (j > l_1) j -= l_1;                                   \
+        dst[i] = src[j];                                         \
+    }                                                            \
+} while (0)
     switch (TYPEOF(a)) {
     case LGLSXP:
-    case INTSXP:
-	// filling in columnwise, "accessing row-wise":
-	for (i = 0, j = 0; i < len; i++, j += nrow) {
-	    if (j > l_1) j -= l_1;
-	    INTEGER(r)[i] = INTEGER(a)[j];
-	}
-	break;
-    case REALSXP:
-	for (i = 0, j = 0; i < len; i++, j += nrow) {
-	    if (j > l_1) j -= l_1;
-	    REAL(r)[i] = REAL(a)[j];
-	}
-	break;
-    case CPLXSXP:
-	for (i = 0, j = 0; i < len; i++, j += nrow) {
-	    if (j > l_1) j -= l_1;
-	    COMPLEX(r)[i] = COMPLEX(a)[j];
-	}
-	break;
+    case INTSXP: TRANSPOSE(int); break;
+    case REALSXP: TRANSPOSE(double); break;
+    case CPLXSXP: TRANSPOSE(Rcomplex); break;
+    case RAWSXP: TRANSPOSE(Rbyte); break;
+#undef TRANSPOSE
     case STRSXP:
 	for (i = 0, j = 0; i < len; i++, j += nrow) {
 	    if (j > l_1) j -= l_1;
@@ -1662,12 +1657,6 @@ attribute_hidden SEXP do_transpose(SEXP call, SEXP op, SEXP args, SEXP rho)
 	for (i = 0, j = 0; i < len; i++, j += nrow) {
 	    if (j > l_1) j -= l_1;
 	    SET_VECTOR_ELT(r, i, VECTOR_ELT(a,j));
-	}
-	break;
-    case RAWSXP:
-	for (i = 0, j = 0; i < len; i++, j += nrow) {
-	    if (j > l_1) j -= l_1;
-	    RAW(r)[i] = RAW(a)[j];
 	}
 	break;
     default:
@@ -1801,36 +1790,21 @@ attribute_hidden SEXP do_aperm(SEXP call, SEXP op, SEXP args, SEXP rho)
     for (int i_ = 0; i_ < n; i_++)			\
 	    lj += iip[i_] * stride[i_]
 
+#define PERMUTE(type) do {                                      \
+    const type *src = DATAPTR_RO(a);                             \
+    type *dst = DATAPTR(r);                                      \
+    for (lj = 0, li = 0; li < len; li++) {                       \
+        dst[li] = src[lj];                                       \
+        CLICKJ;                                                  \
+    }                                                            \
+} while (0)
     switch (TYPEOF(a)) {
-    case INTSXP:
-	for (lj = 0, li = 0; li < len; li++) {
-	    INTEGER(r)[li] = INTEGER(a)[lj];
-	    CLICKJ;
-	}
-	break;
-
     case LGLSXP:
-	for (lj = 0, li = 0; li < len; li++) {
-	    LOGICAL(r)[li] = LOGICAL(a)[lj];
-	    CLICKJ;
-	}
-	break;
-
-    case REALSXP:
-	for (lj = 0, li = 0; li < len; li++) {
-	    REAL(r)[li] = REAL(a)[lj];
-	    CLICKJ;
-	}
-	break;
-
-    case CPLXSXP:
-	for (lj = 0, li = 0; li < len; li++) {
-	    COMPLEX(r)[li].r = COMPLEX(a)[lj].r;
-	    COMPLEX(r)[li].i = COMPLEX(a)[lj].i;
-	    CLICKJ;
-	}
-	break;
-
+    case INTSXP: PERMUTE(int); break;
+    case REALSXP: PERMUTE(double); break;
+    case CPLXSXP: PERMUTE(Rcomplex); break;
+    case RAWSXP: PERMUTE(Rbyte); break;
+#undef PERMUTE
     case STRSXP:
 	for (lj = 0, li = 0; li < len; li++) {
 	    SET_STRING_ELT(r, li, STRING_ELT(a, lj));
@@ -1841,13 +1815,6 @@ attribute_hidden SEXP do_aperm(SEXP call, SEXP op, SEXP args, SEXP rho)
     case VECSXP:
 	for (lj = 0, li = 0; li < len; li++) {
 	    SET_VECTOR_ELT(r, li, VECTOR_ELT(a, lj));
-	    CLICKJ;
-	}
-	break;
-
-    case RAWSXP:
-	for (lj = 0, li = 0; li < len; li++) {
-	    RAW(r)[li] = RAW(a)[lj];
 	    CLICKJ;
 	}
 	break;
