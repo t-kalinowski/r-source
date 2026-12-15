@@ -1071,6 +1071,7 @@ static int rt_bytecode_metadata(RTCapture *c, SEXP x)
 static int rt_base_value(SEXP x)
 {
     SEXP cls = getAttrib(x, R_ClassSymbol);
+    int numeric = TYPEOF(x) == REALSXP || TYPEOF(x) == INTSXP;
     if (TYPEOF(cls) != STRSXP) return 0;
     if (TYPEOF(x) == VECSXP && inherits(x, "condition") &&
         (inherits(x, "error") || inherits(x, "warning")))
@@ -1078,6 +1079,7 @@ static int rt_base_value(SEXP x)
     if (XLENGTH(cls) == 2) {
         const char *first = CHAR(STRING_ELT(cls, 0)), *last = CHAR(STRING_ELT(cls, 1));
         return (TYPEOF(x) == INTSXP && !strcmp(first, "ordered") && !strcmp(last, "factor")) ||
+               (numeric && !strcmp(first, "POSIXct") && !strcmp(last, "POSIXt")) ||
                (TYPEOF(x) == VECSXP && !strcmp(first, "mlm") && !strcmp(last, "lm")) ||
                (TYPEOF(x) == LANGSXP && !strcmp(first, "terms") && !strcmp(last, "formula"));
     }
@@ -1090,7 +1092,7 @@ static int rt_base_value(SEXP x)
            (TYPEOF(x) == LANGSXP && !strcmp(name, "formula")) ||
            (TYPEOF(x) == INTSXP && (!strcmp(name, "omit") || !strcmp(name, "exclude"))) ||
            (TYPEOF(x) == INTSXP && !strcmp(name, "factor")) ||
-           ((TYPEOF(x) == REALSXP || TYPEOF(x) == INTSXP) && !strcmp(name, "Date"));
+           (numeric && (!strcmp(name, "Date") || !strcmp(name, "difftime")));
 }
 
 static char *rt_alloc_scalars(RTGraph *g, RTBuffer *buffer, int type)

@@ -329,7 +329,7 @@ global frame when S3 lookup reaches the global environment. Worker-local
 methods still take precedence. Package registration tables and methods
 for computed generic names are not imported. The base method table retains
 its lazy bindings. Data frames, factors, ordered
-factors, dates, formulas, terms, QR decompositions, eigendecompositions and
+factors, dates, timestamps, durations, formulas, terms, QR decompositions, eigendecompositions and
 linear models can cross the bridge. A formula captures its transformation
 functions in its lexical environment. Application-specific classes and S4
 remain unsupported. Debugging source-file attributes are omitted.

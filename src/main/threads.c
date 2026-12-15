@@ -735,7 +735,7 @@ static const char * const thread_primitives[] = {
     "order", "rank", "t.default", "aperm", "xtfrm", "shortRowNames",
     "copyDFattr", "bitwiseAnd", "bitwiseNot", "bitwiseOr", "bitwiseXor",
     "bitwiseShiftL", "bitwiseShiftR", "gc", "gcinfo", "gctorture",
-    "gctorture2", "gc.time", "memory.profile", "Sys.getpid"
+    "gctorture2", "gc.time", "memory.profile", "Sys.getpid", "Sys.time"
 };
 
 static SEXP deny_primitive(SEXP call, SEXP op, SEXP args, SEXP rho)
