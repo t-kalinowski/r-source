@@ -65,7 +65,7 @@ typedef struct {
     RTMapEntry *map;
     size_t map_size, map_count;
     SEXP value, environment;
-    int succeeded, depth, bytecode_constants;
+    int succeeded, depth, bytecode_constants, shared;
 } RTCapture;
 
 typedef struct RTShadow {
@@ -664,7 +664,7 @@ static size_t rt_capture_node(RTCapture *c, SEXP x)
         if (info != R_NilValue) {
             size_t sequence = rt_capture_node(c, info);
             g->nodes[id].a = sequence;
-        } else if (view && R_altrep_data2(x) == R_NilValue) {
+        } else if (c->shared && view && R_altrep_data2(x) == R_NilValue) {
             /* Keep the descriptor link, not its present raw pointer.  The
                origin can detach that pointer at a later native boundary. */
             RTLease *lease = rt_lease(x);
@@ -672,8 +672,8 @@ static size_t rt_capture_node(RTCapture *c, SEXP x)
             g->nodes[id].forward_graph = lease->graph;
             g->nodes[id].forward_node = lease->node;
             g->shared_bytes += (size_t)len * size;
-        } else if (len <= 16 || (ALTREP(x) && !view)) {
-            /* Tiny constants and remaining base ALTREPs use detached storage. */
+        } else if (!c->shared || len <= 16 || (ALTREP(x) && !view)) {
+            /* A detached task must also copy views of earlier results. */
             void *data = rt_allocate(g, (size_t)len, size);
             g->nodes[id].payload = data;
             g->nodes[id].payload_owned = 1;
@@ -812,7 +812,7 @@ static void rt_capture_cleanup(void *data)
     }
 }
 
-static RTGraph *rt_capture(SEXP value, SEXP environment, int task)
+static RTGraph *rt_capture(SEXP value, SEXP environment, int task, int shared)
 {
     RTGraph *g = calloc(1, sizeof(*g));
     if (!g) error("cannot allocate thread graph");
@@ -827,20 +827,21 @@ static RTGraph *rt_capture(SEXP value, SEXP environment, int task)
     RTCapture capture;
     memset(&capture, 0, sizeof(capture));
     capture.graph = g;
+    capture.shared = shared;
     capture.value = value;
     capture.environment = environment;
     R_ExecWithCleanup(rt_capture_body, &capture, rt_capture_cleanup, &capture);
     return capture.graph;
 }
 
-attribute_visible RTGraph *R_thread_capture(SEXP expr, SEXP env)
+attribute_visible RTGraph *R_thread_capture(SEXP expr, SEXP env, int shared)
 {
     if (TYPEOF(env) != ENVSXP) error("thread capture requires an environment");
-    return rt_capture(expr, env, 1);
+    return rt_capture(expr, env, 1, shared);
 }
 
 attribute_visible RTGraph *R_thread_capture_value(SEXP value)
-{ return rt_capture(value, R_NilValue, 0); }
+{ return rt_capture(value, R_NilValue, 0, 1); }
 
 static RTLease *rt_lease(SEXP x)
 {

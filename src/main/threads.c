@@ -53,6 +53,7 @@ struct RTTask {
     atomic_int cancel;
     RTState state;
     int handle, dependent_refs, dependency_released;
+    int shared, borrows_main;
     unsigned long sequence;
     size_t input_shared_bytes, input_snapshot_bytes;
     size_t result_shared_bytes, result_snapshot_bytes;
@@ -78,6 +79,7 @@ static pthread_mutex_t pool_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t pool_changed = PTHREAD_COND_INITIALIZER;
 static RTWorker workers[RT_MAX_WORKERS];
 static int worker_count, pool_limit, pool_started, outstanding, reaping, shutting_down;
+static int readers, need_detach;
 static unsigned long completed_sequence;
 static RTTask *all_tasks, *queue_head, *queue_tail;
 static RTRelease *main_releases;
@@ -106,6 +108,7 @@ static RTTask *finish_task_locked(RTTask *task)
 {
     task->sequence = ++completed_sequence;
     --outstanding;
+    readers -= task->borrows_main;
     /* A result graph owns any payload leases it needs independently of the
        predecessor's task record. Release scheduler dependencies immediately,
        so waiting at a native boundary cannot prevent orphan cancellation. */
@@ -234,19 +237,21 @@ static int condition_wait(void)
     return pthread_cond_timedwait(&pool_changed, &pool_mutex, &until);
 }
 
-static void native_barrier(void)
+static void quiesce(int all)
 {
     if (pool_started && pool_pid != getpid()) return;
-    /* Native code can write through raw pointers despite R's copy-on-modify.
-       Wait for all readers before allowing an unaudited native callback. */
+    /* Only startup and shutdown require every interpreter to stop. An
+       unaudited native call may write through a main-heap pointer, but
+       cannot reach a detached job's private storage. */
+    if (!all && !need_detach) return;
     pthread_mutex_lock(&pool_mutex);
-    while (outstanding) {
+    while (all ? outstanding : readers) {
         /* Do not pump R events here: an event may reenter this same native
            barrier. Cancel readers cooperatively on Ctrl-C, then let the
            ordinary main interpreter interrupt path deliver the condition. */
         if (R_interrupts_pending) {
             for (RTTask *task = all_tasks; task; task = task->next)
-                if (!terminal(task->state))
+                if (!terminal(task->state) && (all || task->borrows_main))
                     atomic_store_explicit(&task->cancel, 1, memory_order_relaxed);
             pthread_cond_broadcast(&pool_changed);
         }
@@ -256,7 +261,7 @@ static void native_barrier(void)
        a recently finished task's dead ALTREP wrappers could force large,
        unnecessary native-boundary copies. This coordination is only at the
        unaudited native boundary, never around ordinary R evaluation. */
-    for (;;) {
+    while (!outstanding) {
         int waiting = 0;
         for (int i = 0; i < worker_count; ++i) {
             if (workers[i].dirty || workers[i].releases)
@@ -269,10 +274,13 @@ static void native_barrier(void)
     }
     pthread_mutex_unlock(&pool_mutex);
     reap_main();
-    /* The bridge also detaches retained input snapshots before native writes.
-       All evaluator readers are quiescent at this point. */
-    R_thread_detach_inputs();
+    if (need_detach) {
+        R_thread_detach_inputs();
+        need_detach = 0;
+    }
 }
+
+static void native_barrier(void) { quiesce(0); }
 
 static void shutdown_pool(void)
 {
@@ -284,7 +292,7 @@ static void shutdown_pool(void)
             atomic_store_explicit(&task->cancel, 1, memory_order_relaxed);
     pthread_cond_broadcast(&pool_changed);
     pthread_mutex_unlock(&pool_mutex);
-    native_barrier();
+    quiesce(1);
 }
 
 static int cancellation_requested(void *data)
@@ -504,8 +512,6 @@ attribute_visible void R_thread_worker_collect(void) { R_gc(); }
 static void initialize_pool(int count)
 {
     if (R_thread_worker) error("nested background submission is not supported; use then()");
-    if (R_thread_native_depth)
-        error("background submission from a native callback is not supported");
     if (R_thread_custom_connections)
         error("close custom native connections before starting background evaluation");
     if (R_thread_custom_allocations)
@@ -518,7 +524,7 @@ static void initialize_pool(int count)
     pthread_cond_broadcast(&pool_changed);
     pthread_mutex_unlock(&pool_mutex);
     if (worker_count >= count) return;
-    native_barrier();
+    quiesce(1);
     if (!pool_started) {
         Dl_info info;
         if (!dladdr((void *) R_thread_worker_initialize, &info) || !info.dli_fname)
@@ -655,9 +661,11 @@ static void future_finalizer(SEXP future)
     notify_main();
 }
 
-static SEXP submit(SEXP expr, SEXP env, RTTask *dependency)
+static SEXP submit(SEXP expr, SEXP env, RTTask *dependency, int shared)
 {
     if (TYPEOF(env) != ENVSXP) error("'envir' must be an environment");
+    if (shared && R_thread_native_depth)
+        error("cannot share inputs from a native callback; use background(..., shared = FALSE)");
     initialize_pool(requested_threads());
     reap_main();
     /* Allocate all R objects before publication; a GC error cannot leave an
@@ -666,7 +674,7 @@ static SEXP submit(SEXP expr, SEXP env, RTTask *dependency)
     SEXP klass = PROTECT(mkString("thread_future"));
     classgets(future, klass);
     R_RegisterCFinalizerEx(future, future_finalizer, TRUE);
-    RTGraph *input = R_thread_capture(expr, env);
+    RTGraph *input = R_thread_capture(expr, env, shared);
     R_thread_graph_set_release(input, queue_release, NULL);
     RTTask *task = calloc(1, sizeof(*task));
     if (!task) {
@@ -678,6 +686,11 @@ static SEXP submit(SEXP expr, SEXP env, RTTask *dependency)
     task->input_shared_bytes = R_thread_graph_shared_bytes(input);
     task->input_snapshot_bytes = R_thread_graph_bytes(input);
     task->dependency = dependency;
+    task->shared = shared;
+    /* A dependent may consume a forwarded view of its parent's input. Count
+       it through completion, including time waiting in the scheduler. */
+    task->borrows_main = task->input_shared_bytes != 0 ||
+        (dependency && dependency->borrows_main);
     task->handle = 1;
     atomic_init(&task->cancel, 0);
     R_SetExternalPtrAddr(future, task);
@@ -689,6 +702,8 @@ static SEXP submit(SEXP expr, SEXP env, RTTask *dependency)
     else queue_head = task;
     queue_tail = task;
     ++outstanding;
+    readers += task->borrows_main;
+    if (task->borrows_main) need_detach = 1;
     pthread_cond_broadcast(&pool_changed);
     pthread_mutex_unlock(&pool_mutex);
     UNPROTECT(2);
@@ -698,14 +713,18 @@ static SEXP submit(SEXP expr, SEXP env, RTTask *dependency)
 SEXP attribute_hidden do_thread_background(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
-    return submit(CAR(args), CADR(args), NULL);
+    SEXP shared = CADDR(args);
+    if (TYPEOF(shared) != LGLSXP || XLENGTH(shared) != 1 ||
+        LOGICAL_ELT(shared, 0) == NA_LOGICAL)
+        error("'shared' must be TRUE or FALSE");
+    return submit(CAR(args), CADR(args), NULL, LOGICAL_ELT(shared, 0));
 }
 
 SEXP attribute_hidden do_thread_then(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
     RTTask *dependency = get_future(CAR(args));
-    return submit(CADR(args), CADDR(args), dependency);
+    return submit(CADR(args), CADDR(args), dependency, dependency->shared);
 }
 
 SEXP attribute_hidden do_thread_wait(SEXP call, SEXP op, SEXP args, SEXP rho)

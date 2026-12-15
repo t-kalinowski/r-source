@@ -9,7 +9,7 @@
 typedef struct RTGraph RTGraph;
 typedef void (*RTGraphRelease)(RTGraph *, void *);
 
-RTGraph *R_thread_capture(SEXP expr, SEXP env);
+RTGraph *R_thread_capture(SEXP expr, SEXP env, int shared);
 void R_thread_restore_task(RTGraph *, SEXP *expr, SEXP *env);
 RTGraph *R_thread_capture_value(SEXP value);
 SEXP R_thread_restore_value(RTGraph *);

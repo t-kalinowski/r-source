@@ -32,7 +32,7 @@ void R_thread_run_polled_events(int);
 } while (0)
 
 /* Track callbacks which may re-enter R while retaining writable native
- * pointers. New background submissions are prohibited inside this scope.
+ * pointers. Only detached submissions are allowed inside this scope.
  * RCNTXT saves this depth so an R nonlocal exit restores it. */
 typedef struct {
     int saved_depth;

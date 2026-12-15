@@ -46,6 +46,8 @@ make -j4 check
 | `lapply-compat.R` | Ordering, names, dots, laziness, empty inputs and NULL results. |
 | `bridge-semantics.R` | Operator rebinding, function lookup, promises, aliases/cycles, environment attributes, bytecode, restrictions. |
 | `shared-payload.R` | Large input/result payload borrowing, metadata counters, and independent copy-on-modify. |
+| `compact.R` | Constant-size transfer of unexpanded integer and double sequences. |
+| `detached.R` | Snapshot submission from a native callback and progress alongside unrelated work. |
 | `gc-torture.R` | Frequent main/worker collection around compiled evaluation, captures and results. |
 | `threadpolicy.R` | Main raw-pointer mutation, native callback reentry and error unwinding. |
 | `custom-resource-gates.R` | Custom allocator/connection lifetime restrictions, NULL/error rollback, and recovery after release. |

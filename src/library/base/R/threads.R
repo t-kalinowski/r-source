@@ -1,8 +1,8 @@
 # Experimental native OS-thread evaluation. See ?background for the supported
 # backend, capture semantics, and native-code policy.
 
-background <- function(expr, envir = parent.frame())
-    .Internal(threadBackground(substitute(expr), envir))
+background <- function(expr, envir = parent.frame(), shared = TRUE)
+    .Internal(threadBackground(substitute(expr), envir, shared))
 
 wait <- function(future) .Internal(threadWait(future))
 

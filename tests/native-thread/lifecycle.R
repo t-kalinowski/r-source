@@ -77,7 +77,10 @@ if (scenario == "environment") {
     cancel(future)
     expect_error(wait(future), "cancelled")
 } else if (scenario == "interrupt_barrier") {
-    future <- background(repeat {})
+    # Only a task borrowing a main-heap payload holds the native reader gate.
+    x <- rep(1, 1000L)
+    future <- background({ sum(x); repeat {} })
+    stopifnot(thread_info(future)[["input_shared_bytes"]] == 8000)
     cat("SIGNAL_READY\n")
     caught <- tryCatch({
         # .C enters the native barrier before resolving this missing symbol.

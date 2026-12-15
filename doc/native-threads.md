@@ -86,7 +86,7 @@ wait(g)                # 43
 
 | Primitive | Behavior |
 | --- | --- |
-| `background(expr, envir = parent.frame())` | Capture lexical dependencies, enqueue work, return a future. Initial pool creation is synchronous. |
+| `background(expr, envir = parent.frame(), shared = TRUE)` | Capture lexical dependencies, enqueue work, return a future. Use `shared = FALSE` inside native callbacks. Initial pool creation is synchronous. |
 | `wait(future)` | Block for the result, report worker error text or cancellation, and cache the reconstructed result in the future. Original condition classes, calls and tracebacks are not transferred. |
 | `resolved(future)` | Nonblocking terminal-state check; true for success, failure, or cancellation. |
 | `wait_any(futures)` | Return the one-based position of the earliest completed member of a list. An empty list returns `NULL`. Remove handled members before waiting again. |
@@ -154,8 +154,9 @@ collector can operate independently because the receiver only accesses its
 stable element storage. Receiver-local ALTREP headers supply accessors. Writable
 access materializes a private vector.
 
-Small constants (at most 16 elements) are copied. Supported compact/wrapper
-ALTREP inputs are materialized into detached C storage. Strings and graph edges
+Small constants (at most 16 elements) are copied. Unexpanded compact sequences
+transfer their length, start and step. Expanded sequences and other supported
+wrappers are copied into detached storage. Strings and graph edges
 are reconstructed. Memory counters distinguish initially borrowed bytes from
 snapshot storage; they are not total-process RSS or a guarantee that subsequent
 native-boundary detachment will never copy.
@@ -167,8 +168,7 @@ final release to the originating interpreter. Only that interpreter releases its
 R roots and frees its allocator-owned descriptor storage.
 
 Worker-created large, ordinary materialized atomic-vector results return through
-the same bridge without copying their payloads. Compact ALTREP results are
-materialized and copied. A result that retains an imported view stores a
+the same bridge without copying their payloads. A result that retains an imported view stores a
 forwarding descriptor, preserving the entire input lease chain. Copy-on-write
 materialization remains local. Thread-local collectors reclaim private objects;
 idle collection eventually releases dead views even when no further jobs arrive.
@@ -219,7 +219,11 @@ The gate includes native calls, custom ALTREP methods, C finalizers, user databa
 callbacks, S4 method-provider callbacks, and nonstandard host/event callbacks.
 Known core/bridge ALTREP classes and finalizers are trusted by identity so normal
 main-thread loops and GC do not wait for workers. Native reentry is tracked across
-nonlocal exits. Submission from a native callback is rejected. Sessions with
+nonlocal exits. A native callback may submit with `shared = FALSE`. This
+copies even previously imported views at capture time. A continuation inherits
+the same policy. Native callbacks wait only for jobs that may borrow main-heap
+storage, including transitively through a dependency. Detached jobs continue
+running. Pool growth and shutdown still coordinate all workers. Sessions with
 live custom native connections or custom-allocated vectors reject submission.
 
 This is a correctness policy for the supported runtime, not a security sandbox.

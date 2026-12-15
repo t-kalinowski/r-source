@@ -19,7 +19,7 @@ shared build of R. It is not a general-purpose replacement for existing
 parallel frameworks.
 }
 \usage{
-background(expr, envir = parent.frame())
+background(expr, envir = parent.frame(), shared = TRUE)
 wait(future)
 resolved(future)
 cancel(future)
@@ -34,6 +34,8 @@ thread_poll()
 \arguments{
   \item{expr}{An unevaluated expression.}
   \item{envir}{The environment from which lexical dependencies are captured.}
+  \item{shared}{May the worker borrow storage from the main interpreter?
+    Use \code{FALSE} to copy inputs for an event loop or native callback.}
   \item{future}{A future from \code{background} or \code{then}. For
     \code{thread_info}, \code{NULL} requests pool information.}
   \item{futures}{A list of futures.}
@@ -48,8 +50,9 @@ submission returns a future while the main interpreter can continue.
 
 Captured bindings are immutable snapshots. Worker-local environments and
 ordinary local mutation are supported. Large materialized atomic vector payloads
-are shared through local headers; metadata, strings, small constants and certain
-ALTREP values are copied. Results can share worker payloads without serialization.
+are shared through local headers. Metadata, strings, small constants and certain
+ALTREP values are copied. Unexpanded compact sequences retain their compact
+representation. Results can share worker payloads without serialization.
 
 Workers use the upstream evaluator and private collectors. Native extension
 calls, process effects, classed objects, S3/S4 dispatch, and dynamic name lookup
@@ -58,7 +61,8 @@ native packages remain usable serially subject to the experimental runtime's
 validation limits.
 
 \code{then} schedules its function after a successful predecessor, without
-blocking a worker. Nested worker submission is unsupported. Cancellation is
+blocking a worker. It inherits the predecessor's input sharing policy.
+Nested worker submission is unsupported. Cancellation is
 cooperative and may be delayed by a long primitive.
 
 \code{thread_event_fd} returns a borrowed descriptor for an event-loop adapter;
@@ -66,9 +70,11 @@ it must not be closed. The normal R input handler services notifications, and
 \code{thread_poll} can drain them explicitly. This is not a complete Shiny
 adapter.
 
-Before unaudited main-thread native callbacks, the runtime waits for active
-readers and detaches retained input snapshots. Submission from native callbacks,
-or with live custom connections/custom-allocated vectors, is rejected.
+Before unaudited main-thread native callbacks, the runtime waits for jobs
+borrowing main-interpreter memory and detaches retained input snapshots.
+With \code{shared = FALSE}, the worker can keep running during these callbacks.
+This setting is required for submission from a native callback. Live custom
+connections or custom-allocated vectors still prevent submission.
 
 The pool cannot be reused after a fork. Loader namespaces live until process
 exit. For eight workers, glibc may require increased static TLS and namespace
