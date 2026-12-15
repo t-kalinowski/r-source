@@ -751,15 +751,25 @@ R_FUNTYPES(void, V, void *)
 /* Resolve selected stats routines in the worker's own
    loader namespace. Neither a name supplied by R code nor an address from
    the caller can authorize a native call. */
+#define THREAD_DPQ(name) {"C_d" name}, {"C_p" name}, {"C_q" name}
+#define THREAD_DPQR(name) THREAD_DPQ(name), {"C_r" name}
 static struct {
     const char *binding;
     DL_FUNC fun;
     int arity;
 } worker_calls[] = {
-    {"C_cor"}, {"C_cov"}, {"C_dnorm"}, {"C_pnorm"}, {"C_qnorm"},
-    {"C_runif"}, {"C_rnorm"}, {"C_rpois"}, {"C_rbinom"}, {"C_rexp"},
-    {"C_rgamma"}, {"C_rt"}
+    {"C_cor"}, {"C_cov"},
+    THREAD_DPQR("chisq"), THREAD_DPQR("exp"), THREAD_DPQR("geom"),
+    THREAD_DPQR("pois"), THREAD_DPQR("t"), THREAD_DPQR("beta"),
+    THREAD_DPQR("binom"), THREAD_DPQR("cauchy"), THREAD_DPQR("f"),
+    THREAD_DPQR("gamma"), THREAD_DPQR("lnorm"), THREAD_DPQR("logis"),
+    THREAD_DPQR("nbinom"), THREAD_DPQR("nbinom_mu"), THREAD_DPQR("norm"),
+    THREAD_DPQR("weibull"), THREAD_DPQR("unif"), THREAD_DPQR("nchisq"),
+    THREAD_DPQR("hyper"), THREAD_DPQ("nt"), THREAD_DPQ("nbeta"), THREAD_DPQ("nf"),
+    {"C_rmultinom"}
 };
+#undef THREAD_DPQR
+#undef THREAD_DPQ
 
 attribute_hidden void R_thread_init_calls(SEXP stats)
 {

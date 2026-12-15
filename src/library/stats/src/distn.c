@@ -60,8 +60,8 @@
     PROTECT(sa = coerceVector(sa, REALSXP));		\
     PROTECT(sb = coerceVector(sb, REALSXP));		\
     PROTECT(sy = allocVector(REALSXP, n));		\
-    a = REAL(sa);					\
-    b = REAL(sb);					\
+    const double *a = REAL_RO(sa),			\
+	*b = REAL_RO(sb);				\
     y = REAL(sy);					\
     int naflag = 0
 
@@ -80,7 +80,7 @@ static SEXP math2_1(SEXP sa, SEXP sb, SEXP sI, double (*f)(double, double, int))
 {
     SEXP sy;
     R_xlen_t i, ia, ib, n, na, nb;
-    double ai, bi, *a, *b, *y;
+    double ai, bi, *y;
 
     SETUP_Math2;
     int m_opt = asInteger(sI);
@@ -104,7 +104,7 @@ static SEXP math2_2(SEXP sa, SEXP sb, SEXP sI1, SEXP sI2,
 {
     SEXP sy;
     R_xlen_t i, ia, ib, n, na, nb;
-    double ai, bi, *a, *b, *y;
+    double ai, bi, *y;
 
     SETUP_Math2;
     int i_1 = asInteger(sI1),

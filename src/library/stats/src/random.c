@@ -98,7 +98,7 @@ static R_INLINE SEXP random1(SEXP sn, SEXP sa, ran1 fn, SEXPTYPE type)
 	R_xlen_t i0 = 0;
 	SEXPTYPE use_type = type;
 	GetRNGstate();
-	double *ra = REAL(a);
+	const double *ra = REAL_RO(a);
 	errno = 0;
 	if (type == INTSXP) {
 	    int *ix = INTEGER(x); double rx;
@@ -182,7 +182,7 @@ static R_INLINE SEXP random2(SEXP sn, SEXP sa, SEXP sb, ran2 fn, SEXPTYPE type)
 	R_xlen_t i0 = 0;
 	SEXPTYPE use_type = type;
 	GetRNGstate();
-	double *ra = REAL(a), *rb = REAL(b);
+	const double *ra = REAL_RO(a), *rb = REAL_RO(b);
 	errno = 0;
 	if (type == INTSXP) {
 	    int *ix = INTEGER(x); double rx;
@@ -273,7 +273,7 @@ static R_INLINE SEXP random3(SEXP sn, SEXP sa, SEXP sb, SEXP sc, ran3 fn,
 	R_xlen_t i0 = 0;
 	SEXPTYPE use_type = type;
 	GetRNGstate();
-	double *ra = REAL(a), *rb = REAL(b), *rc = REAL(c);
+	const double *ra = REAL_RO(a), *rb = REAL_RO(b), *rc = REAL_RO(c);
 	errno = 0;
 	if (type == INTSXP) {
 	    int *ix = INTEGER(x); double rx;
