@@ -94,6 +94,8 @@ typedef struct {
     RTMapEntry *map;
     size_t map_size, map_count;
     SEXP value, environment, stats;
+    SEXP temporaries;
+    PROTECT_INDEX temporary_index;
     int succeeded, depth, bytecode_constants, shared;
 } RTCapture;
 
@@ -952,6 +954,23 @@ static size_t rt_capture_instructions(RTCapture *c, SEXP bytes)
     return id;
 }
 
+/* An ALTREP list or string vector may compute fresh elements without
+   retaining them. Keep a traced reference to each result of Elt. */
+attribute_hidden SEXP R_thread_stable_elements(SEXP x, R_xlen_t n)
+{
+    if (!ALTREP(x)) return x;
+    SEXP copy = PROTECT(allocVector(TYPEOF(x), n));
+    if (TYPEOF(x) == STRSXP) {
+        for (R_xlen_t i = 0; i < n; ++i)
+            SET_STRING_ELT(copy, i, STRING_ELT(x, i));
+    } else {
+        for (R_xlen_t i = 0; i < n; ++i)
+            SET_VECTOR_ELT(copy, i, VECTOR_ELT(x, i));
+    }
+    UNPROTECT(1);
+    return copy;
+}
+
 static size_t rt_capture_node(RTCapture *c, SEXP x)
 {
     if (++c->depth > 512) error("thread snapshot is too deeply nested");
@@ -1056,10 +1075,19 @@ static size_t rt_capture_node(RTCapture *c, SEXP x)
         g->nodes[id].length = (size_t)len;
         if (type == STRSXP && len > 16 && rt_capture_strings(c, g->nodes + id, x))
             break;
+        SEXP elements = x;
+        if (ALTREP(x)) {
+            /* The identity map outlives this recursive call. An address
+               cannot be reused until the entire graph is complete. */
+            elements = PROTECT(R_thread_stable_elements(x, len));
+            REPROTECT(c->temporaries = CONS(elements, c->temporaries),
+                      c->temporary_index);
+            UNPROTECT(1);
+        }
         g->nodes[id].elements = rt_allocate(g, (size_t)len, sizeof(size_t));
         for (R_xlen_t i = 0; i < len; i++) {
-            size_t child = rt_capture_node(c, type == STRSXP ? STRING_ELT(x, i) :
-                                                                  VECTOR_ELT(x, i));
+            SEXP element = type == STRSXP ? STRING_ELT(elements, i) : VECTOR_ELT(elements, i);
+            size_t child = rt_capture_node(c, element);
             g->nodes[id].elements[i] = child;
         }
         break;
@@ -1134,6 +1162,7 @@ static SEXP rt_capture_body(void *data)
     RTCapture *c = data;
     PROTECT(c->value);
     PROTECT(c->environment);
+    PROTECT_WITH_INDEX(c->temporaries = R_NilValue, &c->temporary_index);
     c->stats = findVarInFrame(R_NamespaceRegistry, install("stats"));
     /* Node zero is always the local nil sentinel; default edge fields are nil. */
     rt_capture_node(c, R_NilValue);
@@ -1145,7 +1174,7 @@ static SEXP rt_capture_body(void *data)
         rt_scan(c, c->value, c->environment, &bound);
     } else c->graph->root = rt_capture_node(c, c->value);
     c->succeeded = 1;
-    UNPROTECT(2);
+    UNPROTECT(3);
     return R_NilValue;
 }
 

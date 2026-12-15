@@ -1015,6 +1015,7 @@ SEXP attribute_hidden do_thread_wait_any(SEXP call, SEXP op, SEXP args, SEXP rho
     if (TYPEOF(futures) != VECSXP) error("'futures' must be a list");
     R_xlen_t n = XLENGTH(futures);
     if (!n) return R_NilValue;
+    PROTECT(futures = R_thread_stable_elements(futures, n));
     RTTask **tasks = (RTTask **) R_alloc(n, sizeof(*tasks));
     for (R_xlen_t i = 0; i < n; ++i) tasks[i] = get_future(VECTOR_ELT(futures, i));
     for (;;) {
@@ -1029,6 +1030,7 @@ SEXP attribute_hidden do_thread_wait_any(SEXP call, SEXP op, SEXP args, SEXP rho
         if (found >= 0) {
             pthread_mutex_unlock(&pool_mutex);
             reap_main();
+            UNPROTECT(1);
             return ScalarReal((double) found + 1);
         }
         condition_wait(&main_wake);

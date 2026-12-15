@@ -3,6 +3,7 @@
 #include <Rinternals.h>
 #include <R_ext/Rdynload.h>
 #include <R_ext/Visibility.h>
+#include <R_ext/Altrep.h>
 #include <R_ext/Rallocators.h>
 #include <R_ext/Connections.h>
 #include <stdlib.h>
@@ -145,7 +146,24 @@ static SEXP native_readable(SEXP fd) {
         Rf_error("invalid completion descriptor");
     return Rf_ScalarLogical((p.revents & POLLIN) != 0);
 }
+/* Elements exist only for the duration of the caller's reference.
+   There is no backing list for the collector to trace. */
+static R_altrep_class_t lazy_list;
+static R_xlen_t lazy_length(SEXP x) {
+    return Rf_asInteger(R_altrep_data1(x));
+}
+static SEXP lazy_element(SEXP x, R_xlen_t i) {
+    SEXP index = PROTECT(Rf_ScalarInteger((int)i + 1));
+    SEXP call = PROTECT(Rf_lang2(R_altrep_data2(x), index));
+    SEXP value = Rf_eval(call, R_GlobalEnv);
+    UNPROTECT(2);
+    return value;
+}
+static SEXP native_lazy_list(SEXP n, SEXP fun) {
+    return R_new_altrep(lazy_list, n, fun);
+}
 static const R_CallMethodDef methods[] = {
+    {"native_lazy_list", (DL_FUNC) &native_lazy_list, 2},
     {"native_readable", (DL_FUNC) &native_readable, 1},
     {"native_mutate", (DL_FUNC) &native_mutate, 2},
     {"native_replace_strings", (DL_FUNC) &native_replace_strings, 1},
@@ -156,6 +174,9 @@ static const R_CallMethodDef methods[] = {
     {NULL, NULL, 0}
 };
 void attribute_visible R_init_threadpolicy(DllInfo *dll) {
+    lazy_list = R_make_altlist_class("lazy_list", "threadpolicy", dll);
+    R_set_altrep_Length_method(lazy_list, lazy_length);
+    R_set_altlist_Elt_method(lazy_list, lazy_element);
     R_registerRoutines(dll, NULL, methods, NULL, NULL);
     R_useDynamicSymbols(dll, FALSE);
     R_forceSymbols(dll, TRUE);

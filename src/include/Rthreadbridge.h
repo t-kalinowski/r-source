@@ -44,6 +44,7 @@ static R_INLINE void R_thread_freeze_frame(SEXP env)
 SEXP R_thread_vector_data(SEXP, SEXP *);
 SEXP R_thread_sequence_info(SEXP);
 SEXP R_thread_make_sequence(int, SEXP);
+SEXP R_thread_stable_elements(SEXP, R_xlen_t);
 
 /* Origin interpreter only, with all borrower evaluation quiescent.  Preserve
    completed-future snapshots before an unaudited native caller can mutate an
