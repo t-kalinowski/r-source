@@ -28,4 +28,17 @@ failed <- try(mtlapply(1:100, function(x) {
 }), silent = TRUE)
 stopifnot(inherits(failed, "try-error"), grepl("element error", failed),
           identical(wait(background(123L)), 123L))
+# Completion of a later slot must propagate its error and cancel only
+# the unfinished work belonging to this call, even if an earlier slot
+# would wait forever.
+other <- background(repeat {})
+while (thread_status(other) == "queued") {}
+failed <- tryCatch(mtlapply(1:3, function(x) {
+    if (x == 2L) stop("map stopped")
+    repeat {}
+}), error = identity)
+while (thread_info()$pending > 1L) {}
+stopifnot(inherits(failed, "thread_error"), conditionMessage(failed) == "map stopped",
+          thread_status(other) == "running", cancel(other),
+          inherits(tryCatch(wait(other), error = identity), "thread_cancelled"))
 cat("Serial fast path and ordered batched mapping passed\n")

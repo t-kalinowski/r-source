@@ -61,27 +61,24 @@ mtlapply <- function(X, FUN, ...) {
     size <- min(256L, ceiling(n / (4 * width)))
     answer <- vector("list", n)
     names(answer) <- names(X)
-    pending <- vector("list", min(width, n))
-    starts <- 1 + size * (seq_along(pending) - 1)
-    batch <- function(start) seq.int(start, min(start + size - 1, n))
-    launch <- function(start) {
-        values <- X[batch(start)]
-        background(lapply(values, FUN, ...))
-    }
-    on.exit(for (f in pending) if (!is.null(f)) cancel(f), add = TRUE)
-    for (i in seq_along(pending)) pending[[i]] <- launch(starts[[i]])
-    next_start <- 1 + size * length(pending)
-    while (length(pending)) {
-        slot <- wait_any(pending)
-        answer[batch(starts[[slot]])] <- wait(pending[[slot]])
-        if (next_start <= n) {
-            pending[[slot]] <- launch(next_start)
-            starts[[slot]] <- next_start
-            next_start <- next_start + size
-        } else {
-            pending <- pending[-slot]
-            starts <- starts[-slot]
-        }
+    pending <- indices <- list()
+    on.exit(for (f in pending) cancel(f))
+    start <- 1
+    while (start <= n || length(pending)) {
+        if (start > n || length(pending) == width) {
+            slot <- wait_any(pending)
+            answer[indices[[slot]]] <- wait(pending[[slot]])
+            if (start > n) {
+                pending[[slot]] <- NULL
+                indices[[slot]] <- NULL
+                next
+            }
+        } else slot <- length(pending) + 1L
+        at <- seq.int(start, min(start + size - 1, n))
+        values <- X[at]
+        pending[[slot]] <- background(lapply(values, FUN, ...))
+        indices[[slot]] <- at
+        start <- start + size
     }
     answer
 }
