@@ -28,3 +28,24 @@ While that request remains outstanding, a Shiny task and a second request
 must complete in the server process. A third request cancels the first, whose
 error handler must send an HTTP 409. The driver closes stdin to stop the
 loopback server. Each patch also includes tests for its package's public API.
+
+## Embedding hosts
+
+The installed R build can also be exercised through an existing RStudio
+session process and a Positron Ark kernel. The test calls the public R API
+from each host and checks shared input, snapshot input, continuations,
+parallel maps, and eight-worker startup. The Ark check requires Python's
+`jupyter_client` and `pyzmq` packages.
+
+```sh
+python3 tests/native-thread/integration/embed.py \
+  /absolute/path/to/native/bin/Rscript \
+  --rsession /absolute/path/to/rsession \
+  --ark /absolute/path/to/ark
+```
+
+Either host option can be omitted. The script runs with temporary XDG
+directories and sets R_HOME and glibc loader capacity before the host starts.
+It uses the caller's existing R package library. A host may report that it
+has not yet tested the installed R version. The validation report records
+the tested host versions.

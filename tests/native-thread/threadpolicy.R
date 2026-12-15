@@ -14,11 +14,9 @@ next_value <- then(f, identity)
 native_mutate(x, 4)
 stopifnot(x[1L] == 4, identical(wait(next_value), rep(3, 10000L)))
 
-# A native callback may not publish work then continue using raw R pointers.
-nested <- tryCatch(native_callback(function() background(1 + 2)),
-                   error = identity)
-stopifnot(inherits(nested, "error"),
-          grepl("native callback", conditionMessage(nested), fixed = TRUE))
+# A submission from a native callback takes a detached snapshot.
+nested <- native_callback(function() background(1 + 2))
+stopifnot(identical(wait(nested), 3), thread_info(nested)[["input_shared_bytes"]] == 0)
 # Error unwinding must restore the callback depth.
 stopifnot(identical(wait(background(6 * 7)), 42))
 
