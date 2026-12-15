@@ -39,4 +39,22 @@ invisible(gc())
 thread_poll()
 stopifnot(thread_info()$pending == 0L, thread_info()$live_tasks == 0L,
           thread_info()$pinned_bytes == 0, thread_info()$snapshot_bytes == 0)
+
+# Only the last slice contains the nested list. With one worker held
+# busy, the first seven slices share a known GC high-water mark. No
+# slice should allocate a pointer per node in another slice's graph.
+options(threads = 2L)
+busy <- background(repeat {}, shared = FALSE)
+while (thread_status(busy) == "queued") {}
+n <- 131072L
+values <- vector("list", 8L)
+values[[8L]] <- lapply(seq_len(n), function(i) list(i))
+measure <- function(value) {
+    if (is.null(value)) gc()[2L, "max used"]
+    else value[[length(value)]][[1L]]
+}
+before <- wait(background(gc(reset = TRUE)[2L, "max used"]))
+observed <- mtlapply(values, measure)
+stopifnot(cancel(busy), identical(observed[[8L]], n),
+          all(unlist(observed[1:7]) - before < n / 8))
 cat("One lexical snapshot per map, aliases, closures and future inputs passed\n")

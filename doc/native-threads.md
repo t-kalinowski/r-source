@@ -183,8 +183,11 @@ graph. Up to four batches per worker share that graph. Each batch has its
 own scheduler links, so cancellation and completion release one reference
 at a time. Atomic inputs and packed lists use the ordinary `lapply` loop
 with an offset and count. For other lists, a worker restores its range using
-the same identity table as the function's captured bindings. If the
-function also references the whole list, the worker restores it in full.
+the same identity table as the function's captured bindings. For a large
+graph the collector traces a directory of pages. Restoration allocates
+pages only for the nodes it visits, and locks each captured environment
+as it finishes filling it. If the function also references the whole
+list, the worker restores it in full.
 This avoids repeated capture even inside a native callback where borrowing
 input storage is disabled.
 

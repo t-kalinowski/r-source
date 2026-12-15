@@ -1673,15 +1673,13 @@ static SEXP rt_duplicate(SEXP x, Rboolean deep)
     return R_new_altrep(cls, R_altrep_data1(x), R_altrep_data2(x));
 }
 
-/* Root local headers with the view across GC. Sparse readers need only
-   the pages they touch, even for millions of distinct strings. */
-static SEXP rt_element_page(SEXP x, R_xlen_t n, R_xlen_t i)
+/* Sparse readers need only the pages they touch. The directory and all
+   its pages are ordinary vectors traced by the receiving collector. */
+static SEXP rt_page_directory(R_xlen_t n)
+{ return allocVector(VECSXP, (n + RT_CACHE_PAGE - 1) / RT_CACHE_PAGE); }
+
+static SEXP rt_page(SEXP cache, R_xlen_t n, R_xlen_t i)
 {
-    SEXP cache = R_altrep_data2(x);
-    if (cache == R_NilValue) {
-        cache = allocVector(VECSXP, (n + RT_CACHE_PAGE - 1) / RT_CACHE_PAGE);
-        R_set_altrep_data2(x, cache);
-    }
     R_xlen_t index = i / RT_CACHE_PAGE;
     SEXP page = VECTOR_ELT(cache, index);
     if (page == R_NilValue) {
@@ -1690,6 +1688,16 @@ static SEXP rt_element_page(SEXP x, R_xlen_t n, R_xlen_t i)
         SET_VECTOR_ELT(cache, index, page);
     }
     return page;
+}
+
+static SEXP rt_element_page(SEXP x, R_xlen_t n, R_xlen_t i)
+{
+    SEXP cache = R_altrep_data2(x);
+    if (cache == R_NilValue) {
+        cache = rt_page_directory(n);
+        R_set_altrep_data2(x, cache);
+    }
+    return rt_page(cache, n, i);
 }
 
 static SEXP rt_string_elt(SEXP x, R_xlen_t i)
@@ -1866,11 +1874,24 @@ static void rt_restore_list(RTRestore *r, RTNode *n, SEXP values, size_t start)
         SET_VECTOR_ELT(values, i, rt_restore_node(r, n->elements[start + i]));
 }
 
+/* A map batch often visits only a small fraction of the input graph.
+   Keep one identity table for closures and values, paged for large
+   graphs. A small task needs only a single vector. */
+static SEXP rt_restore_cache(size_t n)
+{ return n <= RT_CACHE_PAGE ? allocVector(VECSXP, n) : rt_page_directory(n); }
+
+static SEXP rt_restore_page(RTRestore *r, size_t id)
+{
+    return r->graph->count <= RT_CACHE_PAGE ? r->cache :
+        rt_page(r->cache, r->graph->count, id);
+}
+
 static SEXP rt_restore_node(RTRestore *r, size_t id)
 {
     if (id >= r->graph->count) error("invalid thread snapshot edge");
     if (++r->depth > 512) error("thread restore is too deeply nested");
-    SEXP result = VECTOR_ELT(r->cache, (R_xlen_t)id);
+    SEXP page = rt_restore_page(r, id);
+    SEXP result = VECTOR_ELT(page, id % RT_CACHE_PAGE);
     RTNode *n = r->graph->nodes + id;
     if (result != R_NilValue || n->type == NILSXP) {
         r->depth--; return result;
@@ -1922,7 +1943,7 @@ static SEXP rt_restore_node(RTRestore *r, size_t id)
         result = allocVector(n->type, (R_xlen_t)n->length); break;
     default: error("invalid node type in thread snapshot");
     }
-    SET_VECTOR_ELT(r->cache, (R_xlen_t)id, result);
+    SET_VECTOR_ELT(page, id % RT_CACHE_PAGE, result);
     switch (n->type) {
     case ENVSXP:
         SET_ENCLOS(result, rt_restore_node(r, n->a));
@@ -1935,6 +1956,7 @@ static SEXP rt_restore_node(RTRestore *r, size_t id)
                 R_varloc_t loc = R_findVarLocInFrame(result, name);
                 SET_MISSING(loc.cell, b->missing);
             }
+            if (!r->graph->task && b->locked) R_LockBinding(name, result);
         }
         break;
     case LISTSXP: case LANGSXP: case DOTSXP:
@@ -1972,6 +1994,12 @@ static SEXP rt_restore_node(RTRestore *r, size_t id)
     }
     if (n->attr) SET_ATTRIB(result, rt_restore_node(r, n->attr));
     if (n->object) SET_OBJECT(result, 1);
+    /* All bindings and attributes of this frame are now complete, even
+       if a child referred back to it through the identity table. */
+    if (n->type == ENVSXP) {
+        if (r->graph->task) R_thread_freeze_frame(result);
+        else if (n->lock_env) R_LockEnvironment(result, FALSE);
+    }
     r->depth--;
     return result;
 }
@@ -1985,33 +2013,18 @@ attribute_hidden SEXP R_thread_dependency_box(SEXP future)
     return R_ExternalPtrProtected(future);
 }
 
-static void rt_finish_restore(RTRestore *r)
+static void rt_restore_imports(RTRestore *r)
 {
-    if (R_thread_worker) {
-        for (RTImport *p = r->graph->imports; p; p = p->next) {
-            SEXP pkg = rt_restore_node(r, p->package);
-            SEXP name = rt_restore_node(r, p->name);
-            SEXP table = findVarInFrame(rt_task, pkg);
-            if (table == R_UnboundValue) {
-                table = PROTECT(R_NewEnv(R_EmptyEnv, TRUE, 9));
-                defineVar(pkg, table, rt_task);
-                UNPROTECT(1);
-            }
-            defineVar(name, rt_restore_node(r, p->value), table);
+    for (RTImport *p = r->graph->imports; p; p = p->next) {
+        SEXP pkg = rt_restore_node(r, p->package);
+        SEXP name = rt_restore_node(r, p->name);
+        SEXP table = findVarInFrame(rt_task, pkg);
+        if (table == R_UnboundValue) {
+            table = PROTECT(R_NewEnv(R_EmptyEnv, TRUE, 9));
+            defineVar(pkg, table, rt_task);
+            UNPROTECT(1);
         }
-    }
-    for (size_t i = 0; i < r->graph->count; i++) {
-        RTNode *n = r->graph->nodes + i;
-        if (n->type != ENVSXP) continue;
-        SEXP env = VECTOR_ELT(r->cache, (R_xlen_t)i);
-        if (env == R_NilValue) continue;
-        if (r->graph->task) R_thread_freeze_frame(env);
-        else {
-            for (size_t b = 0; b < n->nbindings; b++)
-                if (n->bindings[b].locked)
-                    R_LockBinding(VECTOR_ELT(r->cache, n->bindings[b].name), env);
-            if (n->lock_env) R_LockEnvironment(env, FALSE);
-        }
+        defineVar(name, rt_restore_node(r, p->value), table);
     }
 }
 
@@ -2042,15 +2055,15 @@ attribute_hidden void R_thread_restore_task(RTGraph *g, RTSlice slice,
                                            SEXP *expr, SEXP *env)
 {
     if (!g || !g->task) error("not a thread task snapshot");
-    SEXP cache = PROTECT(allocVector(VECSXP, (R_xlen_t)g->count));
+    SEXP cache = PROTECT(rt_restore_cache(g->count));
     RTRestore restore = { g, cache, 0 };
     SEXP code = rt_restore_node(&restore, g->root);
     SEXP parent = rt_restore_node(&restore, g->environment);
     SEXP scope = PROTECT(R_NewEnv(parent, TRUE, 29));
     if (slice.count) rt_restore_slice(&restore, slice, scope);
-    rt_finish_restore(&restore);
+    rt_restore_imports(&restore);
     if (g->global) {
-        SEXP global = VECTOR_ELT(cache, g->global);
+        SEXP global = VECTOR_ELT(rt_restore_page(&restore, g->global), g->global % RT_CACHE_PAGE);
         if (global != R_NilValue) SET_ENCLOS(rt_task, global);
     }
     *expr = code;
@@ -2062,10 +2075,10 @@ attribute_hidden void R_thread_restore_task(RTGraph *g, RTSlice slice,
 attribute_hidden SEXP R_thread_restore_value(RTGraph *g)
 {
     if (!g) error("missing thread result snapshot");
-    SEXP cache = PROTECT(allocVector(VECSXP, (R_xlen_t)g->count));
+    SEXP cache = PROTECT(rt_restore_cache(g->count));
     RTRestore restore = { g, cache, 0 };
     SEXP result = rt_restore_node(&restore, g->root);
-    rt_finish_restore(&restore);
+    if (R_thread_worker) rt_restore_imports(&restore);
     UNPROTECT(1);
     return result;
 }
