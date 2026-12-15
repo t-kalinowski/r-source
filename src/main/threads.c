@@ -14,6 +14,7 @@
 # include <config.h>
 #endif
 #include <Defn.h>
+#include <Internal.h>
 #include <Rthread.h>
 #include <Rthreadbridge.h>
 #include <Rembedded.h>
@@ -587,6 +588,9 @@ static void restrict_primitives(void)
 {
     size_t n = sizeof(thread_primitives) / sizeof(thread_primitives[0]);
     for (FUNTAB *entry = R_FunTab; entry->name; entry++) {
+        /* These primitives only dispatch to the distribution's LAPACK
+           module, loaded from the worker's private R_HOME. */
+        if (entry->cfun == do_lapack) continue;
         size_t i = 0;
         while (i < n && strcmp(entry->name, thread_primitives[i])) i++;
         if (i == n) entry->cfun = deny_primitive;

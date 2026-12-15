@@ -862,8 +862,9 @@ static SEXP qr_qy_cmplx(SEXP Q, SEXP Bin, SEXP trans)
     tr = asLogical(trans);
     if(tr == NA_LOGICAL) error(_("invalid '%s' argument"), "trans");
 
-    if (!isReal(Bin)) B = PROTECT(coerceVector(Bin, CPLXSXP));
-    else B = PROTECT(duplicate(Bin));
+    /* Bin is already complex. Coercing to the same type would give
+       zunmqr a writable alias of the caller's matrix. */
+    B = PROTECT(duplicate(Bin));
     n = INTEGER(coerceVector(getAttrib(qr, R_DimSymbol), INTSXP))[0];
     Bdims = INTEGER(coerceVector(getAttrib(B, R_DimSymbol), INTSXP));
     if(Bdims[0] != n)
