@@ -464,13 +464,14 @@ readability and call `wait(future)` on the main interpreter. Keep the future
 reachable until the callback runs. Its finalizer closes the descriptor.
 
 For multiple futures, `events <- thread_events()` creates an independent
-Linux epoll set. Each `events$add(future, data)` keeps both arguments alive
-until `events$poll()` returns the data. The default data is the future
-itself. Multiple subscriptions to one future share the same underlying
-eventfd. Only the main interpreter modifies the set. Its borrowed
-`events$fd` remains readable until all completed registrations are removed.
-This lets a server watch any number of requests with a single callback
-per event loop, subject to the process descriptor limit.
+set with one eventfd, regardless of how many futures it watches. Each
+`events$add(future, data)` keeps both arguments alive until `events$poll()`
+returns the data. The default data is the future itself. The scheduler
+links one subscription to each distinct future in the set. Completion
+moves that subscription to the ready list without allocating or calling R.
+Only the transition from zero to one ready future writes to the descriptor.
+It stays readable until the last completion is removed. The caller recycles
+subscription records and holds the associated R data in a private environment.
 
 The [Shiny and Plumber spike](../tests/native-thread/integration/README.md)
 uses `later::later_fd()` to resolve promises in the main event loop.

@@ -53,7 +53,7 @@ thread_events <- function() {
     }
     poll <- function() {
         if (!length(pending)) return(list())
-        keys <- as.character(.Internal(threadReady(handle, length(pending))))
+        keys <- as.character(.Internal(threadReady(handle)))
         if (!length(keys)) return(list())
         ready <- lapply(keys, function(key) pending[[key]][[2L]])
         rm(list = keys, envir = pending)

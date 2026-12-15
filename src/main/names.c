@@ -673,7 +673,7 @@ FUNTAB R_FunTab[] =
 {"threadInfo", do_thread_info, 2, 11, 1, {PP_FUNCALL, PREC_FN, 0}},
 {"threadEvents", do_thread_events, 0, 11, 0, {PP_FUNCALL, PREC_FN, 0}},
 {"threadWatch", do_thread_events, 1, 11, 2, {PP_FUNCALL, PREC_FN, 0}},
-{"threadReady", do_thread_events, 2, 11, 2, {PP_FUNCALL, PREC_FN, 0}},
+{"threadReady", do_thread_events, 2, 11, 1, {PP_FUNCALL, PREC_FN, 0}},
 {"vapply",	do_vapply,	0,	10,	4,	{PP_FUNCALL, PREC_FN,	0}},
 {"mapply",	do_mapply,	0,	11,	3,	{PP_FUNCALL, PREC_FN,	0}},
 

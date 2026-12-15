@@ -135,7 +135,7 @@ activity. The normal R input handler and \code{thread_poll} drain only the
 pool descriptor.
 
 Use \code{events <- thread_events()} to watch many futures with a single
-event loop registration. Watch \code{events$fd} for readability. Register
+descriptor per set. Watch \code{events$fd} for readability. Register
 each future with \code{events$add(future, data = future)}. The set retains
 the future and the supplied data until \code{events$poll()} returns the
 data for completed futures. Polling never blocks and leaves unfinished
