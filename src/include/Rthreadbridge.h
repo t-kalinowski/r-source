@@ -14,6 +14,8 @@ void R_thread_restore_task(RTGraph *, SEXP *expr, SEXP *env);
 RTGraph *R_thread_capture_value(SEXP value);
 SEXP R_thread_restore_value(RTGraph *);
 void R_thread_bridge_init(void);
+SEXP R_thread_sequence_info(SEXP);
+SEXP R_thread_make_sequence(int, SEXP);
 
 /* Origin interpreter only, with all borrower evaluation quiescent.  Preserve
    completed-future snapshots before an unaudited native caller can mutate an

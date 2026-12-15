@@ -579,19 +579,6 @@ static int rt_own_altrep(SEXP x)
          R_altrep_inherits(x, rt_complex));
 }
 
-static int rt_supported_base_altrep(SEXP x)
-{
-    SEXP cls = TAG(x);
-    SEXP pkg = CADR(ATTRIB(cls)), name = CAR(ATTRIB(cls));
-    const char *p = TYPEOF(pkg) == SYMSXP ? CHAR(PRINTNAME(pkg)) : "";
-    const char *n = TYPEOF(name) == SYMSXP ? CHAR(PRINTNAME(name)) : "";
-    if (strcmp(p, "base")) return 0;
-    return !strcmp(n, "compact_intseq") || !strcmp(n, "compact_realseq") ||
-           !strcmp(n, "wrap_integer") || !strcmp(n, "wrap_real") ||
-           !strcmp(n, "wrap_logical") || !strcmp(n, "wrap_raw") ||
-           !strcmp(n, "wrap_complex");
-}
-
 static void rt_copy_atomic(SEXP src, void *dst, R_xlen_t length)
 {
     /* Region methods can return fewer elements than requested. */
@@ -672,9 +659,12 @@ static size_t rt_capture_node(RTCapture *c, SEXP x)
             error("thread vector is too large");
         g->nodes[id].length = (size_t)len;
         g->nodes[id].bytes = (size_t)len * size;
-        if (ALTREP(x) && !rt_own_altrep(x) && !rt_supported_base_altrep(x))
-            error("thread capture does not support this ALTREP class");
-        if (ALTREP(x) && rt_own_altrep(x) && R_altrep_data2(x) == R_NilValue) {
+        int view = ALTREP(x) && rt_own_altrep(x);
+        SEXP info = ALTREP(x) && !view ? R_thread_sequence_info(x) : R_NilValue;
+        if (info != R_NilValue) {
+            size_t sequence = rt_capture_node(c, info);
+            g->nodes[id].a = sequence;
+        } else if (view && R_altrep_data2(x) == R_NilValue) {
             /* Keep the descriptor link, not its present raw pointer.  The
                origin can detach that pointer at a later native boundary. */
             RTLease *lease = rt_lease(x);
@@ -682,9 +672,8 @@ static size_t rt_capture_node(RTCapture *c, SEXP x)
             g->nodes[id].forward_graph = lease->graph;
             g->nodes[id].forward_node = lease->node;
             g->shared_bytes += (size_t)len * size;
-        } else if (len <= 16 || (ALTREP(x) && !rt_own_altrep(x))) {
-            /* Tiny constants do not need a lease.  Base compact/wrapper
-               ALTREPs are explicitly materialized into detached storage. */
+        } else if (len <= 16 || (ALTREP(x) && !view)) {
+            /* Tiny constants and remaining base ALTREPs use detached storage. */
             void *data = rt_allocate(g, (size_t)len, size);
             g->nodes[id].payload = data;
             g->nodes[id].payload_owned = 1;
@@ -981,6 +970,7 @@ attribute_visible void R_thread_bridge_init(void)
 static SEXP rt_restore_atomic(RTRestore *r, size_t id)
 {
     RTNode *n = r->graph->nodes + id;
+    if (n->a) return R_thread_make_sequence(n->type, rt_restore_node(r, n->a));
     if (n->length <= 16 || n->copy_on_restore) {
         SEXP value = allocVector(n->type, (R_xlen_t)n->length);
         if (n->bytes) memcpy(DATAPTR_RW(value), rt_payload(n), n->bytes);

@@ -22,6 +22,7 @@
 #endif
 
 #include <Defn.h>
+#include <Rthreadbridge.h>
 #include <R_ext/Altrep.h>
 #include <float.h> /* for DBL_DIG */
 #include <Print.h> /* for R_print */
@@ -2004,6 +2005,33 @@ static R_INLINE int is_wrapper(SEXP x)
 	default: return FALSE;
 	}
     else return FALSE;
+}
+
+/* Only an unexpanded compact sequence can be reconstructed from its three
+   parameters. Expanded storage may have been written through a native pointer.
+   Attribute wrappers do not change the sequence, and the bridge copies their
+   attributes separately. Compare class objects, not user-supplied names. */
+attribute_hidden SEXP R_thread_sequence_info(SEXP x)
+{
+    SEXP data = x;
+    while (is_wrapper(data)) data = WRAPPER_WRAPPED(data);
+    if (ALTREP(data) && (R_altrep_inherits(data, R_compact_intseq_class) ||
+                         R_altrep_inherits(data, R_compact_realseq_class)))
+        return COMPACT_SEQ_EXPANDED(data) == R_NilValue ?
+            COMPACT_SEQ_INFO(data) : R_NilValue;
+    if (data == x) error("thread capture does not support this ALTREP class");
+    return R_NilValue;
+}
+
+attribute_hidden SEXP R_thread_make_sequence(int type, SEXP info)
+{
+    if (type == INTSXP)
+        return new_compact_intseq(COMPACT_INTSEQ_INFO_LENGTH(info),
+                                  COMPACT_INTSEQ_INFO_FIRST(info),
+                                  COMPACT_INTSEQ_INFO_INCR(info));
+    return new_compact_realseq(COMPACT_REALSEQ_INFO_LENGTH(info),
+                               COMPACT_REALSEQ_INFO_FIRST(info),
+                               COMPACT_REALSEQ_INFO_INCR(info));
 }
 
 static SEXP wrap_meta(SEXP x, int srt, int no_na)
