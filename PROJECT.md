@@ -13,11 +13,16 @@ enclosing environment. It should be possible to read a million-element
 ordinary vector without allocating a second vector header, transferring the
 payload or walking the enclosing object graph.
 
-The session looks up a shared binding when asked. The worker then reads
-the selected object directly, without a lock around evaluation. The
-worker collects its own pages and gives the session the pages containing
-its result. The first problem to solve before extending this path is
-[a borrow granted during an in-place write](#a-counterexample-to-checking-uniqueness-only-once).
+The session resolves a shared binding on demand. The worker reads the
+selected object directly, without a lock around evaluation. It collects
+its own pages and gives the session those containing its result.
+
+| Priority | What drives it |
+| --- | --- |
+| [Close a gap in copy-on-modify](#a-counterexample-to-checking-uniqueness-only-once) | R can grant a new borrow after deciding to modify the object in place. |
+| [Reduce shared lookup costs](#lookup-design) | Reading one free variable in a loop added a session round trip and a retained cell per iteration. |
+| [Trace worker roots during shared GC](#collect-at-the-owner) | The collector needs the values still held by workers, including ones no longer bound to names. |
+| [Run worker bytecode](#bytecode-is-a-separate-execution-path) | Six workers took 77 ms on a loop stock R completed serially in 33 ms. |
 
 The key distinction is **passing a value versus looking up a name**.
 
@@ -65,8 +70,6 @@ every interpreter. Allocation and collection can still be private.
 | Worker | Session | Borrow an existing `SEXP`. The session keeps it reachable. |
 | Session or another worker | Worker's private pages | Forbidden until ownership transfers. |
 
-Four rules should cover the fast path.
-
 1. **An in-place writer needs exclusive access.** Each allocator owns
    disjoint pages. Check the destination before writing, including
    through a cached binding location. Treat every foreign value as
@@ -75,7 +78,7 @@ Four rules should cover the fast path.
 2. **Separate the name from the value.** Only the environment owner
    follows mutable binding cells. A reader receives the selected value.
    It never retains a writable cell or a pointer into a hash chain.
-3. **Keep the owner able to find every live pointer.** Root the invocation
+3. **Make live pointers visible to their collector.** Root the invocation
    before enqueueing. Transfer each lookup result from a protected
    session slot into the worker's roots without a gap. Cancellation is
    a request, never proof that the last reader has stopped.
@@ -92,11 +95,18 @@ symbol's value slot. Keeping a closure reachable keeps its environment
 alive, including **current** bindings. Rebinding can remove the only edge
 to a previously read object.
 
-For example, suppose `held <- x` runs on the worker. The caller then does
+Suppose `held <- x` runs on the worker. The caller then does
 `rm(x); gc(); x <- replacement`. The worker still needs the old value for
-`held`. A subsequent lookup can obtain the replacement. I observed both
-vectors survive this sequence, including collection after dropping the
-future, on the build measured below.
+`held`. A subsequent lookup can obtain the replacement.
+
+```text
+worker frame                     session heap
+  held ------------------------> original vector
+  parent ---> enclosing frame -- x --> replacement vector
+```
+
+Both vectors survived this sequence on the measured build, including
+collection after dropping the future and retaining the returned list.
 
 The useful part of the weak-reference intuition is local to the worker
 collector. It stops marking at an edge into the session. The session
@@ -126,25 +136,27 @@ The direct path rejects `shared = FALSE` and submission inside a native
 callback. A direct result only needs conversion to a graph if a snapshot
 consumer needs it. Prior snapshot benchmarks say little about direct calls.
 
-Follow one direct call through [threads.c](src/main/threads.c),
-[live.c](src/main/live.c), [envir.c](src/main/envir.c) and
-[memory.c](src/main/memory.c).
+Follow a direct call at the review commit.
 
-1. `submit_closure` preserves a call and a result box. `run_closure`
-   installs supplied values as already evaluated promises and calls
-   `applyClosure`. This also handles a symbol passed as data.
-2. Worker-local lookup uses R frames. At a shared frame, `R_live_lookup`
-   asks the session to run `R_live_resolve` and parks the worker. The session
+1. [`submit_closure`](src/main/threads.c#L1311) preserves a call and result
+   box. [`run_closure`](src/main/live.c#L161) passes supplied values as
+   already evaluated promises to `applyClosure`. This also handles a
+   symbol passed as data.
+2. Lookup starts in private R frames. At a shared frame,
+   [`R_live_lookup`](src/main/live.c#L123) parks the worker and asks the
+   session to run [`R_live_resolve`](src/main/envir.c#L979). The session
    traverses the real environments, marks the result non-mutable and
    prepends a root to the job. A 64-slot worker cache covers function
    lookup. Each shared **value** lookup takes another round trip.
-3. `R_live_collect` traces worker allocations only. The session parks direct
-   workers around its generational collection and unaudited native calls.
-4. `R_live_finish_heap` traces the result. `reap_main` calls `R_live_adopt`
-   to link surviving allocations into the session heap. A result already
-   owned by the session needs no worker pages.
+3. [`R_live_collect`](src/main/memory.c#L1320) traces worker allocations
+   only. The session [parks direct workers](src/main/threads.c#L619)
+   around generational collection and unaudited native calls.
+4. [`R_live_finish_heap`](src/main/memory.c#L1352) traces the result.
+   [`reap_main`](src/main/threads.c#L470) calls
+   [`R_live_adopt`](src/main/memory.c#L1375) to link surviving allocations
+   into the session heap. A session result needs no worker pages.
 
-### A small measurement that changes the design
+### Cost of a free variable in a loop
 
 I ran the following loop three ways on the existing Linux R 4.6.2 build.
 The body was `s <- 0`, then `for (i in seq_len(n)) s <- s + weight`,
@@ -159,9 +171,7 @@ then `s`. Each call returned 10,240 for `n = 4096L` and `weight = 2.5`.
 Wall time covers submission through all waits. These are medians of five
 warm batches on one i7-8700K with a four-thread pool. Each job does the full
 loop. The existing `libR.so` SHA-256 starts with `e0d75a4e00479322`.
-This timing isolates three ways to run a direct job on that build.
-The extra 4,096 lookups matter more than the timings. The current design
-adds a session allocation and a synchronization point for each one.
+Each extra lookup adds a session allocation and a synchronization point.
 
 I also kept a single job in `repeat { weight }`, sampled
 `thread_info(job)[["lookups"]]` and `gc()[1L, "used"]` while running,
@@ -257,11 +267,12 @@ storage alone would still leave a dangling pointer into a previous heap.
 
 ### Bytecode is a separate execution path
 
-The direct path currently evaluates `R_BytecodeExpr(e)` in
-[eval.c](src/main/eval.c). A compiled closure producing the right answer
-there says nothing about worker bytecode execution. On a threaded-code
-build, `R_bcEncode` embeds addresses of labels inside the session's
-`bcEval`. The worker's copy has **different addresses**.
+The direct path currently evaluates
+[`R_BytecodeExpr(e)`](src/main/eval.c#L1177). A compiled closure producing
+the right answer there says nothing about worker bytecode execution. On
+a threaded-code build, [`R_bcEncode`](src/main/eval.c#L8794) embeds the
+addresses of labels in the session's [`bcEval_loop`](src/main/eval.c#L7585).
+The worker's copy has **different addresses**.
 
 Keep the expression path as the reference. Initialize the worker's
 opcode table once before starting pool threads. Move `bcEval_loop`'s
@@ -334,8 +345,9 @@ wait(job)
 
 The handler saw `1 2 3`. The queued call returned **`7 8 7`**. Stock R
 also changed an alias saved with `held <<- x` in that handler.
-In [subassign.c](src/main/subassign.c), `do_subassign_dflt` checks
-`MAYBE_SHARED` before `VectorAssign` warns about the replacement length.
+[`do_subassign_dflt`](src/main/subassign.c#L1642) checks `MAYBE_SHARED`
+before [`VectorAssign`](src/main/subassign.c#L698) warns about the
+replacement length.
 The handler creates a new reader after that decision. This demonstrates
 a late alias, without needing to provoke a concurrent data race.
 
@@ -392,10 +404,10 @@ objects and reuse freed cells. No session traversal, shared mark writes
 or pool lock is needed. The index belongs to the worker, so no owner
 field is needed in every `SEXPREC`.
 
-**Joint collection.** Take advantage of the pause already used by
-`RunGenCollect`. Ask the same question as serial R at the instant of GC.
-What can still be reached? A job that has read ten thousand successive
-values of `x` and retained two need not keep all ten thousand alive.
+**Joint collection.** Use the pause around
+[`RunGenCollect`](src/main/memory.c#L2012) to find live references.
+A job that has read ten thousand successive values of `x` and retained
+two need not keep all ten thousand alive.
 
 1. Close admission and wait for active workers to finish or park at
    GC-safe points. A worker waiting for a session request is already
