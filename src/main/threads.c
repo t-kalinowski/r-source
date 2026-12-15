@@ -842,14 +842,24 @@ static void initialize_pool(int count)
     }
 }
 
-static RTTask *get_future(SEXP future)
+static void check_future_process(void)
 {
     if (pool_started && pool_pid != getpid())
         error("a native thread future cannot be reused after fork");
+}
+
+static RTTask *future_task(SEXP future)
+{
     if (!pool_started || TYPEOF(future) != EXTPTRSXP ||
         R_ExternalPtrTag(future) != future_tag || !R_ExternalPtrAddr(future))
         error("expected a live native thread future");
     return R_ExternalPtrAddr(future);
+}
+
+static RTTask *get_future(SEXP future)
+{
+    check_future_process();
+    return future_task(future);
 }
 
 static void future_finalizer(SEXP future)
@@ -1015,9 +1025,11 @@ SEXP attribute_hidden do_thread_wait_any(SEXP call, SEXP op, SEXP args, SEXP rho
     if (TYPEOF(futures) != VECSXP) error("'futures' must be a list");
     R_xlen_t n = XLENGTH(futures);
     if (!n) return R_NilValue;
+    check_future_process();
     PROTECT(futures = R_thread_stable_elements(futures, n));
     RTTask **tasks = (RTTask **) R_alloc(n, sizeof(*tasks));
-    for (R_xlen_t i = 0; i < n; ++i) tasks[i] = get_future(VECTOR_ELT(futures, i));
+    for (R_xlen_t i = 0; i < n; ++i)
+        tasks[i] = future_task(VECTOR_ELT(futures, i));
     for (;;) {
         R_xlen_t found = -1;
         unsigned long sequence = ULONG_MAX;
