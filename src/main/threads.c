@@ -102,6 +102,7 @@ static pthread_mutex_t pool_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t pool_changed = PTHREAD_COND_INITIALIZER;
 static RTWorker workers[RT_MAX_WORKERS];
 static int worker_count, pool_limit, pool_started, outstanding, reaping, shutting_down;
+static const char *worker_failure;
 static int readers, detaching;
 static unsigned long completed_sequence;
 static RTTask *all_tasks, *reap_tasks;
@@ -318,7 +319,7 @@ static void quiesce(int all)
        borrow for one job, so ordinary native entry needs no worker GC. */
     while (all) {
         int waiting = 0;
-        for (int i = 0; i < worker_count; ++i) {
+        for (int i = 0; i < RT_MAX_WORKERS; ++i) {
             if (workers[i].dirty || workers[i].releases)
                 workers[i].collect_requested = 1;
             waiting |= workers[i].collect_requested;
@@ -700,6 +701,55 @@ attribute_visible int R_thread_worker_execute(RTGraph *input, RTGraph *dependenc
 
 attribute_visible void R_thread_worker_collect(void) { R_gc(); }
 
+static void grow_pool(int count)
+{
+    if (!worker_failure) {
+        /* Workers inherit a blocked asynchronous mask. Keep synchronous
+           faults unblocked. Only the main thread handles signals for R. */
+        sigset_t blocked, previous;
+        sigfillset(&blocked);
+        sigdelset(&blocked, SIGSEGV);
+        sigdelset(&blocked, SIGBUS);
+        sigdelset(&blocked, SIGILL);
+        sigdelset(&blocked, SIGFPE);
+        sigdelset(&blocked, SIGABRT);
+        sigdelset(&blocked, SIGTRAP);
+        int status = pthread_sigmask(SIG_BLOCK, &blocked, &previous);
+        if (status) error("cannot isolate worker signals: %s", strerror(status));
+
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        pthread_attr_setstacksize(&attr, 16 * 1024 * 1024);
+        pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+        int first = worker_count, launched = first;
+        for (; launched < count; ++launched) {
+            RTWorker *worker = &workers[launched];
+            worker->index = RT_MAX_WORKERS; /* inactive until published */
+            status = pthread_create(&worker->thread, &attr, worker_main, worker);
+            if (status) break;
+        }
+        pthread_attr_destroy(&attr);
+        pthread_sigmask(SIG_SETMASK, &previous, NULL);
+
+        /* Wait for every reader of the caller's environment, even when one
+           fails. Loader capacity can run out in any order. Give successful
+           workers consecutive indices so a smaller pool remains usable. */
+        pthread_mutex_lock(&pool_mutex);
+        for (int i = first; i < launched; i++) {
+            RTWorker *worker = &workers[i];
+            while (!worker->initialized)
+                pthread_cond_wait(&pool_changed, &pool_mutex);
+            if (!worker->failed) worker->index = worker_count++;
+            else if (!worker_failure) worker_failure = worker->error;
+        }
+        pthread_mutex_unlock(&pool_mutex);
+        if (status) error("cannot create native thread: %s", strerror(status));
+    }
+    if (worker_failure)
+        error("cannot initialize %d native threads (%d available): %s",
+              count, worker_count, worker_failure);
+}
+
 static void initialize_pool(int count)
 {
     if (R_thread_worker) error("nested background submission is not supported; use then()");
@@ -710,11 +760,6 @@ static void initialize_pool(int count)
     if (pool_started && pool_pid != getpid())
         error("a native thread pool cannot be reused after fork");
     if (shutting_down) error("the native thread pool is shutting down");
-    pthread_mutex_lock(&pool_mutex);
-    pool_limit = count;
-    pthread_cond_broadcast(&pool_changed);
-    pthread_mutex_unlock(&pool_mutex);
-    if (worker_count >= count) return;
     if (!pool_started) {
         Dl_info info;
         if (!dladdr((void *) R_thread_worker_initialize, &info) || !info.dli_fname)
@@ -736,59 +781,13 @@ static void initialize_pool(int count)
         pool_pid = getpid();
         pool_started = 1;
     }
-    int failed = 0;
-    char failure[RT_ERROR_SIZE] = "";
-    for (; worker_count < count; ++worker_count) {
-        RTWorker *worker = &workers[worker_count];
-        if (worker->failed) {
-            snprintf(failure, sizeof(failure), "%s", worker->error);
-            failed = 1;
-            break;
-        }
-        worker->index = worker_count;
-        pthread_attr_t attr;
-        pthread_attr_init(&attr);
-        pthread_attr_setstacksize(&attr, 16 * 1024 * 1024);
-        /* Signal dispositions are process-wide. Inherit a blocked asynchronous
-           mask so R's main-thread SIGINT/event-loop and profiler handlers can
-           never run on a worker and jump into the wrong interpreter. Keep
-           synchronous fault signals unblocked. */
-        sigset_t blocked, previous;
-        sigfillset(&blocked);
-        sigdelset(&blocked, SIGSEGV);
-        sigdelset(&blocked, SIGBUS);
-        sigdelset(&blocked, SIGILL);
-        sigdelset(&blocked, SIGFPE);
-        sigdelset(&blocked, SIGABRT);
-        sigdelset(&blocked, SIGTRAP);
-        int mask_status = pthread_sigmask(SIG_BLOCK, &blocked, &previous);
-        if (mask_status) {
-            pthread_attr_destroy(&attr);
-            snprintf(failure, sizeof(failure), "cannot isolate worker signals: %s",
-                     strerror(mask_status));
-            failed = 1;
-            break;
-        }
-        int status = pthread_create(&worker->thread, &attr, worker_main, worker);
-        pthread_sigmask(SIG_SETMASK, &previous, NULL);
-        pthread_attr_destroy(&attr);
-        if (status) {
-            snprintf(failure, sizeof(failure), "%s", strerror(status));
-            failed = 1;
-            break;
-        }
-        pthread_detach(worker->thread);
+    if (count > worker_count) grow_pool(count);
+    if (pool_limit != count) {
         pthread_mutex_lock(&pool_mutex);
-        while (!worker->initialized) pthread_cond_wait(&pool_changed, &pool_mutex);
+        pool_limit = count;
+        pthread_cond_broadcast(&pool_changed);
         pthread_mutex_unlock(&pool_mutex);
-        if (worker->failed) {
-            snprintf(failure, sizeof(failure), "%s", worker->error);
-            failed = 1;
-            break;
-        }
     }
-    if (failed)
-        error("cannot initialize native thread %d: %s", worker_count + 1, failure);
 }
 
 static int requested_threads(void)

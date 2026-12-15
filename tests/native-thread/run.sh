@@ -23,6 +23,9 @@ env -u GLIBC_TUNABLES timeout 30 "$thread_rscript" --vanilla \
 env -u GLIBC_TUNABLES timeout 30 "$thread_candidate" --vanilla --slave \
   -f "$thread_tests/startup.R" >> "$thread_results/startup.log" 2>&1
 echo "PASS startup"
+GLIBC_TUNABLES=glibc.rtld.nns=3 timeout 30 "$thread_rscript" --vanilla \
+  "$thread_tests/capacity.R" > "$thread_results/capacity.log" 2>&1
+echo "PASS loader capacity"
 
 # Compile once with pristine R. The candidate loads these exact binaries.
 for fixture in nativecompat threadpolicy; do

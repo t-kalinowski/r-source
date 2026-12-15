@@ -61,8 +61,9 @@ GLIBC_TUNABLES=glibc.rtld.optional_static_tls=16384:glibc.rtld.nns=16 \
 These are **process-startup settings**. `Sys.setenv()` after R starts cannot
 increase loader capacity. With stock glibc defaults the seventh worker
 failed with a static-TLS allocation error on the development host.
-The runtime reports initialization failures and does not silently substitute a
-smaller pool. The prototype accepts `options(threads = 1L)` through `8L` and
+The runtime reports initialization failures and the number of usable workers.
+After a loader failure, set `options(threads = n)` to that number or lower
+to use the initialized workers. The prototype accepts `options(threads = 1L)` through `8L` and
 defaults to two. Workers and loader namespaces live until process exit.
 
 To run upstream checks after a minimal runtime build, also generate package help
@@ -125,7 +126,8 @@ One permanent pthread owns one `dlmopen(LM_ID_NEWLM)` instance of the same
 bytecode stack, error state, symbol/cache tables, allocator, and collector.
 Upstream R evaluation runs on that thread. Initialization occurs on the owning
 thread with asynchronous signals blocked and the correct native-stack bounds.
-The main interpreter waits for startup. Existing workers keep running.
+New workers initialize concurrently. The main interpreter waits for the
+requested pool size before queuing a job. Existing workers keep running.
 Each link map has its own libc locale and receives a private copy of the
 environment before R starts. Worker temporary directories live under the
 main session's temporary directory for cleanup at exit. Startup prepares the base and
