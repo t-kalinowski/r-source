@@ -209,6 +209,8 @@ resolveNativeRoutine(SEXP args, DL_FUNC *fun,
     dll.dll = NULL; dll.obj = NULL; dll.type = NOT_DEFINED;
 
     op = CAR(args);  // value of .NAME =
+    if (R_thread_worker && isString(op))
+        error("native symbol lookup by name is not supported in a background interpreter");
     /* NB, this sets fun, symbol and buf and is not just a check! */
     checkValidSymbolId(op, call, fun, symbol, buf);
 
@@ -544,9 +546,19 @@ static SEXP check_retval(SEXP call, SEXP val)
     return val;
 }
 
+/* The registration API uses one symbol type for two calling conventions.
+   Knowing the address and argument count alone cannot distinguish them. */
+static struct {
+    const char *binding;
+    int external2;
+    DL_FUNC fun;
+} worker_external[] = {
+    {"C_termsform", 0}, {"C_compcases", 0},
+    {"C_modelframe", 1}, {"C_modelmatrix", 1}
+};
+
 attribute_hidden SEXP do_External(SEXP call, SEXP op, SEXP args, SEXP env)
 {
-    R_thread_native_barrier();
     DL_FUNC ofun = NULL;
     SEXP retval;
     R_RegisteredNativeSymbol symbol = {R_EXTERNAL_SYM, {NULL}, NULL};
@@ -557,6 +569,15 @@ attribute_hidden SEXP do_External(SEXP call, SEXP op, SEXP args, SEXP env)
     check1arg2(args, call, ".NAME");
     args = resolveNativeRoutine(args, &ofun, &symbol, buf, NULL, NULL,
 				call, env);
+
+    if (R_thread_worker) {
+        size_t n = sizeof(worker_external) / sizeof(worker_external[0]), i;
+        for (i = 0; i < n; i++)
+            if (worker_external[i].fun == ofun &&
+                worker_external[i].external2 == PRIMVAL(op)) break;
+        if (i == n || !symbol.symbol.external)
+            error("external routine or calling convention is not supported in a background interpreter");
+    }
 
     if(symbol.symbol.external && symbol.symbol.external->numArgs > -1) {
 	int nargs = length(args) - 1;
@@ -780,6 +801,13 @@ attribute_hidden void R_thread_init_calls(SEXP stats)
         if (!symbol.symbol.call || symbol.symbol.call->numArgs < 0)
             error("expected a registered stats routine with fixed arity");
         worker_calls[i].arity = symbol.symbol.call->numArgs;
+        UNPROTECT(1);
+    }
+    for (size_t i = 0; i < sizeof(worker_external) / sizeof(worker_external[0]); i++) {
+        SEXP value = PROTECT(eval(install(worker_external[i].binding), stats));
+        R_RegisteredNativeSymbol symbol = {R_EXTERNAL_SYM, {NULL}, NULL};
+        checkValidSymbolId(value, R_NilValue, &worker_external[i].fun, &symbol, NULL);
+        if (!symbol.symbol.external) error("expected a registered stats routine");
         UNPROTECT(1);
     }
 }
@@ -1551,8 +1579,6 @@ attribute_hidden SEXP R_doDotCall(DL_FUNC fun, int nargs, SEXP *cargs,
 /* .Call(name, <args>) */
 attribute_hidden SEXP do_dotcall(SEXP call, SEXP op, SEXP args, SEXP env)
 {
-    if (R_thread_worker && isString(CAR(args)))
-        error("native symbol lookup by name is not supported in a background interpreter");
     DL_FUNC ofun = NULL;
     SEXP retval, cargs[MAX_ARGS], pargs;
     R_RegisteredNativeSymbol symbol = {R_CALL_SYM, {NULL}, NULL};

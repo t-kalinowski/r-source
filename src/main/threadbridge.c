@@ -778,7 +778,13 @@ static size_t rt_capture_attributes(RTCapture *c, SEXP x)
         if (!first) first = id;
         if (last) c->graph->nodes[last].b = id;
         last = id;
-        size_t value = rt_capture_node(c, CAR(p));
+        size_t value;
+        if (tag == R_DotEnvSymbol && TYPEOF(x) == LANGSXP && inherits(x, "formula")) {
+            /* A formula uses this frame as a lexical parent, like a
+               closure. It need not capture the whole global environment. */
+            value = rt_capture_env(c, CAR(p), 0);
+            rt_scan(c, x, CAR(p), NULL);
+        } else value = rt_capture_node(c, CAR(p));
         size_t name = rt_capture_node(c, tag);
         c->graph->nodes[id].a = value;
         c->graph->nodes[id].c = name;
@@ -902,8 +908,8 @@ static int rt_bytecode_metadata(RTCapture *c, SEXP x)
            !strcmp(name, "srcref");
 }
 
-/* These value classes use the S3 methods shipped in the worker's base
-   namespace. In particular, a data.frame subclass can require a package
+/* These value classes use the S3 methods shipped in base and stats.
+   In particular, a data.frame subclass can require a package
    method or contain reference state, so check the entire class vector. */
 static int rt_base_value(SEXP x)
 {
@@ -912,13 +918,19 @@ static int rt_base_value(SEXP x)
     if (TYPEOF(x) == VECSXP && inherits(x, "condition") &&
         (inherits(x, "error") || inherits(x, "warning")))
         return 1;
-    if (XLENGTH(cls) == 2)
-        return TYPEOF(x) == INTSXP && !strcmp(CHAR(STRING_ELT(cls, 0)), "ordered") &&
-               !strcmp(CHAR(STRING_ELT(cls, 1)), "factor");
+    if (XLENGTH(cls) == 2) {
+        const char *first = CHAR(STRING_ELT(cls, 0)), *last = CHAR(STRING_ELT(cls, 1));
+        return (TYPEOF(x) == INTSXP && !strcmp(first, "ordered") && !strcmp(last, "factor")) ||
+               (TYPEOF(x) == VECSXP && !strcmp(first, "mlm") && !strcmp(last, "lm")) ||
+               (TYPEOF(x) == LANGSXP && !strcmp(first, "terms") && !strcmp(last, "formula"));
+    }
     if (XLENGTH(cls) != 1) return 0;
     const char *name = CHAR(STRING_ELT(cls, 0));
     return (TYPEOF(x) == VECSXP && !strcmp(name, "data.frame")) ||
            (TYPEOF(x) == VECSXP && !strcmp(name, "qr")) ||
+           (TYPEOF(x) == VECSXP && !strcmp(name, "lm")) ||
+           (TYPEOF(x) == LANGSXP && !strcmp(name, "formula")) ||
+           (TYPEOF(x) == INTSXP && (!strcmp(name, "omit") || !strcmp(name, "exclude"))) ||
            (TYPEOF(x) == INTSXP && !strcmp(name, "factor")) ||
            ((TYPEOF(x) == REALSXP || TYPEOF(x) == INTSXP) && !strcmp(name, "Date"));
 }

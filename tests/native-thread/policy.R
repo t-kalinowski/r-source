@@ -25,11 +25,13 @@ cases <- list(
     function() .Internal(options(list(digits = 3L))),
     function() { alias <- options; alias(digits = 3L) },
     function() eval(quote(options(digits = 3L))),
+    function() do.call("options", list(digits = 3L)),
     function() setwd("/"),
     function() Sys.setenv(THREAD_TEST_VALUE = "hello"),
     function() file("unused", "r"),
     function() dyn.load("unavailable"),
     function() .External("unavailable"),
+    function() .External2("unavailable"),
     function() .C("unavailable")
 )
 for (f in cases) for (fun in list(f, compiler::cmpfun(f))) {
