@@ -39,6 +39,15 @@ stopifnot(identical(coef(model), coef(reference)),
           identical(environment(form)$scale_x(1), 100),
           identical(environment(terms(model))$scale_x(1), 3))
 stopifnot(identical(wait(background(stats::complete.cases(data))), complete.cases(data)))
+v <- rep(c(0, 1, NA, 4, NaN, 7, Inf), 80L)
+m <- matrix(v, ncol = 2L)
+cases <- list(i = as.integer(seq_along(v) %% 9), x = v, b = v > 1,
+              z = v + 3i, s = rep(c("ok", NA_character_), length.out = length(v)))
+for (value in list(v, m, cases, data, data[, FALSE])) {
+    job <- background(stats::complete.cases(value))
+    stopifnot(identical(wait(job), stats::complete.cases(value)),
+              thread_info(job)[["worker_copy_bytes"]] == 0)
+}
 
 # Both external interfaces use the same registration type. A worker
 # must check the calling convention before entering the native routine.

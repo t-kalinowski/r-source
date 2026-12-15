@@ -31,6 +31,44 @@
 
 /* Formerly in src/main/summary.c */
 
+/* A column may itself be a matrix. Mark rows in place, keeping one
+   read-only data pointer per input so ALTREP views stay shared. */
+static void mark_missing(SEXP column, int *complete, int rows)
+{
+    int n = LENGTH(column);
+    if (!n) return;
+    PROTECT(column);
+    switch (TYPEOF(column)) {
+    case INTSXP:
+    case LGLSXP: {
+	const int *x = TYPEOF(column) == INTSXP ?
+	    INTEGER_RO(column) : LOGICAL_RO(column);
+	for (int i = 0; i < n; i++)
+	    if (x[i] == NA_INTEGER) complete[i % rows] = 0;
+	break;
+    }
+    case REALSXP: {
+	const double *x = REAL_RO(column);
+	for (int i = 0; i < n; i++)
+	    if (ISNAN(x[i])) complete[i % rows] = 0;
+	break;
+    }
+    case CPLXSXP: {
+	const Rcomplex *x = COMPLEX_RO(column);
+	for (int i = 0; i < n; i++)
+	    if (ISNAN(x[i].r) || ISNAN(x[i].i)) complete[i % rows] = 0;
+	break;
+    }
+    case STRSXP:
+	for (int i = 0; i < n; i++)
+	    if (STRING_ELT(column, i) == NA_STRING) complete[i % rows] = 0;
+	break;
+    default:
+	error(R_MSG_type, R_typeToChar(column));
+    }
+    UNPROTECT(1);
+}
+
 /* complete.cases(.) */
 SEXP compcases(SEXP args)
 {
@@ -115,102 +153,20 @@ SEXP compcases(SEXP args)
     if (len < 0)
 	error(_("no input has determined the number of cases"));
     PROTECT(rval = allocVector(LGLSXP, len));
-    for (i = 0; i < len; i++) INTEGER(rval)[i] = 1;
-    /* FIXME : there is a lot of shared code here for vectors. */
-    /* It should be abstracted out and optimized. */
+    int *complete = LOGICAL(rval);
+    for (i = 0; i < len; i++) complete[i] = 1;
     for (s = args; s != R_NilValue; s = CDR(s)) {
 	if (isList(CAR(s))) {
-	    /* Now we only need to worry about vectors */
-	    /* since we use mod to handle arrays. */
-	    /* FIXME : using mod like this causes */
-	    /* a potential performance hit. */
-	    for (t = CAR(s); t != R_NilValue; t = CDR(t)) {
-		u = CAR(t);
-		for (i = 0; i < LENGTH(u); i++) {
-		    switch (TYPEOF(u)) {
-		    case INTSXP:
-		    case LGLSXP:
-			if (INTEGER(u)[i] == NA_INTEGER)
-			    INTEGER(rval)[i % len] = 0;
-			break;
-		    case REALSXP:
-			if (ISNAN(REAL(u)[i]))
-			    INTEGER(rval)[i % len] = 0;
-			break;
-		    case CPLXSXP:
-			if (ISNAN(COMPLEX(u)[i].r) || ISNAN(COMPLEX(u)[i].i))
-			    INTEGER(rval)[i % len] = 0;
-			break;
-		    case STRSXP:
-			if (STRING_ELT(u, i) == NA_STRING)
-			    INTEGER(rval)[i % len] = 0;
-			break;
-		    default:
-			UNPROTECT(1);
-			error(R_MSG_type, R_typeToChar(u));
-		    }
-		}
-	    }
+	    for (t = CAR(s); t != R_NilValue; t = CDR(t))
+		mark_missing(CAR(t), complete, len);
 	}
 	if (isNewList(CAR(s))) {
-	    int it, nt;
 	    t = CAR(s);
-	    nt = length(t);
-	    for (it = 0 ; it < nt ; it++) {
-		u = VECTOR_ELT(t, it);
-		for (i = 0; i < LENGTH(u); i++) {
-		    switch (TYPEOF(u)) {
-		    case INTSXP:
-		    case LGLSXP:
-			if (INTEGER(u)[i] == NA_INTEGER)
-			    INTEGER(rval)[i % len] = 0;
-			break;
-		    case REALSXP:
-			if (ISNAN(REAL(u)[i]))
-			    INTEGER(rval)[i % len] = 0;
-			break;
-		    case CPLXSXP:
-			if (ISNAN(COMPLEX(u)[i].r) || ISNAN(COMPLEX(u)[i].i))
-			    INTEGER(rval)[i % len] = 0;
-			break;
-		    case STRSXP:
-			if (STRING_ELT(u, i) == NA_STRING)
-			    INTEGER(rval)[i % len] = 0;
-			break;
-		    default:
-			UNPROTECT(1);
-			error(R_MSG_type, R_typeToChar(u));
-		    }
-		}
-	    }
+	    int nt = length(t);
+	    for (int it = 0; it < nt; it++)
+		mark_missing(VECTOR_ELT(t, it), complete, len);
 	}
-	else {
-	    for (i = 0; i < LENGTH(CAR(s)); i++) {
-		u = CAR(s);
-		switch (TYPEOF(u)) {
-		case INTSXP:
-		case LGLSXP:
-		    if (INTEGER(u)[i] == NA_INTEGER)
-			INTEGER(rval)[i % len] = 0;
-		    break;
-		case REALSXP:
-		    if (ISNAN(REAL(u)[i]))
-			INTEGER(rval)[i % len] = 0;
-		    break;
-		case CPLXSXP:
-		    if (ISNAN(COMPLEX(u)[i].r) || ISNAN(COMPLEX(u)[i].i))
-			INTEGER(rval)[i % len] = 0;
-		    break;
-		case STRSXP:
-		    if (STRING_ELT(u, i) == NA_STRING)
-			INTEGER(rval)[i % len] = 0;
-		    break;
-		default:
-		    UNPROTECT(1);
-		    error(R_MSG_type, R_typeToChar(u));
-		}
-	    }
-	}
+	else mark_missing(CAR(s), complete, len);
     }
     UNPROTECT(1);
     return rval;
