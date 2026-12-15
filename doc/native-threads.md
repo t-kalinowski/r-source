@@ -184,8 +184,8 @@ compiler.
 A parallel map captures the function, arguments and input vector in one
 graph. Up to four batches per worker share that graph. Each batch has its
 own scheduler links, so cancellation and completion release one reference
-at a time. Atomic inputs use the ordinary `lapply` loop with an offset and
-count. For list inputs, a worker restores the elements in its range using
+at a time. Atomic inputs and packed lists use the ordinary `lapply` loop
+with an offset and count. For other lists, a worker restores its range using
 the same identity table as the function's captured bindings. If the
 function also references the whole list, the worker restores it in full.
 This avoids repeated capture even inside a native callback where borrowing
@@ -206,9 +206,14 @@ bindings receive local representations. This is graph reconstruction without
 serialization; it is not zero-copy sharing of complete R objects.
 
 Lists of more than 16 plain scalars of one numeric, logical, complex or
-raw type use a contiguous payload. An element with attributes or a different
-type keeps the entire list on the general graph path. This keeps a large
-scalar map from exhausting the one-million-node limit on general snapshots.
+raw type use a contiguous payload. The first capture packs the values.
+Receivers create local scalar headers on demand and retain them in a paged
+cache for the lifetime of the list. Forwarding the list can reuse the same
+payload. Before forwarding from the caller, the bridge checks cached elements
+for changes made through native pointers. A list write materializes a private
+vector. An element with attributes or a different type keeps the entire
+list on the general graph path. Packing keeps a large scalar map from
+exhausting the one-million-node limit on general snapshots.
 
 Large ordinary integer, real, logical, complex, and raw vector **payloads** are
 borrowed. The originating R object is preserved and marked nonmutable; its
@@ -238,7 +243,7 @@ snapshot storage; they are not total-process RSS or a guarantee that subsequent
 native-boundary detachment will never copy.
 
 `worker_copy_bytes` counts the bytes copied when a worker first requests a
-writable pointer to an input view or materializes a character pointer array.
+writable pointer to an input view or materializes a character or list pointer array.
 Duplicate headers can share the original lease until either needs writable
 storage. The counter excludes string interning, allocations for computed
 values and input copies already counted at submission.

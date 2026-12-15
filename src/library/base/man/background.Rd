@@ -66,6 +66,9 @@ Unexpanded compact sequences retain their compact
 representation. Results can share worker payloads without serialization.
 Several jobs reading the same materialized vector retain one buffer.
 Returning a vector keeps that buffer alive independently of other inputs.
+Large lists of plain scalars of one numeric, logical, complex or raw type
+are packed on first capture. A subsequent read creates local elements on
+demand, and a list write materializes a private vector.
 
 Workers use the upstream evaluator and private collectors. S3 dispatch uses
 worker-local methods. A user-defined generic with a literal call such as
@@ -189,7 +192,7 @@ boundaries (\code{detached_bytes}). \code{thread_info(future)} reports
 shared payload and snapshot bytes at submission and completion, the
 one-based worker index and \code{worker_copy_bytes}. The latter counts
 bytes copied when a worker obtains writable access to a borrowed view
-or materializes a character vector's pointer array.
+or materializes the pointer array of a character vector or packed list.
 Duplicate headers can share a lease. The count excludes allocations for
 newly computed values.
 Per-future totals can count the same buffer

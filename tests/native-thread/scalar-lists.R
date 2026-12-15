@@ -1,4 +1,5 @@
 options(threads = 2L, warn = 2)
+library(threadpolicy)
 
 # A list of plain scalar values needs one payload plus a bounded amount of
 # metadata, in either direction. Preserve the exact bits and storage mode.
@@ -17,6 +18,69 @@ check(c(1, -0, NA_real_, NaN, Inf), 8L)
 check(c(TRUE, FALSE, NA), 4L)
 check(c(1+3i, NA_complex_, complex(real = NaN, imaginary = -Inf)), 16L)
 check(as.raw(0:255), 1L)
+
+# Reading two distant elements should not restore every scalar on either
+# heap. Use a single worker so the before and after counts are comparable.
+options(threads = 1L)
+n <- 262144L
+items <- as.list(seq_len(n))
+used <- function() gc()[, "used"]
+before <- wait(background(used()))
+growth <- wait(background({
+    stopifnot(items[[1L]] == 1L, items[[n]] == n)
+    used() - before
+}))
+stopifnot(all(growth < n / 8))
+job <- background({ stopifnot(items[[n]] == n); items })
+stopifnot(wait_any(list(job)) == 1L,
+          thread_info(job)[["result_snapshot_bytes"]] < 16384L)
+before <- used()
+view <- wait(job)
+again <- background(view)
+rm(job)
+invisible(gc())
+thread_poll()
+stopifnot(view[[1L]] == 1L, view[[n]] == n, all(used() - before < n / 8),
+          thread_info(again)[["input_snapshot_bytes"]] < 16384L,
+          identical(wait(again), items))
+
+# Cached elements remain private across duplicates, vector writes,
+# worker reuse and live dependencies.
+alias <- view
+view[[n]][1L] <- -1L
+view[[1L]] <- "new"
+child <- background({
+    x <- wait(again)
+    y <- x
+    y[[1L]] <- 0L
+    y[[n]] <- 42L
+    gc()
+    c(x[[1L]], x[[n]], y[[1L]], y[[n]])
+})
+stopifnot(identical(wait(child), c(1L, n, 0L, 42L)),
+          identical(alias, items), view[[n]] == -1L, view[[1L]] == "new")
+repeat_read <- background(alias[[n]])
+stopifnot(identical(wait(repeat_read), n),
+          thread_info(repeat_read)[["input_snapshot_bytes"]] < 16384L)
+fresh <- wait(background(items))
+before <- used()
+copy <- background(fresh[[1L]], shared = FALSE)
+stopifnot(wait(copy) == 1L, all(used() - before < n / 8),
+          thread_info(copy)[["input_shared_bytes"]] == 0,
+          thread_info(copy)[["input_snapshot_bytes"]] >= 4 * n)
+
+# A native package may have modified an extracted scalar in the caller's
+# cache. An existing snapshot stays immutable. A new one sees the write.
+contents <- as.list(as.double(seq_len(257L)))
+observed <- wait(background(contents))
+previous <- background(observed)
+native_mutate(observed[[257L]], 42)
+stopifnot(observed[[257L]] == 42,
+          identical(wait(previous), contents),
+          identical(wait(background(observed)), observed))
+names(observed) <- as.character(seq_along(observed))
+stopifnot(identical(unserialize(serialize(observed, NULL)), observed))
+options(threads = 2L)
 
 # A single non-scalar or attributed element must retain its representation.
 x <- as.list(1:128)

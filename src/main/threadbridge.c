@@ -35,6 +35,7 @@ typedef struct RTImport {
 } RTImport;
 
 typedef struct RTBuffer RTBuffer;
+#define RT_LIST_PAGE 256
 typedef struct {
     const char *data;
     int length;
@@ -52,6 +53,7 @@ struct RTBuffer {
     R_xlen_t length;
     const void *data;
     RTStrings *strings;
+    int scalar_type; /* element type of a packed list */
     size_t bytes;
     /* Only the originating interpreter uses the following fields. */
     SEXP root;
@@ -61,7 +63,7 @@ struct RTBuffer {
 typedef struct {
     int type;
     unsigned char object, complete_env, lock_env;
-    union { unsigned char encoding, scalar_type; };
+    unsigned char encoding;
     size_t attr, a;
     /* The node type determines the remaining edges and owned storage.
        Even a scalar job includes the caller's enclosing frames. */
@@ -115,7 +117,7 @@ typedef struct RTBound {
 
 typedef struct { RTGraph *graph; SEXP cache; int depth; } RTRestore;
 
-static R_altrep_class_t rt_integer, rt_real, rt_logical, rt_raw, rt_complex, rt_character;
+static R_altrep_class_t rt_integer, rt_real, rt_logical, rt_raw, rt_complex, rt_character, rt_list;
 static RTEnqueue rt_enqueue;
 static void *rt_origin;
 static SEXP rt_task;
@@ -1083,6 +1085,21 @@ static int rt_base_value(SEXP x)
            ((TYPEOF(x) == REALSXP || TYPEOF(x) == INTSXP) && !strcmp(name, "Date"));
 }
 
+static char *rt_alloc_scalars(RTGraph *g, RTNode *n, int type)
+{
+    size_t size = rt_element_size(type);
+    n->bytes = n->length * size;
+    RTBuffer *buffer = rt_new_buffer(g, n);
+    char *data = rt_allocate(g, n->length, size);
+    buffer->scalar_type = type;
+    buffer->data = data;
+    rt_snapshot_bytes += buffer->bytes;
+    return data;
+}
+
+static int rt_plain_scalar(SEXP x, int type)
+{ return IS_SIMPLE_SCALAR(x, type) && !ALTREP(x) && !IS_S4_OBJECT(x); }
+
 /* A common list input or map result is a vector of unadorned numbers.
    They have value semantics, so one flat payload suffices. Anything with
    its own metadata or reference semantics still uses the identity map. */
@@ -1092,14 +1109,44 @@ static int rt_capture_scalars(RTGraph *g, RTNode *n, SEXP list)
     int type = TYPEOF(items[0]);
     if (!rt_atomic_type(type)) return 0;
     for (size_t i = 0; i < n->length; i++)
-        if (!IS_SIMPLE_SCALAR(items[i], type) || ALTREP(items[i]) ||
-            IS_S4_OBJECT(items[i])) return 0;
+        if (!rt_plain_scalar(items[i], type)) return 0;
     size_t size = rt_element_size(type);
-    char *data = rt_allocate(g, n->length, size);
-    n->scalar_type = type;
-    n->payload = data;
+    char *data = rt_alloc_scalars(g, n, type);
     for (size_t i = 0; i < n->length; i++)
         memcpy(data + i * size, DATAPTR_RO(items[i]), size);
+    return 1;
+}
+
+/* An unaudited package can mutate an extracted scalar through its own
+   pointer. Check only the populated pages before forwarding the immutable
+   payload. A changed element requires capturing the current R values. */
+static int rt_capture_list_view(RTCapture *c, RTNode *n, SEXP x)
+{
+    if (!R_altrep_inherits(x, rt_list) || rt_local(x) != R_NilValue) return 0;
+    RTBuffer *buffer = rt_buffer(x);
+    SEXP cache = R_altrep_data2(x);
+    if (!R_thread_worker && cache != R_NilValue) {
+        size_t size = rt_element_size(buffer->scalar_type);
+        for (R_xlen_t i = 0; i < XLENGTH(cache); i++) {
+            SEXP page = VECTOR_ELT(cache, i);
+            if (page == R_NilValue) continue;
+            const char *data = (const char *)buffer->data + i * RT_LIST_PAGE * size;
+            for (R_xlen_t j = 0; j < XLENGTH(page); j++) {
+                SEXP value = VECTOR_ELT(page, j);
+                if (value != R_NilValue &&
+                    (!rt_plain_scalar(value, buffer->scalar_type) ||
+                     memcmp(DATAPTR_RO(value), data + j * size, size))) return 0;
+            }
+        }
+    }
+    if (c->shared) {
+        rt_retain(buffer);
+        n->buffer = buffer;
+        c->graph->shared_bytes += buffer->bytes;
+    } else {
+        char *data = rt_alloc_scalars(c->graph, n, buffer->scalar_type);
+        memcpy(data, buffer->data, buffer->bytes);
+    }
     return 1;
 }
 
@@ -1262,6 +1309,8 @@ static size_t rt_capture_node(RTCapture *c, SEXP x)
         R_xlen_t len = XLENGTH(x);
         g->nodes[id].length = (size_t)len;
         if (type == STRSXP && len > 16 && rt_capture_strings(c, g->nodes + id, x))
+            break;
+        if (type == VECSXP && ALTREP(x) && rt_capture_list_view(c, g->nodes + id, x))
             break;
         SEXP elements = x;
         if (ALTREP(x)) {
@@ -1428,12 +1477,11 @@ static void rt_lease_finalizer(SEXP ptr)
     rt_drop(buffer);
 }
 
-/* A string view may have a partial cache of local CHARSXPs. Only a full
-   STRSXP is writable. Numeric views never need an element cache. */
+/* Materialization clears data1. Until then, data2 may contain a partial
+   element cache, never the mutable backing vector. */
 static SEXP rt_local(SEXP x)
 {
-    SEXP local = R_altrep_data2(x);
-    return TYPEOF(local) == VECSXP ? R_NilValue : local;
+    return R_altrep_data1(x) == R_NilValue ? R_altrep_data2(x) : R_NilValue;
 }
 
 static R_xlen_t rt_length(SEXP x)
@@ -1515,15 +1563,50 @@ static SEXP rt_string_elt(SEXP x, R_xlen_t i)
     return value;
 }
 
-static SEXP rt_string_vector(SEXP x)
+/* Keep returned scalar headers alive with their list, including across
+   allocations by callers of VECTOR_ELT. Allocate the cache in pages so a
+   sparse read never builds an array of one pointer per element. */
+static SEXP rt_list_elt(SEXP x, R_xlen_t i)
+{
+    SEXP local = rt_local(x);
+    if (local != R_NilValue) return VECTOR_ELT(local, i);
+    RTBuffer *buffer = rt_buffer(x);
+    SEXP cache = R_altrep_data2(x);
+    if (cache == R_NilValue) {
+        cache = allocVector(VECSXP, (buffer->length + RT_LIST_PAGE - 1) / RT_LIST_PAGE);
+        R_set_altrep_data2(x, cache);
+    }
+    R_xlen_t index = i / RT_LIST_PAGE, offset = i % RT_LIST_PAGE;
+    SEXP page = VECTOR_ELT(cache, index);
+    if (page == R_NilValue) {
+        R_xlen_t left = buffer->length - index * RT_LIST_PAGE;
+        page = allocVector(VECSXP, left < RT_LIST_PAGE ? left : RT_LIST_PAGE);
+        SET_VECTOR_ELT(cache, index, page);
+    }
+    SEXP value = VECTOR_ELT(page, offset);
+    if (value == R_NilValue) {
+        size_t size = rt_element_size(buffer->scalar_type);
+        value = allocVector(buffer->scalar_type, 1);
+        memcpy(DATAPTR_RW(value), (const char *)buffer->data + i * size, size);
+        SET_VECTOR_ELT(page, offset, value);
+    }
+    return value;
+}
+
+static SEXP rt_materialize_elements(SEXP x)
 {
     SEXP local = rt_local(x);
     if (local == R_NilValue) {
         R_xlen_t n = rt_length(x);
         PROTECT(x);
-        local = PROTECT(allocVector(STRSXP, n));
-        for (R_xlen_t i = 0; i < n; i++)
-            SET_STRING_ELT(local, i, rt_string_elt(x, i));
+        local = PROTECT(allocVector(TYPEOF(x), n));
+        if (TYPEOF(x) == STRSXP) {
+            for (R_xlen_t i = 0; i < n; i++)
+                SET_STRING_ELT(local, i, rt_string_elt(x, i));
+        } else {
+            for (R_xlen_t i = 0; i < n; i++)
+                SET_VECTOR_ELT(local, i, rt_list_elt(x, i));
+        }
         if (rt_task) rt_worker_copy_bytes += n * sizeof(SEXP);
         R_set_altrep_data2(x, local);
         R_set_altrep_data1(x, R_NilValue);
@@ -1532,17 +1615,20 @@ static SEXP rt_string_vector(SEXP x)
     return local;
 }
 
-static void *rt_string_dataptr(SEXP x, Rboolean writable)
-{ return DATAPTR_RW(rt_string_vector(x)); }
+static void *rt_elements_dataptr(SEXP x, Rboolean writable)
+{ return (void *)DATAPTR_RO(rt_materialize_elements(x)); }
 
-static const void *rt_string_dataptr_or_null(SEXP x)
+static const void *rt_elements_dataptr_or_null(SEXP x)
 {
     SEXP local = rt_local(x);
     return local == R_NilValue ? NULL : DATAPTR_RO(local);
 }
 
 static void rt_string_set_elt(SEXP x, R_xlen_t i, SEXP value)
-{ SET_STRING_ELT(rt_string_vector(x), i, value); }
+{ SET_STRING_ELT(rt_materialize_elements(x), i, value); }
+
+static void rt_list_set_elt(SEXP x, R_xlen_t i, SEXP value)
+{ SET_VECTOR_ELT(rt_materialize_elements(x), i, value); }
 
 static int rt_integer_elt(SEXP x, R_xlen_t i)
 { return ((const int *)rt_read_data(x))[i]; }
@@ -1567,12 +1653,13 @@ RT_REGION(rt_real_region, double)
 RT_REGION(rt_raw_region, Rbyte)
 RT_REGION(rt_complex_region, Rcomplex)
 
-static void rt_common_methods(R_altrep_class_t cls)
+static void rt_common_methods(R_altrep_class_t cls, int elements)
 {
     R_set_altrep_Length_method(cls, rt_length);
     R_set_altrep_Duplicate_method(cls, rt_duplicate);
-    R_set_altvec_Dataptr_method(cls, rt_dataptr);
-    R_set_altvec_Dataptr_or_null_method(cls, rt_dataptr_or_null);
+    R_set_altvec_Dataptr_method(cls, elements ? rt_elements_dataptr : rt_dataptr);
+    R_set_altvec_Dataptr_or_null_method(cls, elements ? rt_elements_dataptr_or_null : rt_dataptr_or_null);
+    R_thread_trust_altrep_class(R_SEXP(cls));
 }
 
 attribute_hidden void R_thread_bridge_init(RTEnqueue enqueue, void *origin)
@@ -1585,15 +1672,11 @@ attribute_hidden void R_thread_bridge_init(RTEnqueue enqueue, void *origin)
     rt_raw = R_make_altraw_class("thread_raw", "base", NULL);
     rt_complex = R_make_altcomplex_class("thread_complex", "base", NULL);
     rt_character = R_make_altstring_class("thread_character", "base", NULL);
-    rt_common_methods(rt_integer); rt_common_methods(rt_real);
-    rt_common_methods(rt_logical); rt_common_methods(rt_raw);
-    rt_common_methods(rt_complex);
-    R_set_altrep_Length_method(rt_character, rt_length);
-    R_set_altrep_Duplicate_method(rt_character, rt_duplicate);
-    R_set_altvec_Dataptr_method(rt_character, rt_string_dataptr);
-    R_set_altvec_Dataptr_or_null_method(rt_character, rt_string_dataptr_or_null);
+    rt_list = R_make_altlist_class("thread_list", "base", NULL);
     R_set_altstring_Elt_method(rt_character, rt_string_elt);
     R_set_altstring_Set_elt_method(rt_character, rt_string_set_elt);
+    R_set_altlist_Elt_method(rt_list, rt_list_elt);
+    R_set_altlist_Set_elt_method(rt_list, rt_list_set_elt);
     R_set_altinteger_Elt_method(rt_integer, rt_integer_elt);
     R_set_altinteger_Get_region_method(rt_integer, rt_integer_region);
     R_set_altreal_Elt_method(rt_real, rt_real_elt);
@@ -1604,16 +1687,16 @@ attribute_hidden void R_thread_bridge_init(RTEnqueue enqueue, void *origin)
     R_set_altraw_Get_region_method(rt_raw, rt_raw_region);
     R_set_altcomplex_Elt_method(rt_complex, rt_complex_elt);
     R_set_altcomplex_Get_region_method(rt_complex, rt_complex_region);
-    R_thread_trust_altrep_class(R_SEXP(rt_integer));
-    R_thread_trust_altrep_class(R_SEXP(rt_real));
-    R_thread_trust_altrep_class(R_SEXP(rt_logical));
-    R_thread_trust_altrep_class(R_SEXP(rt_raw));
-    R_thread_trust_altrep_class(R_SEXP(rt_complex));
-    R_thread_trust_altrep_class(R_SEXP(rt_character));
+    /* Method setters revoke trust. Install common methods and register
+       the completed classes only after their type-specific methods. */
+    rt_common_methods(rt_integer, 0); rt_common_methods(rt_real, 0);
+    rt_common_methods(rt_logical, 0); rt_common_methods(rt_raw, 0);
+    rt_common_methods(rt_complex, 0);
+    rt_common_methods(rt_character, 1); rt_common_methods(rt_list, 1);
     R_thread_trust_finalizer(rt_lease_finalizer);
 }
 
-static SEXP rt_restore_atomic(RTRestore *r, size_t id)
+static SEXP rt_restore_vector(RTRestore *r, size_t id)
 {
     RTNode *n = r->graph->nodes + id;
     if (n->a) return R_thread_make_sequence(n->type, rt_restore_node(r, n->a));
@@ -1635,7 +1718,8 @@ static SEXP rt_restore_atomic(RTRestore *r, size_t id)
     R_SetExternalPtrAddr(ptr, n->buffer);
     R_altrep_class_t cls = n->type == INTSXP ? rt_integer :
         n->type == REALSXP ? rt_real : n->type == LGLSXP ? rt_logical :
-        n->type == RAWSXP ? rt_raw : n->type == STRSXP ? rt_character : rt_complex;
+        n->type == RAWSXP ? rt_raw : n->type == STRSXP ? rt_character :
+        n->type == VECSXP ? rt_list : rt_complex;
     SEXP result = R_new_altrep(cls, ptr, R_NilValue);
     UNPROTECT(1);
     return result;
@@ -1644,18 +1728,8 @@ static SEXP rt_restore_atomic(RTRestore *r, size_t id)
 static void rt_restore_list(RTRestore *r, RTNode *n, SEXP values, size_t start)
 {
     size_t count = (size_t)XLENGTH(values);
-    if (n->scalar_type) {
-        size_t size = rt_element_size(n->scalar_type);
-        const char *data = n->payload;
-        for (size_t i = 0; i < count; i++) {
-            SEXP item = allocVector(n->scalar_type, 1);
-            memcpy(DATAPTR_RW(item), data + (start + i) * size, size);
-            SET_VECTOR_ELT(values, i, item);
-        }
-    } else {
-        for (size_t i = 0; i < count; i++)
-            SET_VECTOR_ELT(values, i, rt_restore_node(r, n->elements[start + i]));
-    }
+    for (size_t i = 0; i < count; i++)
+        SET_VECTOR_ELT(values, i, rt_restore_node(r, n->elements[start + i]));
 }
 
 static SEXP rt_restore_node(RTRestore *r, size_t id)
@@ -1667,7 +1741,7 @@ static SEXP rt_restore_node(RTRestore *r, size_t id)
     if (result != R_NilValue || n->type == NILSXP) {
         r->depth--; return result;
     }
-    if (rt_atomic_type(n->type) || n->buffer) result = rt_restore_atomic(r, id);
+    if (rt_atomic_type(n->type) || n->buffer) result = rt_restore_vector(r, id);
     else switch (n->type) {
     case RT_BASE_ENV: result = R_BaseEnv; break;
     case RT_FUTURE: {
@@ -1760,7 +1834,7 @@ static SEXP rt_restore_node(RTRestore *r, size_t id)
             SET_STRING_ELT(result, (R_xlen_t)i, rt_restore_node(r, n->elements[i]));
         break;
     case VECSXP: case EXPRSXP:
-        rt_restore_list(r, n, result, 0);
+        if (!n->buffer) rt_restore_list(r, n, result, 0);
         break;
     }
     if (n->attr) SET_ATTRIB(result, rt_restore_node(r, n->attr));
@@ -1808,15 +1882,15 @@ static void rt_finish_restore(RTRestore *r)
     }
 }
 
-/* Atomic vectors have cheap, indexable views. Lists instead need local R
-   headers for each element. Restore only this range, using the closure's
-   cache so aliased elements and free variables retain their identity. */
+/* Atomic vectors and packed lists have indexable views. For general
+   lists restore only this range, using the closure's cache so aliased
+   elements and free variables retain their identity. */
 static void rt_restore_slice(RTRestore *r, RTSlice slice, SEXP env)
 {
     size_t id = r->graph->values;
     RTNode *n = r->graph->nodes + id;
     SEXP values;
-    if (n->type == VECSXP || n->type == EXPRSXP) {
+    if (!n->buffer && (n->type == VECSXP || n->type == EXPRSXP)) {
         if ((size_t)(slice.offset + slice.count) > n->length)
             error("list length changed during thread capture");
         values = PROTECT(allocVector(n->type, slice.count));
