@@ -407,6 +407,16 @@ pointer slots and pages. A numeric vector and a list with the same byte
 size have very different traversal costs. A scalar can retain one page.
 An identity call returning a shared argument retains zero worker pages.
 
+I checked addresses with `lobstr::obj_addr` 1.2.2 using an ordinary
+`rep(1.25, 2^20)`. The identity call returned the same address with zero
+adopted bytes. Changing its first element on the worker returned a new
+address with 8,388,656 adopted bytes and left the input unchanged. In a
+second probe the caller replaced `x[[1]][1]` and collected while a worker
+held the original list as an argument. Both the saved child and the
+argument's child still had the old address. The worker's first lexical
+read of `x` saw the new one. This is the distinction the design needs to
+preserve.
+
 ## Where execution must stop
 
 Make the decision at the operation actually reached. Resolving an alias
