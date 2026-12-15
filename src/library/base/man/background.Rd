@@ -124,7 +124,8 @@ in the supplied list, or \code{NULL} for an empty list.
 \code{thread_status} returns a status string. \code{thread_info()} reports
 pool size, pending work, live task records (including retained futures),
 the current bytes of pinned main-interpreter
-storage (\code{pinned_bytes}) and the cumulative bytes copied at native
+storage (\code{pinned_bytes}), current large input buffers copied by
+the main interpreter (\code{snapshot_bytes}) and cumulative bytes copied at native
 boundaries (\code{detached_bytes}). \code{thread_info(future)} reports
 shared payload and snapshot bytes at submission and completion, and the
 one-based worker index. Per-future totals can count the same buffer

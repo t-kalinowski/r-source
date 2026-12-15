@@ -18,8 +18,8 @@ stopifnot(is.double(before$pinned_bytes), is.double(before$detached_bytes),
           before$pinned_bytes >= length(x) * 8,
           before$pinned_bytes <= (length(x) + length(y)) * 8)
 
-# Before this untrusted native write, finished workers collect dead input
-# views. No surviving result should retain y or need a second copy of x.
+# Each input view expires when its job finishes. No surviving result
+# should retain y or need a second copy of x at this native write.
 native_mutate(x, 99)
 after <- thread_info()
 stopifnot(after$pinned_bytes == 0,

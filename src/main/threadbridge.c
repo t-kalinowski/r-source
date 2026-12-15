@@ -4,8 +4,8 @@
  * Distributed under the same GPL terms as R.
  *
  * The descriptor graph contains no receiver-accessible SEXP. Its only
- * borrowed memory is atomic-vector element storage. Graphs and restored
- * ALTREP views independently retain the same reference-counted buffer.
+ * borrowed memory is atomic-vector element storage. Graphs and main-thread
+ * ALTREP views own references. Worker views borrow for one task.
  */
 #ifdef HAVE_CONFIG_H
 # include <config.h>
@@ -95,10 +95,10 @@ typedef struct { RTGraph *graph; SEXP cache; int depth; } RTRestore;
 static R_altrep_class_t rt_integer, rt_real, rt_logical, rt_raw, rt_complex;
 static RTEnqueue rt_enqueue;
 static void *rt_origin;
-static SEXP rt_imports;
+static SEXP rt_task;
 #define RT_BUCKETS 1024
 static RTBuffer *rt_pinned[RT_BUCKETS];
-static size_t rt_pinned_bytes, rt_detached_bytes;
+static size_t rt_pinned_bytes, rt_detached_bytes, rt_snapshot_bytes;
 /* Zero denotes private storage. One detachment redirects all current main
    buffers, including views forwarded through completed result graphs. */
 static unsigned long rt_generation = 1;
@@ -228,7 +228,10 @@ static void rt_destroy_buffer(RTRelease *item)
 {
     RTBuffer *buffer = (RTBuffer *) item;
     if (buffer->root) rt_unpin(buffer);
-    else free((void *) buffer->data);
+    else if (buffer->data) {
+        rt_snapshot_bytes -= buffer->bytes;
+        free((void *) buffer->data);
+    }
     free(buffer);
 }
 
@@ -298,6 +301,7 @@ attribute_hidden size_t R_thread_graph_shared_bytes(const RTGraph *g)
 
 attribute_hidden size_t R_thread_pinned_bytes(void) { return rt_pinned_bytes; }
 attribute_hidden size_t R_thread_detached_bytes(void) { return rt_detached_bytes; }
+attribute_hidden size_t R_thread_snapshot_bytes(void) { return rt_snapshot_bytes; }
 
 static void rt_destroy_graph(RTRelease *item)
 {
@@ -336,6 +340,7 @@ attribute_hidden int R_thread_detach_inputs(void)
             memcpy(copy, buffer->data, buffer->bytes);
             buffer->data = copy;
             rt_detached_bytes += buffer->bytes;
+            rt_snapshot_bytes += buffer->bytes;
             rt_unpin(buffer);
         }
     }
@@ -502,21 +507,20 @@ static void rt_lookup(RTCapture *c, SEXP sym, SEXP env, int function_position)
     /* A name that is local at evaluation time need not exist at capture time. */
 }
 
-/* Imports are job-local and rooted by execute_task. Never register a
-   namespace, look up a DLL or run a package loader in a worker. */
-attribute_hidden SEXP R_thread_begin_imports(RTGraph *input, RTGraph *dependency)
+/* A fresh identity, rooted by execute_task, also holds the job's imports.
+   An old wrapper keeps its tag alive and cannot match a later task. */
+attribute_hidden SEXP R_thread_begin_task(void)
 {
-    rt_imports = input->imports || (dependency && dependency->imports) ?
-        R_NewEnv(R_EmptyEnv, TRUE, 9) : R_NilValue;
-    return rt_imports;
+    rt_task = R_NewEnv(R_EmptyEnv, FALSE, 0);
+    return rt_task;
 }
 
-attribute_hidden void R_thread_end_imports(void) { rt_imports = NULL; }
+attribute_hidden void R_thread_end_task(void) { rt_task = NULL; }
 
 attribute_hidden SEXP R_thread_export(SEXP pkg, SEXP name)
 {
-    if (!rt_imports || rt_imports == R_NilValue) return R_UnboundValue;
-    SEXP table = findVarInFrame(rt_imports, pkg);
+    if (!rt_task) return R_UnboundValue;
+    SEXP table = findVarInFrame(rt_task, pkg);
     return table == R_UnboundValue ? R_UnboundValue : findVarInFrame(table, name);
 }
 
@@ -824,6 +828,7 @@ static size_t rt_capture_node(RTCapture *c, SEXP x)
             RTBuffer *buffer = rt_new_buffer(g, g->nodes + id);
             void *data = rt_allocate(g, (size_t)len, size);
             buffer->data = data;
+            rt_snapshot_bytes += buffer->bytes;
             rt_copy_atomic(x, data, len);
         } else {
             if (view) MARK_NOT_MUTABLE(x);
@@ -992,7 +997,10 @@ attribute_hidden RTGraph *R_thread_capture_value(SEXP value)
 
 static RTBuffer *rt_buffer(SEXP x)
 {
-    RTBuffer *buffer = R_ExternalPtrAddr(R_altrep_data1(x));
+    SEXP ptr = R_altrep_data1(x);
+    if (R_thread_worker && R_ExternalPtrTag(ptr) != rt_task)
+        error("expired thread input view");
+    RTBuffer *buffer = R_ExternalPtrAddr(ptr);
     if (!buffer) error("released thread vector lease");
     return buffer;
 }
@@ -1121,9 +1129,16 @@ static SEXP rt_restore_atomic(RTRestore *r, size_t id)
         if (n->bytes) memcpy(DATAPTR_RW(value), n->payload, n->bytes);
         return value;
     }
-    SEXP ptr = PROTECT(R_MakeExternalPtr(NULL, R_NilValue, R_NilValue));
-    R_RegisterCFinalizerEx(ptr, rt_lease_finalizer, TRUE);
-    rt_retain(n->buffer);
+    /* The scheduler holds the input and dependency graphs through capture
+       of the result. Only the main interpreter can keep a restored header
+       beyond that interval. A forwarded result acquires its own reference
+       in rt_capture_node, even when it goes straight to a continuation. */
+    SEXP ptr = PROTECT(R_MakeExternalPtr(NULL, rt_task ? rt_task : R_NilValue,
+                                         R_NilValue));
+    if (!R_thread_worker) {
+        R_RegisterCFinalizerEx(ptr, rt_lease_finalizer, TRUE);
+        rt_retain(n->buffer);
+    }
     R_SetExternalPtrAddr(ptr, n->buffer);
     R_altrep_class_t cls = n->type == INTSXP ? rt_integer :
         n->type == REALSXP ? rt_real : n->type == LGLSXP ? rt_logical :
@@ -1236,10 +1251,10 @@ static void rt_finish_restore(RTRestore *r)
         for (RTImport *p = r->graph->imports; p; p = p->next) {
             SEXP pkg = rt_restore_node(r, p->package);
             SEXP name = rt_restore_node(r, p->name);
-            SEXP table = findVarInFrame(rt_imports, pkg);
+            SEXP table = findVarInFrame(rt_task, pkg);
             if (table == R_UnboundValue) {
                 table = PROTECT(R_NewEnv(R_EmptyEnv, TRUE, 9));
-                defineVar(pkg, table, rt_imports);
+                defineVar(pkg, table, rt_task);
                 UNPROTECT(1);
             }
             defineVar(name, rt_restore_node(r, p->value), table);

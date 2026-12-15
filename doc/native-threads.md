@@ -177,7 +177,7 @@ native-boundary detachment will never copy.
 
 Each large buffer has an atomic reference count. The origin indexes pinned
 vectors by identity so several tasks can share one preserved root. The input
-and result graphs and each restored ALTREP view hold independent references.
+and result graphs and each main-thread ALTREP view hold independent references.
 A last drop queues a release record embedded in the resource. Only the origin
 releases its R roots and frees its storage.
 
@@ -186,9 +186,11 @@ the same bridge without copying their payloads. Forwarding a view retains its
 buffer directly, so intermediate task records, unrelated data and wrapper
 objects can be collected. Copy-on-write materialization remains local.
 
-There is no full collection after every tiny task. Workers use normal upstream
-allocation-triggered GC, with a deferred idle collection and an explicit flush
-at an unaudited native boundary.
+The scheduler keeps both input and predecessor graphs alive until result
+capture finishes. Worker views borrow for this interval. A private task
+identity prevents a stale wrapper from dereferencing a former job's buffer.
+Completed reads can release input storage immediately, without waiting for
+worker GC. Workers use normal allocation-triggered GC and deferred idle GC.
 
 ### Captured and private state
 

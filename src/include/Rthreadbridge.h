@@ -23,8 +23,8 @@ RTGraph *R_thread_capture(SEXP expr, SEXP env, int shared);
 void R_thread_restore_task(RTGraph *, SEXP *expr, SEXP *env);
 RTGraph *R_thread_capture_value(SEXP value);
 SEXP R_thread_restore_value(RTGraph *);
-SEXP R_thread_begin_imports(RTGraph *, RTGraph *);
-void R_thread_end_imports(void);
+SEXP R_thread_begin_task(void);
+void R_thread_end_task(void);
 SEXP R_thread_export(SEXP, SEXP);
 void R_thread_bridge_init(RTEnqueue, void *);
 void R_thread_init_calls(SEXP stats);
@@ -52,6 +52,7 @@ int R_thread_graph_borrows_main(const RTGraph *);
 void R_thread_graph_drop(RTGraph *);
 size_t R_thread_pinned_bytes(void);
 size_t R_thread_detached_bytes(void);
+size_t R_thread_snapshot_bytes(void);
 
 /* C descriptor/copy bytes and borrowed atomic-vector bytes, respectively. */
 size_t R_thread_graph_bytes(const RTGraph *);

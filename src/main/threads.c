@@ -303,11 +303,9 @@ static void quiesce(int all)
         }
         condition_wait();
     }
-    /* Flush unreachable views before detaching retained snapshots. Otherwise
-       a recently finished task's dead ALTREP wrappers could force large,
-       unnecessary native-boundary copies. This coordination is only at the
-       unaudited native boundary, never around ordinary R evaluation. */
-    while (!outstanding) {
+    /* Startup and shutdown also wait for idle collection. Worker views
+       borrow for one job, so ordinary native entry needs no worker GC. */
+    while (all) {
         int waiting = 0;
         for (int i = 0; i < worker_count; ++i) {
             if (workers[i].dirty || workers[i].releases)
@@ -606,7 +604,7 @@ static void execute_task(void *data)
 {
     RTExecution *run = data;
     SEXP expr, env;
-    PROTECT(R_thread_begin_imports(run->input, run->dependency));
+    PROTECT(R_thread_begin_task());
     R_thread_restore_task(run->input, &expr, &env);
     PROTECT(expr);
     PROTECT(env);
@@ -630,7 +628,7 @@ attribute_visible int R_thread_worker_execute(RTGraph *input, RTGraph *dependenc
     int show = R_ShowErrorMessages;
     R_ShowErrorMessages = 0;
     Rboolean ok = R_ToplevelExec(execute_task, &run);
-    R_thread_end_imports();
+    R_thread_end_task();
     if (!ok || run.error)
         snprintf(message, capacity, "%s", R_curErrorBuf());
     R_ShowErrorMessages = show;
@@ -985,7 +983,8 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
         return result;
     }
     const char *labels[] = {"backend", "workers", "pending", "max_workers",
-                           "experimental", "pinned_bytes", "detached_bytes", "live_tasks"};
+                           "experimental", "pinned_bytes", "detached_bytes", "live_tasks",
+                           "snapshot_bytes"};
     int n = (int) (sizeof(labels) / sizeof(*labels));
     SEXP result = PROTECT(allocVector(VECSXP, n));
     SEXP names = PROTECT(allocVector(STRSXP, n));
@@ -1002,6 +1001,7 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
     SET_VECTOR_ELT(result, 5, ScalarReal((double) R_thread_pinned_bytes()));
     SET_VECTOR_ELT(result, 6, ScalarReal((double) R_thread_detached_bytes()));
     SET_VECTOR_ELT(result, 7, ScalarInteger(live_tasks));
+    SET_VECTOR_ELT(result, 8, ScalarReal((double) R_thread_snapshot_bytes()));
     UNPROTECT(2);
     return result;
 }
