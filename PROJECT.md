@@ -46,13 +46,61 @@ no promise of a consistent view across two lookups. A worker may keep using
 a value it already obtained even if the caller removes its last binding and
 calls `gc()`. The runtime owns that memory-safety obligation.
 
+## What exists at the review commit
+
+| Call | Execution path |
+| --- | --- |
+| `background(f, x)`, `background(g)` for a bare name already bound to a closure | Direct invocation in the session object space. |
+| `background(g())`, `background({ g })`, `then()`, parallel `mtlapply()` | Snapshot graph and an isolated copy of libR loaded with `dlmopen()`. |
+| `mtlapply()` at width one | Ordinary serial `lapply` evaluator. |
+
+This distinction matters for tests and benchmarks. Check
+`thread_info(job)[["direct"]]`. The paths support different operations.
+The direct path rejects `shared = FALSE` and submission inside a native
+callback. A direct result only needs conversion to a graph if a snapshot
+consumer needs it. Prior snapshot benchmarks say little about direct calls.
+
+Follow one direct call through [threads.c](src/main/threads.c),
+[live.c](src/main/live.c), [envir.c](src/main/envir.c) and
+[memory.c](src/main/memory.c).
+
+1. `submit_closure` preserves a call and a result box. `run_closure`
+   installs supplied values as already evaluated promises and calls
+   `applyClosure`. This also handles a symbol passed as data.
+2. Worker-local lookup uses R frames. At a shared frame, `R_live_lookup`
+   asks the session to run `R_live_resolve` and parks the worker. The session
+   traverses the real environments, marks the result non-mutable and
+   prepends a root to the job. A 64-slot worker cache covers function
+   lookup. Each shared **value** lookup takes another round trip.
+3. `R_live_collect` traces worker allocations only. The session parks direct
+   workers around its generational collection and unaudited native calls.
+4. `R_live_finish_heap` traces the result. `reap_main` calls `R_live_adopt`
+   to link surviving allocations into the session heap. A result already
+   owned by the session needs no worker pages.
+
+### A small measurement that changes the design
+
+I ran the following loop three ways on the existing Linux R 4.6.2 build.
+The body was `s <- 0`, then `for (i in seq_len(n)) s <- s + weight`,
+then `s`. Each call returned 10,240 for `n = 4096L` and `weight = 2.5`.
+
+| Where the loop obtained its weight | Session lookups per call | One job | Four concurrent jobs |
+| --- | ---: | ---: | ---: |
+| Supplied argument | 5 | 1.20 ms | 2.70 ms |
+| Local variable initialized once from the enclosing frame | 6 | 1.17 ms | 2.75 ms |
+| Free variable in the loop | 4,101 | 30.83 ms | 76.12 ms |
+
+Wall time covers submission through all waits. These are medians of five
+warm batches on one i7-8700K with a four-thread pool. Each job does the full
+loop. The existing `libR.so` SHA-256 starts with `e0d75a4e00479322`.
+This is a diagnostic, without a clean rebuild or a stock R comparison.
+The extra 4,096 lookups matter more than the timings. The current design
+adds a session allocation and a synchronization point for each one.
+
 ## Where to resume
 
-The branch already has two paths. Read `src/main/live.c` and the
-`R_live_*` sections of `src/main/{threads,envir,memory}.c` for the direct
-path. Read `src/main/threadbridge.c` for the separate snapshot path.
-Start with `tests/native-thread/live-lookup.R` for the public behavior.
-
-The design review is in progress. Next, trace a lookup and a collection
-through both the release source and the direct path. Identify which thread
-can write each piece of state before selecting the synchronization scheme.
+The design review is in progress. Start with
+[live-lookup.R](tests/native-thread/live-lookup.R) and
+[live-publication.R](tests/native-thread/live-publication.R).
+Next, design a shared read that stays valid across rebinding and collection
+without a session request for every use.
