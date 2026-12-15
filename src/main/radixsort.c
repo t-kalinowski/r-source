@@ -203,7 +203,7 @@ static int nblock[NBLOCK];
 #endif
 
 static int range, xmin; // used by both icount and do_radixsort
-static void setRange(int *x, int n)
+static void setRange(const int *x, int n)
 {
     xmin = NA_INTEGER;
     int xmax = NA_INTEGER;
@@ -249,7 +249,7 @@ static inline int icheck(int x)
 }
 
 
-static void icount(int *x, int *o, int n)
+static void icount(const int *x, int *o, int n)
 /* Counting sort:
    1. Places the ordering into o directly, overwriting whatever was there
    2. Doesn't change x
@@ -429,7 +429,7 @@ static void alloc_xtmp(int n)
 
 static void iradix_r(int *xsub, int *osub, int n, int radix);
 
-static void iradix(int *x, int *o, int n)
+static void iradix(const int *x, int *o, int n)
 /* As icount :
    Places the ordering into o directly, overwriting whatever was there
    Doesn't change x
@@ -633,9 +633,9 @@ static union {
 } u;
 
 static
-unsigned long long dtwiddle(void *p, int i, int order)
+unsigned long long dtwiddle(const void *p, int i, int order)
 {
-    u.d = order * ((double *)p)[i]; // take care of 'order' at the beginning
+    u.d = order * ((const double *)p)[i]; // take care of 'order' at the beginning
     if (R_FINITE(u.d)) {
 	u.ull = (u.d != 0.0) ? u.ull + ((u.ull & dmask1) << 1) : 0;
     } else if (ISNAN(u.d)) {
@@ -649,14 +649,14 @@ unsigned long long dtwiddle(void *p, int i, int order)
     return ((u.ull ^ mask) & dmask2);
 }
 
-static bool dnan(void *p, int i)
+static bool dnan(const void *p, int i)
 {
-    u.d = ((double *) p)[i];
+    u.d = ((const double *)p)[i];
     return (ISNAN(u.d));
 }
 
-static unsigned long long (*twiddle) (void *, int, int);
-static bool(*is_nan) (void *, int);
+static unsigned long long (*twiddle) (const void *, int, int);
+static bool(*is_nan) (const void *, int);
 // the size of the arg type (4 or 8). Just 8 currently until iradix is
 // merged in.
 static size_t colSize = 8;
@@ -669,7 +669,7 @@ static void dradix_r(unsigned char *xsub, int *osub, int n, int radix);
 #define RADIX_BYTE radix
 #endif
 
-static void dradix(unsigned char *x, int *o, int n)
+static void dradix(const unsigned char *x, int *o, int n)
 {
     int radix, nextradix, itmp, thisgrpn, maxgrpn;
     unsigned int *thiscounts;
@@ -1049,7 +1049,7 @@ static void cradix_r(SEXP * xsub, int n, int radix)
 static SEXP *ustr = NULL;
 static int ustr_alloc = 0, ustr_n = 0;
 
-static void cgroup(SEXP * x, int *o, int n)
+static void cgroup(SEXP const *x, int *o, int n)
 // As icount :
 //   Places the ordering into o directly, overwriting whatever was there
 //   Doesn't change x
@@ -1131,7 +1131,7 @@ static void alloc_csort_otmp(int n)
     csort_otmp_alloc = n;
 }
 
-static void csort(SEXP * x, int *o, int n)
+static void csort(SEXP const *x, int *o, int n)
 /*
    As icount :
    Places the ordering into o directly, overwriting whatever was there
@@ -1185,7 +1185,7 @@ static void csort(SEXP * x, int *o, int n)
     // the sort in csort_pre).
 }
 
-static void csort_pre(SEXP * x, int n)
+static void csort_pre(SEXP const *x, int n)
 // Finds ustr and sorts it.  Runs once for each arg (if
 // sortStr == TRUE), then ustr is used by csort within each group ustr
 // is grown on each character arg, to save sorting the same strings
@@ -1277,7 +1277,7 @@ static void csort_pre(SEXP * x, int n)
 // order = 1 is ascending and order=-1 is descending; also takes care
 // of na.last argument with check through 'icheck' Relies on
 // NA_INTEGER == INT_MIN, checked in init.c
-static int isorted(int *x, int n)
+static int isorted(const int *x, int n)
 {
     int i = 1, j = 0;
     // when nalast = NA,
@@ -1333,7 +1333,7 @@ static int isorted(int *x, int n)
 
 // order=1 is ascending and -1 is descending
 // also accounts for nalast=0 (=NA), =1 (TRUE), -1 (FALSE) (in twiddle)
-static int dsorted(double *x, int n)
+static int dsorted(const double *x, int n)
 {
     int i = 1, j = 0;
     unsigned long long prev, this;
@@ -1404,7 +1404,7 @@ static int dsorted(double *x, int n)
 
 // order=1 is ascending and -1 is descending
 // also accounts for nalast=0 (=NA), =1 (TRUE), -1 (FALSE)
-static int csorted(SEXP *x, int n)
+static int csorted(SEXP const *x, int n)
 {
     int i = 1, j = 0, tmp;
     if (nalast == 0) {
@@ -1461,7 +1461,7 @@ static int csorted(SEXP *x, int n)
     return (1);
 }
 
-static void isort(int *x, int *o, int n)
+static void isort(const int *x, int *o, int n)
 {
     if (n <= 2) {
 	// nalast = 0 and n == 2 (check bottom of this file for explanation)
@@ -1477,43 +1477,28 @@ static void isort(int *x, int *o, int n)
 	    return;
 	} else Error("Internal error: isort received n=%d. isorted should have dealt with this (e.g. as a reverse sorted vector) already",n);
     }
-    if (n < N_SMALL && o[0] != -1 && nalast != 0) {
-        // see comment above in iradix_r on N_SMALL=200.
-        /* if not o[0] then can't just populate with 1:n here, since x
-           is changed by ref too (so would need to be copied). */
-        /* pushes inside too. Changes x and o by reference, so not
-           suitable in first arg when o hasn't been populated yet
-           and x is an actual argument (hence check on o[0]). */
-        if (order != 1 || nalast != -1)
-            // so that default case, i.e., order=1, nalast=FALSE will
-            // not be affected (ex: `setkey`)
-            for (int i = 0; i < n; i++)
-                x[i] = icheck(x[i]);
-        iinsert(x, o, n);
+    /* Tighter range (e.g. copes better with a few abnormally large
+       values in some groups), but also, when setRange was once at
+       arg level that caused an extra scan of (long) x
+       first. 10,000 calls to setRange takes just 0.04s
+       i.e. negligible. */
+    setRange(x, n);
+    if (range == NA_INTEGER)
+        Error("Internal error: isort passed all-NA. isorted should have caught this before this point");
+    int *target = (o[0] != -1) ? newo : o;
+    // was range < 10000 for subgroups, but 1e5 for the first
+    // arg, tried to generalise here.  1e4 rather than 1e5 here
+    // because iterated was (thisgrpn < 200 || range > 20000) then
+    // radix a short vector with large range can bite icount when
+    // iterated (BLOCK 4 and 6)
+    if (range <= N_RANGE && range <= n) {
+        icount(x, target, n);
     } else {
-        /* Tighter range (e.g. copes better with a few abnormally large
-           values in some groups), but also, when setRange was once at
-           arg level that caused an extra scan of (long) x
-           first. 10,000 calls to setRange takes just 0.04s
-           i.e. negligible. */
-        setRange(x, n);
-        if (range == NA_INTEGER)
-            Error("Internal error: isort passed all-NA. isorted should have caught this before this point");
-        int *target = (o[0] != -1) ? newo : o;
-        // was range < 10000 for subgroups, but 1e5 for the first
-        // arg, tried to generalise here.  1e4 rather than 1e5 here
-        // because iterated was (thisgrpn < 200 || range > 20000) then
-        // radix a short vector with large range can bite icount when
-        // iterated (BLOCK 4 and 6)
-        if (range <= N_RANGE && range <= n) {
-            icount(x, target, n);
-        } else {
-            iradix(x, target, n);
-        }
+        iradix(x, target, n);
     }
 }
 
-static void dsort(double *x, int *o, int n)
+static void dsort(const double *x, int *o, int n)
 {
     if (n <= 2) {
 	if (nalast == 0 && n == 2) {
@@ -1531,15 +1516,30 @@ static void dsort(double *x, int *o, int n)
 	}
 	Error("Internal error: dsort received n=%d. dsorted should have dealt with this (e.g. as a reverse sorted vector) already",n);
     }
-    if (n < N_SMALL && o[0] != -1 && nalast != 0) {
-	// see comment above in iradix_r re N_SMALL=200,  and isort for o[0]
-	for (int i = 0; i < n; i++)
-	    ((unsigned long long *)x)[i] = twiddle(x, i, order);
-	// have to twiddle here anyways, can't speed up default case
-	// like in isort
-	dinsert((unsigned long long *)x, o, n);
-    } else {
-	dradix((unsigned char *) x, (o[0] != -1) ? newo : o, n);
+    dradix((const unsigned char *)x, (o[0] != -1) ? newo : o, n);
+}
+
+/* Only insertion sorting a small tie group can overwrite the keys.
+   Here x is always a private copy from a secondary column. */
+static void sortGroup(int type, void *x, int *o, int n)
+{
+    bool insert = n > 2 && n < N_SMALL && o[0] != -1 && nalast != 0;
+    switch (type) {
+    case 1:
+        if (!insert) { isort(x, o, n); break; }
+        if (order != 1 || nalast != -1)
+            for (int i = 0; i < n; i++)
+                ((int *)x)[i] = icheck(((int *)x)[i]);
+        iinsert(x, o, n);
+        break;
+    case 2:
+        if (!insert) { dsort(x, o, n); break; }
+        for (int i = 0; i < n; i++)
+            ((unsigned long long *)x)[i] = twiddle(x, i, order);
+        dinsert(x, o, n);
+        break;
+    case 3: csort(x, o, n); break;
+    case 4: cgroup(x, o, n); break;
     }
 }
 
@@ -1548,7 +1548,7 @@ attribute_hidden SEXP do_radixsort(SEXP call, SEXP op, SEXP args, SEXP rho)
     int n = -1, narg = 0, ngrp, tmp, *osub, thisgrpn;
     R_xlen_t nl = n;
     bool isSorted = true, retGrp;
-    void *xd;
+    const void *xd;
     int *o = NULL;
 
     /* ML: FIXME: Here are just two of the dangerous assumptions here */
@@ -1594,7 +1594,7 @@ attribute_hidden SEXP do_radixsort(SEXP call, SEXP op, SEXP args, SEXP rho)
     if (narg != length(decreasing))
 	error(_("length(decreasing) must match the number of order arguments"));
     for (int i = 0; i < narg; i++) {
-	if (LOGICAL(decreasing)[i] == NA_LOGICAL)
+	if (LOGICAL_RO(decreasing)[i] == NA_LOGICAL)
 	    error(_("'decreasing' elements must be TRUE or FALSE"));
     }
     order = asLogical(decreasing) ? -1 : 1;
@@ -1624,7 +1624,7 @@ attribute_hidden SEXP do_radixsort(SEXP call, SEXP op, SEXP args, SEXP rho)
     o = INTEGER(ans);
     if (n > 0)
 	o[0] = -1;
-    xd = DATAPTR(x);
+    xd = DATAPTR_RO(x);
 
     stackgrps = narg > 1 || retGrp;
 
@@ -1718,13 +1718,13 @@ attribute_hidden SEXP do_radixsort(SEXP call, SEXP op, SEXP args, SEXP rho)
     for (int col = 2; col <= narg; col++) {
 	x = CAR(args);
 	args = CDR(args);
-	xd = DATAPTR(x);
+	xd = DATAPTR_RO(x);
 	ngrp = gsngrp[flip];
 	if (ngrp == n && nalast != 0)
 	    break;
 	flipflop();
 	stackgrps = col != narg || retGrp;
-	order = LOGICAL(decreasing)[col - 1] ? -1 : 1;
+	order = LOGICAL_RO(decreasing)[col - 1] ? -1 : 1;
 	switch (TYPEOF(x)) {
 	case INTSXP:
 	case LGLSXP:
@@ -1770,19 +1770,19 @@ attribute_hidden SEXP do_radixsort(SEXP call, SEXP op, SEXP args, SEXP rho)
                        isSorted = false;
                    } else switch (TYPEOF(x)) {
 		    case INTSXP:
-			if (INTEGER(x)[o[i] - 1] == NA_INTEGER) {
+			if (INTEGER_RO(x)[o[i] - 1] == NA_INTEGER) {
 			    isSorted = false;
 			    o[i] = 0;
 			}
 			break;
 		    case LGLSXP:
-			if (LOGICAL(x)[o[i] - 1] == NA_LOGICAL) {
+			if (LOGICAL_RO(x)[o[i] - 1] == NA_LOGICAL) {
 			    isSorted = false;
 			    o[i] = 0;
 			}
 			break;
 		    case REALSXP:
-			if (ISNAN(REAL(x)[o[i] - 1])) {
+			if (ISNAN(REAL_RO(x)[o[i] - 1])) {
 			    isSorted = false;
 			    o[i] = 0;
 			}
@@ -1808,13 +1808,13 @@ attribute_hidden SEXP do_radixsort(SEXP call, SEXP op, SEXP args, SEXP rho)
             //        that point for the first time.
             if (TYPEOF(x) == STRSXP)
                 for (int j = 0; j < thisgrpn; j++)
-                    ((SEXP *) xsub)[j] = ((SEXP *) xd)[o[i++] - 1];
+                    ((SEXP *) xsub)[j] = ((SEXP const *) xd)[o[i++] - 1];
             else if (TYPEOF(x) == REALSXP)
                 for (int j = 0; j < thisgrpn; j++)
-                    ((double *) xsub)[j] = ((double *) xd)[o[i++] - 1];
+                    ((double *) xsub)[j] = ((const double *) xd)[o[i++] - 1];
             else
                 for (int j = 0; j < thisgrpn; j++)
-                    ((int *) xsub)[j] = ((int *) xd)[o[i++] - 1];
+                    ((int *) xsub)[j] = ((const int *) xd)[o[i++] - 1];
                 
             // continue; // BASELINE short circuit timing
             // point. Up to here is the cost of creating xsub.
@@ -1857,13 +1857,7 @@ attribute_hidden SEXP do_radixsort(SEXP call, SEXP op, SEXP args, SEXP rho)
 	    newo[0] = -1;
 	    // may update osub directly, or if not will put the
 	    // result in global newo
-//	    (*g)(xsub, osub, thisgrpn);
-	    switch(fgtype) {
-	    case 1: isort(xsub, osub, thisgrpn); break;
-	    case 2: dsort(xsub, osub, thisgrpn); break;
-	    case 3: csort(xsub, osub, thisgrpn); break;
-	    case 4: cgroup(xsub, osub, thisgrpn); break;
-	    }
+	    sortGroup(fgtype, xsub, osub, thisgrpn);
 	    if (newo[0] != -1) {
 		if (nalast != 0)
 		    for (int j = 0; j < thisgrpn; j++)
