@@ -53,7 +53,7 @@ mtlapply <- function(X, FUN, ...) {
     FUN <- match.fun(FUN)
     if (!is.vector(X) || is.object(X)) X <- as.list(X)
     width <- getOption("threads", 2L)
-    if (!is.numeric(width) || length(width) != 1L ||
+    if (is.object(width) || !is.numeric(width) || length(width) != 1L ||
         is.na(width) || width < 1L || width > 8L ||
         width != as.integer(width))
         stop("options(threads=) must be an integer from 1 to 8")

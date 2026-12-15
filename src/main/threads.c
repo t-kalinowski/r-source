@@ -794,12 +794,14 @@ static void initialize_pool(int count)
 static int requested_threads(void)
 {
     SEXP setting = GetOption1(install("threads"));
-    int n = isNull(setting) ? 2 : asInteger(setting);
-    if (n == NA_INTEGER || n < 1 || n > RT_MAX_WORKERS ||
-        (!isNull(setting) && (XLENGTH(setting) != 1 || asReal(setting) != n)))
+    if (isNull(setting)) return 2;
+    double n;
+    if (OBJECT(setting) || (TYPEOF(setting) != INTSXP && TYPEOF(setting) != REALSXP) ||
+        XLENGTH(setting) != 1 || !R_FINITE(n = asReal(setting)) ||
+        n < 1 || n > RT_MAX_WORKERS || n != (int)n)
         error("options(threads=) must be an integer from 1 to %d in this experimental backend",
               RT_MAX_WORKERS);
-    return n;
+    return (int)n;
 }
 
 static RTTask *get_future(SEXP future)
