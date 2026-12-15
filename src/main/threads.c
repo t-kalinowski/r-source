@@ -620,17 +620,18 @@ static void execute_task(void *data)
     PROTECT(expr);
     PROTECT(env);
     if (run->dependency) {
-        SEXP value = PROTECT(R_thread_restore_value(run->dependency));
-        defineVar(install(".thread_dependency_value"), value, env);
+        SEXP box = PROTECT(R_thread_restore_value(run->dependency));
+        defineVar(install(".thread_dependency_value"), VECTOR_ELT(box, 0), env);
         UNPROTECT(1);
     }
     SEXP wrapper = PROTECT(eval(install(".thread_eval"), R_BaseNamespace));
     SEXP call = PROTECT(lang2(wrapper, expr));
     SEXP outcome = PROTECT(eval(call, env));
-    run->error = !asLogical(VECTOR_ELT(outcome, 0));
+    SEXP failure = VECTOR_ELT(outcome, 0);
+    run->error = failure != R_NilValue;
     if (run->error)
         snprintf(run->message, run->capacity, "%s",
-                 translateChar(STRING_ELT(VECTOR_ELT(outcome, 2), 0)));
+                 translateChar(STRING_ELT(failure, 0)));
     run->result = R_thread_capture_value(VECTOR_ELT(outcome, 1));
     UNPROTECT(6);
 }
@@ -889,29 +890,37 @@ SEXP attribute_hidden do_thread_wait(SEXP call, SEXP op, SEXP args, SEXP rho)
     RTState state = task->state;
     pthread_mutex_unlock(&pool_mutex);
     reap_main();
-    if (state == RT_CANCELLED || state == RT_FAILED) {
+    if (state == RT_CANCELLED || !task->result) {
         SEXP condition;
         if (state == RT_CANCELLED)
             condition = PROTECT(R_makeErrorCondition(call, "thread_error", "thread_cancelled",
                                   0, "background evaluation was cancelled"));
-        else if (task->result) {
-            condition = PROTECT(R_thread_restore_value(task->result));
-            if (XLENGTH(condition) > 1 && isLanguage(VECTOR_ELT(condition, 1)))
-                call = VECTOR_ELT(condition, 1);
-        } else {
+        else {
             const char *kind = task->dependency_failed ? "thread_dependency_error" : NULL;
             condition = PROTECT(R_makeErrorCondition(call, "thread_error", kind,
                                   0, "background evaluation failed: %s", task_error(task)));
         }
         R_signalErrorCondition(condition, call);
     }
-    SEXP cached = R_ExternalPtrProtected(future);
-    if (cached != R_NilValue) return VECTOR_ELT(cached, 0);
-    SEXP box = PROTECT(allocVector(VECSXP, 1));
-    SET_VECTOR_ELT(box, 0, R_thread_restore_value(task->result));
-    R_SetExternalPtrProtected(future, box);
-    UNPROTECT(1);
-    return VECTOR_ELT(box, 0);
+    SEXP box = R_ExternalPtrProtected(future);
+    if (box == R_NilValue) {
+        box = PROTECT(R_thread_restore_value(task->result));
+        /* Cache first. A warning handler can wait on this same future or
+           leave by a nonlocal exit, including under options(warn = 2). */
+        R_SetExternalPtrProtected(future, box);
+        SEXP warnings = PROTECT(VECTOR_ELT(box, 1));
+        SET_VECTOR_ELT(box, 1, R_NilValue);
+        for (R_xlen_t i = 0; i < XLENGTH(warnings); i++)
+            R_signalWarningCondition(VECTOR_ELT(warnings, i));
+        UNPROTECT(2);
+    }
+    SEXP value = VECTOR_ELT(box, 0);
+    if (state == RT_FAILED) {
+        if (XLENGTH(value) > 1 && isLanguage(VECTOR_ELT(value, 1)))
+            call = VECTOR_ELT(value, 1);
+        R_signalErrorCondition(value, call);
+    }
+    return value;
 }
 
 SEXP attribute_hidden do_thread_status(SEXP call, SEXP op, SEXP args, SEXP rho)

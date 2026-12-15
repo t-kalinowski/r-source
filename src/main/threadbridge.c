@@ -754,7 +754,8 @@ static int rt_base_value(SEXP x)
 {
     SEXP cls = getAttrib(x, R_ClassSymbol);
     if (TYPEOF(cls) != STRSXP) return 0;
-    if (TYPEOF(x) == VECSXP && inherits(x, "condition") && inherits(x, "error"))
+    if (TYPEOF(x) == VECSXP && inherits(x, "condition") &&
+        (inherits(x, "error") || inherits(x, "warning")))
         return 1;
     if (XLENGTH(cls) == 2)
         return TYPEOF(x) == INTSXP && !strcmp(CHAR(STRING_ELT(cls, 0)), "ordered") &&

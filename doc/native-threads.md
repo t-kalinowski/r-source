@@ -222,8 +222,9 @@ factors, ordered factors and dates can cross the bridge. Application-specific
 classes and S4 remain unsupported. Debugging source-file attributes are omitted.
 
 Worker session options and RNG state are not inherited from the main session.
-Console output and warning delivery to the caller are not implemented; returned
-values and errors are the supported communication paths in this milestone.
+The first `wait()` on a future signals that job's unhandled warnings on the
+main interpreter, using the caller's warning policy. A continuation receives
+only the predecessor's value. Console output is not forwarded.
 
 ### Native and process effects
 

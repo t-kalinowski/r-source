@@ -6,14 +6,23 @@ background <- function(expr, envir = parent.frame(), shared = TRUE)
 
 wait <- function(future) .Internal(threadWait(future))
 
-# The status bit distinguishes a thrown error from an error object returned
-# as ordinary data. Keep user handlers inside the evaluation boundary.
+# Keep user handlers inside the evaluation boundary. A condition returned
+# as data has no failure message. The inner list is cached by wait().
 .thread_eval <- function(expr) {
-    tryCatch(list(TRUE, expr), error = function(e) {
-        message <- conditionMessage(e)
-        class(e) <- c("thread_error", class(e))
-        list(FALSE, e, message)
-    })
+    failure <- NULL
+    warnings <- list()
+    value <- tryCatch(
+        withCallingHandlers(expr, warning = function(w) {
+            warnings[[length(warnings) + 1L]] <<- w
+            tryInvokeRestart("muffleWarning")
+        }),
+        error = function(e) {
+            failure <<- conditionMessage(e)
+            class(e) <- c("thread_error", class(e))
+            e
+        }
+    )
+    list(failure, list(value, warnings))
 }
 
 resolved <- function(future) .Internal(threadResolved(future))

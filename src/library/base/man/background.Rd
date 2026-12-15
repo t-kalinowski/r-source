@@ -119,6 +119,10 @@ when those fields can cross the bridge. Tracebacks are not collected.
 Cancellation signals \code{thread_cancelled}. If a predecessor failed or
 was cancelled, the dependent signals \code{thread_dependency_error}.
 Both inherit from \code{thread_error}.
+The first \code{wait} on a future signals that job's unhandled warnings
+on the calling thread before returning the result or signaling an error.
+Subsequent waits on the same future do not repeat these warnings.
+A continuation consumes only its predecessor's value.
 \code{resolved} returns whether the future is terminal, and \code{cancel}
 returns whether a request was accepted for a nonterminal future.
 \code{wait_any} returns the one-based position of the earliest completed future
