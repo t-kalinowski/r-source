@@ -124,8 +124,11 @@ One permanent pthread owns one `dlmopen(LM_ID_NEWLM)` instance of the same
 `libR.so`. That instance has its own evaluation contexts, protection stack,
 bytecode stack, error state, symbol/cache tables, allocator, and collector.
 Upstream R evaluation runs on that thread. Initialization occurs on the owning
-thread with signals disabled and the correct native-stack bounds, while the
-main interpreter and other workers are idle. Startup prepares the base and
+thread with asynchronous signals blocked and the correct native-stack bounds.
+The main interpreter waits for startup. Existing workers keep running.
+Each link map has its own libc locale and receives a private copy of the
+environment before R starts. Worker temporary directories live under the
+main session's temporary directory for cleanup at exit. Startup prepares the base and
 `stats` namespaces from the distribution library. It records the exact
 lazy-load promises, resolves their environment index and locks their database
 frames. Only a registered pending promise can fetch its database entry.
@@ -144,8 +147,9 @@ the API and memory contract, not the final portable state-isolation design.
 Already compiled closures and promises retain their bytecode. The bridge
 decodes instructions to portable opcode numbers and re-encodes them with the
 receiving interpreter's instruction addresses; it never shares threaded opcode
-pointers. Worker JIT compilation remains disabled. Uncompiled expressions are
-interpreted, so measurements must distinguish these from warmed compiled code.
+pointers. Before dispatching a parallel map, the caller applies the usual R
+first-call JIT policy to the function once. Workers interpret any remaining
+uncompiled expressions and never start a compiler.
 
 ### No shared R object headers
 
@@ -252,7 +256,7 @@ nonlocal exits. A native callback may submit with `shared = FALSE`. This
 copies even previously imported views at capture time. A continuation inherits
 the same policy. Native callbacks wait only for jobs that may borrow main-heap
 storage, including transitively through a dependency. Detached jobs continue
-running. Pool growth and shutdown still coordinate all workers. Sessions with
+running. Only shutdown waits for all workers. Sessions with
 live custom native connections or custom-allocated vectors reject submission.
 
 This is a correctness policy for the supported runtime, not a security sandbox.

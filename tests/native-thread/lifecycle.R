@@ -30,6 +30,18 @@ if (scenario == "environment") {
         stop("startup changed process environment: ", paste(changed, collapse = ", "))
     }
     stopifnot(identical(before_locale, after_locale))
+} else if (scenario == "resize") {
+    options(threads = 1L)
+    x <- rep(1, 10000L)
+    busy <- background({ sum(x); repeat {} })
+    while (thread_status(busy) == "queued") {}
+    options(threads = 2L)
+    stopifnot(identical(wait(background(42L)), 42L),
+              thread_status(busy) == "running", thread_info()$workers == 2L,
+              thread_info()$pinned_bytes == 8 * length(x), cancel(busy))
+    expect_error(wait(busy), "cancelled")
+    options(threads = 1L)
+    stopifnot(identical(wait(background(7L)), 7L))
 } else if (scenario == "cancellation") {
     # A completed task's input handler must not wait for unrelated work.
     slow <- background(repeat {})

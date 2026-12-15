@@ -14,19 +14,21 @@ import selectors
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 
 SCENARIOS = (
-    "environment", "cancellation", "shutdown", "interrupt_select",
+    "environment", "resize", "cancellation", "shutdown", "interrupt_select",
     "interrupt_barrier", "notification", "fork",
 )
 
 
-def run(rscript, scenario, timeout=25):
+def run(rscript: str, scenario: str, tmpdir: str, timeout: int = 25) -> None:
     program = Path(__file__).with_suffix(".R")
     process = subprocess.Popen(
         [rscript, "--vanilla", str(program), scenario],
+        env=dict(os.environ, TMPDIR=tmpdir),
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         start_new_session=True,
     )
@@ -102,4 +104,8 @@ if __name__ == "__main__":
     for selected in sys.argv[2:] or SCENARIOS:
         if selected not in SCENARIOS:
             sys.exit(f"unknown scenario: {selected}")
-        run(sys.argv[1], selected)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            run(sys.argv[1], selected, tmpdir)
+            leftovers = list(Path(tmpdir).iterdir())
+            if leftovers:
+                raise RuntimeError(f"{selected} leaked temporary files {leftovers}")

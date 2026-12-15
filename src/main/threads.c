@@ -52,7 +52,6 @@ attribute_hidden void R_thread_native_barrier(void)
 #include <fcntl.h>
 #include <time.h>
 #include <errno.h>
-#include <locale.h>
 #include <signal.h>
 #include <sys/eventfd.h>
 #include <R_ext/eventloop.h>
@@ -64,6 +63,10 @@ typedef enum { RT_QUEUED, RT_RUNNING, RT_SUCCESS, RT_FAILED, RT_CANCELLED } RTSt
 typedef struct RTTask RTTask;
 typedef struct RTWorker RTWorker;
 typedef struct { RTTask *head, *tail; } RTQueue;
+typedef struct {
+    char ***environment;
+    const char *home, *tempdir;
+} RTStartup;
 
 struct RTTask {
     RTGraph *input, *result;
@@ -85,7 +88,7 @@ struct RTWorker {
     int initialized, failed, index, dirty, collect_requested;
     char error[RT_ERROR_SIZE];
     void *handle;
-    int (*initialize)(RTEnqueue, void *, char *, size_t);
+    int (*initialize)(RTEnqueue, void *, const RTStartup *, char *, size_t);
     int (*execute)(RTGraph *, RTGraph *, RTGraph **, char *, size_t,
                    int (*)(void *), void *);
     void (*collect)(void);
@@ -290,7 +293,7 @@ static int condition_wait(void)
 static void quiesce(int all)
 {
     if (pool_started && pool_pid != getpid()) return;
-    /* Only startup and shutdown require every interpreter to stop. An
+    /* Only shutdown requires every interpreter to stop. An
        unaudited native call may write through a main-heap pointer. */
     if (!all && !R_thread_pinned_bytes()) return;
     pthread_mutex_lock(&pool_mutex);
@@ -310,7 +313,7 @@ static void quiesce(int all)
         }
         condition_wait();
     }
-    /* Startup and shutdown also wait for idle collection. Worker views
+    /* Shutdown also waits for idle collection. Worker views
        borrow for one job, so ordinary native entry needs no worker GC. */
     while (all) {
         int waiting = 0;
@@ -375,7 +378,9 @@ static void *worker_main(void *data)
     LOAD_WORKER(execute, "R_thread_worker_execute");
     LOAD_WORKER(collect, "R_thread_worker_collect");
 #undef LOAD_WORKER
-    if (!worker->initialize(queue_release, worker, worker->error, sizeof(worker->error)))
+    RTStartup startup = { &environ, R_Home, R_TempDir };
+    if (!worker->initialize(queue_release, worker, &startup,
+                            worker->error, sizeof(worker->error)))
         goto failed;
     pthread_mutex_lock(&pool_mutex);
     worker->initialized = 1;
@@ -567,11 +572,40 @@ static void prepare_namespaces(void *unused)
     R_thread_freeze_bootstrap();
 }
 
+/* A new glibc link map has its own locale and environ variable but may
+   initially reference the host's environment array. Replace the array and
+   strings before any startup code can modify them. The caller waits for
+   initialization, so no other R thread touches the host array here. */
+static int private_environment(const RTStartup *startup)
+{
+    if (&environ == startup->environment) return 0;
+    char **source = *startup->environment;
+    size_t n = 0;
+    while (source[n]) n++;
+    char **copy = calloc(n + 1, sizeof(*copy));
+    if (!copy) return 0;
+    for (size_t i = 0; i < n; i++) {
+        copy[i] = strdup(source[i]);
+        if (!copy[i]) return 0;
+    }
+    environ = copy;
+    /* Keep temporary files below the session directory removed on exit. */
+    return !setenv("R_HOME", startup->home, 1) &&
+           !setenv("TMPDIR", startup->tempdir, 1) &&
+           !setenv("R_DEFAULT_PACKAGES", "NULL", 1) &&
+           !setenv("R_ENABLE_JIT", "0", 1);
+}
+
 /* Called through dlsym ON the worker's permanent OS thread. None of the R
    objects/variables in these functions belong to the original libR instance. */
 attribute_visible int R_thread_worker_initialize(RTEnqueue enqueue, void *origin,
+                                                 const RTStartup *startup,
                                                  char *message, size_t capacity)
 {
+    if (!private_environment(startup)) {
+        snprintf(message, capacity, "cannot isolate worker environment");
+        return 0;
+    }
     snprintf(message, capacity, "worker R initialization failed");
     char *argv[] = {"R-native-thread", "--vanilla", "--silent", "--no-readline",
                     "--no-save", "--no-restore", NULL};
@@ -673,7 +707,6 @@ static void initialize_pool(int count)
     pthread_cond_broadcast(&pool_changed);
     pthread_mutex_unlock(&pool_mutex);
     if (worker_count >= count) return;
-    quiesce(1);
     if (!pool_started) {
         Dl_info info;
         if (!dladdr((void *) R_thread_worker_initialize, &info) || !info.dli_fname)
@@ -695,21 +728,6 @@ static void initialize_pool(int count)
         pool_pid = getpid();
         pool_started = 1;
     }
-    /* Startup invokes process-global locale/environment code. Run it only
-       while the main interpreter is suspended and every worker is idle. */
-    const char *old_defaults = getenv("R_DEFAULT_PACKAGES");
-    char *defaults = old_defaults ? strdup(old_defaults) : NULL;
-    const char *old_jit = getenv("R_ENABLE_JIT");
-    char *jit = old_jit ? strdup(old_jit) : NULL;
-    char *locale = strdup(setlocale(LC_ALL, NULL));
-    if ((old_defaults && !defaults) || (old_jit && !jit) || !locale) {
-        free(defaults);
-        free(jit);
-        free(locale);
-        error("cannot preserve process settings for native thread startup");
-    }
-    setenv("R_DEFAULT_PACKAGES", "NULL", 1);
-    setenv("R_ENABLE_JIT", "0", 1);
     int failed = 0;
     char failure[RT_ERROR_SIZE] = "";
     for (; worker_count < count; ++worker_count) {
@@ -761,11 +779,6 @@ static void initialize_pool(int count)
             break;
         }
     }
-    if (defaults) { setenv("R_DEFAULT_PACKAGES", defaults, 1); free(defaults); }
-    else unsetenv("R_DEFAULT_PACKAGES");
-    if (jit) { setenv("R_ENABLE_JIT", jit, 1); free(jit); }
-    else unsetenv("R_ENABLE_JIT");
-    if (locale) { setlocale(LC_ALL, locale); free(locale); }
     if (failed)
         error("cannot initialize native thread %d: %s", worker_count + 1, failure);
 }
