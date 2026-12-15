@@ -3,6 +3,28 @@
 #include <Rinternals.h>
 #include <R_ext/Rdynload.h>
 #include <R_ext/Visibility.h>
+#include <poll.h>
+#include <unistd.h>
+
+/* Test synchronization only. The driver controls the process pipe and
+   the caller keeps the borrowed event descriptor alive. */
+static SEXP native_ready(SEXP fd) {
+    struct pollfd signal = { Rf_asInteger(fd), POLLIN, 0 };
+    if (poll(&signal, 1, 0) < 0 || (signal.revents & (POLLERR | POLLNVAL)))
+        Rf_error("invalid completion descriptor");
+    return Rf_ScalarLogical((signal.revents & POLLIN) != 0);
+}
+
+static SEXP native_hold(SEXP x, SEXP f) {
+    const double *p = REAL_RO(x);
+    const char marker[] = "HOLDING\n";
+    if (write(STDOUT_FILENO, marker, sizeof(marker) - 1) != sizeof(marker) - 1)
+        Rf_error("could not signal driver");
+    SEXP call = PROTECT(Rf_lang1(f));
+    Rf_eval(call, R_GlobalEnv);
+    UNPROTECT(1);
+    return Rf_ScalarReal(p[0]);
+}
 
 static SEXP native_make(SEXP size) {
     int n = Rf_asInteger(size);
@@ -81,6 +103,8 @@ static SEXP native_worker(SEXP x) {
 
 /* Explicitly self-contained routines. Stock R ignores this export. */
 const R_CallMethodDef attribute_visible R_ThreadCallMethods_v1[] = {
+    {"native_ready", (DL_FUNC) &native_ready, 1},
+    {"native_hold", (DL_FUNC) &native_hold, 2},
     {"native_apply", (DL_FUNC) &native_apply, 2},
     {"native_error", (DL_FUNC) &native_error, 0},
     {"native_pointer", (DL_FUNC) &native_pointer, 0},
@@ -90,6 +114,8 @@ const R_CallMethodDef attribute_visible R_ThreadCallMethods_v1[] = {
     {NULL, NULL, 0}
 };
 static const R_CallMethodDef methods[] = {
+    {"native_ready", (DL_FUNC) &native_ready, 1},
+    {"native_hold", (DL_FUNC) &native_hold, 2},
     {"native_make", (DL_FUNC) &native_make, 1},
     {"native_worker", (DL_FUNC) &native_worker, 1},
     {"native_apply", (DL_FUNC) &native_apply, 2},

@@ -89,11 +89,15 @@ if (scenario == "environment") {
     cancel(future)
     expect_error(wait(future), "cancelled")
 } else if (scenario == "interrupt_barrier") {
-    # Only a task borrowing a main-heap payload holds the native reader gate.
+    # A registered routine holds a raw pointer while calling back into R.
+    # The worker must not acknowledge detachment inside that nested call.
+    library(nativecompat)
+    invisible(native_hold)
+    input <- file("stdin", open = "r")
     x <- rep(1, 1000L)
-    future <- background({ sum(x); repeat {} })
+    future <- background(native_hold(x, function() repeat {}))
     stopifnot(thread_info(future)[["input_shared_bytes"]] == 8000)
-    while (thread_status(future) == "queued") {}
+    stopifnot(identical(readLines(input, n = 1L), "resume"))
     cat("SIGNAL_READY\n")
     caught <- tryCatch({
         # .C enters the native barrier before resolving this missing symbol.

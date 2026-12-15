@@ -354,13 +354,24 @@ external pointer cannot be used as a callback record.
 ### Main interpreter and native callbacks
 
 The main interpreter can keep running ordinary R code. Before an unaudited
-native callback, it pauses dispatch and waits for active readers. Each graph
-records the newest generation of main-heap buffers it references. When a job
-starts, both its input and its predecessor's result are checked against the
-current generation. After readers finish, the caller can redirect each
-remaining buffer to one immutable copy, release its root and advance the
-generation. That preserves queued inputs and retained results even when
-native code writes through a raw pointer to the original.
+native callback it pauses dispatch and requests a checkpoint from active
+readers. Each graph records the newest generation of main-heap buffers it
+references. At dispatch the scheduler checks the job's own input and each
+predecessor result against the current generation. Once every reader has
+paused or finished, the caller redirects each remaining buffer to one
+immutable copy, releases its root, advances the generation and resumes
+the readers. Queued jobs, live readers and retained results all keep their
+original values even if the native code writes through a raw pointer.
+
+The evaluator checks for a pause at its existing interrupt checkpoints.
+Element and region methods consume pointers within the call. A raw data
+pointer can stay live through a nested R call. The worker records that
+exposure and preserves it across nested evaluation. It can clear the
+record when the dispatching expression returns or the bytecode loop
+reaches an instruction boundary. Only a worker with no outstanding
+pointer can pause. A long primitive, a nonlocal exit that leaves the
+record set, or an extension retaining a pointer during an R callback can
+still delay a native write. Task teardown clears the record on all exits.
 
 The gate includes native calls, custom ALTREP methods, C finalizers, user database
 callbacks, S4 method-provider callbacks, and nonstandard host/event callbacks.

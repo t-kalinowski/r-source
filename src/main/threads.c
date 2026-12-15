@@ -24,11 +24,25 @@
 
 /* These ordinary globals are private to one link map. */
 attribute_hidden int R_thread_worker;
+attribute_hidden int R_thread_pointer_live;
 attribute_hidden void (*R_thread_main_native_barrier)(void);
 attribute_hidden void (*R_thread_completion_handler)(void *);
 attribute_hidden void (*R_thread_prepare_exit)(void);
 static int (*worker_cancelled)(void *);
+static void (*worker_checkpoint)(void *);
 static void *worker_cancel_data;
+
+/* Only the evaluator calls this, between expressions or instructions.
+   Raw payload pointers do not survive a bytecode instruction. Preserve
+   any pointer held by an enclosing C caller across nested R evaluation. */
+attribute_hidden void R_thread_eval_interrupt(int pointer_live)
+{
+    if (worker_cancel_data) {
+        R_thread_pointer_live = pointer_live;
+        if (!pointer_live) worker_checkpoint(worker_cancel_data);
+    }
+    R_CheckUserInterrupt();
+}
 
 attribute_hidden void R_thread_check_cancel(void)
 {
@@ -80,6 +94,7 @@ typedef struct { RTTask *head, *tail; } RTQueue;
 typedef struct {
     char ***environment;
     const char *home, *tempdir;
+    void (*checkpoint)(void *);
 } RTStartup;
 
 struct RTTask {
@@ -119,7 +134,9 @@ static pthread_cond_t main_wake = PTHREAD_COND_INITIALIZER;
 static RTWorker workers[RT_MAX_WORKERS];
 static int worker_count, pool_limit, pool_started, outstanding, reaping, shutting_down;
 static const char *worker_failure;
-static int readers, detaching;
+static int readers;
+static atomic_int detaching;
+static pthread_cond_t resume_readers = PTHREAD_COND_INITIALIZER;
 static unsigned long completed_sequence;
 static RTTask *all_tasks, *reap_tasks;
 static RTQueue ready;
@@ -378,11 +395,38 @@ static int condition_wait(pthread_cond_t *condition)
     return pthread_cond_timedwait(condition, &pool_mutex, &until);
 }
 
+static void start_read_locked(RTTask *task)
+{
+    task->borrows_main = R_thread_graph_borrows_main(task->input);
+    for (RTDependency *e = R_thread_dependencies(task->input); e; e = e->next)
+        task->borrows_main |= R_thread_graph_borrows_main(e->result);
+    readers += task->borrows_main;
+}
+
+/* The owner can redirect a buffer while every reader is either finished
+   or parked here. Only an active reader checks the atomic request. The
+   mutex orders all earlier reads before detachment and publishes the new
+   addresses before resumption. Recheck the generation on partial failure. */
+static void reader_checkpoint(void *data)
+{
+    RTTask *task = data;
+    if (!task->borrows_main || !atomic_load_explicit(&detaching, memory_order_relaxed))
+        return;
+    pthread_mutex_lock(&pool_mutex);
+    if (detaching) {
+        --readers;
+        pthread_cond_signal(&main_wake);
+        while (detaching) pthread_cond_wait(&resume_readers, &pool_mutex);
+        start_read_locked(task);
+    }
+    pthread_mutex_unlock(&pool_mutex);
+}
+
 static void quiesce(int all)
 {
     if (pool_started && pool_pid != getpid()) return;
-    /* Only shutdown requires every interpreter to stop. An
-       unaudited native call may write through a main-heap pointer. */
+    /* Only shutdown requires every job to finish. An unaudited native
+       call may write through a main-heap pointer. */
     if (!all && !R_thread_pinned_bytes()) return;
     pthread_mutex_lock(&pool_mutex);
     /* A job queued behind a busy worker has no live data pointers. Freeze
@@ -419,6 +463,7 @@ static void quiesce(int all)
     int ok = !R_thread_pinned_bytes() || R_thread_detach_inputs();
     pthread_mutex_lock(&pool_mutex);
     detaching = 0;
+    pthread_cond_broadcast(&resume_readers);
     dispatch_locked();
     pthread_mutex_unlock(&pool_mutex);
     if (!ok) error("cannot detach shared thread input");
@@ -466,7 +511,7 @@ static void *worker_main(void *data)
     LOAD_WORKER(execute, "R_thread_worker_execute");
     LOAD_WORKER(collect, "R_thread_worker_collect");
 #undef LOAD_WORKER
-    RTStartup startup = { &environ, R_Home, R_TempDir };
+    RTStartup startup = { &environ, R_Home, R_TempDir, reader_checkpoint };
     if (!worker->initialize(queue_release, worker, &startup,
                             worker->error, sizeof(worker->error)))
         goto failed;
@@ -512,10 +557,7 @@ static void *worker_main(void *data)
         task->state = RT_RUNNING;
         if (cancellation_requested(task)) finish_task_locked(task, RT_CANCELLED);
         else {
-            task->borrows_main = R_thread_graph_borrows_main(task->input);
-            for (RTDependency *e = R_thread_dependencies(task->input); e; e = e->next)
-                task->borrows_main |= R_thread_graph_borrows_main(e->result);
-            readers += task->borrows_main;
+            start_read_locked(task);
             pthread_mutex_unlock(&pool_mutex);
             int ok = worker->execute(task->input, &task->result,
                                      &task->worker_copy_bytes,
@@ -728,6 +770,7 @@ attribute_visible int R_thread_worker_initialize(RTEnqueue enqueue, void *origin
         return 0;
     }
     R_thread_bridge_init(enqueue, origin);
+    worker_checkpoint = startup->checkpoint;
     restrict_primitives();
     R_thread_worker = 1;
     return 1;
@@ -771,6 +814,7 @@ attribute_visible int R_thread_worker_execute(RTGraph *input,
     int show = R_ShowErrorMessages;
     R_ShowErrorMessages = 0;
     Rboolean ok = R_ToplevelExec(execute_task, &run);
+    R_thread_pointer_live = 0;
     *copy_bytes = R_thread_end_task();
     if (!ok)
         snprintf(message, capacity, "%s", R_curErrorBuf());

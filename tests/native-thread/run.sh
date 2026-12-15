@@ -30,14 +30,14 @@ echo "PASS loader capacity"
 # Compile once with pristine R. The candidate loads these exact binaries.
 for fixture in nativecompat threadpolicy; do
   cp -R "$thread_tests/fixtures/$fixture" "$thread_tmp/$fixture"
-  "$thread_upstream" CMD INSTALL --no-byte-compile \
+  "$thread_upstream" CMD INSTALL --preclean --no-byte-compile \
     --library="$thread_tmp/library" "$thread_tmp/$fixture" \
     > "$thread_results/install-$fixture.log" 2>&1
 done
 
 for test in width inline-bindings thread-core conditions warnings completion scheduler dependencies lapply-compat map jit bridge-semantics methods stats lazy lazy-list isolation job-state shared-payload compact \
             text characters matrices lapack reductions random distributions regression models local-scope environment-attributes gc-torture nativecompat native-workers exports threadpolicy policy detached queued \
-            events retained-snapshot buffers task-storage metadata worker-copies custom-resource-gates; do
+            events checkpoints retained-snapshot buffers task-storage metadata worker-copies custom-resource-gates; do
   timeout 90 "$thread_rscript" --vanilla "$thread_tests/$test.R" \
     > "$thread_results/$test.log" 2>&1
   echo "PASS $test"

@@ -7,6 +7,7 @@
 #define R_THREAD_INTERNAL_H
 
 extern attribute_hidden int R_thread_worker;
+extern attribute_hidden int R_thread_pointer_live;
 extern attribute_hidden void *R_thread_native_parent;
 extern attribute_hidden int R_thread_custom_connections;
 extern attribute_hidden size_t R_thread_custom_allocations;
@@ -15,6 +16,7 @@ extern attribute_hidden void (*R_thread_completion_handler)(void *);
 extern attribute_hidden void (*R_thread_prepare_exit)(void);
 
 attribute_hidden void R_thread_check_cancel(void);
+attribute_hidden void R_thread_eval_interrupt(int);
 attribute_hidden int R_thread_width(void);
 attribute_hidden void R_thread_reset_rng(void);
 attribute_hidden void R_thread_reset_errors(void);

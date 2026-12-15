@@ -20,7 +20,8 @@ stopifnot(identical(wait(nested), 3), thread_info(nested)[["input_shared_bytes"]
 # Error unwinding must restore the callback depth.
 stopifnot(identical(wait(background(6 * 7)), 42))
 
-# Main-side native writes must wait for all concurrent readers.
+# A native write cannot proceed while a worker can read the original
+# storage. The worker can resume on detached input before it finishes.
 x <- rep(1, 2000000L)
 f <- background({
     n <- 0
@@ -29,7 +30,8 @@ f <- background({
 })
 while (thread_status(f) == "queued") {}
 native_mutate(x, 99)
-stopifnot(resolved(f), x[[1L]] == 99, identical(wait(f), 2000000))
+stopifnot(thread_info()$pinned_bytes == 0, x[[1L]] == 99,
+          identical(wait(f), 2000000))
 
 # Ordinary main evaluation, copy-on-modify and GC continue during work.
 x <- rep(3, 2000000L)

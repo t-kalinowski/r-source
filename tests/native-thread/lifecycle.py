@@ -64,6 +64,9 @@ def run(rscript: str, scenario: str, tmpdir: str, timeout: int = 25) -> None:
                 while b"\n" in buffered:
                     line, _, rest = buffered.partition(b"\n")
                     buffered[:] = rest
+                    if line == b"HOLDING":
+                        process.stdin.write(b"resume\n")
+                        process.stdin.flush()
                     if line == b"SIGNAL_READY":
                         # Let R enter either select() or its native barrier.
                         signal_due = time.monotonic() + 0.2

@@ -122,9 +122,11 @@ future is finalized. Without an argument, the descriptor signals pool
 activity. The normal R input handler and \code{thread_poll} drain only the
 pool descriptor.
 
-Before unaudited main-thread native callbacks, the runtime waits for active
-readers of main-interpreter memory. It detaches any retained buffers,
-including queued inputs, before allowing the native call to proceed.
+Before unaudited main-thread native callbacks, readers of main-interpreter
+memory pause at evaluator checkpoints. The runtime copies each retained
+buffer once and redirects readers to the copy before allowing the native
+call to proceed. A long primitive or a native routine holding a raw pointer
+across an R callback can delay this step until it returns.
 With \code{shared = FALSE}, the worker can keep running during these callbacks.
 A submission from a native callback takes a detached snapshot automatically,
 including a call to \code{mtlapply}. Live custom

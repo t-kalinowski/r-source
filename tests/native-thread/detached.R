@@ -32,7 +32,7 @@ stopifnot(identical(wait(h), 300001), !resolved(slow))
 reader <- background(x)
 while (thread_status(reader) == "queued") {}
 native_mutate(x, 77)
-stopifnot(resolved(reader), wait(reader)[[1L]] == 42, x[[1L]] == 77,
+stopifnot(thread_info()$pinned_bytes == 0, wait(reader)[[1L]] == 42, x[[1L]] == 77,
           !resolved(slow), native_callback(function() cancel(slow)))
 stopifnot(inherits(try(wait(slow), silent = TRUE), "try-error"),
           thread_status(slow) == "cancelled")

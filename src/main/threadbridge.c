@@ -1275,12 +1275,22 @@ static const void *rt_read_data(SEXP x)
     return local == R_NilValue ? rt_buffer(x)->data : DATAPTR_RO(local);
 }
 
+/* An Elt or Get_region call consumes its pointer before returning. A
+   Dataptr caller can keep it across a nested R evaluation. Record that
+   fact until the evaluator that dispatched the caller regains control. */
+static const void *rt_expose_data(SEXP x)
+{
+    if (rt_task && R_altrep_data2(x) == R_NilValue && rt_buffer(x)->generation)
+        R_thread_pointer_live = 1;
+    return rt_read_data(x);
+}
+
 static void *rt_dataptr(SEXP x, Rboolean writable)
 {
     /* An unaudited native caller may keep the first pointer and then
        request write access. Give it a stable, private address from the
        outset. Audited worker code uses read-only pointers as declared. */
-    if (!writable && !R_thread_native_parent) return (void *)rt_read_data(x);
+    if (!writable && !R_thread_native_parent) return (void *)rt_expose_data(x);
     SEXP local = R_altrep_data2(x);
     if (local == R_NilValue) {
         RTBuffer *buffer = rt_buffer(x);
@@ -1299,7 +1309,7 @@ static const void *rt_dataptr_or_null(SEXP x)
 {
     if (R_thread_native_parent && R_altrep_data2(x) == R_NilValue)
         return NULL;
-    return rt_read_data(x);
+    return rt_expose_data(x);
 }
 
 static SEXP rt_duplicate(SEXP x, Rboolean deep)

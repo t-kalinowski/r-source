@@ -1089,7 +1089,7 @@ SEXP eval(SEXP e, SEXP rho)
     /* this is needed even for self-evaluating objects or something like
        'while (TRUE) NULL' will not be interruptable */
     if (++evalcount > 1000) { /* was 100 before 2.8.0 */
-	R_CheckUserInterrupt();
+	R_thread_eval_interrupt(R_thread_pointer_live);
 #ifndef IMMEDIATE_FINALIZERS
 	/* finalizers are run here since this should only be called at
 	   points where running arbitrary code should be safe */
@@ -1127,6 +1127,7 @@ SEXP eval(SEXP e, SEXP rho)
     }
 
     int bcintactivesave = R_BCIntActive;
+    int pointer_live = R_thread_pointer_live;
     R_BCIntActive = 0;
 
     if (!rho)
@@ -1292,6 +1293,7 @@ SEXP eval(SEXP e, SEXP rho)
     R_EvalDepth = depthsave;
     R_Srcref = srcrefsave;
     R_BCIntActive = bcintactivesave;
+    R_thread_pointer_live = pointer_live;
     return (tmp);
 }
 
@@ -6256,9 +6258,9 @@ static int current_opcode = NO_CURRENT_OPCODE;
 static int opcode_counts[OPCOUNT];
 #endif
 
-static void bc_check_sigint(void)
+static void bc_check_sigint(int pointer_live)
 {
-    R_CheckUserInterrupt();
+    R_thread_eval_interrupt(pointer_live);
 #ifndef IMMEDIATE_FINALIZERS
     /* finalizers are run here since this should only be called at
        points where running arbitrary code should be safe */
@@ -6269,7 +6271,7 @@ static void bc_check_sigint(void)
 #define BC_COUNT_DELTA 1023
 #define BC_CHECK_SIGINT() do {			\
 	if (++evalcount > BC_COUNT_DELTA) {	\
-	    bc_check_sigint();			\
+	    bc_check_sigint(pointer_live);	\
 	    evalcount = 0;			\
 	}					\
     } while (0)
@@ -6278,7 +6280,7 @@ static void bc_check_sigint(void)
 #define BC_LOOP_COUNT_MASK 1023
 #define BC_CHECK_SIGINT_LOOP(i) do {		\
 	if ((i & BC_LOOP_COUNT_MASK) == 0) {	\
-	    bc_check_sigint();			\
+	    bc_check_sigint(pointer_live);	\
 	    evalcount = 0;			\
 	}					\
     } while (0)
@@ -7554,6 +7556,7 @@ static SEXP bcEval_loop(struct bcEval_locals *ploc)
   R_BCpc = &currentpc;
 
   static int evalcount = 0;
+  int pointer_live = R_thread_pointer_live;
   BC_CHECK_SIGINT();
 
   BEGIN_MACHINE {
@@ -7562,6 +7565,7 @@ static SEXP bcEval_loop(struct bcEval_locals *ploc)
       if (R_BCFrame == NULL) {
 	  R_BCpc = oldbcpc;
 	  SEXP retvalue = GETSTACK(-1);
+	  R_thread_pointer_live = pointer_live;
 	  return retvalue;
       }
       else if (BCFRAME_CNTXT() == NULL)

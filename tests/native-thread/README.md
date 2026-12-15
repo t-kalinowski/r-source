@@ -56,7 +56,7 @@ make -j4 check
 | `lapply-compat.R`, `map.R` | Serial and parallel mapping semantics, batching, names, dots and failure recovery. |
 | `methods.R`, `stats.R`, `models.R`, `regression.R` | Supported S3, distributions, LAPACK and formula-based model evaluation. |
 | `bridge-semantics.R`, `lazy-list.R`, `shared-payload.R`, `compact.R` | Lexical capture, lazy values, aliases, ownership and large-vector sharing. |
-| `detached.R`, `threadpolicy.R`, `policy.R` | Native callback snapshots, pointer mutation barriers and worker primitive limits. |
+| `checkpoints.R`, `detached.R`, `threadpolicy.R`, `policy.R` | Active-reader checkpoints, native callback snapshots, pointer mutation barriers and worker primitive limits. |
 | `native-workers.R`, `exports.R` | Stock-built opt-in native routines, C condition APIs and package exports. |
 | `events.R`, `lifecycle.py`, `lifecycle.R` | Event descriptors, cancellation, shutdown, SIGINT and fork rejection. |
 | `gc-torture.R`, `custom-resource-gates.R`, `retained-snapshot.R` | GC, custom native resources and input/result lifetime. |
