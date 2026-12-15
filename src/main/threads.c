@@ -109,6 +109,7 @@ typedef struct RTLink {
 } RTLink;
 typedef struct {
     char ***environment;
+    char **source;
     const char *home, *tempdir;
     void (*checkpoint)(void *);
 } RTStartup;
@@ -137,7 +138,7 @@ struct RTTask {
 struct RTWorker {
     pthread_t thread;
     pthread_cond_t wake;
-    int initialized, failed, index, idle, dirty, collect_requested;
+    int initialized, bootstrap, snapshot_state, index, idle, dirty, collect_requested;
     char error[RT_ERROR_SIZE];
     void *handle;
     int (*initialize)(RTEnqueue, void *, const RTStartup *, char *, size_t);
@@ -153,7 +154,9 @@ static pthread_mutex_t pool_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t main_wake = PTHREAD_COND_INITIALIZER;
 static RTWorker workers[RT_MAX_WORKERS];
 static int worker_count, pool_limit, pool_started, outstanding, reaping, shutting_down;
-static const char *worker_failure;
+static int snapshot_count, launched_workers, pending_snapshots;
+static char **snapshot_environment;
+static char snapshot_error[RT_ERROR_SIZE];
 static int readers;
 static atomic_int detaching;
 static pthread_cond_t resume_readers = PTHREAD_COND_INITIALIZER;
@@ -234,6 +237,15 @@ static void wake_worker_locked(RTWorker *worker)
     pthread_cond_signal(&worker->wake);
 }
 
+static RTTask *next_for_worker(RTWorker *worker)
+{
+    if (worker->index >= pool_limit) return NULL;
+    RTTask *next = ready.head;
+    if (worker->index >= snapshot_count)
+        while (next && !next->live) next = next->queue_next;
+    return next;
+}
+
 /* A submission needs at most one additional worker. Each dequeue hands
    remaining work to another idle worker, including a whole fan-out from
    one predecessor. Each worker must also wake for its own release queue. */
@@ -241,7 +253,7 @@ static void dispatch_locked(void)
 {
     if (detaching || !ready.head) return;
     for (int i = 0; i < RT_MAX_WORKERS; ++i)
-        if (workers[i].idle && workers[i].index < pool_limit) {
+        if (workers[i].idle && next_for_worker(&workers[i])) {
             wake_worker_locked(&workers[i]);
             return;
         }
@@ -320,6 +332,7 @@ static void finish_task_locked(RTTask *first, RTState state)
         task->queue_next = NULL;
         task->sequence = ++completed_sequence;
         --outstanding;
+        if (!task->live) --pending_snapshots;
         for (RTLink *e = task->consumers; e; e = e->following) {
             RTTask *child = e->child;
             if (terminal(child->state)) continue;
@@ -719,31 +732,57 @@ static int cancellation_requested(void *data)
     return atomic_load_explicit(&task->cancel, memory_order_relaxed);
 }
 
-static void *worker_main(void *data)
+/* Both loading the isolated libc and initializing its thread-local state
+   must happen on the permanent pthread that will execute snapshot jobs. */
+static int prepare_snapshot(RTWorker *worker)
 {
-    RTWorker *worker = data;
     worker->handle = dlmopen(LM_ID_NEWLM, worker_library, RTLD_NOW | RTLD_LOCAL);
     if (!worker->handle) {
         snprintf(worker->error, sizeof(worker->error),
                  "cannot load isolated libR (check glibc namespace/TLS capacity): %s", dlerror());
-        goto failed;
+        return 0;
     }
 #define LOAD_WORKER(field, symbol) do { \
     *(void **)(&worker->field) = dlsym(worker->handle, symbol); \
     if (!worker->field) { \
         snprintf(worker->error, sizeof(worker->error), "missing %s: %s", \
                  symbol, dlerror()); \
-        goto failed; \
+        return 0; \
     } \
 } while (0)
     LOAD_WORKER(initialize, "R_thread_worker_initialize");
     LOAD_WORKER(execute, "R_thread_worker_execute");
     LOAD_WORKER(collect, "R_thread_worker_collect");
 #undef LOAD_WORKER
-    RTStartup startup = { &environ, R_Home, R_TempDir, reader_checkpoint };
-    if (!worker->initialize(queue_release, worker, &startup,
-                            worker->error, sizeof(worker->error)))
-        goto failed;
+    RTStartup startup = { &environ, snapshot_environment, R_Home, R_TempDir,
+                          reader_checkpoint };
+    return worker->initialize(queue_release, worker, &startup,
+                              worker->error, sizeof(worker->error));
+}
+
+/* A snapshot interpreter must initialize on its permanent pthread. Delay
+   this step until its first task, even if the slot is busy on direct work. */
+static int execute_snapshot(RTWorker *worker, RTTask *task)
+{
+    if (!worker->snapshot_state) {
+        int ok = prepare_snapshot(worker);
+        worker->snapshot_state = ok ? 1 : -1;
+        if (!ok) return 0;
+    }
+    if (worker->snapshot_state < 0) {
+        snprintf(worker->error, sizeof(worker->error), "snapshot interpreter unavailable");
+        return 0;
+    }
+    return worker->execute(task->input, task->slice, &task->result,
+                           &task->worker_copy_bytes, worker->error,
+                           sizeof(worker->error), cancellation_requested, task);
+}
+
+static void *worker_main(void *data)
+{
+    RTWorker *worker = data;
+    if (worker->bootstrap)
+        worker->snapshot_state = prepare_snapshot(worker) ? 1 : -1;
     pthread_cond_init(&worker->wake, NULL);
     pthread_mutex_lock(&pool_mutex);
     worker->initialized = 1;
@@ -770,8 +809,7 @@ static void *worker_main(void *data)
             pthread_cond_signal(&main_wake);
             continue;
         }
-        RTTask *task = !detaching && !live_paused && worker->index < pool_limit ?
-            ready.head : NULL;
+        RTTask *task = !detaching && !live_paused ? next_for_worker(worker) : NULL;
         if (!task) {
             worker->idle = 1;
             if (worker->dirty) {
@@ -792,10 +830,7 @@ static void *worker_main(void *data)
             pthread_mutex_unlock(&pool_mutex);
             int ok = task->live ?
                 R_live_execute(task->live, worker->error, sizeof(worker->error)) :
-                worker->execute(task->input, task->slice, &task->result,
-                                     &task->worker_copy_bytes,
-                                     worker->error, sizeof(worker->error),
-                                     cancellation_requested, task);
+                execute_snapshot(worker, task);
             if (!ok) task->error = strdup(worker->error);
             task->result_shared_bytes = R_thread_graph_shared_bytes(task->result);
             task->result_snapshot_bytes = R_thread_graph_bytes(task->result);
@@ -803,7 +838,7 @@ static void *worker_main(void *data)
             if (task->live) --live_readers;
             else {
                 readers -= task->borrows_main;
-                worker->dirty = 1;
+                worker->dirty = worker->snapshot_state > 0;
             }
             finish_task_locked(task, cancellation_requested(task) ? RT_CANCELLED :
                                ok ? RT_SUCCESS : RT_FAILED);
@@ -812,12 +847,6 @@ static void *worker_main(void *data)
         notify_main();
         pthread_mutex_lock(&pool_mutex);
     }
-failed:
-    pthread_mutex_lock(&pool_mutex);
-    worker->failed = worker->initialized = 1;
-    pthread_cond_signal(&main_wake);
-    pthread_mutex_unlock(&pool_mutex);
-    return NULL;
 }
 
 /* Fail closed: adding a primitive to upstream does not implicitly make it
@@ -948,12 +977,11 @@ static void prepare_namespaces(void *unused)
 
 /* A new glibc link map has its own locale and environ variable but may
    initially reference the host's environment array. Replace the array and
-   strings before any startup code can modify them. The caller waits for
-   initialization, so no other R thread touches the host array here. */
+   strings from a stable copy made by the session thread. */
 static int private_environment(const RTStartup *startup)
 {
     if (&environ == startup->environment) return 0;
-    char **source = *startup->environment;
+    char **source = startup->source;
     size_t n = 0;
     while (source[n]) n++;
     char **copy = calloc(n + 1, sizeof(*copy));
@@ -970,8 +998,7 @@ static int private_environment(const RTStartup *startup)
            !setenv("R_ENABLE_JIT", "0", 1);
 }
 
-/* Called through dlsym ON the worker's permanent OS thread. None of the R
-   objects/variables in these functions belong to the original libR instance. */
+/* Called through dlsym from the worker's permanent pthread. */
 attribute_visible int R_thread_worker_initialize(RTEnqueue enqueue, void *origin,
                                                  const RTStartup *startup,
                                                  char *message, size_t capacity)
@@ -1069,56 +1096,73 @@ attribute_visible int R_thread_worker_execute(RTGraph *input, RTSlice slice,
 
 attribute_visible void R_thread_worker_collect(void) { R_gc(); }
 
-static void grow_pool(int count)
+/* A thread may be busy on a direct job when the first snapshot arrives.
+   Copy the process environment once so a later bootstrap does not race
+   the owner's setenv() or unsetenv(). */
+static void save_environment(void)
 {
-    if (!worker_failure) {
-        /* Workers inherit a blocked asynchronous mask. Keep synchronous
-           faults unblocked. Only the main thread handles signals for R. */
-        sigset_t blocked, previous;
-        sigfillset(&blocked);
-        sigdelset(&blocked, SIGSEGV);
-        sigdelset(&blocked, SIGBUS);
-        sigdelset(&blocked, SIGILL);
-        sigdelset(&blocked, SIGFPE);
-        sigdelset(&blocked, SIGABRT);
-        sigdelset(&blocked, SIGTRAP);
-        int status = pthread_sigmask(SIG_BLOCK, &blocked, &previous);
-        if (status) error("cannot isolate worker signals: %s", strerror(status));
-
-        pthread_attr_t attr;
-        pthread_attr_init(&attr);
-        pthread_attr_setstacksize(&attr, 16 * 1024 * 1024);
-        pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-        int first = worker_count, launched = first;
-        for (; launched < count; ++launched) {
-            RTWorker *worker = &workers[launched];
-            worker->index = RT_MAX_WORKERS; /* inactive until published */
-            status = pthread_create(&worker->thread, &attr, worker_main, worker);
-            if (status) break;
-        }
-        pthread_attr_destroy(&attr);
-        pthread_sigmask(SIG_SETMASK, &previous, NULL);
-
-        /* Wait for every reader of the caller's environment, even when one
-           fails. Loader capacity can run out in any order. Give successful
-           workers consecutive indices so a smaller pool remains usable. */
-        pthread_mutex_lock(&pool_mutex);
-        for (int i = first; i < launched; i++) {
-            RTWorker *worker = &workers[i];
-            while (!worker->initialized)
-                pthread_cond_wait(&main_wake, &pool_mutex);
-            if (!worker->failed) worker->index = worker_count++;
-            else if (!worker_failure) worker_failure = worker->error;
-        }
-        pthread_mutex_unlock(&pool_mutex);
-        if (status) error("cannot create native thread: %s", strerror(status));
+    size_t n = 0, bytes = 0;
+    while (environ[n]) bytes += strlen(environ[n++]) + 1;
+    snapshot_environment = malloc((n + 1) * sizeof(char *) + bytes);
+    if (!snapshot_environment) error("cannot save native thread environment");
+    char *p = (char *)(snapshot_environment + n + 1);
+    for (size_t i = 0; i < n; i++) {
+        size_t len = strlen(environ[i]) + 1;
+        snapshot_environment[i] = memcpy(p, environ[i], len);
+        p += len;
     }
-    if (worker_failure)
-        error("cannot initialize %d native threads (%d available): %s",
-              count, worker_count, worker_failure);
+    snapshot_environment[n] = NULL;
 }
 
-static void initialize_pool(int count)
+static void grow_pool(int count, int snapshot)
+{
+    /* Workers inherit a blocked asynchronous mask. Keep synchronous
+       faults unblocked. Only the main thread handles signals for R. */
+    sigset_t blocked, previous;
+    sigfillset(&blocked);
+    sigdelset(&blocked, SIGSEGV);
+    sigdelset(&blocked, SIGBUS);
+    sigdelset(&blocked, SIGILL);
+    sigdelset(&blocked, SIGFPE);
+    sigdelset(&blocked, SIGABRT);
+    sigdelset(&blocked, SIGTRAP);
+    int status = pthread_sigmask(SIG_BLOCK, &blocked, &previous);
+    if (status) error("cannot isolate worker signals: %s", strerror(status));
+
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, 16 * 1024 * 1024);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    int first = launched_workers;
+    for (; launched_workers < count; ++launched_workers) {
+        RTWorker *worker = &workers[launched_workers];
+        worker->index = RT_MAX_WORKERS;
+        worker->bootstrap = snapshot;
+        status = pthread_create(&worker->thread, &attr, worker_main, worker);
+        if (status) break;
+    }
+    pthread_attr_destroy(&attr);
+    pthread_sigmask(SIG_SETMASK, &previous, NULL);
+
+    /* Put any slots without loader capacity at the end. Those pthreads
+       remain usable for direct closure calls at the full requested width. */
+    pthread_mutex_lock(&pool_mutex);
+    int available = first;
+    for (int i = first; i < launched_workers; ++i) {
+        RTWorker *worker = &workers[i];
+        while (!worker->initialized) pthread_cond_wait(&main_wake, &pool_mutex);
+        if (worker->snapshot_state >= 0) worker->index = available++;
+        else if (!snapshot_error[0]) strcpy(snapshot_error, worker->error);
+    }
+    worker_count = available;
+    if (snapshot) snapshot_count = available;
+    for (int i = first; i < launched_workers; ++i)
+        if (workers[i].snapshot_state < 0) workers[i].index = available++;
+    pthread_mutex_unlock(&pool_mutex);
+    if (status) error("cannot create native thread: %s", strerror(status));
+}
+
+static void initialize_pool(int count, int snapshot)
 {
     if (R_thread_worker) error("nested background submission is not supported; use then()");
     if (R_thread_custom_connections)
@@ -1149,9 +1193,23 @@ static void initialize_pool(int count)
         pool_pid = getpid();
         pool_started = 1;
     }
-    if (count > worker_count) grow_pool(count);
-    if (pool_limit != count) {
+    /* Growing the pool through an event subscription or a direct
+       submission must also unblock already queued snapshot work. */
+    if (!snapshot && count > pool_limit && count > snapshot_count && !snapshot_error[0]) {
         pthread_mutex_lock(&pool_mutex);
+        snapshot = pending_snapshots > 0;
+        pthread_mutex_unlock(&pool_mutex);
+    }
+    if (snapshot && !snapshot_environment) save_environment();
+    if (count > launched_workers && !(snapshot && snapshot_error[0]))
+        grow_pool(count, snapshot);
+    if (snapshot && snapshot_error[0] && count > snapshot_count)
+        error("cannot initialize %d native threads (%d available): %s",
+              count, snapshot_count, snapshot_error);
+    if (pool_limit != count || (snapshot && count > snapshot_count)) {
+        pthread_mutex_lock(&pool_mutex);
+        if (count > worker_count) worker_count = count;
+        if (snapshot && count > snapshot_count) snapshot_count = count;
         pool_limit = count;
         dispatch_locked();
         pthread_mutex_unlock(&pool_mutex);
@@ -1241,7 +1299,7 @@ static SEXP submit_closure(SEXP fun, SEXP values)
     if (TYPEOF(fun) != CLOSXP) error("expected a closure for background evaluation");
     if (R_thread_native_parent)
         error("cannot start a shared-heap worker inside a native callback");
-    initialize_pool(R_thread_width());
+    initialize_pool(R_thread_width(), 0);
     reap_main();
     SEXP klass = PROTECT(mkString("thread_future"));
     SEXP future = PROTECT(new_future(klass));
@@ -1299,7 +1357,7 @@ static SEXP submit(SEXP expr, SEXP env, int shared, SEXP values, R_xlen_t size)
        Its native frame can retain or write pointers after submission.
        Snapshot these inputs before returning control to that frame. */
     if (R_thread_native_parent) shared = 0;
-    initialize_pool(R_thread_width());
+    initialize_pool(R_thread_width(), 1);
     reap_main();
     /* Allocate all R objects before publication; a GC error cannot leave an
        inaccessible live task. The bridge cleans up failed capture itself. */
@@ -1345,6 +1403,7 @@ static SEXP submit(SEXP expr, SEXP env, int shared, SEXP values, R_xlen_t size)
         all_tasks = task;
         ++live_tasks;
         ++outstanding;
+        ++pending_snapshots;
         schedule_task_locked(task);
         failed |= task->dependency_failed;
     }
@@ -1573,7 +1632,7 @@ SEXP attribute_hidden do_thread_events(SEXP call, SEXP op, SEXP args, SEXP rho)
     check_future_process();
     SEXP tag = install("native_thread_events");
     if (PRIMVAL(op) == 0) {
-        initialize_pool(R_thread_width());
+        initialize_pool(R_thread_width(), 0);
         R_thread_trust_finalizer(event_set_finalizer);
         SEXP handle = PROTECT(R_MakeExternalPtr(NULL, tag, R_NilValue));
         R_RegisterCFinalizerEx(handle, event_set_finalizer, TRUE);
@@ -1630,7 +1689,7 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
     if (PRIMVAL(op) == 0) {
         if (CAR(args) != R_NilValue)
             return ScalarInteger(future_descriptor(CAR(args)));
-        initialize_pool(R_thread_width());
+        initialize_pool(R_thread_width(), 0);
         return ScalarInteger(notification_pipe[0]);
     }
     if (PRIMVAL(op) == 1) {
@@ -1660,13 +1719,13 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
     }
     const char *labels[] = {"backend", "workers", "pending", "max_workers",
                            "experimental", "pinned_bytes", "detached_bytes", "live_tasks",
-                           "snapshot_bytes"};
+                           "snapshot_bytes", "snapshot_workers"};
     int n = (int) (sizeof(labels) / sizeof(*labels));
     SEXP result = PROTECT(allocVector(VECSXP, n));
     SEXP names = PROTECT(allocVector(STRSXP, n));
     for (int i = 0; i < n; ++i) SET_STRING_ELT(names, i, mkChar(labels[i]));
     setAttrib(result, R_NamesSymbol, names);
-    SET_VECTOR_ELT(result, 0, mkString("linux-glibc-isolated-libR"));
+    SET_VECTOR_ELT(result, 0, mkString("linux-glibc"));
     SET_VECTOR_ELT(result, 1, ScalarInteger(worker_count));
     pthread_mutex_lock(&pool_mutex);
     int pending = outstanding;
@@ -1678,6 +1737,7 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
     SET_VECTOR_ELT(result, 6, ScalarReal((double) R_thread_detached_bytes()));
     SET_VECTOR_ELT(result, 7, ScalarInteger(live_tasks));
     SET_VECTOR_ELT(result, 8, ScalarReal((double) R_thread_snapshot_bytes()));
+    SET_VECTOR_ELT(result, 9, ScalarInteger(snapshot_count));
     UNPROTECT(2);
     return result;
 }

@@ -26,6 +26,9 @@ echo "PASS startup"
 GLIBC_TUNABLES=glibc.rtld.nns=3 timeout 30 "$thread_rscript" --vanilla \
   "$thread_tests/capacity.R" > "$thread_results/capacity.log" 2>&1
 echo "PASS loader capacity"
+GLIBC_TUNABLES=glibc.rtld.nns=3 timeout 30 "$thread_rscript" --vanilla \
+  "$thread_tests/live-pool.R" > "$thread_results/live-pool.log" 2>&1
+echo "PASS shared-heap pool"
 
 # Compile once with pristine R. The candidate loads these exact binaries.
 for fixture in nativecompat threadpolicy; do

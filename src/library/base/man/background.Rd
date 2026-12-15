@@ -50,8 +50,10 @@ thread_poll()
 }
 \details{
 The pool size is controlled by \code{options(threads = n)}, with a default of
-two and a prototype limit of eight. Pool startup is synchronous. Subsequent
-submission returns a future while the main interpreter can continue.
+two and a prototype limit of eight. The caller starts the native threads.
+Direct calls do not load isolated interpreters. Snapshot jobs initialize
+these on the pool threads and require sufficient glibc loader capacity.
+Submission returns a future while the main interpreter can continue.
 
 \strong{Function calls.} In \code{background(f, x)}, the submitting
 interpreter evaluates the supplied arguments once. The worker calls
@@ -220,7 +222,8 @@ in the supplied list, or \code{NULL} for an empty list.
 a list with one element per completed registration, in unspecified order
 across futures. Registrations of one future retain their original order.
 \code{thread_status} returns a status string. \code{thread_info()} reports
-pool size, pending work, live task records (including retained futures),
+pool size, slots enabled for snapshot work (\code{snapshot_workers}),
+pending work, live task records (including retained futures),
 the current bytes of pinned main-interpreter
 storage (\code{pinned_bytes}), current buffers copied or packed by
 the main interpreter (\code{snapshot_bytes}) and cumulative bytes copied at native
