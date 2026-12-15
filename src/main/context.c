@@ -111,6 +111,20 @@
 #include <Defn.h>
 #include <Internal.h>
 
+/* Native code can re-enter R with writable pointers into the heap. Mark
+   the outer call's enclosing R context. Normal return clears the marker.
+   R_jumpctxt clears it only if the transfer exits that native call. */
+attribute_hidden void *R_thread_native_parent;
+
+attribute_hidden void R_thread_enter_native(R_thread_native_scope *scope)
+{
+    scope->active = !R_thread_worker && !R_thread_native_parent;
+    if (scope->active) {
+        R_THREAD_MAIN_BARRIER();
+        R_thread_native_parent = R_GlobalContext;
+    }
+}
+
 /* R_run_onexits - runs the conexit/cend code for all contexts from
    R_GlobalContext down to but not including the argument context.
    This routine does not stop at a CTXT_TOPLEVEL--the code that
@@ -171,7 +185,6 @@ static void R_restore_globals(RCNTXT *cptr)
 {
     R_PPStackTop = cptr->cstacktop;
     R_GCEnabled = cptr->gcenabled;
-    R_thread_native_depth = cptr->thread_native_depth;
     R_BCIntActive = cptr->bcintactive;
     R_BCpc = cptr->bcpc;
     R_BCbody = cptr->bcbody;
@@ -228,6 +241,15 @@ NORET attribute_hidden void R_jumpctxt(RCNTXT * targetcptr, int mask, SEXP val)
     R_run_onexits(cptr);
     R_Visible = savevis;
 
+    if (R_thread_native_parent) {
+        for (RCNTXT *c = R_GlobalContext; c; c = c->nextcontext) {
+            if (c == R_thread_native_parent) {
+                R_thread_native_parent = NULL;
+                break;
+            }
+            if (c == cptr) break;
+        }
+    }
     R_ReturnedValue = val;
     R_GlobalContext = cptr;
     R_restore_globals(R_GlobalContext);
@@ -254,7 +276,6 @@ void begincontext(RCNTXT * cptr, int flags,
 		  SEXP promargs, SEXP callfun)
 {
     cptr->cstacktop = R_PPStackTop;
-    cptr->thread_native_depth = R_thread_native_depth;
     cptr->gcenabled = R_GCEnabled;
     cptr->relpc = R_BCRelPC(R_BCbody, R_BCpc);
     cptr->bcpc = R_BCpc;

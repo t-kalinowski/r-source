@@ -1254,9 +1254,7 @@ typedef struct {
 /* Primitive Access Macros */
 #define PRIMOFFSET(x)	((x)->u.primsxp.offset)
 #define SET_PRIMOFFSET(x,v)	(((x)->u.primsxp.offset)=(v))
-#define R_PRIMFUN_RAW(x)	(R_FunTab[(x)->u.primsxp.offset].cfun)
-#define PRIMFUN(x) (R_thread_worker ? \
-    (R_thread_check_primitive(x), R_PRIMFUN_RAW(x)) : R_PRIMFUN_RAW(x))
+#define PRIMFUN(x)	(R_FunTab[(x)->u.primsxp.offset].cfun)
 #define PRIMNAME(x)	(R_FunTab[(x)->u.primsxp.offset].name)
 #define PRIMVAL(x)	(R_FunTab[(x)->u.primsxp.offset].code)
 #define PRIMARITY(x)	(R_FunTab[(x)->u.primsxp.offset].arity)
@@ -1346,9 +1344,7 @@ typedef struct VECREC *VECP;
 int (PRIMOFFSET)(SEXP x);
 void (SET_PRIMOFFSET)(SEXP x, int v);
 
-#define R_PRIMFUN_RAW(x)	(R_FunTab[PRIMOFFSET(x)].cfun)
-#define PRIMFUN(x) (R_thread_worker ? \
-    (R_thread_check_primitive(x), R_PRIMFUN_RAW(x)) : R_PRIMFUN_RAW(x))
+#define PRIMFUN(x)	(R_FunTab[PRIMOFFSET(x)].cfun)
 #define PRIMNAME(x)	(R_FunTab[PRIMOFFSET(x)].name)
 #define PRIMVAL(x)	(R_FunTab[PRIMOFFSET(x)].code)
 #define PRIMARITY(x)	(R_FunTab[PRIMOFFSET(x)].arity)
@@ -1435,7 +1431,6 @@ typedef struct RCNTXT {
     void *vmax;		        /* top of R_alloc stack */
     int intsusp;                /* interrupts are suspended */
     int gcenabled;		/* R_GCEnabled value */
-    int thread_native_depth;    /* native callback nesting at entry */
     int bcintactive;            /* R_BCIntActive value */
     SEXP bcbody;                /* R_BCbody value */
     void* bcpc;                 /* R_BCpc value */

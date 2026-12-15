@@ -329,7 +329,7 @@ int R_wait_usec = 0; /* 0 means no timeout */
 void (* Rg_PolledEvents)(void) = nop;
 int Rg_wait_usec = 0;
 
-void R_thread_run_polled_events(int graphics)
+attribute_hidden void R_thread_run_polled_events(int graphics)
 {
     if (R_thread_worker) return;
     void (*callback)(void) = graphics ? Rg_PolledEvents : R_PolledEvents;

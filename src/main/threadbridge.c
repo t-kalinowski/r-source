@@ -888,13 +888,13 @@ static RTGraph *rt_capture(SEXP value, SEXP environment, int task, int shared)
     return capture.graph;
 }
 
-attribute_visible RTGraph *R_thread_capture(SEXP expr, SEXP env, int shared)
+attribute_hidden RTGraph *R_thread_capture(SEXP expr, SEXP env, int shared)
 {
     if (TYPEOF(env) != ENVSXP) error("thread capture requires an environment");
     return rt_capture(expr, env, 1, shared);
 }
 
-attribute_visible RTGraph *R_thread_capture_value(SEXP value)
+attribute_hidden RTGraph *R_thread_capture_value(SEXP value)
 { return rt_capture(value, R_NilValue, 0, 1); }
 
 static RTBuffer *rt_buffer(SEXP x)
@@ -1154,7 +1154,7 @@ static void rt_lock_environments(RTRestore *r)
     }
 }
 
-attribute_visible void R_thread_restore_task(RTGraph *g, SEXP *expr, SEXP *env)
+attribute_hidden void R_thread_restore_task(RTGraph *g, SEXP *expr, SEXP *env)
 {
     if (!g || !g->task) error("not a thread task snapshot");
     SEXP cache = PROTECT(allocVector(VECSXP, (R_xlen_t)g->count));
@@ -1169,7 +1169,7 @@ attribute_visible void R_thread_restore_task(RTGraph *g, SEXP *expr, SEXP *env)
     UNPROTECT(2);
 }
 
-attribute_visible SEXP R_thread_restore_value(RTGraph *g)
+attribute_hidden SEXP R_thread_restore_value(RTGraph *g)
 {
     if (!g) error("missing thread result snapshot");
     SEXP cache = PROTECT(allocVector(VECSXP, (R_xlen_t)g->count));

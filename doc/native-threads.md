@@ -14,10 +14,10 @@ compatibility, dynamic evaluation, S3/S4 dispatch, portable subinterpreters, and
 IDE/Shiny integration remain incomplete. Unsupported operations produce errors.
 There is no interpreter lock around ordinary worker evaluation.
 
-The serial interpreter retains its upstream object layout and public C API.
-The private internal `RCNTXT` layout changes to save native callback scope;
-extensions depending on private interpreter structures are not covered by that
-public API compatibility goal.
+The serial interpreter retains the upstream evaluator, `SEXPREC` and
+`RCNTXT` layouts and public C API. Native entry records the enclosing R
+context of the outer callback. Normal return or a jump past that context
+clears the marker. A jump caught inside the callback keeps it active.
 The validation report records compatibility checks and measurements; it does not
 claim universal binary compatibility or negligible performance overhead.
 
@@ -124,8 +124,10 @@ One permanent pthread owns one `dlmopen(LM_ID_NEWLM)` instance of the same
 bytecode stack, error state, symbol/cache tables, allocator, and collector.
 Upstream R evaluation runs on that thread. Initialization occurs on the owning
 thread with signals disabled and the correct native-stack bounds, while the
-main interpreter and other workers are idle. Trusted base lazy loading completes
-before the worker operation policy is enabled.
+main interpreter and other workers are idle. Startup prepares the base and
+`stats` namespaces from the distribution library. It records the exact
+lazy-load promises, resolves their environment index and locks their database
+frames. Only a registered pending promise can fetch its database entry.
 
 This isolates existing global variables without changing exported R data
 symbols to TLS or changing `SEXPREC`. It also duplicates runtime metadata and
@@ -167,15 +169,16 @@ native-boundary detachment will never copy.
 
 ### Lifetime and result transfer
 
-Graphs have atomic leases. A local ALTREP finalizer drops a lease and queues its
-final release to the originating interpreter. Only that interpreter releases its
-R roots and frees its allocator-owned descriptor storage.
+Each large buffer has an atomic reference count. The origin indexes pinned
+vectors by identity so several tasks can share one preserved root. The input
+and result graphs and each restored ALTREP view hold independent references.
+A last drop queues a release record embedded in the resource. Only the origin
+releases its R roots and frees its storage.
 
 Worker-created large, ordinary materialized atomic-vector results return through
-the same bridge without copying their payloads. A result that retains an imported view stores a
-forwarding descriptor, preserving the entire input lease chain. Copy-on-write
-materialization remains local. Thread-local collectors reclaim private objects;
-idle collection eventually releases dead views even when no further jobs arrive.
+the same bridge without copying their payloads. Forwarding a view retains its
+buffer directly, so intermediate task records, unrelated data and wrapper
+objects can be collected. Copy-on-write materialization remains local.
 
 There is no full collection after every tiny task. Workers use normal upstream
 allocation-triggered GC, with a deferred idle collection and an explicit flush
@@ -211,17 +214,21 @@ values and errors are the supported communication paths in this milestone.
 
 ### Native and process effects
 
-Worker primitive dispatch uses an allowlist keyed by the actual primitive
-offset, including interpreted and bytecode dispatch. Arbitrary `.Call`, `.C`,
+At worker startup the runtime replaces unsupported entries in that worker's
+private primitive dispatch table with one error handler. Ordinary serial and
+worker evaluation use the unmodified upstream dispatch path. Arbitrary `.Call`, `.C`,
 `.Fortran`, and `.External` entry points, process-global effects, loading,
 graphics, and unaudited callbacks are rejected. There is no package-name opt-in
 that pretends to establish arbitrary C code's thread safety.
 
 The main interpreter can keep running ordinary R code. Before an unaudited
-native callback, it waits for readers, flushes unreachable views, and detaches
-retained input payloads. This matters even after a future finishes: a raw C write
-to the original input must not change a retained result snapshot. Forwarding
-descriptors make detachment visible through dependent/result views.
+native callback, it pauses dispatch and waits for active readers. Each graph
+records the newest generation of main-heap buffers it references. When a job
+starts, both its input and its predecessor's result are checked against the
+current generation. After readers finish, the caller can redirect each
+remaining buffer to one immutable copy, release its root and advance the
+generation. That preserves queued inputs and retained results even when
+native code writes through a raw pointer to the original.
 
 The gate includes native calls, custom ALTREP methods, C finalizers, user database
 callbacks, S4 method-provider callbacks, and nonstandard host/event callbacks.

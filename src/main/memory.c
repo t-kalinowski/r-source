@@ -1495,7 +1495,7 @@ static int thread_finalizer_trusted(R_CFinalizer_t fn)
     return 0;
 }
 
-attribute_visible void R_thread_trust_finalizer(R_CFinalizer_t fn)
+attribute_hidden void R_thread_trust_finalizer(R_CFinalizer_t fn)
 {
     if (!fn || thread_finalizer_trusted(fn)) return;
     if (thread_trusted_finalizer_count == 64)
@@ -2688,7 +2688,7 @@ attribute_hidden SEXP R_mkEVPROMISE_NR(SEXP expr, SEXP val)
 /* support for custom allocators that allow vectors to be allocated
    using non-standard means such as COW mmap() */
 
-attribute_visible size_t R_thread_custom_allocations = 0;
+attribute_hidden size_t R_thread_custom_allocations = 0;
 
 typedef struct {
     R_allocator_t *allocator;
@@ -4887,7 +4887,7 @@ Rboolean (NO_SPECIAL_SYMBOLS)(SEXP b) { return (Rboolean) NO_SPECIAL_SYMBOLS(CHK
 /* Might want to not hide for experimentation without rebuilding R - LT */
 attribute_hidden int (PRIMVAL)(SEXP x) { return PRIMVAL(CHK(x)); }
 attribute_hidden CCODE (PRIMFUN)(SEXP x) { return PRIMFUN(CHK(x)); }
-attribute_hidden void (SET_PRIMFUN)(SEXP x, CCODE f) { R_PRIMFUN_RAW(CHK(x)) = f; }
+attribute_hidden void (SET_PRIMFUN)(SEXP x, CCODE f) { PRIMFUN(CHK(x)) = f; }
 
 /* for use when testing the write barrier */
 attribute_hidden int (IS_BYTES)(SEXP x) { return IS_BYTES(CHK(x)); }

@@ -73,14 +73,14 @@ NORET void R_Suicide(const char *s) {
 }
 void R_ShowMessage(const char *s)
 {
-    R_thread_native_scope scope = {0, 0};
+    R_thread_native_scope scope = {0};
     if (ptr_R_ShowMessage != Rstd_ShowMessage) R_thread_enter_native(&scope);
     ptr_R_ShowMessage(s);
     R_thread_leave_native(&scope);
 }
 int R_ReadConsole(const char *prompt, unsigned char *buf, int len, int addtohistory)
 {
-    R_thread_native_scope scope = {0, 0};
+    R_thread_native_scope scope = {0};
     if (ptr_R_ReadConsole != Rstd_ReadConsole) R_thread_enter_native(&scope);
     int result = ptr_R_ReadConsole(prompt, buf, len, addtohistory);
     R_thread_leave_native(&scope);
@@ -88,7 +88,7 @@ int R_ReadConsole(const char *prompt, unsigned char *buf, int len, int addtohist
 }
 void R_WriteConsoleEx(const char *buf, int len, int otype)
 {
-    R_thread_native_scope scope = {0, 0};
+    R_thread_native_scope scope = {0};
     if (ptr_R_WriteConsole) {
 	if (ptr_R_WriteConsole != Rstd_WriteConsole) R_thread_enter_native(&scope);
 	ptr_R_WriteConsole(buf, len);
@@ -101,7 +101,7 @@ void R_WriteConsoleEx(const char *buf, int len, int otype)
 void R_WriteConsole(const char *buf, int len) { R_WriteConsoleEx(buf, len, 0); }
 void R_ResetConsole(void)
 {
-    R_thread_native_scope scope = {0, 0};
+    R_thread_native_scope scope = {0};
     if (ptr_R_ResetConsole != Rstd_ResetConsole) R_thread_enter_native(&scope);
     ptr_R_ResetConsole();
     R_thread_leave_native(&scope);
@@ -109,7 +109,7 @@ void R_ResetConsole(void)
 #ifndef HAVE_AQUA
 void R_FlushConsole(void)
 {
-    R_thread_native_scope scope = {0, 0};
+    R_thread_native_scope scope = {0};
     if (ptr_R_FlushConsole != Rstd_FlushConsole) R_thread_enter_native(&scope);
     ptr_R_FlushConsole();
     R_thread_leave_native(&scope);
@@ -117,14 +117,14 @@ void R_FlushConsole(void)
 #endif
 void R_ClearerrConsole(void)
 {
-    R_thread_native_scope scope = {0, 0};
+    R_thread_native_scope scope = {0};
     if (ptr_R_ClearerrConsole != Rstd_ClearerrConsole) R_thread_enter_native(&scope);
     ptr_R_ClearerrConsole();
     R_thread_leave_native(&scope);
 }
 void R_Busy(int which)
 {
-    R_thread_native_scope scope = {0, 0};
+    R_thread_native_scope scope = {0};
     if (ptr_R_Busy != Rstd_Busy) R_thread_enter_native(&scope);
     ptr_R_Busy(which);
     R_thread_leave_native(&scope);
@@ -141,7 +141,7 @@ attribute_hidden
 int R_ShowFiles(int nfile, const char **file, const char **headers,
 		const char *wtitle, Rboolean del, const char *pager)
 {
-    R_thread_native_scope scope = {0, 0};
+    R_thread_native_scope scope = {0};
     if (ptr_R_ShowFiles != Rstd_ShowFiles) R_thread_enter_native(&scope);
     int result = ptr_R_ShowFiles(nfile, file, headers, wtitle, del, pager);
     R_thread_leave_native(&scope);
@@ -151,7 +151,7 @@ int R_ShowFiles(int nfile, const char **file, const char **headers,
 attribute_hidden
 int R_ChooseFile(int _new,  char *buf, int len)
 {
-    R_thread_native_scope scope = {0, 0};
+    R_thread_native_scope scope = {0};
     if (ptr_R_ChooseFile != Rstd_ChooseFile) R_thread_enter_native(&scope);
     int result = ptr_R_ChooseFile(_new, buf, len);
     R_thread_leave_native(&scope);

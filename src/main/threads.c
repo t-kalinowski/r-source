@@ -21,6 +21,27 @@
 #define R_INTERFACE_PTRS 1
 #include <Rinterface.h>
 
+/* These ordinary globals are private to one link map. */
+attribute_hidden int R_thread_worker;
+attribute_hidden void (*R_thread_main_native_barrier)(void);
+attribute_hidden void (*R_thread_completion_handler)(void *);
+attribute_hidden void (*R_thread_prepare_exit)(void);
+static int (*worker_cancelled)(void *);
+static void *worker_cancel_data;
+
+attribute_hidden void R_thread_check_cancel(void)
+{
+    if (worker_cancelled && worker_cancelled(worker_cancel_data))
+        error("background computation cancelled");
+}
+
+attribute_hidden void R_thread_native_barrier(void)
+{
+    if (R_thread_worker)
+        error("native extension calls are not supported in a background interpreter");
+    R_THREAD_MAIN_BARRIER();
+}
+
 #if defined(__linux__) && defined(__GLIBC__) && defined(HAVE_PTHREAD)
 #define R_NATIVE_THREADS 1
 #include <pthread.h>
@@ -424,6 +445,104 @@ failed:
     return NULL;
 }
 
+/* Fail closed: adding a primitive to upstream does not implicitly make it
+ * available to a worker. The accepted primitives operate on the isolated
+ * heap, or dispatch R code through this same gate. Process state, connections,
+ * devices, package loading and debugging are excluded. The .Call and lazy
+ * database entry points check the identity of each registered target.
+ *
+ * This is an initial compatibility policy, not a claim that every omitted
+ * primitive is unsafe. Captured environments have locked bindings; the
+ * operations that could undo those locks or change their parents are not
+ * available until explicit environment ownership checks cover them. */
+static const char * const thread_primitives[] = {
+    "if", "while", "for", "repeat", "break", "next", "return", "function",
+    "<-", "=", "<<-", "{", "(", "switch", ".Internal", ".Primitive",
+    "call", "quote", "substitute", "missing", "nargs", "on.exit",
+    "forceAndCall", "Recall", "delayedAssign", "as.function.default",
+    "do.call", "eval", "expression", "withVisible", "invisible", "UseMethod", "NextMethod",
+    "stop", "warning", "gettext", "ngettext", ".addCondHands",
+    ".resetCondHands", ".signalCondition", ".dfltStop", ".dfltWarn",
+    ".addRestart", ".getRestart", ".invokeRestart", ".addTryHandlers",
+    "geterrmessage", "seterrmessage", "interruptsSuspended",
+    "C_tryCatchHelper", "getOption",
+    "+", "-", "*", "/", "^", "%%", "%/%", "==", "!=", "<", "<=", ">=",
+    ">", "&", "|", "!", "&&", "||", ":", "~", "all", "any",
+    ".subset", ".subset2", "[", "[[", "$", "[<-", "[[<-", "$<-",
+    "...elt", "...length", "...names", "length", "length<-", "lengths",
+    "c", "list", "vector", "complex", "matrix", "array", "diag", "row",
+    "col", "unlist", "cbind", "rbind", "drop", "rep", "rep.int",
+    "rep_len", "seq.int", "seq_len", "seq_along", "sequence",
+    "oldClass", "oldClass<-", "class", ".class2", "class<-", "unclass",
+    "names", "names<-", "dimnames", "dimnames<-", "dim", "dim<-",
+    "attributes", "attributes<-", "attr", "attr<-", "levels<-",
+    "all.names", "comment", "comment<-", "identical", "typeof",
+    "assign", "list2env", "remove", "exists",
+    "duplicated", "unique", "anyDuplicated", "anyNA", "which",
+    "which.min", "which.max", "pmin", "pmax", "match", "pmatch",
+    "charmatch", "match.call", "split", "asplit", "lapply", "vapply",
+    "mapply", "rapply", "islistfactor",
+    "round", "signif", "log", "log10", "log2", "abs", "floor", "ceiling",
+    "sqrt", "sign", "trunc", "exp", "expm1", "log1p", "cos", "sin", "tan",
+    "acos", "asin", "atan", "cosh", "sinh", "tanh", "acosh", "asinh",
+    "atanh", "lgamma", "gamma", "digamma", "trigamma", "cospi", "sinpi",
+    "tanpi", "atan2", "lbeta", "beta", "lchoose", "choose", "psigamma",
+    "Re", "Im", "Mod", "Arg", "Conj", "sum", "min", "max", "prod", "mean",
+    "range", "cumsum", "cumprod", "cummax", "cummin", "colSums",
+    "colMeans", "rowSums", "rowMeans", "tabulate", "findInterval",
+    "as.character", "as.integer", "as.double", "as.numeric", "as.complex",
+    "as.logical", "as.raw", "as.call", "storage.mode<-",
+    "asCharacterFactor", "as.vector", "paste", "paste0", "nchar", "nzchar",
+    "substr", "substr<-", "startsWith", "endsWith", "strrep", "strtoi",
+    "sprintf", "make.unique", "charToRaw", "rawToChar", "rawShift",
+    "intToBits", "numToBits", "numToInts", "rawToBits", "packBits",
+    "utf8ToInt", "intToUtf8", "validUTF8", "validEnc", "Encoding",
+    "setEncoding", "enc2native", "enc2utf8", "str2lang", "str2expression",
+    "is.null", "is.logical", "is.integer", "is.double", "is.complex",
+    "is.character", "is.symbol", "is.name", "is.environment", "is.list",
+    "is.pairlist", "is.expression", "is.raw", "is.object", "isS4",
+    "is.numeric", "is.matrix", "is.array", "is.atomic", "is.recursive",
+    "is.call", "is.language", "is.function", "is.single", "is.na",
+    "is.nan", "is.finite", "is.infinite", "is.vector",
+    "emptyenv", "baseenv", "environment<-",
+    "sys.parent", "sys.call", "sys.frame", "sys.nframe", "sys.calls",
+    "sys.frames", "sys.on.exit", "sys.parents", "sys.function",
+    "parent.frame", "args", "formals", "body", "bodyCode", "environment",
+    "environmentName", "new.env", "parent.env", "topenv",
+    "lockEnvironment", "environmentIsLocked", "lockBinding",
+    "bindingIsLocked", "makeActiveBinding", "bindingIsActive",
+    "activeBindingFunction", "getBindingType", "delayedBindingExpression",
+    "delayedBindingEnvironment", "forcedBindingExpression", "dotsExist",
+    "getDotType", "dotDelayedExpression", "dotDelayedEnvironment",
+    "dotForcedExpression", "dotsLength", "dotsNames", "dotsElt",
+    "isNamespaceEnv", "getRegisteredNamespace", "isRegisteredNamespace",
+    "getNamespaceValue", "::", ":::", "inherits", ".Call", "lazyLoadDBfetch",
+    "sort", "is.unsorted", "sorted_fpass", "psort", "qsort", "radixsort",
+    "wrap_meta", "tryWrap", "deparse", "make.names",
+    "order", "rank", "t.default", "aperm", "xtfrm", "shortRowNames",
+    "copyDFattr", "bitwiseAnd", "bitwiseNot", "bitwiseOr", "bitwiseXor",
+    "bitwiseShiftL", "bitwiseShiftR", "gc", "gcinfo", "gctorture",
+    "gctorture2", "gc.time", "memory.profile", "Sys.getpid"
+};
+
+static SEXP deny_primitive(SEXP call, SEXP op, SEXP args, SEXP rho)
+{
+    error("primitive '%s' is not supported in a background interpreter",
+          PRIMNAME(op));
+}
+
+/* Each worker has its own dispatch table. Patch this copy once at startup
+   so both the serial and worker interpreters use the upstream evaluator. */
+static void restrict_primitives(void)
+{
+    size_t n = sizeof(thread_primitives) / sizeof(thread_primitives[0]);
+    for (FUNTAB *entry = R_FunTab; entry->name; entry++) {
+        size_t i = 0;
+        while (i < n && strcmp(entry->name, thread_primitives[i])) i++;
+        if (i == n) entry->cfun = deny_primitive;
+    }
+}
+
 static void quiet_console(const char *text, int len, int type)
 { (void) text; (void) len; (void) type; }
 
@@ -488,7 +607,8 @@ attribute_visible int R_thread_worker_initialize(RTEnqueue enqueue, void *origin
     if (!R_ToplevelExec(prepare_namespaces, NULL)) return 0;
     R_thread_bridge_init(enqueue, origin);
     R_LockEnvironment(R_GlobalEnv, TRUE);
-    R_thread_set_worker(1, NULL, NULL);
+    restrict_primitives();
+    R_thread_worker = 1;
     return 1;
 }
 
@@ -519,14 +639,16 @@ attribute_visible int R_thread_worker_execute(RTGraph *input, RTGraph *dependenc
         int (*cancel)(void *), void *cancel_data)
 {
     RTExecution run = {input, dependency, NULL, 0};
-    R_thread_set_worker(1, cancel, cancel_data);
+    worker_cancelled = cancel;
+    worker_cancel_data = cancel_data;
     int show = R_ShowErrorMessages;
     R_ShowErrorMessages = 0;
     Rboolean ok = R_ToplevelExec(execute_task, &run);
     if (!ok || run.error)
         snprintf(message, capacity, "%s", R_curErrorBuf());
     R_ShowErrorMessages = show;
-    R_thread_set_worker(1, NULL, NULL);
+    worker_cancelled = NULL;
+    worker_cancel_data = NULL;
     *result = run.result;
     return ok && !run.error;
 }
@@ -565,7 +687,7 @@ static void initialize_pool(int count)
         R_thread_trust_finalizer(future_finalizer);
         R_thread_completion_handler = drain_notifications;
         addInputHandler(R_InputHandlers, notification_pipe[0], drain_notifications, XActivity);
-        R_thread_set_native_barrier(native_barrier);
+        R_thread_main_native_barrier = native_barrier;
         R_thread_prepare_exit = shutdown_pool;
         pool_pid = getpid();
         pool_started = 1;
@@ -693,7 +815,7 @@ static void future_finalizer(SEXP future)
 static SEXP submit(SEXP expr, SEXP env, RTTask *dependency, int shared)
 {
     if (TYPEOF(env) != ENVSXP) error("'envir' must be an environment");
-    if (shared && R_thread_native_depth)
+    if (shared && R_thread_native_parent)
         error("cannot share inputs from a native callback; use background(..., shared = FALSE)");
     initialize_pool(requested_threads());
     reap_main();

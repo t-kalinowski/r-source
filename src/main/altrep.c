@@ -70,7 +70,7 @@ static void thread_untrust_altrep_class(SEXP cls)
 	}
 }
 
-attribute_visible void R_thread_trust_altrep_class(SEXP cls)
+attribute_hidden void R_thread_trust_altrep_class(SEXP cls)
 {
     if (thread_altrep_class_trusted(cls)) return;
     if (thread_trusted_altrep_class_count == 64)

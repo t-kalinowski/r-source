@@ -130,7 +130,7 @@ attribute_hidden int R_OutputCon; /* used in printutils.c */
  * writable native pointers. Until those dispatch sites all carry scopes,
  * the scheduler refuses new background work while one is registered.
  * Track identity separately to keep the public Rconn structure unchanged. */
-attribute_visible int R_thread_custom_connections = 0;
+attribute_hidden int R_thread_custom_connections = 0;
 typedef struct thread_custom_connection {
     Rconnection connection;
     struct thread_custom_connection *next;
