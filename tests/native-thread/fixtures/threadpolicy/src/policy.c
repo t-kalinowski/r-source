@@ -118,7 +118,12 @@ static SEXP native_custom_stats(void) {
 /* Deliberately bypass copy-on-modify, as reference-oriented native code can. */
 static SEXP native_mutate(SEXP x, SEXP value) {
     if (TYPEOF(x) != REALSXP || XLENGTH(x) == 0) Rf_error("expected nonempty double vector");
-    REAL(x)[0] = Rf_asReal(value);
+    const double *available = REAL_OR_NULL(x);
+    const double *read = REAL_RO(x);
+    double *write = REAL(x);
+    if ((available && available != read) || read != write)
+        Rf_error("read-only and writable data addresses differ");
+    write[0] = Rf_asReal(value);
     return R_NilValue;
 }
 static SEXP native_callback(SEXP f) {

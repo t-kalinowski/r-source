@@ -270,6 +270,12 @@ storage, including transitively through a dependency. Detached jobs continue
 running. Only shutdown waits for all workers. Sessions with
 live custom native connections or custom-allocated vectors reject submission.
 
+On a returned view, an unaudited callback's first data pointer request
+materializes a private vector even for read-only access. A later writable
+request must return the same address. The optional pointer query returns
+`NULL` until the private vector exists. This keeps the original immutable
+storage available to continuations.
+
 This is a correctness policy for the supported runtime, not a security sandbox.
 Arbitrary native code can bypass any in-process protection. Existing native code
 that starts unsupervised threads and retains/writes R pointers is outside the

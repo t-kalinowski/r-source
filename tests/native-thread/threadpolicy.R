@@ -6,6 +6,14 @@ x <- rep(1, 10000L)
 native_mutate(x, 2)
 stopifnot(x[[1L]] == 2)
 
+# A package built with stock R can request read-only and writable pointers
+# in either order. A retained continuation still sees the original input.
+f <- background(rep(3, 10000L))
+x <- wait(f)
+next_value <- then(f, identity)
+native_mutate(x, 4)
+stopifnot(x[1L] == 4, identical(wait(next_value), rep(3, 10000L)))
+
 # A native callback may not publish work then continue using raw R pointers.
 nested <- tryCatch(native_callback(function() background(1 + 2)),
                    error = identity)

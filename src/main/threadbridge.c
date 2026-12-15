@@ -1044,7 +1044,10 @@ static const void *rt_read_data(SEXP x)
 
 static void *rt_dataptr(SEXP x, Rboolean writable)
 {
-    if (!writable) return (void *)rt_read_data(x);
+    /* An unaudited native caller may keep the first pointer and then
+       request write access. Give it a stable, private address from the
+       outset. Audited worker code uses read-only pointers as declared. */
+    if (!writable && !R_thread_native_parent) return (void *)rt_read_data(x);
     SEXP local = R_altrep_data2(x);
     if (local == R_NilValue) {
         RTBuffer *buffer = rt_buffer(x);
@@ -1060,7 +1063,11 @@ static void *rt_dataptr(SEXP x, Rboolean writable)
 }
 
 static const void *rt_dataptr_or_null(SEXP x)
-{ return rt_read_data(x); }
+{
+    if (R_thread_native_parent && R_altrep_data2(x) == R_NilValue)
+        return NULL;
+    return rt_read_data(x);
+}
 
 static SEXP rt_duplicate(SEXP x, Rboolean deep)
 {
