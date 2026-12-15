@@ -46,6 +46,65 @@ no promise of a consistent view across two lookups. A worker may keep using
 a value it already obtained even if the caller removes its last binding and
 calls `gc()`. The runtime owns that memory-safety obligation.
 
+## Proposed ownership model
+
+Keep the direct path. One object space means an R pointer, a symbol, a
+sentinel such as `R_NilValue` and an environment have the same identity in
+every interpreter. Allocation and collection can still be private.
+
+| From | To | Rule while a worker runs |
+| --- | --- | --- |
+| Session | Session | Normal R references. Only the session changes shared bindings. |
+| Worker | Same worker | Normal R references, mutation and copy-on-modify. |
+| Worker | Session | Borrow an existing `SEXP`. The session keeps it reachable. |
+| Session or another worker | Worker's private pages | Forbidden until ownership transfers. |
+
+Four rules should cover the fast path.
+
+1. **One writer per object.** Each allocator owns disjoint pages. The
+   worker checks the destination before writing, including through a
+   cached binding location. It treats every foreign value as shared for
+   copy-on-modify. A private variable may contain a shared value.
+2. **Separate the name from the value.** Only the environment owner
+   follows mutable binding cells. A reader receives the selected value.
+   It never retains a writable cell or a pointer into a hash chain.
+3. **Keep a borrowed value alive until its last possible use.** Root the
+   invocation before enqueueing. Register additional values on demand
+   before handing them to a worker. Keep those roots through result
+   publication or discard, including after cancellation is requested.
+4. **Publish only finished graphs.** A worker stops mutating its result
+   before the session adopts it. Other interpreters may then borrow it
+   under the same rules as any session value.
+
+### Why a borrow works
+
+In [Defn.h](src/include/Defn.h), a closure carries formals, a body and
+an environment. For an ordinary lexical variable the symbol is a key.
+The association with a value lives in a frame. Base bindings use the
+symbol's value slot. Keeping a closure reachable keeps its environment
+alive, including **current** bindings. Rebinding can remove the only edge
+to a previously read object.
+
+For example, suppose `held <- x` runs on the worker. The caller then does
+`rm(x); gc(); x <- replacement`. The worker still needs the old value for
+`held`. A subsequent lookup can obtain the replacement. I observed both
+vectors survive this sequence, including collection after dropping the
+future, on the build measured below.
+
+The useful part of the weak-reference intuition is local to the worker
+collector. It stops marking at an edge into the session. The session
+collector must see a strong root for the duration of the borrow. R's
+`NewWeakRef` in [memory.c](src/main/memory.c) accepts only certain key
+types, and reachability through a weak reference alone cannot supply
+this guarantee. No new R weak-reference object is needed.
+
+One root suffices for the stable contents of an ordinary list. Crossing a
+mutable edge inside it, such as reading `x$env$current`, needs a new
+borrow of the selected value. Passing an environment preserves identity.
+It never freezes its contents. An ordinary vector needs neither a local
+header nor an ALTREP wrapper. A worker that writes a vector first makes
+its own copy using R's regular replacement machinery.
+
 ## What exists at the review commit
 
 | Call | Execution path |
@@ -102,5 +161,5 @@ adds a session allocation and a synchronization point for each one.
 The design review is in progress. Start with
 [live-lookup.R](tests/native-thread/live-lookup.R) and
 [live-publication.R](tests/native-thread/live-publication.R).
-Next, design a shared read that stays valid across rebinding and collection
-without a session request for every use.
+Next, choose how a worker can reuse a shared lookup without caching an
+unsafe location. Account for mutations hidden in apparently read-only code.
