@@ -39,6 +39,30 @@ thread_poll <- function() invisible(.Internal(threadPoll()))
 
 thread_info <- function(future = NULL) .Internal(threadInfo(future))
 
+# Multiplex independent, one-shot subscriptions on a single readable fd.
+# The set keeps futures alive for precisely as long as it watches them.
+thread_events <- function() {
+    handle <- .Internal(threadEvents())
+    pending <- new.env(parent = emptyenv())
+    add <- function(future, data = future) {
+        force(data)
+        key <- as.character(.Internal(threadWatch(handle, future)))
+        item <- pending[[key]]
+        pending[[key]] <- list(future, c(item[[2L]], list(data)))
+        invisible(NULL)
+    }
+    poll <- function() {
+        if (!length(pending)) return(list())
+        keys <- as.character(.Internal(threadReady(handle, length(pending))))
+        if (!length(keys)) return(list())
+        ready <- lapply(keys, function(key) pending[[key]][[2L]])
+        rm(list = keys, envir = pending)
+        unlist(ready, recursive = FALSE, use.names = FALSE)
+    }
+    list(fd = attr(handle, "fd"), add = add, poll = poll,
+         pending = function() length(pending))
+}
+
 # Use the same scheduler edges as ordinary calls to wait() in background().
 # A continuation also inherits its predecessor's input sharing policy.
 then <- function(future, FUN, ...) {

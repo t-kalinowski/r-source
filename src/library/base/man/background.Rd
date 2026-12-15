@@ -9,6 +9,7 @@
 \alias{thread_status}
 \alias{thread_info}
 \alias{thread_event_fd}
+\alias{thread_events}
 \alias{thread_poll}
 \alias{print.thread_future}
 \title{Experimental Native Thread Evaluation}
@@ -29,6 +30,7 @@ mtlapply(X, FUN, ...)
 thread_status(future)
 thread_info(future = NULL)
 thread_event_fd(future = NULL)
+thread_events()
 thread_poll()
 }
 \arguments{
@@ -126,6 +128,15 @@ future is finalized. Without an argument, the descriptor signals pool
 activity. The normal R input handler and \code{thread_poll} drain only the
 pool descriptor.
 
+Use \code{events <- thread_events()} to watch many futures with a single
+event loop registration. Watch \code{events$fd} for readability. Register
+each future with \code{events$add(future, data = future)}. The set retains
+the future and the supplied data until \code{events$poll()} returns the
+data for completed futures. Polling never blocks and leaves unfinished
+registrations in the set. A future can have multiple registrations in the
+same set or in independent sets. Keep the set alive while watching its
+descriptor and never read or close the descriptor directly.
+
 Before unaudited main-thread native callbacks, readers of main-interpreter
 memory pause at evaluator checkpoints. The runtime copies each retained
 buffer once and redirects readers to the copy before allowing the native
@@ -160,6 +171,11 @@ returns whether a request was accepted for a nonterminal future.
 \code{wait_any} returns the one-based position of the earliest completed future
 in the supplied list, or \code{NULL} for an empty list.
 \code{mtlapply} returns an ordered list with input names preserved.
+\code{thread_events} returns a list containing the borrowed descriptor
+\code{fd} and functions \code{add}, \code{poll} and \code{pending}.
+\code{pending()} counts distinct watched futures. \code{poll()} returns
+a list with one element per completed registration, in unspecified order
+across futures. Registrations of one future retain their original order.
 \code{thread_status} returns a status string. \code{thread_info()} reports
 pool size, pending work, live task records (including retained futures),
 the current bytes of pinned main-interpreter
@@ -194,6 +210,16 @@ f <- background(sum(1:1000000), shared = FALSE)
 later::later_fd(function(ready) {
     if (isTRUE(ready)) print(wait(f))
 }, readfds = thread_event_fd(f))
+
+events <- thread_events()
+events$add(background(1L))
+events$add(background(2L))
+on_ready <- function(ready) {
+    stopifnot(isTRUE(ready))
+    for (job in events$poll()) print(wait(job))
+    if (events$pending()) later::later_fd(on_ready, readfds = events$fd)
+}
+later::later_fd(on_ready, readfds = events$fd)
 }
 }
 \keyword{programming}

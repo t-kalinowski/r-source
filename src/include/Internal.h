@@ -263,6 +263,7 @@ SEXP do_thread_status(SEXP, SEXP, SEXP, SEXP);
 SEXP do_thread_cancel(SEXP, SEXP, SEXP, SEXP);
 SEXP do_thread_wait_any(SEXP, SEXP, SEXP, SEXP);
 SEXP do_thread_info(SEXP, SEXP, SEXP, SEXP);
+SEXP do_thread_events(SEXP, SEXP, SEXP, SEXP);
 SEXP do_lazyLoadDBfetch(SEXP, SEXP, SEXP, SEXP);
 SEXP do_lazyLoadDBflush(SEXP, SEXP, SEXP, SEXP);
 SEXP do_lazyLoadDBinsertValue(SEXP call, SEXP op, SEXP args, SEXP env);

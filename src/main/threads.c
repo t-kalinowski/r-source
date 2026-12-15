@@ -84,6 +84,7 @@ attribute_hidden int R_thread_width(void)
 #include <errno.h>
 #include <signal.h>
 #include <sys/eventfd.h>
+#include <sys/epoll.h>
 #include <R_ext/eventloop.h>
 
 #define RT_ERROR_SIZE 4096
@@ -1189,25 +1190,91 @@ SEXP attribute_hidden do_thread_wait_any(SEXP call, SEXP op, SEXP args, SEXP rho
     }
 }
 
+static int future_descriptor(SEXP future)
+{
+    RTTask *task = get_future(future);
+    /* Registration and terminal transitions use the same lock.
+       A late subscriber gets an already-readable descriptor. */
+    pthread_mutex_lock(&pool_mutex);
+    if (task->event_fd < 0)
+        task->event_fd = eventfd(terminal(task->state), EFD_NONBLOCK | EFD_CLOEXEC);
+    int fd = task->event_fd;
+    pthread_mutex_unlock(&pool_mutex);
+    if (fd < 0) error("cannot create a future notification descriptor");
+    return fd;
+}
+
+/* Each event loop owns an independent, pollable set. Only the main
+   interpreter touches the set. Workers signal the same level-triggered
+   eventfd regardless of the number of subscribers. */
+static void event_set_finalizer(SEXP handle)
+{
+    int *fd = R_ExternalPtrAddr(handle);
+    if (!fd) return;
+    close(*fd);
+    free(fd);
+    R_ClearExternalPtr(handle);
+}
+
+SEXP attribute_hidden do_thread_events(SEXP call, SEXP op, SEXP args, SEXP rho)
+{
+    checkArity(op, args);
+    check_future_process();
+    SEXP tag = install("native_thread_events");
+    if (PRIMVAL(op) == 0) {
+        initialize_pool(R_thread_width());
+        R_thread_trust_finalizer(event_set_finalizer);
+        SEXP handle = PROTECT(R_MakeExternalPtr(NULL, tag, R_NilValue));
+        R_RegisterCFinalizerEx(handle, event_set_finalizer, TRUE);
+        int *fd = malloc(sizeof(int));
+        if (!fd) error("cannot allocate thread event set");
+        *fd = epoll_create1(EPOLL_CLOEXEC);
+        if (*fd == -1) {
+            free(fd);
+            error("cannot create thread event set");
+        }
+        R_SetExternalPtrAddr(handle, fd);
+        SEXP descriptor = PROTECT(ScalarInteger(*fd));
+        setAttrib(handle, install("fd"), descriptor);
+        UNPROTECT(2);
+        return handle;
+    }
+    SEXP handle = CAR(args);
+    if (TYPEOF(handle) != EXTPTRSXP || R_ExternalPtrTag(handle) != tag ||
+        !R_ExternalPtrAddr(handle)) error("expected a live thread event set");
+    int fd = *(int *)R_ExternalPtrAddr(handle);
+    if (PRIMVAL(op) == 1) {
+        int target = future_descriptor(CADR(args));
+        struct epoll_event event = { .events = EPOLLIN, .data.fd = target };
+        if (epoll_ctl(fd, EPOLL_CTL_ADD, target, &event) < 0 && errno != EEXIST)
+            error("cannot register thread event");
+        return ScalarInteger(target);
+    }
+    int n = asInteger(CADR(args));
+    if (n < 1) error("invalid thread event count");
+    struct epoll_event *events = (struct epoll_event *)R_alloc(n, sizeof(*events));
+    int count;
+    do { count = epoll_wait(fd, events, n, 0); } while (count < 0 && errno == EINTR);
+    if (count < 0) error("cannot poll thread events");
+    SEXP ready = PROTECT(allocVector(INTSXP, count));
+    for (int i = 0; i < count; i++) {
+        int target = events[i].data.fd;
+        if (epoll_ctl(fd, EPOLL_CTL_DEL, target, NULL) < 0)
+            error("cannot remove completed thread event");
+        INTEGER(ready)[i] = target;
+    }
+    UNPROTECT(1);
+    return ready;
+}
+
 SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
     if (pool_started && pool_pid != getpid())
         error("a native thread pool cannot be reused after fork");
     if (PRIMVAL(op) == 0) {
-        if (CAR(args) != R_NilValue) {
-            RTTask *task = get_future(CAR(args));
-            /* Registration and terminal transitions use the same lock.
-               A late subscriber gets an already-readable descriptor. */
-            pthread_mutex_lock(&pool_mutex);
-            if (task->event_fd < 0)
-                task->event_fd = eventfd(terminal(task->state),
-                                         EFD_NONBLOCK | EFD_CLOEXEC);
-            int fd = task->event_fd;
-            pthread_mutex_unlock(&pool_mutex);
-            if (fd < 0) error("cannot create a future notification descriptor");
-            return ScalarInteger(fd);
-        }
+        if (CAR(args) != R_NilValue)
+            return ScalarInteger(future_descriptor(CAR(args)));
         initialize_pool(R_thread_width());
         return ScalarInteger(notification_pipe[0]);
     }
@@ -1273,4 +1340,5 @@ UNAVAILABLE(do_thread_status)
 UNAVAILABLE(do_thread_cancel)
 UNAVAILABLE(do_thread_wait_any)
 UNAVAILABLE(do_thread_info)
+UNAVAILABLE(do_thread_events)
 #endif

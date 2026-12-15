@@ -61,7 +61,7 @@ make -j4 check
 | `metadata.R`, `scalar-lists.R` | Snapshot size, graph growth, scalar storage modes and million-element maps. |
 | `checkpoints.R`, `detached.R`, `threadpolicy.R`, `policy.R` | Active-reader checkpoints, native callback snapshots, pointer mutation barriers and worker primitive limits. |
 | `native-workers.R`, `exports.R` | Stock-built opt-in native routines, C condition APIs and package exports. |
-| `events.R`, `lifecycle.py`, `lifecycle.R` | Event descriptors, cancellation, shutdown, SIGINT and fork rejection. |
+| `events.R`, `event-sets.R`, `lifecycle.py`, `lifecycle.R` | Individual and grouped notifications, cancellation, shutdown, SIGINT and fork rejection. |
 | `gc-torture.R`, `custom-resource-gates.R`, `retained-snapshot.R` | GC, custom native resources and input/result lifetime. |
 | `packages.R`, `package-exports.R`, `library.R` | Existing package binaries and a loaded package library during work. |
 

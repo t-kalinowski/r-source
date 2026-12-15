@@ -117,6 +117,7 @@ wait(both)
 | `thread_status(future)` | Report queued, running, succeeded, failed, or cancelled. |
 | `thread_info(future = NULL)` | Report backend/pool state, or capture/result memory counters for one future. |
 | `thread_event_fd(future = NULL)` | Borrow a descriptor for one future or for the whole pool. Do not read or close it. |
+| `thread_events()` | Watch multiple futures on one descriptor. Add a future and optional data with `add()`, retrieve completed registrations with `poll()`, and count remaining futures with `pending()`. |
 | `thread_poll()` | Drain notifications and release completed origin-owned resources on the main interpreter. |
 
 Waiting on a cancelled future signals `thread_cancelled`. Cancellation is
@@ -433,6 +434,15 @@ terminal transition use the same mutex, so the descriptor stays readable even
 for late subscribers and when R drains the pool pipe. Watch it once for
 readability and call `wait(future)` on the main interpreter. Keep the future
 reachable until the callback runs. Its finalizer closes the descriptor.
+
+For multiple futures, `events <- thread_events()` creates an independent
+Linux epoll set. Each `events$add(future, data)` keeps both arguments alive
+until `events$poll()` returns the data. The default data is the future
+itself. Multiple subscriptions to one future share the same underlying
+eventfd. Only the main interpreter modifies the set. Its borrowed
+`events$fd` remains readable until all completed registrations are removed.
+This lets a server watch any number of requests with a single callback
+per event loop, subject to the process descriptor limit.
 
 The [Shiny and Plumber spike](../tests/native-thread/integration/README.md)
 uses `later::later_fd()` to resolve promises in the main event loop.
