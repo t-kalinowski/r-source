@@ -360,6 +360,12 @@ attribute_hidden SEXP matchArgs_NR(SEXP formals, SEXP supplied, SEXP call)
 	for (b = supplied; b != R_NilValue && ARGUSED(b); b = CDR(b));
 
 	if (b != R_NilValue) {
+#ifdef R_LIVE_HEAP
+            /* Deparsing arbitrary arguments can run session print code. */
+            if (TAG(b) != R_NilValue)
+                R_live_fail("unused argument '%s'", CHAR(PRINTNAME(TAG(b))));
+            R_live_fail("unused argument");
+#endif
             /* show bad arguments in call without evaluating them */
 	    SEXP carB = CAR(b);
 	    if (TYPEOF(carB) == PROMSXP) carB = PREXPR(carB);

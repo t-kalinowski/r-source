@@ -116,7 +116,7 @@
 static SEXP duplicate1(SEXP, Rboolean deep);
 
 #ifdef R_PROFILING
-static unsigned long duplicate_counter = (unsigned long)-1;
+static R_THREAD_LOCAL unsigned long duplicate_counter = (unsigned long)-1;
 
 attribute_hidden unsigned long
 get_duplicate_counter(void)

@@ -5,7 +5,9 @@
 
 #include <stdarg.h>
 
-typedef enum { LIVE_FRAME, LIVE_VALUE, LIVE_FUNCTION, LIVE_INSTALL, LIVE_STRING } RLiveLookup;
+typedef enum {
+    LIVE_FRAME, LIVE_VALUE, LIVE_FUNCTION, LIVE_INSTALL, LIVE_STRING, LIVE_FORMALS
+} RLiveLookup;
 
 struct RLiveJob {
     void *task;
@@ -19,6 +21,7 @@ struct RLiveJob {
        is asleep. No worker stack or worker-owned node crosses this edge. */
     RLiveLookup mode;
     SEXP env, symbol, value;
+    SEXP formal_tags[6]; /* allocFormalsList2 through allocFormalsList6 */
     const char *text;
     int length;
     cetype_t encoding;

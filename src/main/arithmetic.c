@@ -1905,8 +1905,8 @@ attribute_hidden SEXP do_log_builtin(SEXP call, SEXP op, SEXP args, SEXP env)
 	}
     }
 
-    static SEXP do_log_formals = NULL;
-    static SEXP R_x_Symbol = NULL;
+    static R_THREAD_LOCAL SEXP do_log_formals = NULL;
+    static R_THREAD_LOCAL SEXP R_x_Symbol = NULL;
     if (do_log_formals == NULL) {
 	R_x_Symbol = install("x");
 	do_log_formals = allocFormalsList2(R_x_Symbol, R_BaseSymbol);

@@ -3383,6 +3383,22 @@ attribute_hidden SEXP R_allocObject(void)
 
 static SEXP allocFormalsList(int nargs, ...)
 {
+#ifdef R_LIVE_HEAP
+    /* Primitive formal lists are cached for a pthread's lifetime. Only
+       the session can allocate them beyond the lifetime of a job. */
+    RLiveJob *job = R_live->job;
+    va_list tags;
+    va_start(tags, nargs);
+    for (int i = 0; i < nargs; ++i) job->formal_tags[i] = va_arg(tags, SEXP);
+    va_end(tags);
+    job->mode = LIVE_FORMALS;
+    job->length = nargs;
+    job->failure = NULL;
+    R_live_request(job);
+    R_live_checkpoint();
+    if (job->failure) R_live_fail("cannot initialize primitive formals");
+    return job->value;
+#else
     SEXP res = R_NilValue;
     SEXP n;
     int i;
@@ -3403,6 +3419,7 @@ static SEXP allocFormalsList(int nargs, ...)
     va_end(syms);
 
     return res;
+#endif
 }
 
 
@@ -4014,6 +4031,9 @@ static int precious_inited = FALSE;
 
 void R_PreserveObject(SEXP object)
 {
+#ifdef R_LIVE_HEAP
+    R_live_fail("cannot preserve an object beyond the current invocation");
+#endif
     R_CHECK_THREAD;
     if (! precious_inited) {
 	precious_inited = TRUE;

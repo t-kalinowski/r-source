@@ -980,6 +980,18 @@ attribute_hidden void R_live_resolve(void *data)
 {
     RLiveJob *job = data;
     SEXP symbol = job->symbol, value = R_UnboundValue;
+    if (job->mode == LIVE_FORMALS) {
+        SEXP formals = PROTECT(allocList(job->length));
+        SEXP cell = formals;
+        for (int i = 0; i < job->length; i++, cell = CDR(cell)) {
+            SET_TAG(cell, job->formal_tags[i]);
+            MARK_NOT_MUTABLE(cell);
+        }
+        R_PreserveObject(formals);
+        job->value = formals;
+        UNPROTECT(1);
+        return;
+    }
     if (job->mode == LIVE_INSTALL) {
         job->value = install(job->text);
         return;
