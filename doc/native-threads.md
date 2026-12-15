@@ -334,7 +334,8 @@ methods still take precedence. Package registration tables and methods
 for computed generic names are not imported. The base method table retains
 its lazy bindings. Data frames, factors, ordered
 factors, dates, timestamps, durations, formulas, terms, QR decompositions, eigendecompositions and
-linear models can cross the bridge. A formula captures its transformation
+linear and generalized linear models can cross the bridge, including
+their summaries and the family closures in a GLM. A formula captures its transformation
 functions in its lexical environment. Application-specific classes and S4
 remain unsupported. Debugging source-file attributes are omitted.
 
@@ -361,7 +362,9 @@ process-global effects, package loading, graphics and unaudited callbacks are
 rejected. The worker can use the LAPACK module from its R installation and
 selected registered routines in the distribution's `stats` library. These
 include distributions, covariance, complete cases, model frames, design
-matrices, least squares, optimization, root finding and numerical integration.
+matrices, least squares, binomial link and deviance functions, optimization,
+root finding and numerical integration. The binomial routines use read-only
+access to the original vectors and write to new output vectors.
 Callbacks from `optim()`, `optimize()`, `uniroot()` and `integrate()` run
 in the same worker as the numerical routine and follow the same effect
 policy. Simulated annealing requires an explicit seed in that job.

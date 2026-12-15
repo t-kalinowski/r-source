@@ -21,6 +21,7 @@ job <- background(fit(1L))
 model <- wait(job)
 stopifnot(inherits(model, "lm"), identical(coef(model), expected[[1L]][[1L]]),
           identical(predict(model, newdata), expected[[1L]][[4L]]),
+          identical(wait(background(summary(model)))$coefficients, summary(model)$coefficients),
           identical(summary(model)$coefficients, summary(fit(1L))$coefficients))
 again <- then(job, function(model) stats::predict(model, newdata))
 stopifnot(identical(wait(again), expected[[1L]][[4L]]))

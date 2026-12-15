@@ -784,6 +784,7 @@ static struct {
     int arity;
 } worker_calls[] = {
     {"C_cor"}, {"C_cov"}, {"C_Cdqrls"},
+    {"C_logit_link"}, {"C_logit_linkinv"}, {"C_logit_mu_eta"}, {"C_binomial_dev_resids"},
     THREAD_DPQR("chisq"), THREAD_DPQR("exp"), THREAD_DPQR("geom"),
     THREAD_DPQR("pois"), THREAD_DPQR("t"), THREAD_DPQR("beta"),
     THREAD_DPQR("binom"), THREAD_DPQR("cauchy"), THREAD_DPQR("f"),

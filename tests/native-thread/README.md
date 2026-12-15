@@ -60,6 +60,7 @@ make -j4 check
 | `dots.R` | Enclosing variadic arguments in expressions, maps and returned closures. |
 | `methods.R`, `s3-lookup.R`, `stats.R`, `utils.R`, `models.R`, `regression.R` | Lexical S3 dispatch, local package methods, distributions, LAPACK and formula-based model evaluation. |
 | `optimization.R` | Objective, gradient, root and integration callbacks, GC, error propagation and explicit seeds. |
+| `glm.R` | Binomial and Poisson fits, summaries, predictions, family callbacks and shared vector reads. |
 | `bridge-semantics.R`, `lazy-list.R`, `shared-payload.R`, `compact.R` | Lexical capture, lazy values, aliases, ownership and large-vector sharing. |
 | `metadata.R`, `scalar-lists.R`, `batch-results.R` | Snapshot size, graph growth, scalar storage modes, million-element maps and retention of worker batches. |
 | `checkpoints.R`, `detached.R`, `threadpolicy.R`, `policy.R` | Active-reader checkpoints, native callback snapshots, pointer mutation barriers and worker primitive limits. |

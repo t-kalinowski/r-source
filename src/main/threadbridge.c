@@ -1125,17 +1125,22 @@ static int rt_base_value(SEXP x)
         const char *first = CHAR(STRING_ELT(cls, 0)), *last = CHAR(STRING_ELT(cls, 1));
         return (TYPEOF(x) == INTSXP && !strcmp(first, "ordered") && !strcmp(last, "factor")) ||
                (numeric && !strcmp(first, "POSIXct") && !strcmp(last, "POSIXt")) ||
-               (TYPEOF(x) == VECSXP && !strcmp(first, "mlm") && !strcmp(last, "lm")) ||
+               (TYPEOF(x) == VECSXP && !strcmp(last, "lm") &&
+                (!strcmp(first, "mlm") || !strcmp(first, "glm"))) ||
                (TYPEOF(x) == LANGSXP && !strcmp(first, "terms") && !strcmp(last, "formula"));
     }
     if (XLENGTH(cls) != 1) return 0;
     const char *name = CHAR(STRING_ELT(cls, 0));
-    return (TYPEOF(x) == VECSXP && !strcmp(name, "data.frame")) ||
-           (TYPEOF(x) == VECSXP && !strcmp(name, "qr")) ||
-           (TYPEOF(x) == VECSXP && !strcmp(name, "eigen")) ||
-           (TYPEOF(x) == VECSXP && !strcmp(name, "lm")) ||
-           (TYPEOF(x) == VECSXP && !strcmp(name, "integrate")) ||
-           (TYPEOF(x) == LANGSXP && !strcmp(name, "formula")) ||
+    if (TYPEOF(x) == VECSXP) {
+        static const char *const classes[] = {
+            "data.frame", "qr", "eigen", "lm", "summary.lm", "family",
+            "summary.glm", "integrate"
+        };
+        for (size_t i = 0; i < sizeof(classes) / sizeof(classes[0]); i++)
+            if (!strcmp(name, classes[i])) return 1;
+        return 0;
+    }
+    return (TYPEOF(x) == LANGSXP && !strcmp(name, "formula")) ||
            (TYPEOF(x) == INTSXP && (!strcmp(name, "omit") || !strcmp(name, "exclude"))) ||
            (TYPEOF(x) == INTSXP && !strcmp(name, "factor")) ||
            (numeric && (!strcmp(name, "Date") || !strcmp(name, "difftime")));

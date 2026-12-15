@@ -61,8 +61,10 @@ SEXP logit_link(SEXP mu)
     int i, n = LENGTH(mu);
     if (!n || !isReal(mu))
 	error(_("Argument %s must be a nonempty numeric vector"), "mu");
-    SEXP ans = PROTECT(shallow_duplicate(mu));
-    double *rans = REAL(ans), *rmu=REAL(mu);
+    SEXP ans = PROTECT(allocVector(REALSXP, n));
+    SHALLOW_DUPLICATE_ATTRIB(ans, mu);
+    double *rans = REAL(ans);
+    const double *rmu = REAL_RO(mu);
 
     for (i = 0; i < n; i++)
 	rans[i] = log(x_d_omx(rmu[i]));// log( x/(1-x) )
@@ -76,8 +78,10 @@ SEXP logit_linkinv(SEXP eta)
     if (!n || !isNumeric(eta))
 	error(_("Argument %s must be a nonempty numeric vector"), "eta");
     if (!isReal(eta)) {eta = PROTECT(coerceVector(eta, REALSXP)); nprot++;}
-    SEXP ans = PROTECT(shallow_duplicate(eta));
-    double *rans = REAL(ans), *reta = REAL(eta);
+    SEXP ans = PROTECT(allocVector(REALSXP, n));
+    SHALLOW_DUPLICATE_ATTRIB(ans, eta);
+    double *rans = REAL(ans);
+    const double *reta = REAL_RO(eta);
 
     for (i = 0; i < n; i++) {
 	double etai = reta[i], tmp;
@@ -95,8 +99,10 @@ SEXP logit_mu_eta(SEXP eta)
     if (!n || !isNumeric(eta))
 	error(_("Argument %s must be a nonempty numeric vector"), "eta");
     if (!isReal(eta)) {eta = PROTECT(coerceVector(eta, REALSXP)); nprot++;}
-    SEXP ans = PROTECT(shallow_duplicate(eta));
-    double *rans = REAL(ans), *reta = REAL(eta);
+    SEXP ans = PROTECT(allocVector(REALSXP, n));
+    SHALLOW_DUPLICATE_ATTRIB(ans, eta);
+    double *rans = REAL(ans);
+    const double *reta = REAL_RO(eta);
 
     for (i = 0; i < n; i++) {
 	double etai = reta[i], expE = exp(etai), opexp = 1 + expE;
@@ -116,16 +122,15 @@ SEXP binomial_dev_resids(SEXP y, SEXP mu, SEXP wt)
 {
     int i, n = LENGTH(y), lmu = LENGTH(mu), lwt = LENGTH(wt), nprot = 1;
     SEXP ans;
-    double mui, yi, *rmu, *ry, *rwt, *rans;
+    double mui, yi, *rans;
 
     if (!isReal(y)) {y = PROTECT(coerceVector(y, REALSXP)); nprot++;}
-    ry = REAL(y);
-    ans = PROTECT(shallow_duplicate(y));
+    ans = PROTECT(allocVector(REALSXP, n));
+    SHALLOW_DUPLICATE_ATTRIB(ans, y);
     rans = REAL(ans);
     if (!isReal(mu)) {mu = PROTECT(coerceVector(mu, REALSXP)); nprot++;}
     if (!isReal(wt)) {wt = PROTECT(coerceVector(wt, REALSXP)); nprot++;}
-    rmu = REAL(mu);
-    rwt = REAL(wt);
+    const double *ry = REAL_RO(y), *rmu = REAL_RO(mu), *rwt = REAL_RO(wt);
     if (lmu != n && lmu != 1)
 	error(_("argument %s must be a numeric vector of length 1 or length %d"),
 	      "mu", n);

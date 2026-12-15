@@ -77,7 +77,8 @@ worker-local methods. A user-defined generic with a literal call such as
 \code{UseMethod("label")} also captures \code{label.*} method bindings
 from ordinary lexical frames, including \code{label.default}.
 Supported values include data frames, factors, dates,
-formulas, linear models and QR and eigen decompositions.
+formulas, linear and generalized linear models, their summaries,
+QR decompositions and eigendecompositions.
 Application classes, S4 dispatch, native extension
 calls, process effects and dynamic name lookup are restricted. Local
 \code{eval} and \code{get} can see bindings captured from the caller and
@@ -96,7 +97,8 @@ file access remain restricted.
 
 Workers have access to the distribution's LAPACK module and selected
 registered \pkg{stats} routines. Supported operations include covariance,
-many probability distributions, complete cases and least-squares fits.
+many probability distributions, complete cases, least-squares fits
+and binomial and Poisson regression.
 The R functions supplied to \code{optim}, \code{optimize}, \code{uniroot}
 and \code{integrate} run in the worker that makes the call.
 For example, a worker can evaluate \code{stats::sd(x)},
