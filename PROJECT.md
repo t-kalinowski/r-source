@@ -1,9 +1,9 @@
 # Native threads in R
 
-Design work on `native-threads-r-4.6.2`. The implementation under review is
-`9fb85ed36c`, based on R 4.6.2 at `e85781e32c`. This file is the handoff for
-the design. **Only edit this file during this phase.** The proposals below
-are not claims about the current runtime.
+**Design only.** On `native-threads-r-4.6.2`, edit and commit only this
+file for now. Runtime reviewed at `9fb85ed36c`, based on R 4.6.2 at
+`e85781e32c`. See [current implementation](#what-exists-at-the-review-commit)
+and [next steps](#where-to-resume).
 
 ## Start here
 
@@ -12,6 +12,12 @@ allocation pages. A worker should run the actual closure against its actual
 enclosing environment. It should be possible to read a million-element
 ordinary vector without allocating a second vector header, transferring the
 payload or walking the enclosing object graph.
+
+The session looks up a shared binding when asked. The worker then reads
+the selected object directly, without a lock around evaluation. The
+worker collects its own pages and gives the session the pages containing
+its result. The first problem to solve before extending this path is
+[a borrow granted during an in-place write](#a-counterexample-to-checking-uniqueness-only-once).
 
 The key distinction is **passing a value versus looking up a name**.
 
@@ -172,11 +178,11 @@ Keep the existing session resolver for the first implementation. That
 avoids adding locks to every serial assignment and avoids teaching a
 second thread to walk hash chains while R can resize them.
 
-For `function(y) y + x`, the worker starts in the call frame, with its
-parent set to the closure's `CLOENV`. The frame contains a forced promise
-for a supplied `y`. Only if execution reaches `x` does lookup leave private
-frames. A definition in a private frame always wins on the next lookup,
-including one added after a cache hit.
+For `function(y) y + x`, the worker starts in a private call frame whose
+parent is the closure's `CLOENV`. A supplied `y` is a forced promise.
+The operator `+` has its own function lookup. No lookup of `x` occurs
+until the evaluator needs it. Always check private frames first, even
+if a previous call found the same name in the shared cache.
 
 1. Search the private part of the environment chain as R normally would.
    At the first shared frame, key the cache by that frame's identity,
@@ -506,8 +512,8 @@ operation at a time, preserving an explicit detached path for callers
 that want isolation. Never switch execution models on an error.
 
 * **Expressions.** Keep the closure invocation forms above. For
-  `background(g())`, execute the expression in a fresh frame enclosing
-  the supplied `envir` (the frame's parent). `background({ g })` returns
+  `background(g())`, execute the expression in a fresh frame whose
+  parent is the supplied `envir`. `background({ g })` returns
   the closure as data. No free-variable scan. In particular
   `background(add(x))` can look up `x` later than `background(add, x)`.
 * **Maps.** At width one keep `do_lapply`. Otherwise share `X` and `FUN`
@@ -552,8 +558,40 @@ descriptor alone cannot release a native pause.
 
 ## Where to resume
 
-The design review is in progress. Start with
-[live-lookup.R](tests/native-thread/live-lookup.R) and
-[live-publication.R](tests/native-thread/live-publication.R).
-Next, verify the design against the public tests and establish an ordered
-implementation plan.
+All nine [`live-*.R` scripts](tests/native-thread) passed individually
+on the existing Linux/glibc build, including direct invocation, private
+mutation, GC, cancellation and publication. I also ran both R examples
+in this file. [compare-symbols.py](tests/native-thread/compare-symbols.py)
+found all 1,256 stock dynamic symbols with unchanged symbol types and
+three additions. This checks neither structure layouts nor behavior.
+There was no rebuild, full suite or race-detector run in this review.
+
+**When implementation is authorized**, start each change with a failing
+public R example. Keep the commits small and check the execution path.
+
+1. Add the warning-handler case above to
+   [live-access.R](tests/native-thread/live-access.R). Require a clear
+   rejection inside the write, normal submission afterwards and release
+   after an error. Audit other paths between uniqueness checks and stores.
+   Verify the header split, shared flags and writable C statics under a
+   race detector with [live-concurrent.R](tests/native-thread/live-concurrent.R).
+2. Extend [live-lookup.R](tests/native-thread/live-lookup.R) with private
+   shadowing after a shared hit, a non-function masking a function,
+   removal plus GC, and the repeated-weight loop. Compare lookup counts
+   and retained cells against the supplied-argument control. Doubling
+   the loop length must no longer add one session request per iteration.
+3. Exercise the same root visitor across local and joint GC. Test a
+   parked worker, an outstanding response, an orphaned future and a
+   completed result before adoption. Extend
+   [live-publication.R](tests/native-thread/live-publication.R) with a
+   closure retaining both worker and session values. Only then attempt
+   independent young collections.
+4. Enable worker bytecode for the measured loop. Keep native calls and
+   writes behind the same gates in both evaluators. Rerun against stock
+   bytecode, then migrate expressions, maps, dependencies and host loops
+   with the [existing regression suite](tests/native-thread/README.md).
+
+Measure end-to-end time, cold lookup latency, peak memory, adopted
+bytes and time paused for GC or native calls. Compare the same total
+work against stock R and one direct worker. Measure serial performance
+with no pool and with an idle pool. Keep snapshot results separate.
