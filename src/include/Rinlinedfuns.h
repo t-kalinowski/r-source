@@ -489,6 +489,12 @@ LibExtern int R_PPStackSize;
 LibExtern int R_PPStackTop;
 LibExtern SEXP* R_PPStack;
 
+#ifdef R_LIVE_HEAP
+# define R_PPStackSize R_LIVE_VAR(R_PPStackSize, stack_size)
+# define R_PPStackTop R_LIVE_VAR(R_PPStackTop, stack_top)
+# define R_PPStack R_LIVE_VAR(R_PPStack, stack)
+#endif
+
 INLINE_FUN SEXP protect(SEXP s)
 {
     R_CHECK_THREAD;
@@ -523,6 +529,11 @@ INLINE_FUN void R_Reprotect(SEXP s, PROTECT_INDEX i)
 	R_signal_reprotect_error(i);
     R_PPStack[i] = s;
 }
+#ifdef R_LIVE_HEAP
+# undef R_PPStackSize
+# undef R_PPStackTop
+# undef R_PPStack
+#endif
 #endif /* INLINE_PROTECT */
 
 /* from dstruct.c */

@@ -1,0 +1,188 @@
+/* Direct evaluation of closures in the session object space. */
+#ifndef _GNU_SOURCE
+# define _GNU_SOURCE 1
+#endif
+#ifdef HAVE_CONFIG_H
+# include <config.h>
+#endif
+#define R_USE_SIGNALS 1
+#include <Defn.h>
+#include <Internal.h>
+
+#ifdef R_LIVE_HEAP
+#include "arithmetic.h"
+#include <pthread.h>
+#include <math.h>
+#include <errno.h>
+#include <time.h>
+
+attribute_hidden _Thread_local RLiveInterpreter *R_live;
+
+attribute_hidden void R_live_vfail(const char *fmt, va_list ap)
+{
+    RLiveJob *job = R_live->job;
+    vsnprintf(job->message, job->capacity, fmt, ap);
+    longjmp(R_live->escape, 1);
+}
+
+attribute_hidden void R_live_fail(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    R_live_vfail(fmt, ap);
+}
+
+/* Use a monotonic clock and service cooperative cancellation. A worker
+   must never run the host's input handlers during Sys.sleep(). */
+static SEXP live_sleep(SEXP call, SEXP op, SEXP args, SEXP rho)
+{
+    checkArity(op, args);
+    double time = asReal(CAR(args));
+    if (!R_FINITE(time) || time < 0) R_live_fail("invalid sleep time");
+    struct timespec start, now;
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    for (;;) {
+        R_live_checkpoint();
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        double left = time - (now.tv_sec - start.tv_sec)
+            - (now.tv_nsec - start.tv_nsec) * 1e-9;
+        if (left <= 0) break;
+        struct timespec pause = {0, left > 0.01 ? 10000000L : (long)(left * 1e9)};
+        if (nanosleep(&pause, NULL) && errno != EINTR)
+            R_live_fail("worker sleep failed");
+    }
+    return R_NilValue;
+}
+
+/* Check the actual primitive, including .Internal targets. Renaming a
+   function or calling it via an argument does not change this check. */
+attribute_hidden CCODE R_live_primitive(SEXP op)
+{
+    CCODE f = R_FunTab[PRIMOFFSET(op)].cfun;
+    if (f == do_syssleep) return live_sleep;
+    if (f == do_if || f == do_begin || f == do_paren || f == do_set ||
+        f == do_while || f == do_for || f == do_repeat || f == do_break ||
+        f == do_function || f == do_return || f == do_invisible ||
+        f == do_internal || f == do_quote || f == do_arith ||
+        f == do_relop || f == do_logic || f == do_logic2 ||
+        f == do_colon || f == do_seq_len || f == do_seq_along ||
+        f == do_length || f == do_math1 || f == do_log || f == do_log1arg ||
+        f == do_summary || f == do_abs || f == do_makelist ||
+        f == do_subset || f == do_subset2 || f == do_subset3 ||
+        f == do_subassign || f == do_subassign2 || f == do_subassign3 ||
+        f == do_is || f == do_isna || f == do_isfinite || f == do_makevector ||
+        f == do_newenv || f == do_envir || f == do_stop)
+        return f;
+    R_live_fail("'%s' is not supported in a shared-heap worker", PRIMNAME(op));
+}
+
+/* Local bindings have already been checked by the ordinary evaluator.
+   Cache function lookups only after the first use, keyed by the actual
+   enclosing environment. A branch that is never taken does no lookup. */
+attribute_hidden SEXP R_live_lookup(SEXP env, SEXP symbol, RLiveLookup mode)
+{
+    RLiveContext *c = R_live->context;
+    size_t i = ((uintptr_t)symbol >> 4) % 64;
+    if (mode == LIVE_FUNCTION && c->cache[i].symbol == symbol &&
+        c->cache[i].env == env) return c->cache[i].function;
+    RLiveJob *job = R_live->job;
+    job->env = env;
+    job->symbol = symbol;
+    job->mode = mode;
+    job->failure = NULL;
+    R_live_request(job);
+    if (job->failure)
+        R_live_fail("%s '%s' in a shared-heap worker", job->failure,
+                    CHAR(PRINTNAME(symbol)));
+    if (mode == LIVE_FUNCTION) {
+        c->cache[i].symbol = symbol;
+        c->cache[i].env = env;
+        c->cache[i].function = job->value;
+    }
+    return job->value;
+}
+
+attribute_hidden SEXP R_live_intern(const char *text, int n, cetype_t encoding)
+{
+    RLiveJob *job = R_live->job;
+    job->mode = n < 0 ? LIVE_INSTALL : LIVE_STRING;
+    job->text = text;
+    job->length = n;
+    job->encoding = encoding;
+    job->failure = NULL;
+    R_live_request(job);
+    if (job->failure) R_live_fail("cannot intern string in a shared-heap worker");
+    return job->value;
+}
+
+static void run_closure(RLiveJob *job)
+{
+    RLiveContext *c = R_live->context;
+    RCNTXT top = {0};
+    top.cloenv = top.sysparent = R_GlobalEnv;
+    top.call = top.callfun = top.conexit = top.promargs = R_NilValue;
+    c->global = c->toplevel = c->session = &top;
+    c->handlers = c->restarts = c->source = R_NilValue;
+    c->returned = c->current = c->bcbody = R_NilValue;
+    c->limit = c->keep = job->expressions;
+    c->gc_enabled = 1;
+    c->visible = TRUE;
+    pthread_attr_t attr;
+    void *stack;
+    size_t size;
+    if (pthread_getattr_np(pthread_self(), &attr))
+        R_live_fail("cannot inspect worker stack");
+    int error_code = pthread_attr_getstack(&attr, &stack, &size);
+    pthread_attr_destroy(&attr);
+    if (error_code) R_live_fail("cannot locate worker stack");
+    c->start = (uintptr_t)stack + size;
+    c->cstack = size - size / 10;
+    R_live->stack_size = R_PPSSIZE;
+    R_live->stack = malloc(R_PPSSIZE * sizeof(SEXP));
+    c->bcbase = malloc(R_BCNODESTACKSIZE * sizeof(R_bcstack_t));
+    if (!R_live->stack || !c->bcbase)
+        R_live_fail("cannot allocate worker evaluation stacks");
+    c->bctop = c->bcprotect = c->bccommitted = c->bcbase;
+    c->bcend = c->bcbase + R_BCNODESTACKSIZE;
+    R_live->heap = job->heap = R_live_create_heap();
+
+    /* Values have already been evaluated. In particular a symbol or a
+       call supplied as data must not be evaluated a second time. */
+    SEXP call = job->call;
+    SEXP args = PROTECT(allocList(length(CDR(call))));
+    SEXP p = args;
+    for (SEXP a = CDR(call); a != R_NilValue; a = CDR(a), p = CDR(p)) {
+        SETCAR(p, R_mkEVPROMISE(CAR(a), CAR(a)));
+        SET_TAG(p, TAG(a));
+    }
+    R_live_checkpoint();
+    SEXP value = PROTECT(applyClosure(call, CAR(call), args,
+                                     R_GlobalEnv, R_NilValue, TRUE));
+    Rboolean visible = R_Visible;
+    SEXP box = PROTECT(allocVector(VECSXP, 3));
+    SET_VECTOR_ELT(box, 0, value);
+    SET_VECTOR_ELT(box, 2, ScalarLogical(visible));
+    R_live_finish_heap(box);
+    job->box = box;
+    UNPROTECT(3);
+}
+
+static void evaluate_job(RLiveJob *job)
+{
+    if (!setjmp(R_live->escape)) run_closure(job);
+}
+
+attribute_hidden int R_live_execute(RLiveJob *job, char *message, size_t capacity)
+{
+    RLiveContext ctx = {0};
+    RLiveInterpreter interpreter = { .job = job, .context = &ctx };
+    R_live = &interpreter;
+    job->message = message;
+    job->capacity = capacity;
+    evaluate_job(job);
+    free(R_live->stack);
+    free(R_live->context->bcbase);
+    R_live = NULL;
+    return job->box != NULL;
+}
+#endif

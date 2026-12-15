@@ -234,7 +234,12 @@ static int gc_pending = 0;
 static int gc_force_wait = 0;
 static int gc_force_gap = 0;
 static Rboolean gc_inhibit_release = FALSE;
-#define FORCE_GC (gc_pending || (gc_force_wait > 0 ? (--gc_force_wait > 0 ? 0 : (gc_force_wait = gc_force_gap, 1)) : 0))
+#define FORCE_SESSION_GC (gc_pending || (gc_force_wait > 0 ? (--gc_force_wait > 0 ? 0 : (gc_force_wait = gc_force_gap, 1)) : 0))
+#ifdef R_LIVE_HEAP
+# define FORCE_GC (!R_live && FORCE_SESSION_GC)
+#else
+# define FORCE_GC FORCE_SESSION_GC
+#endif
 #else
 # define FORCE_GC gc_pending
 #endif
@@ -619,7 +624,7 @@ typedef union PAGE_HEADER {
    the execution time, though the difference is probably marginal on
    both counts.*/
 /*#define EXPEL_OLD_TO_NEW*/
-static struct {
+typedef struct {
     SEXP Old[NUM_OLD_GENERATIONS], New, Free;
     SEXPREC OldPeg[NUM_OLD_GENERATIONS], NewPeg;
 #ifndef EXPEL_OLD_TO_NEW
@@ -628,9 +633,80 @@ static struct {
 #endif
     int OldCount[NUM_OLD_GENERATIONS], AllocCount, PageCount;
     PAGE_HEADER *pages;
-} R_GenHeap[NUM_NODE_CLASSES];
+} RHeapClass;
+static RHeapClass R_GenHeap[NUM_NODE_CLASSES];
 
 static R_size_t R_NodesInUse = 0;
+
+#ifdef R_LIVE_HEAP
+/* An invocation uses R's normal node layout and size classes. Its pages
+   are outside the session's collector lists until the owner adopts them. */
+struct RLiveHeap {
+    RHeapClass classes[NUM_NODE_CLASSES];
+    R_size_t nodes, small, large, nsize, vsize;
+    SEXP vstack;
+    uintptr_t *index;
+    size_t capacity, entries;
+    SEXP *work;
+    size_t used;
+};
+#define R_GenHeap (R_live ? R_live->heap->classes : R_GenHeap)
+#define R_NodesInUse R_LIVE_VAR(R_NodesInUse, heap->nodes)
+#define R_LargeVallocSize R_LIVE_VAR(R_LargeVallocSize, heap->large)
+#define R_SmallVallocSize R_LIVE_VAR(R_SmallVallocSize, heap->small)
+#define R_NSize R_LIVE_VAR(R_NSize, heap->nsize)
+#define R_VSize R_LIVE_VAR(R_VSize, heap->vsize)
+#define R_VStack R_LIVE_VAR(R_VStack, heap->vstack)
+
+/* Only the worker that owns a page consults this index. A small node
+   matches its aligned page, a large node only its exact address. */
+#define LIVE_PAGE_SIZE 8192
+_Static_assert(R_PAGE_SIZE <= LIVE_PAGE_SIZE, "R page size");
+
+static size_t live_slot(uintptr_t key, size_t capacity)
+{
+    return ((key >> 13) * (uintptr_t)0x9e3779b1U) & (capacity - 1);
+}
+
+static void live_insert(RLiveHeap *h, uintptr_t key)
+{
+    size_t i = live_slot(key, h->capacity);
+    while (h->index[i]) i = (i + 1) & (h->capacity - 1);
+    h->index[i] = key;
+    h->entries++;
+}
+
+static void live_reserve(RLiveHeap *h)
+{
+    if (2 * h->entries < h->capacity) return;
+    size_t n = h->capacity;
+    uintptr_t *old = h->index;
+    size_t next = n ? n * 2 : 64;
+    uintptr_t *index = calloc(next, sizeof(*index));
+    if (!index) R_live_fail("cannot allocate worker page index");
+    h->index = index;
+    h->capacity = next;
+    h->entries = 0;
+    for (size_t i = 0; i < n; i++)
+        if (old[i]) live_insert(h, old[i]);
+    free(old);
+}
+
+static int live_contains(RLiveHeap *h, SEXP x)
+{
+    if (!h->capacity) return 0;
+    uintptr_t addr = (uintptr_t)x, page = addr & ~(uintptr_t)(LIVE_PAGE_SIZE - 1);
+    size_t i = live_slot(addr, h->capacity);
+    while (h->index[i]) {
+        if (h->index[i] == page || h->index[i] == (addr | 1)) return 1;
+        i = (i + 1) & (h->capacity - 1);
+    }
+    return 0;
+}
+
+attribute_hidden int R_live_owns(SEXP x)
+{ return live_contains(R_live->heap, x); }
+#endif
 
 #define NEXT_NODE(s) (s)->gengc_next_node
 #define PREV_NODE(s) (s)->gengc_prev_node
@@ -996,6 +1072,14 @@ static void GetNewPage(int node_class)
     node_size = NODE_SIZE(node_class);
     page_count = (R_PAGE_SIZE - sizeof(PAGE_HEADER)) / node_size;
 
+#ifdef R_LIVE_HEAP
+    if (R_live) {
+        live_reserve(R_live->heap);
+        page = aligned_alloc(LIVE_PAGE_SIZE, LIVE_PAGE_SIZE);
+        if (!page) R_live_fail("cannot allocate worker page");
+        live_insert(R_live->heap, (uintptr_t)page);
+    } else
+#endif
     page = malloc(R_PAGE_SIZE);
     if (page == NULL) {
 	R_gc_no_finalizers(0);
@@ -1138,6 +1222,172 @@ static R_INLINE R_size_t getVecSizeInVEC(SEXP s)
     }
     return BYTE2VEC(size);
 }
+
+#ifdef R_LIVE_HEAP
+attribute_hidden RLiveHeap *R_live_create_heap(void)
+{
+    RLiveHeap *h = calloc(1, sizeof(*h));
+    if (!h) R_live_fail("cannot allocate worker heap");
+    h->nsize = 65536;
+    h->vsize = 1048576;
+    for (int i = 0; i < NUM_NODE_CLASSES; i++) {
+        RHeapClass *c = &h->classes[i];
+        c->Free = c->New = &c->NewPeg;
+        SET_PREV_NODE(c->New, c->New);
+        SET_NEXT_NODE(c->New, c->New);
+    }
+    return h;
+}
+
+/* A worker has one generation. Shared edges are leaves. They are rooted
+   by the session for the duration of the invocation. */
+static void live_mark(SEXP x, RLiveHeap *h)
+{
+    if (!x || !live_contains(h, x) || MARK(x)) return;
+    MARK_NODE(x);
+    h->work[h->used++] = x;
+}
+
+static void live_begin_mark(RLiveHeap *h)
+{
+    h->work = malloc((h->nodes + 1) * sizeof(SEXP));
+    if (!h->work) R_live_fail("cannot allocate worker mark stack");
+}
+
+static void live_sweep(RLiveHeap *h)
+{
+    while (h->used) {
+        SEXP node = h->work[--h->used];
+        DO_CHILDREN(node, live_mark, h);
+    }
+    free(h->work);
+    h->work = NULL;
+    /* The free portion of each page list follows the surviving nodes.
+       Rebuild the address index because large, dead nodes return to libc. */
+    if (h->capacity) memset(h->index, 0, h->capacity * sizeof(uintptr_t));
+    h->entries = 0;
+    for (int i = 0; i < NUM_NODE_CLASSES; i++) {
+        RHeapClass *c = &h->classes[i];
+        for (PAGE_HEADER *p = c->pages; p; p = p->next)
+            live_insert(h, (uintptr_t)p);
+        SEXP next;
+        for (SEXP x = NEXT_NODE(c->New); x != c->Free && x != c->New; x = next) {
+            next = NEXT_NODE(x);
+            if (MARK(x)) {
+                UNMARK_NODE(x);
+                if (i == LARGE_NODE_CLASS) live_insert(h, (uintptr_t)x | 1);
+                continue;
+            }
+            UNSNAP_NODE(x);
+            h->nodes--;
+            if (i == LARGE_NODE_CLASS) {
+                h->large -= getVecSizeInVEC(x);
+                c->AllocCount--;
+                free(x);
+            } else {
+                h->small -= NodeClassSize[i];
+                SNAP_NODE(x, c->New);
+                if (c->Free == c->New) c->Free = x;
+            }
+        }
+    }
+}
+
+attribute_hidden void R_live_collect(void)
+{
+    RLiveHeap *h = R_live->heap;
+    live_begin_mark(h);
+    live_mark(R_CurrentExpr, h);
+    live_mark(R_ReturnedValue, h);
+    live_mark(R_HandlerStack, h);
+    live_mark(R_RestartStack, h);
+    live_mark(R_Srcref, h);
+    live_mark(R_VStack, h);
+    for (int i = 0; i < R_PPStackTop; i++) live_mark(R_PPStack[i], h);
+    for (RCNTXT *p = R_GlobalContext; p; p = p->nextcontext) {
+        live_mark(p->conexit, h);
+        live_mark(p->promargs, h);
+        live_mark(p->callfun, h);
+        live_mark(p->sysparent, h);
+        live_mark(p->call, h);
+        live_mark(p->cloenv, h);
+        live_mark(p->bcbody, h);
+        live_mark(p->handlerstack, h);
+        live_mark(p->restartstack, h);
+        live_mark(p->srcref, h);
+        if (!p->returnValue.tag) live_mark(p->returnValue.u.sxpval, h);
+    }
+    for (R_bcstack_t *p = R_BCNodeStackBase; p < R_BCNodeStackTop; p++) {
+        if (p->tag == RAWMEM_TAG) p += p->u.ival;
+        else if (!p->tag || IS_PARTIAL_SXP_TAG(p->tag)) live_mark(p->u.sxpval, h);
+    }
+    live_sweep(h);
+}
+
+attribute_hidden void R_live_finish_heap(SEXP result)
+{
+    RLiveHeap *h = R_live->heap;
+    live_begin_mark(h);
+    live_mark(result, h);
+    live_sweep(h);
+}
+
+static void live_publish_edge(SEXP x, RLiveHeap *h)
+{
+    if (x && !live_contains(h, x)) INCREMENT_REFCNT(x);
+}
+
+/* Only the session touches its generation lists. No object or vector
+   moves. Empty classes and cancelled invocations return their pages. */
+attribute_hidden void R_live_adopt(RLiveHeap *h, SEXP result)
+{
+    if (!h) return;
+    for (int i = 0; i < NUM_NODE_CLASSES; i++) {
+        RHeapClass *from = &h->classes[i], *to = &R_GenHeap[i];
+        SEXP x = NEXT_NODE(from->New);
+        int keep = result && x != from->Free;
+        if (keep) {
+            for (SEXP next; x != from->Free; x = next) {
+                next = NEXT_NODE(x);
+                if (TRACKREFS(x)) DO_CHILDREN(x, live_publish_edge, h);
+                SNAP_NODE(x, to->Free);
+            }
+            while (x != from->New) {
+                SEXP next = NEXT_NODE(x);
+                SNAP_NODE(x, to->New);
+                if (to->Free == to->New) to->Free = x;
+                x = next;
+            }
+            to->AllocCount += from->AllocCount;
+            to->PageCount += from->PageCount;
+        } else if (i == LARGE_NODE_CLASS) {
+            while (x != from->New) {
+                SEXP next = NEXT_NODE(x);
+                free(x);
+                x = next;
+            }
+        }
+        while (from->pages) {
+            PAGE_HEADER *p = from->pages;
+            from->pages = p->next;
+            if (keep) {
+                p->next = to->pages;
+                to->pages = p;
+            } else free(p);
+        }
+    }
+    if (result) {
+        R_NodesInUse += h->nodes;
+        R_SmallVallocSize += h->small;
+        R_LargeVallocSize += h->large;
+        if (R_VSize < R_SmallVallocSize + R_LargeVallocSize)
+            R_VSize = R_SmallVallocSize + R_LargeVallocSize;
+    }
+    free(h->work);
+    free(h->index);
+    free(h);
+}
+#endif
 
 static void custom_node_free(void *ptr);
 
@@ -2922,6 +3172,9 @@ SEXP allocVector3(SEXPTYPE type, R_xlen_t length, R_allocator_t *allocator)
 	      type2char(type), (long long)length);
     }
 
+#ifdef R_LIVE_HEAP
+    if (R_live && allocator) R_live_fail("custom allocation in a shared-heap worker");
+#endif
     if (allocator) {
 	node_class = CUSTOM_NODE_CLASS;
 	alloc_size = size;
@@ -2971,6 +3224,9 @@ SEXP allocVector3(SEXPTYPE type, R_xlen_t length, R_allocator_t *allocator)
 	    Rboolean success = FALSE;
 	    R_size_t hdrsize = sizeof(SEXPREC_ALIGN);
 	    void *mem = NULL; /* initialize to suppress warning */
+#ifdef R_LIVE_HEAP
+            if (R_live) live_reserve(R_live->heap);
+#endif
 	    if (size < (R_SIZE_T_MAX / sizeof(VECREC)) - hdrsize) { /*** not sure this test is quite right -- why subtract the header? LT */
 		/* I think subtracting the header is fine, "size" (*VSize)
 		   variables do not count the header, but the header is
@@ -2991,6 +3247,9 @@ SEXP allocVector3(SEXPTYPE type, R_xlen_t length, R_allocator_t *allocator)
 		}
 		if (mem != NULL) {
 		    s = mem;
+#ifdef R_LIVE_HEAP
+                    if (R_live) live_insert(R_live->heap, (uintptr_t)s | 1);
+#endif
 		    SET_STDVEC_LENGTH(s, length);
 		    success = TRUE;
 		}
@@ -3286,6 +3545,16 @@ attribute_hidden void R_check_thread(const char *s) {}
 static void R_gc_internal(R_size_t size_needed)
 {
     R_CHECK_THREAD;
+#ifdef R_LIVE_HEAP
+    if (R_live) {
+        R_live_collect();
+        if (NO_FREE_NODES() || R_NSize / 2 < R_NodesInUse)
+            R_NSize = 2 * R_NodesInUse + 1;
+        if (VHEAP_FREE() < size_needed + R_VSize / 2)
+            R_VSize = 2 * (R_SmallVallocSize + R_LargeVallocSize + size_needed);
+        return;
+    }
+#endif
     if (!R_GCEnabled || R_in_gc) {
       if (R_in_gc)
         gc_error("*** recursive gc invocation\n");
@@ -3329,11 +3598,17 @@ static void R_gc_internal(R_size_t size_needed)
     R_V_maxused = R_MAX(R_V_maxused, R_VSize - VHEAP_FREE());
 
     BEGIN_SUSPEND_INTERRUPTS {
+#ifdef R_LIVE_HEAP
+        R_live_pause();
+#endif
 	R_in_gc = TRUE;
 	gc_start_timing();
 	gens_collected = RunGenCollect(size_needed);
 	gc_end_timing();
 	R_in_gc = FALSE;
+#ifdef R_LIVE_HEAP
+        R_live_resume();
+#endif
     } END_SUSPEND_INTERRUPTS;
 
     if (R_check_constants > 2 ||
@@ -4929,7 +5204,7 @@ Rboolean (NO_SPECIAL_SYMBOLS)(SEXP b) { return (Rboolean) NO_SPECIAL_SYMBOLS(CHK
 /* Might want to not hide for experimentation without rebuilding R - LT */
 attribute_hidden int (PRIMVAL)(SEXP x) { return PRIMVAL(CHK(x)); }
 attribute_hidden CCODE (PRIMFUN)(SEXP x) { return PRIMFUN(CHK(x)); }
-attribute_hidden void (SET_PRIMFUN)(SEXP x, CCODE f) { PRIMFUN(CHK(x)) = f; }
+attribute_hidden void (SET_PRIMFUN)(SEXP x, CCODE f) { R_FunTab[PRIMOFFSET(CHK(x))].cfun = f; }
 
 /* for use when testing the write barrier */
 attribute_hidden int (IS_BYTES)(SEXP x) { return IS_BYTES(CHK(x)); }

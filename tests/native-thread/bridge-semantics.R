@@ -80,7 +80,7 @@ ff <- eval(parse(text = paste(
 ), keep.source = TRUE))
 fp <- compiler::cmpfun(ff)
 stopifnot(identical(wait(background(fp(1000))), fp(1000)))
-fc <- wait(background(fp))
+fc <- wait(background({ fp }))
 stopifnot(identical(typeof(.Internal(bodyCode(fc))), "bytecode"),
           identical(fc(1000), fp(1000)))
 pass("compiled body transfer, receiver opcode encoding and compiler source metadata")

@@ -1,11 +1,11 @@
-/* Experimental native threads using isolated libR link maps.
+/* Experimental native thread scheduler.
  *
  * Copyright (C) 2026
  * Distributed under the same GPL-2-or-3 terms as R.
  *
- * This first backend deliberately does not share SEXP headers. Each permanent
- * pthread owns an upstream evaluator and collector; threadbridge.c leases
- * immutable vector payloads between these otherwise independent heaps.
+ * Direct closure calls use the session's object space and worker-local
+ * evaluation state. Expression snapshots use the isolated evaluators and
+ * vector leases in threadbridge.c. Both use the same pool and futures.
  */
 #ifndef _GNU_SOURCE
 # define _GNU_SOURCE 1
@@ -24,7 +24,7 @@
 
 /* These ordinary globals are private to one link map. */
 attribute_hidden int R_thread_worker;
-attribute_hidden struct RCNTXT *R_thread_pointer_owner;
+attribute_hidden R_THREAD_LOCAL struct RCNTXT *R_thread_pointer_owner;
 attribute_hidden void (*R_thread_main_native_barrier)(void);
 attribute_hidden void (*R_thread_completion_handler)(void *);
 attribute_hidden void (*R_thread_prepare_exit)(void);
@@ -115,6 +115,7 @@ typedef struct {
 
 struct RTTask {
     RTGraph *input, *result;
+    RLiveJob *live;
     RTSlice slice;
     RTTask *next, **previous, *reap_next;
     RTTask *queue_next, *queue_previous;
@@ -166,6 +167,14 @@ static char *worker_library;
 static SEXP future_tag;
 static pid_t pool_pid;
 static void future_finalizer(SEXP);
+
+/* A running direct evaluator is either reading session objects, parked
+   for GC, or waiting for a session operation. Only the first counts as
+   a reader. Never hold pool_mutex over a call into the R evaluator. */
+static int live_roots, live_readers, servicing;
+static atomic_int live_paused, requests_pending;
+static RLiveJob *requests;
+static pthread_cond_t live_wake = PTHREAD_COND_INITIALIZER;
 
 static int terminal(RTState state) { return state >= RT_SUCCESS; }
 
@@ -262,7 +271,8 @@ static void dequeue_locked(RTTask *task)
 static void schedule_reap_locked(RTTask *task)
 {
     if (task->reap_queued || !terminal(task->state)) return;
-    if (!task->input && (task->handle || task->consumers)) return;
+    if (!task->input && !(task->live && task->live->call) &&
+        (task->handle || task->consumers)) return;
     task->reap_queued = 1;
     task->reap_next = reap_tasks;
     reap_tasks = task;
@@ -403,12 +413,14 @@ static void queue_release(RTRelease *item)
 static void reap_main(void)
 {
     if (pool_started && pool_pid != getpid()) return;
+    R_live_service();
     if (reaping) return;
     reaping = 1;
     /* No R API under pool_mutex. Release may itself enqueue an origin lease. */
     for (;;) {
         RTGraph *input = NULL, *result = NULL;
         RTTask *dead = NULL;
+        RLiveJob *job = NULL;
         RTRelease *release = NULL;
         pthread_mutex_lock(&pool_mutex);
         if (main_releases) {
@@ -420,6 +432,11 @@ static void reap_main(void)
             task->reap_queued = 0;
             input = task->input;
             task->input = NULL;
+            if (task->live && task->live->call) {
+                job = task->live;
+                if (task->state != RT_SUCCESS) job->box = NULL;
+                job->call = NULL;
+            }
             if (!task->handle && !task->consumers) {
                 *task->previous = task->next;
                 if (task->next) task->next->previous = task->previous;
@@ -430,9 +447,20 @@ static void reap_main(void)
         }
         pthread_mutex_unlock(&pool_mutex);
         if (release) release->destroy(release);
-        else if (input || dead) {
+        else if (input || job || dead) {
+            if (job) {
+                R_live_adopt(job->heap, job->box);
+                job->heap = NULL;
+                SETCAR(job->roots, job->box ? job->box : R_NilValue);
+                SETCDR(job->roots, R_NilValue);
+                --live_roots;
+            }
             if (input) R_thread_graph_drop(input);
             if (result) R_thread_graph_drop(result);
+            if (dead && dead->live) {
+                R_ReleaseObject(dead->live->roots);
+                free(dead->live);
+            }
             if (dead) free(dead->error);
             free(dead);
         } else break;
@@ -460,6 +488,84 @@ static int condition_wait(pthread_cond_t *condition)
         until.tv_nsec -= 1000000000;
     }
     return pthread_cond_timedwait(condition, &pool_mutex, &until);
+}
+
+attribute_hidden void R_live_service(void)
+{
+    if (!atomic_load_explicit(&requests_pending, memory_order_acquire) ||
+        servicing || pool_pid != getpid()) return;
+    servicing = 1;
+    pthread_mutex_lock(&pool_mutex);
+    RLiveJob *list = requests;
+    requests = NULL;
+    requests_pending = 0;
+    pthread_mutex_unlock(&pool_mutex);
+    while (list) {
+        RLiveJob *job = list;
+        list = job->next;
+        if (!R_ToplevelExec(R_live_resolve, job))
+            job->failure = "session could not resolve";
+        pthread_mutex_lock(&pool_mutex);
+        job->pending = 0;
+        pthread_cond_broadcast(&live_wake);
+        pthread_mutex_unlock(&pool_mutex);
+    }
+    servicing = 0;
+}
+
+static void park_locked(RLiveJob *job)
+{
+    --live_readers;
+    pthread_cond_signal(&main_wake);
+    while (job->pending || live_paused)
+        pthread_cond_wait(&live_wake, &pool_mutex);
+    ++live_readers;
+}
+
+attribute_hidden void R_live_request(RLiveJob *job)
+{
+    pthread_mutex_lock(&pool_mutex);
+    if (!shutting_down) {
+        job->next = requests;
+        requests = job;
+        job->pending = 1;
+        requests_pending = 1;
+        notify_main();
+        park_locked(job);
+    }
+    pthread_mutex_unlock(&pool_mutex);
+    R_live_checkpoint();
+}
+
+attribute_hidden void R_live_checkpoint(void)
+{
+    RLiveJob *job = R_live->job;
+    RTTask *task = job->task;
+    if (atomic_load_explicit(&task->cancel, memory_order_relaxed))
+        R_live_fail("background computation cancelled");
+    if (!atomic_load_explicit(&live_paused, memory_order_relaxed)) return;
+    pthread_mutex_lock(&pool_mutex);
+    if (live_paused) park_locked(job);
+    pthread_mutex_unlock(&pool_mutex);
+}
+
+attribute_hidden void R_live_pause(void)
+{
+    if (!live_roots || pool_pid != getpid()) return;
+    pthread_mutex_lock(&pool_mutex);
+    live_paused = 1;
+    while (live_readers) pthread_cond_wait(&main_wake, &pool_mutex);
+    pthread_mutex_unlock(&pool_mutex);
+}
+
+attribute_hidden void R_live_resume(void)
+{
+    if (!live_roots || pool_pid != getpid()) return;
+    pthread_mutex_lock(&pool_mutex);
+    live_paused = 0;
+    pthread_cond_broadcast(&live_wake);
+    dispatch_locked();
+    pthread_mutex_unlock(&pool_mutex);
 }
 
 static void start_read_locked(RTTask *task)
@@ -543,6 +649,12 @@ static void shutdown_pool(void)
     if (!pool_started || pool_pid != getpid()) return;
     pthread_mutex_lock(&pool_mutex);
     shutting_down = 1;
+    while (requests) {
+        requests->pending = 0;
+        requests = requests->next;
+    }
+    requests_pending = 0;
+    pthread_cond_broadcast(&live_wake);
     for (RTTask *task = all_tasks; task; task = task->next)
         if (!terminal(task->state))
             atomic_store_explicit(&task->cancel, 1, memory_order_relaxed);
@@ -608,7 +720,8 @@ static void *worker_main(void *data)
             pthread_cond_signal(&main_wake);
             continue;
         }
-        RTTask *task = !detaching && worker->index < pool_limit ? ready.head : NULL;
+        RTTask *task = !detaching && !live_paused && worker->index < pool_limit ?
+            ready.head : NULL;
         if (!task) {
             worker->idle = 1;
             if (worker->dirty) {
@@ -624,9 +737,12 @@ static void *worker_main(void *data)
         task->state = RT_RUNNING;
         if (cancellation_requested(task)) finish_task_locked(task, RT_CANCELLED);
         else {
-            start_read_locked(task);
+            if (task->live) ++live_readers;
+            else start_read_locked(task);
             pthread_mutex_unlock(&pool_mutex);
-            int ok = worker->execute(task->input, task->slice, &task->result,
+            int ok = task->live ?
+                R_live_execute(task->live, worker->error, sizeof(worker->error)) :
+                worker->execute(task->input, task->slice, &task->result,
                                      &task->worker_copy_bytes,
                                      worker->error, sizeof(worker->error),
                                      cancellation_requested, task);
@@ -634,8 +750,11 @@ static void *worker_main(void *data)
             task->result_shared_bytes = R_thread_graph_shared_bytes(task->result);
             task->result_snapshot_bytes = R_thread_graph_bytes(task->result);
             pthread_mutex_lock(&pool_mutex);
-            readers -= task->borrows_main;
-            worker->dirty = 1;
+            if (task->live) --live_readers;
+            else {
+                readers -= task->borrows_main;
+                worker->dirty = 1;
+            }
             finish_task_locked(task, cancellation_requested(task) ? RT_CANCELLED :
                                ok ? RT_SUCCESS : RT_FAILED);
         }
@@ -1049,6 +1168,76 @@ static SEXP new_future(SEXP klass)
     return future;
 }
 
+/* Do not force a delayed binding or invoke an active binding just to
+   decide whether a bare name designates a zero-argument closure. */
+static SEXP named_closure(SEXP expr, SEXP env)
+{
+    if (TYPEOF(expr) != SYMSXP || DDVAL(expr)) return R_NilValue;
+    for (; env != R_EmptyEnv; env = ENCLOS(env)) {
+        if (OBJECT(env)) break;
+        R_BindingType_t kind = R_GetBindingType(expr, env);
+        if (kind == R_BindingTypeUnbound) continue;
+        if (kind != R_BindingTypeValue && kind != R_BindingTypeForced) break;
+        SEXP value = R_findVarInFrame(env, expr);
+        if (TYPEOF(value) == PROMSXP) value = PRVALUE(value);
+        if (TYPEOF(value) == CLOSXP) return value;
+        break;
+    }
+    return R_NilValue;
+}
+
+static SEXP submit_closure(SEXP fun, SEXP values)
+{
+    if (TYPEOF(fun) != CLOSXP) error("expected a closure for background evaluation");
+    if (R_thread_native_parent)
+        error("cannot start a shared-heap worker inside a native callback");
+    initialize_pool(R_thread_width());
+    reap_main();
+    SEXP klass = PROTECT(mkString("thread_future"));
+    SEXP future = PROTECT(new_future(klass));
+    SEXP names = PROTECT(getAttrib(values, R_NamesSymbol));
+    SEXP call = PROTECT(LCONS(fun, allocList(length(values))));
+    SEXP p = CDR(call);
+    for (int i = 0; i < length(values); i++, p = CDR(p)) {
+        SEXP value = VECTOR_ELT(values, i);
+        MARK_NOT_MUTABLE(value);
+        SETCAR(p, value);
+        if (names != R_NilValue && LENGTH(STRING_ELT(names, i)))
+            SET_TAG(p, installTrChar(STRING_ELT(names, i)));
+    }
+    SEXP roots = PROTECT(CONS(call, R_NilValue));
+    R_PreserveObject(roots);
+    RTTask *task = calloc(1, sizeof(*task));
+    RLiveJob *job = calloc(1, sizeof(*job));
+    if (!task || !job) {
+        free(task);
+        free(job);
+        R_ReleaseObject(roots);
+        error("cannot allocate shared-heap task");
+    }
+    task->live = job;
+    job->task = task;
+    job->roots = roots;
+    job->call = call;
+    job->expressions = R_Expressions;
+    task->shared = task->handle = 1;
+    task->event_fd = -1;
+    atomic_init(&task->cancel, 0);
+    R_SetExternalPtrAddr(future, task);
+    ++live_roots;
+    pthread_mutex_lock(&pool_mutex);
+    task->previous = &all_tasks;
+    task->next = all_tasks;
+    if (all_tasks) all_tasks->previous = &task->next;
+    all_tasks = task;
+    ++live_tasks;
+    ++outstanding;
+    schedule_task_locked(task);
+    pthread_mutex_unlock(&pool_mutex);
+    UNPROTECT(5);
+    return future;
+}
+
 static SEXP submit(SEXP expr, SEXP env, int shared, SEXP values, R_xlen_t size)
 {
     if (TYPEOF(env) != ENVSXP) error("'envir' must be an environment");
@@ -1128,6 +1317,16 @@ SEXP attribute_hidden do_thread_background(SEXP call, SEXP op, SEXP args, SEXP r
     if (TYPEOF(shared) != LGLSXP || XLENGTH(shared) != 1 ||
         LOGICAL_ELT(shared, 0) == NA_LOGICAL)
         error("'shared' must be TRUE or FALSE");
+    SEXP expr = CAR(args), env = CADR(args), values = CADDDR(args);
+    if (TYPEOF(env) != ENVSXP) error("'envir' must be an environment");
+    SEXP fun = PROTECT(length(values) ? eval(expr, env) : named_closure(expr, env));
+    if (length(values) || fun != R_NilValue) {
+        if (!LOGICAL_ELT(shared, 0)) error("a closure invocation requires shared = TRUE");
+        SEXP result = submit_closure(fun, values);
+        UNPROTECT(1);
+        return result;
+    }
+    UNPROTECT(1);
     return submit(CAR(args), CADR(args), LOGICAL_ELT(shared, 0), R_NilValue, 0);
 }
 
@@ -1153,14 +1352,17 @@ SEXP attribute_hidden do_thread_wait(SEXP call, SEXP op, SEXP args, SEXP rho)
     RTTask *task = get_future(future);
     pthread_mutex_lock(&pool_mutex);
     while (!terminal(task->state)) {
-        condition_wait(&main_wake);
+        if (!requests) condition_wait(&main_wake);
         pthread_mutex_unlock(&pool_mutex);
         R_CheckUserInterrupt();
+        R_live_service();
         pthread_mutex_lock(&pool_mutex);
     }
     RTState state = task->state;
     pthread_mutex_unlock(&pool_mutex);
     reap_main();
+    if (task->live && state == RT_SUCCESS)
+        return thread_value(task->live->box);
     if (state == RT_CANCELLED || !task->result) {
         SEXP condition;
         if (state == RT_CANCELLED)
@@ -1250,9 +1452,10 @@ SEXP attribute_hidden do_thread_wait_any(SEXP call, SEXP op, SEXP args, SEXP rho
             UNPROTECT(1);
             return ScalarReal((double) found + 1);
         }
-        condition_wait(&main_wake);
+        if (!requests) condition_wait(&main_wake);
         pthread_mutex_unlock(&pool_mutex);
         R_CheckUserInterrupt();
+        R_live_service();
     }
 }
 

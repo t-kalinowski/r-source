@@ -14,13 +14,13 @@
 \alias{print.thread_future}
 \title{Experimental Native Thread Evaluation}
 \description{
-Evaluate supported R expressions on native OS threads in isolated interpreters
+Evaluate supported R functions and expressions on native OS threads
 within one process. This experimental backend requires Linux, glibc, and a
 shared build of R. It is not a general-purpose replacement for existing
 parallel frameworks.
 }
 \usage{
-background(expr, envir = parent.frame(), shared = TRUE)
+background(expr, ..., envir = parent.frame(), shared = TRUE)
 wait(future)
 resolved(future)
 cancel(future)
@@ -34,7 +34,8 @@ thread_events()
 thread_poll()
 }
 \arguments{
-  \item{expr}{An unevaluated expression.}
+  \item{expr}{A name bound to an R closure, a function supplied with
+    arguments, or an unevaluated expression.}
   \item{envir}{The environment from which lexical dependencies are captured.}
   \item{shared}{May the worker borrow storage from the main interpreter?
     Use \code{FALSE} to copy inputs before they reach an event loop.
@@ -44,12 +45,32 @@ thread_poll()
   \item{futures}{A list of futures.}
   \item{FUN}{A function, or a specification accepted by \code{match.fun}.}
   \item{X}{The input to parallel application.}
-  \item{...}{Additional arguments passed to \code{FUN}.}
+  \item{...}{Arguments to a background function or additional arguments
+    passed to \code{FUN}.}
 }
 \details{
 The pool size is controlled by \code{options(threads = n)}, with a default of
 two and a prototype limit of eight. Pool startup is synchronous. Subsequent
 submission returns a future while the main interpreter can continue.
+
+\strong{Function calls.} In \code{background(f, x)}, the submitting
+interpreter evaluates the supplied arguments once. The worker calls
+the closure using those values. A bare name bound to a closure, as in
+\code{background(g)}, calls it with no arguments. To return the closure
+itself as an expression, use \code{background(\{ g \})}.
+
+These calls use the session heap. Free variables are resolved through the
+actual enclosing environments when execution reaches them. No stable view
+of a binding is guaranteed across lookups. Pass a value as an argument if
+its binding may change. A worker can modify its own frames and return a
+closure over them. It cannot assign into a shared frame. A shared
+environment passed as an argument keeps its identity.
+
+This experimental path supports a subset of base operations and requires
+\code{shared = TRUE}. It rejects active bindings, unforced user promises,
+method calls on shared ALTREP objects and native callbacks. Warnings
+terminate the invocation. Shared lookups run at session safe points, so
+a long native call in the session can delay progress.
 
 At one thread, \code{mtlapply} uses the ordinary \code{lapply} evaluator on
 the calling thread, including its side effects. At higher settings it takes
@@ -57,7 +78,8 @@ one snapshot of \code{X}, \code{FUN} and \code{...} and divides the indices
 into batches. Calls should be independent. A worker may evaluate a delayed
 argument once per batch.
 
-Captured bindings are immutable snapshots. Worker-local environments and
+\strong{Expressions and maps.} In \code{background(f(x))} and parallel
+\code{mtlapply}, captured bindings are immutable snapshots. Worker-local environments and
 ordinary local mutation are supported. Large materialized atomic vector payloads
 are shared through local headers. Large ordinary character vectors share an
 index of string bytes and encodings. Workers intern requested strings locally.

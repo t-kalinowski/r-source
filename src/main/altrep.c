@@ -360,9 +360,20 @@ THREAD_DISPATCH_VOID(ALTLIST, altlist, Set_elt,
 #define DISPATCH_TARGET(...) DISPATCH_TARGET_HELPER(__VA_ARGS__, dummy)
 #define DISPATCH_TARGET_HELPER(x, ...) x
 
+/* Even a Length or Elt method may memoize into the object or call an
+   extension. Check the receiver before consulting the method table. */
+static R_INLINE SEXP dispatch_class(SEXP x)
+{
+#ifdef R_LIVE_HEAP
+    if (R_LIVE_FOREIGN(x))
+        R_live_fail("cannot dispatch on a shared ALTREP object");
+#endif
+    return ALTREP_CLASS(x);
+}
+
 #define DO_DISPATCH(type, fun, ...)					\
     R_thread_dispatch_##type##_##fun( \
-        ALTREP_CLASS(DISPATCH_TARGET(__VA_ARGS__)), \
+        dispatch_class(DISPATCH_TARGET(__VA_ARGS__)), \
         type##_METHODS_TABLE(DISPATCH_TARGET(__VA_ARGS__))->fun, __VA_ARGS__)
 
 #define ALTREP_DISPATCH(fun, ...) DO_DISPATCH(ALTREP, fun, __VA_ARGS__)

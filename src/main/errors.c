@@ -141,6 +141,12 @@ void attribute_no_sanitizer_instrumentation R_CheckStack2(size_t extra)
 void R_CheckUserInterrupt(void)
 {
     R_CheckStack();
+#ifdef R_LIVE_HEAP
+    if (R_live) {
+        R_live_checkpoint();
+        return;
+    }
+#endif
 
     /* Don't do any processing of interrupts, timing limits, or other
        asynchronous events if interrupts are suspended. */
@@ -153,6 +159,9 @@ void R_CheckUserInterrupt(void)
 	R_thread_check_cancel();
 	return;
     }
+#ifdef R_LIVE_HEAP
+    R_live_service();
+#endif
 
     /* This is the point where GUI systems need to do enough event
        processing to determine whether there is a user interrupt event
@@ -405,6 +414,9 @@ void warning(const char *format, ...)
 
     va_list(ap);
     va_start(ap, format);
+#ifdef R_LIVE_HEAP
+    if (R_live) R_live_vfail(format, ap);
+#endif
     size_t psize;
     int pval;
 
@@ -567,6 +579,9 @@ void warningcall(SEXP call, const char *format, ...)
 {
     va_list(ap);
     va_start(ap, format);
+#ifdef R_LIVE_HEAP
+    if (R_live) R_live_vfail(format, ap);
+#endif
     vsignalWarning(call, format, ap);
     va_end(ap);
 }
@@ -925,6 +940,12 @@ NORET static void errorcall_dflt(SEXP call, const char *format,...)
 NORET void errorcall(SEXP call, const char *format,...)
 {
     va_list(ap);
+#ifdef R_LIVE_HEAP
+    if (R_live) {
+        va_start(ap, format);
+        R_live_vfail(format, ap);
+    }
+#endif
 
     if (call == R_CurrentExpression)
 	/* behave like error( */
@@ -970,6 +991,9 @@ void error(const char *format, ...)
 
     va_list(ap);
     va_start(ap, format);
+#ifdef R_LIVE_HEAP
+    if (R_live) R_live_vfail(format, ap);
+#endif
     Rvsnprintf_mbcs(buf, min(BUFSIZE, R_WarnLength), format, ap);
     va_end(ap);
     errorcall(getCurrentCall(), "%s", buf);
@@ -2712,6 +2736,9 @@ static void R_signalCondition(SEXP cond, SEXP call,
 NORET attribute_hidden /* for now */
 void R_signalErrorConditionEx(SEXP cond, SEXP call, int exitOnly)
 {
+#ifdef R_LIVE_HEAP
+    if (R_live) R_live_fail("%s", CHAR(STRING_ELT(VECTOR_ELT(cond, 0), 0)));
+#endif
     /* caller must make sure that 'cond' and 'call' are protected. */
     R_signalCondition(cond, call, TRUE, exitOnly);
 

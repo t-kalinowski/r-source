@@ -1,0 +1,70 @@
+options(threads = 3L, warn = 2)
+
+# The same session environment crosses both boundaries without a proxy.
+env <- new.env(parent = emptyenv())
+env$count <- 17L
+echo <- function(x) x
+stopifnot(identical(wait(background(echo, env)), env),
+          identical(wait(background(echo, quote(missing_name))), quote(missing_name)),
+          identical(wait(background(echo, quote(stop()))), quote(stop())))
+
+# The caller evaluates arguments once, including unused arguments. Defaults
+# and promises made within the invocation keep their usual lazy semantics.
+calls <- 0L
+defaults <- function(x, extra = x + 1L, ignored) {
+    inner <- function(a, b) a
+    inner(extra, stop("not forced"))
+}
+f <- background(defaults, ignored = { calls <<- calls + 1L }, x = 9L)
+stopifnot(calls == 1L, identical(wait(f), 10L))
+
+# A closure produced on the worker retains its private frame. Repeated wait
+# returns the very same frame, and the frame outlives the future.
+counter <- function(value) {
+    increment <- function() {
+        value <<- value + 1L
+        value
+    }
+    increment()
+    increment
+}
+f <- background(counter, 10L)
+next_value <- wait(f)
+invisible(gc())
+stopifnot(next_value() == 12L, wait(f)() == 13L)
+rm(f)
+invisible(gc())
+stopifnot(next_value() == 14L)
+
+modify <- function(x) {
+    x[1L] <- 7
+    x
+}
+x <- rep(1.5, 2^18)
+jobs <- lapply(1:3, function(i) background(modify, x))
+invisible(gc())
+out <- lapply(jobs, wait)
+rm(jobs)
+invisible(gc())
+stopifnot(x[1L] == 1.5, all(vapply(out, identical, FALSE, modify(x))))
+
+# Writes through a free name and through an explicit environment both fail.
+change_global <- function() x <<- 9L
+change_field <- function(e) e$count <- 0L
+for (job in list(background(change_global), background(change_field, env))) {
+    message <- tryCatch(wait(job), thread_error = conditionMessage)
+    stopifnot(grepl("shared environment", message, fixed = TRUE))
+}
+stopifnot(x[1L] == 1.5, env$count == 17L)
+
+# Allocate and discard many times the worker nursery. Keep a captured
+# value and a local binding live over each local collection.
+compute <- function(x, n) {
+    total <- 0
+    for (i in seq_len(n)) total <- total + (x[[1L]] * i)
+    list(x, total)
+}
+jobs <- lapply(1:3, function(i) background(compute, x, 50000L))
+while (!all(vapply(jobs, resolved, FALSE))) invisible(gc())
+stopifnot(all(vapply(lapply(jobs, wait), identical, FALSE, compute(x, 50000L))))
+cat("Shared identity, private mutation, local GC and result lifetime passed\n")

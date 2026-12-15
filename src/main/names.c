@@ -658,7 +658,7 @@ FUNTAB R_FunTab[] =
 {"eapply",	do_eapply,	0,	10,	4,	{PP_FUNCALL, PREC_FN,	0}},
 {"lapply",	do_lapply,	0,	10,	2,	{PP_FUNCALL, PREC_FN,	0}},
 {"threadPrepare", do_thread_prepare, 0, 11, 2, {PP_FUNCALL, PREC_FN, 0}},
-{"threadBackground", do_thread_background, 0, 11, 3, {PP_FUNCALL, PREC_FN, 0}},
+{"threadBackground", do_thread_background, 0, 11, 4, {PP_FUNCALL, PREC_FN, 0}},
 {"threadMap", do_thread_background, 1, 11, 4, {PP_FUNCALL, PREC_FN, 0}},
 {"threadCombine", do_thread_combine, 0, 11, 2, {PP_FUNCALL, PREC_FN, 0}},
 {"threadLapply", do_lapply, 1, 10, 5, {PP_FUNCALL, PREC_FN, 0}},
@@ -1285,6 +1285,9 @@ attribute_hidden void InitNames(void)
 
 SEXP install(const char *name)
 {
+#ifdef R_LIVE_HEAP
+    if (R_live) return R_live_intern(name, -1, CE_NATIVE);
+#endif
     SEXP sym;
     int i, hashcode;
 

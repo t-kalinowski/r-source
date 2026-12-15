@@ -973,6 +973,56 @@ R_BindingType_t R_GetBindingType(SEXP sym, SEXP env) {
     return R_GetVarLocType(loc);
 }
 
+#ifdef R_LIVE_HEAP
+/* Only the session follows mutable hash chains. Keep the value itself
+   alive after lookup even if its last binding is subsequently removed. */
+attribute_hidden void R_live_resolve(void *data)
+{
+    RLiveJob *job = data;
+    SEXP symbol = job->symbol, value = R_UnboundValue;
+    if (job->mode == LIVE_INSTALL) {
+        job->value = install(job->text);
+        return;
+    }
+    if (job->mode == LIVE_STRING)
+        value = mkCharLenCE(job->text, job->length, job->encoding);
+    else for (SEXP env = job->env; env != R_EmptyEnv; env = ENCLOS(env)) {
+        if (IS_USER_DATABASE(env)) {
+            job->failure = "cannot access user database binding";
+            return;
+        }
+        R_BindingType_t kind = R_GetBindingType(symbol, env);
+        if (kind == R_BindingTypeActive) {
+            job->failure = "cannot read active binding";
+            return;
+        }
+        if (kind != R_BindingTypeUnbound) {
+            value = R_findVarInFrame(env, symbol);
+            if (TYPEOF(value) == PROMSXP) {
+                if (PROMISE_IS_EVALUATED(value)) value = PRVALUE(value);
+                else if (env == R_BaseNamespace || env == R_BaseEnv)
+                    value = eval(value, env);
+                else {
+                    job->failure = "cannot force shared promise";
+                    return;
+                }
+            }
+            if (job->mode != LIVE_FUNCTION || isFunction(value) ||
+                value == R_MissingArg) break;
+            value = R_UnboundValue;
+        }
+        if (job->mode == LIVE_FRAME) break;
+    }
+    if (value != R_UnboundValue) {
+        PROTECT(value);
+        MARK_NOT_MUTABLE(value);
+        SETCDR(job->roots, CONS(value, CDR(job->roots)));
+        UNPROTECT(1);
+    }
+    job->value = value;
+}
+#endif
+
 attribute_hidden SEXP do_bindingType(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
@@ -1238,6 +1288,9 @@ void R_SetVarLocValue(R_varloc_t vl, SEXP value)
 // In Rinternals.h
 SEXP findVarInFrame3(SEXP rho, SEXP symbol, Rboolean doGet)
 {
+#ifdef R_LIVE_HEAP
+    if (R_LIVE_FOREIGN(rho)) return R_live_lookup(rho, symbol, LIVE_FRAME);
+#endif
     int hashcode;
     SEXP frame, c;
 
@@ -1464,6 +1517,17 @@ static R_INLINE SEXP findGlobalVar(SEXP symbol)
 attribute_hidden SEXP R_findVar(SEXP symbol, SEXP rho)
 {
     SEXP vl;
+#ifdef R_LIVE_HEAP
+    if (R_live) {
+        while (rho != R_EmptyEnv) {
+            if (!R_live_owns(rho)) return R_live_lookup(rho, symbol, LIVE_VALUE);
+            vl = R_findVarInFrame(rho, symbol);
+            if (vl != R_UnboundValue) return vl;
+            rho = ENCLOS(rho);
+        }
+        return R_UnboundValue;
+    }
+#endif
 
     if (TYPEOF(rho) == NILSXP)
 	error(_("use of NULL environment is defunct"));
@@ -1977,12 +2041,24 @@ SEXP findFun3(SEXP symbol, SEXP rho, SEXP call)
     /* If the symbol is marked as special, skip to the first
        environment that might contain such a symbol. */
     if (IS_SPECIAL_SYMBOL(symbol)) {
-	while (rho != R_EmptyEnv && NO_SPECIAL_SYMBOLS(rho))
+	while (rho != R_EmptyEnv &&
+#ifdef R_LIVE_HEAP
+               !R_LIVE_FOREIGN(rho) &&
+#endif
+               NO_SPECIAL_SYMBOLS(rho))
 	    rho = ENCLOS(rho);
     }
 
     while (rho != R_EmptyEnv) {
 	/* This is not really right.  Any variable can mask a function */
+#ifdef R_LIVE_HEAP
+        if (R_LIVE_FOREIGN(rho)) {
+            vl = R_live_lookup(rho, symbol, LIVE_FUNCTION);
+            if (vl == R_UnboundValue) break;
+            if (vl == R_MissingArg) R_live_fail("missing argument '%s'", CHAR(PRINTNAME(symbol)));
+            return vl;
+        }
+#endif
 #ifdef USE_GLOBAL_CACHE
 	if (rho == R_GlobalEnv)
 #ifdef FAST_BASE_CACHE_LOOKUP
@@ -2039,6 +2115,9 @@ SEXP findFun(SEXP symbol, SEXP rho)
 
 void defineVar(SEXP symbol, SEXP value, SEXP rho)
 {
+#ifdef R_LIVE_HEAP
+    if (R_LIVE_FOREIGN(rho)) R_live_fail("cannot modify a shared environment");
+#endif
     int hashcode;
     SEXP frame, c;
 
@@ -2172,6 +2251,9 @@ void addMissingVarsToNewEnv(SEXP env, SEXP addVars)
 
 static SEXP setVarInFrame(SEXP rho, SEXP symbol, SEXP value)
 {
+#ifdef R_LIVE_HEAP
+    if (R_LIVE_FOREIGN(rho)) R_live_fail("cannot modify a shared environment");
+#endif
     int hashcode;
     SEXP frame, c;
 
@@ -4846,6 +4928,9 @@ static void reportInvalidString(SEXP cval, int actionWhenInvalid)
 
 SEXP mkCharLenCE(const char *name, int len, cetype_t enc)
 {
+#ifdef R_LIVE_HEAP
+    if (R_live) return R_live_intern(name, len, enc);
+#endif
     SEXP cval, chain;
     unsigned int hashcode;
     int need_enc;

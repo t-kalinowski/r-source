@@ -244,8 +244,17 @@ typedef union { VECTOR_SEXPREC s; double align; } SEXPREC_ALIGN;
 #define SETSCALAR(x, v) (((x)->sxpinfo.scalar) = (v))
 #define ANY_ATTRIB(x) (ATTRIB(x) != R_NilValue)
 
+#if defined(R_CORE_EXECUTION) && !defined(__MAIN__) && defined(__linux__) && defined(__GLIBC__) && defined(HAVE_PTHREAD)
+# define R_LIVE_HEAP 1
+# include <Rlive.h>
+#endif
+
 #if defined(COMPUTE_REFCNT_VALUES)
-# define REFCNT(x) ((x)->sxpinfo.named)
+# ifdef R_LIVE_HEAP
+#  define REFCNT(x) (R_LIVE_FOREIGN(x) ? REFCNTMAX : (x)->sxpinfo.named)
+# else
+#  define REFCNT(x) ((x)->sxpinfo.named)
+# endif
 # define TRACKREFS(x) (TYPEOF(x) == CLOSXP ? TRUE : ! (x)->sxpinfo.spare)
 #else
 # define REFCNT(x) 0
@@ -253,7 +262,11 @@ typedef union { VECTOR_SEXPREC s; double align; } SEXPREC_ALIGN;
 #endif
 
 #if defined(COMPUTE_REFCNT_VALUES)
-# define SET_REFCNT(x,v) (REFCNT(x) = (v))
+# ifdef R_LIVE_HEAP
+#  define SET_REFCNT(x,v) do { if (!R_LIVE_FOREIGN(x)) (x)->sxpinfo.named = (v); } while (0)
+# else
+#  define SET_REFCNT(x,v) (REFCNT(x) = (v))
+# endif
 # if defined(EXTRA_REFCNT_FIELDS)
 #  define SET_TRACKREFS(x,v) (TRACKREFS(x) = (v))
 # else
@@ -1788,6 +1801,10 @@ extern0 int R_PCRE_limit_recursion;
 # undef LibExtern
 #endif
 #undef INI_as
+
+#ifdef R_LIVE_HEAP
+# include <Rlivecontext.h>
+#endif
 
 #define checkArity(a,b) Rf_checkArityCall(a,b,call)
 

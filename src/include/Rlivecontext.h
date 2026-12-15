@@ -1,0 +1,97 @@
+/* Included by Defn.h after the declarations of the main interpreter's
+   state. No changes to the public declarations or to SEXPREC or RCNTXT. */
+#ifndef R_LIVE_CONTEXT_H
+#define R_LIVE_CONTEXT_H
+
+#include <stdarg.h>
+
+typedef enum { LIVE_FRAME, LIVE_VALUE, LIVE_FUNCTION, LIVE_INSTALL, LIVE_STRING } RLiveLookup;
+
+struct RLiveJob {
+    void *task;
+    SEXP roots, call, box;
+    RLiveHeap *heap;
+    char *message;
+    size_t capacity;
+    int expressions;
+
+    /* One outstanding lookup, filled in by the session while the worker
+       is asleep. No worker stack or worker-owned node crosses this edge. */
+    RLiveLookup mode;
+    SEXP env, symbol, value;
+    const char *text;
+    int length;
+    cetype_t encoding;
+    const char *failure;
+    struct RLiveJob *next;
+    int pending;
+};
+
+struct RLiveContext {
+    struct RCNTXT *global, *toplevel, *session, *exit;
+    struct RPRSTACK *pending;
+    R_bcstack_t *bcbase, *bctop, *bcend, *bcprotect, *bccommitted;
+    R_bcFrame_type *bcframe;
+    void *bcpc;
+    SEXP bcbody, current, returned, source, handlers, restarts;
+    int depth, limit, keep, bcactive, gc_enabled, jit;
+    struct { SEXP env, symbol, function; } cache[64];
+    uintptr_t start, cstack, oldlimit;
+    Rboolean visible, suspended;
+};
+
+#define R_PPStackSize R_LIVE_VAR(R_PPStackSize, stack_size)
+#define R_PPStackTop R_LIVE_VAR(R_PPStackTop, stack_top)
+#define R_PPStack R_LIVE_VAR(R_PPStack, stack)
+
+#define R_LIVE_CTX(name, field) R_LIVE_VAR(name, context->field)
+#define R_GlobalContext R_LIVE_CTX(R_GlobalContext, global)
+#define R_ToplevelContext R_LIVE_CTX(R_ToplevelContext, toplevel)
+#define R_SessionContext R_LIVE_CTX(R_SessionContext, session)
+#define R_ExitContext R_LIVE_CTX(R_ExitContext, exit)
+#define R_PendingPromises R_LIVE_CTX(R_PendingPromises, pending)
+#define R_EvalDepth R_LIVE_CTX(R_EvalDepth, depth)
+#define R_Expressions R_LIVE_CTX(R_Expressions, limit)
+#define R_Expressions_keep R_LIVE_CTX(R_Expressions_keep, keep)
+#define R_CurrentExpr R_LIVE_CTX(R_CurrentExpr, current)
+#define R_Srcref R_LIVE_CTX(R_Srcref, source)
+#define R_ReturnedValue R_LIVE_CTX(R_ReturnedValue, returned)
+#define R_HandlerStack R_LIVE_CTX(R_HandlerStack, handlers)
+#define R_RestartStack R_LIVE_CTX(R_RestartStack, restarts)
+#define R_Visible R_LIVE_CTX(R_Visible, visible)
+#define R_GCEnabled R_LIVE_CTX(R_GCEnabled, gc_enabled)
+#define R_interrupts_suspended R_LIVE_CTX(R_interrupts_suspended, suspended)
+#define R_CStackLimit R_LIVE_CTX(R_CStackLimit, cstack)
+#define R_OldCStackLimit R_LIVE_CTX(R_OldCStackLimit, oldlimit)
+#define R_CStackStart R_LIVE_CTX(R_CStackStart, start)
+#define R_BCIntActive R_LIVE_CTX(R_BCIntActive, bcactive)
+#define R_BCNodeStackBase R_LIVE_CTX(R_BCNodeStackBase, bcbase)
+#define R_BCNodeStackTop R_LIVE_CTX(R_BCNodeStackTop, bctop)
+#define R_BCNodeStackEnd R_LIVE_CTX(R_BCNodeStackEnd, bcend)
+#define R_BCProtTop R_LIVE_CTX(R_BCProtTop, bcprotect)
+#define R_BCFrame R_LIVE_CTX(R_BCFrame, bcframe)
+#define R_BCbody R_LIVE_CTX(R_BCbody, bcbody)
+#define R_BCpc R_LIVE_CTX(R_BCpc, bcpc)
+#define R_jit_enabled R_LIVE_CTX(R_jit_enabled, jit)
+
+#undef PRIMFUN
+#define PRIMFUN(x) (R_live ? R_live_primitive(x) : R_FunTab[PRIMOFFSET(x)].cfun)
+
+attribute_hidden RLiveHeap *R_live_create_heap(void);
+attribute_hidden void R_live_adopt(RLiveHeap *, SEXP);
+attribute_hidden void R_live_collect(void);
+attribute_hidden void R_live_finish_heap(SEXP);
+attribute_hidden void R_live_checkpoint(void);
+attribute_hidden void R_live_service(void);
+attribute_hidden void R_live_pause(void);
+attribute_hidden void R_live_resume(void);
+attribute_hidden void R_live_request(RLiveJob *);
+attribute_hidden void R_live_vfail(const char *, va_list) __attribute__((noreturn));
+attribute_hidden void R_live_fail(const char *, ...) __attribute__((noreturn));
+attribute_hidden CCODE R_live_primitive(SEXP);
+attribute_hidden SEXP R_live_lookup(SEXP, SEXP, RLiveLookup);
+attribute_hidden SEXP R_live_intern(const char *, int, cetype_t);
+attribute_hidden void R_live_resolve(void *);
+attribute_hidden int R_live_execute(RLiveJob *, char *, size_t);
+
+#endif

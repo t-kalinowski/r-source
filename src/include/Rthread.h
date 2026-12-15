@@ -8,7 +8,12 @@
 
 extern attribute_hidden int R_thread_worker;
 struct RCNTXT;
-extern attribute_hidden struct RCNTXT *R_thread_pointer_owner;
+#if defined(__linux__) && defined(__GLIBC__) && defined(HAVE_PTHREAD)
+# define R_THREAD_LOCAL _Thread_local
+#else
+# define R_THREAD_LOCAL
+#endif
+extern attribute_hidden R_THREAD_LOCAL struct RCNTXT *R_thread_pointer_owner;
 extern attribute_hidden int R_thread_custom_connections;
 extern attribute_hidden size_t R_thread_custom_allocations;
 extern attribute_hidden void (*R_thread_main_native_barrier)(void);
@@ -38,7 +43,7 @@ typedef struct R_thread_native_scope {
     struct RCNTXT *context;
     struct R_thread_native_scope *previous;
 } R_thread_native_scope;
-extern attribute_hidden R_thread_native_scope *R_thread_native_parent;
+extern attribute_hidden R_THREAD_LOCAL R_thread_native_scope *R_thread_native_parent;
 
 attribute_hidden void R_thread_enter_native(R_thread_native_scope *);
 

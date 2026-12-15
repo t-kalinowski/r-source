@@ -1004,6 +1004,9 @@ static void forcePromise(SEXP e)
  */
 
 static R_bcstack_t *R_BCProtCommitted;
+#ifdef R_LIVE_HEAP
+# define R_BCProtCommitted R_LIVE_CTX(R_BCProtCommitted, bccommitted)
+#endif
 
 static R_INLINE void INCLNK_stack(R_bcstack_t *top)
 {
@@ -1083,7 +1086,7 @@ static void handle_eval_depth_overflow(void)
 SEXP eval(SEXP e, SEXP rho)
 {
     SEXP op, tmp;
-    static int evalcount = 0;
+    static R_THREAD_LOCAL int evalcount = 0;
 
     R_Visible = TRUE;
 
@@ -1094,7 +1097,10 @@ SEXP eval(SEXP e, SEXP rho)
 #ifndef IMMEDIATE_FINALIZERS
 	/* finalizers are run here since this should only be called at
 	   points where running arbitrary code should be safe */
-	R_RunPendingFinalizers();
+#ifdef R_LIVE_HEAP
+        if (!R_live)
+#endif
+            R_RunPendingFinalizers();
 #endif
 	evalcount = 0 ;
     }
@@ -1166,6 +1172,12 @@ SEXP eval(SEXP e, SEXP rho)
 
     switch (TYPEOF(e)) {
     case BCODESXP:
+#ifdef R_LIVE_HEAP
+        if (R_live) {
+            tmp = eval(R_BytecodeExpr(e), rho);
+            break;
+        }
+#endif
 	tmp = bcEval(e, rho);
 	    break;
     case SYMSXP:
@@ -1571,6 +1583,9 @@ static int jit_strategy = -1;
 
 static R_INLINE Rboolean R_CheckJIT(SEXP fun)
 {
+#ifdef R_LIVE_HEAP
+    if (R_live) return FALSE;
+#endif
     /* to help with testing */
     if (jit_strategy < 0) {
 	int dflt = R_jit_enabled == 1 ?
@@ -2387,6 +2402,10 @@ static R_INLINE SEXP R_execClosure(SEXP call, SEXP newrho, SEXP sysparent,
     begincontext(&cntxt, CTXT_RETURN, call, newrho, sysparent, arglist, op);
 
     body = jitBody(op);
+#ifdef R_LIVE_HEAP
+    if (R_live && (RDEBUG(op) || RSTEP(op) || RTRACE(op)))
+        R_live_fail("cannot debug or trace a shared-heap call");
+#endif
 
     /* Get the srcref record from the closure object. The old srcref was
        saved in cntxt. */

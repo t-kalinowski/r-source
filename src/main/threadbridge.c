@@ -428,7 +428,7 @@ attribute_hidden size_t R_thread_graph_shared_bytes(const RTGraph *g)
 { return g ? g->shared_bytes : 0; }
 
 attribute_hidden RTDependency *R_thread_dependencies(RTGraph *g)
-{ return g->dependencies; }
+{ return g ? g->dependencies : NULL; }
 
 attribute_hidden size_t R_thread_pinned_bytes(void) { return rt_pinned_bytes; }
 attribute_hidden size_t R_thread_detached_bytes(void) { return rt_detached_bytes; }

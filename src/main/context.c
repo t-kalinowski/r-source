@@ -113,10 +113,13 @@
 
 /* Only the outermost call needs a main-heap barrier. Keep the enclosing
    R context of each native activation for nonlocal exits on either heap. */
-attribute_hidden R_thread_native_scope *R_thread_native_parent;
+attribute_hidden R_THREAD_LOCAL R_thread_native_scope *R_thread_native_parent;
 
 attribute_hidden void R_thread_enter_native(R_thread_native_scope *scope)
 {
+#ifdef R_LIVE_HEAP
+    if (R_live) R_live_fail("native callbacks are unsupported in a shared-heap worker");
+#endif
     if (!R_thread_native_parent) R_THREAD_MAIN_BARRIER();
     scope->context = R_GlobalContext;
     scope->previous = R_thread_native_parent;
