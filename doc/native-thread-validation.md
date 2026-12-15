@@ -9,7 +9,8 @@ as of 2026-12-15.
 
 ## Builds and correctness
 
-The pristine and candidate measurements use separate out-of-tree builds of
+The [interactive guide](native-threads-guide/README.md) uses a matched
+benchmark run at `5b762a2d2c`. The pristine and candidate measurements use separate out-of-tree builds of
 that release with GCC/GFortran 13.3.0, the same minimal configure flags,
 `-g -O2`, shared `libR` and R's reference BLAS. They run on the same Linux
 host. The installed candidate uses a separate prefix with X11, readline and
@@ -40,11 +41,11 @@ host's stock R 4.6.2 installation.
   exported-symbol comparison found no removed upstream symbols or type
   changes and three new worker entry points. These checks do not establish
   general package or ABI compatibility.
-- The local Shiny fork passed its available testthat suite; the Plumber
-  native-thread tests passed. Plumber's full suite had two unrelated parser
-  errors because optional `geojsonsf` was absent in the test library. A
-  loopback HTTP test kept one request outstanding while a Shiny task and a
-  second Plumber request completed, then cancelled the first. The
+- The local Shiny fork passed its full available testthat suite including
+  browser tests, with three existing skips. The local Plumber fork passed its
+  full suite with no skips after installing its optional spatial dependencies.
+  A loopback test sent 384 requests in 12 overlapping bursts to one process,
+  alongside a Shiny task, typed errors and cancellation. The
   [integration guide](../tests/native-thread/integration/README.md)
   records the patches and repeatable driver.
 - The installed build passed public API probes inside RStudio Session
@@ -131,6 +132,16 @@ contract. The main thread can pause at an unaudited native callback while
 active readers finish. Custom native resources can block submission.
 Cancellation is cooperative. Full CRAN validation, Windows/macOS support,
 memory and thread-race sanitizer coverage and a production soak remain open.
+
+The latest native-thread suite also covers packed list forwarding, direct
+collector roots, event sets watching 512 futures without a descriptor per
+future, native pointer unwinding, timestamps and durations. The ordinary
+build and undefined-behavior sanitizer build passed these checks. A clean
+candidate build at `5b762a2d2c` passed upstream `make check`. The benchmark
+data in this report were recorded at earlier branch checkpoints. The
+[matched guide run](../tests/native-thread/evidence/2026-12-15-5b762a2d2c/README.md)
+contains measurements for the newer implementation. A full upstream check
+of the latest source revision remains pending.
 
 The test sources and benchmark runners are under
 [tests/native-thread](../tests/native-thread/README.md). The

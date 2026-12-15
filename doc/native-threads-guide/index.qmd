@@ -194,7 +194,7 @@ Each job needs its own `set.seed()` before drawing random numbers. New packages,
 
 Existing packages can run in the main interpreter. Worker calls have a narrower contract. Base and selected `stats` operations, including ordinary linear models, run in workers. Resolved exports of loaded packages can be captured with their lexical dependencies. A worker cannot load an arbitrary package to obtain missing bindings.
 
-Some S3 methods and classes cross the bridge. General S4 dispatch, external pointers and application-specific reference objects remain outside the supported contract. Audited registered native routines can opt in individually. Other native routines stay on the main thread. A native routine that retains a pointer during nested evaluation can delay a checkpoint.
+Some S3 methods and classes cross the bridge, including data frames with timestamp and duration columns. Workers can call \`Sys.time()\`. Calendar conversion and formatting stay on the caller because they may change process time-zone state. General S4 dispatch, external pointers and application-specific reference objects remain outside the supported contract. Audited registered native routines can opt in individually. Other native routines stay on the main thread. A native routine that retains a pointer during nested evaluation can delay a checkpoint.
 
 </details>
 
