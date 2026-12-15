@@ -42,13 +42,16 @@
 typedef enum { RT_QUEUED, RT_RUNNING, RT_SUCCESS, RT_FAILED, RT_CANCELLED } RTState;
 typedef struct RTTask RTTask;
 typedef struct RTWorker RTWorker;
+typedef struct { RTTask *head, *tail; } RTQueue;
 
 struct RTTask {
     RTGraph *input, *result;
-    RTTask *dependency, *next, *queue_next;
+    RTTask *dependency, *next, **previous, *reap_next;
+    RTTask *queue_next, *queue_previous;
+    RTQueue waiting;
     atomic_int cancel;
     RTState state;
-    int handle, dependent_refs, dependency_released, event_fd;
+    int handle, dependent_refs, reap_queued, event_fd;
     int shared, borrows_main;
     unsigned long sequence;
     size_t input_shared_bytes, input_snapshot_bytes;
@@ -76,7 +79,9 @@ static RTWorker workers[RT_MAX_WORKERS];
 static int worker_count, pool_limit, pool_started, outstanding, reaping, shutting_down;
 static int readers, detaching;
 static unsigned long completed_sequence;
-static RTTask *all_tasks, *queue_head, *queue_tail;
+static RTTask *all_tasks, *reap_tasks;
+static RTQueue ready;
+static int live_tasks;
 static RTRelease *main_releases;
 static int notification_pipe[2] = {-1, -1};
 static char *worker_library;
@@ -88,14 +93,51 @@ static int terminal(RTState state) { return state >= RT_SUCCESS; }
 
 static void cancel_task_locked(RTTask *);
 
+/* A queued task is either ready to run or linked at its one unfinished
+   predecessor. Completion splices the entire waiting list into the FIFO. */
+static RTQueue *task_queue(RTTask *task)
+{
+    RTTask *parent = task->dependency;
+    return parent && !terminal(parent->state) ? &parent->waiting : &ready;
+}
+
+static void enqueue_locked(RTQueue *queue, RTTask *first, RTTask *last)
+{
+    first->queue_previous = queue->tail;
+    if (queue->tail) queue->tail->queue_next = first;
+    else queue->head = first;
+    queue->tail = last;
+}
+
+static void dequeue_locked(RTTask *task)
+{
+    RTQueue *queue = task_queue(task);
+    RTTask *prev = task->queue_previous, *next = task->queue_next;
+    if (prev) prev->queue_next = next;
+    else queue->head = next;
+    if (next) next->queue_previous = prev;
+    else queue->tail = prev;
+    task->queue_next = task->queue_previous = NULL;
+}
+
+static void schedule_reap_locked(RTTask *task)
+{
+    if (task->reap_queued || !terminal(task->state)) return;
+    if (!task->input && (task->handle || task->dependent_refs)) return;
+    task->reap_queued = 1;
+    task->reap_next = reap_tasks;
+    reap_tasks = task;
+}
+
 static RTTask *release_dependency_locked(RTTask *task)
 {
-    if (!task->dependency || task->dependency_released) return NULL;
     RTTask *parent = task->dependency;
-    task->dependency_released = 1;
+    if (!parent) return NULL;
+    task->dependency = NULL;
     --parent->dependent_refs;
     if (!parent->dependent_refs && !parent->handle && !terminal(parent->state))
         return parent;
+    schedule_reap_locked(parent);
     return NULL;
 }
 
@@ -103,13 +145,17 @@ static RTTask *finish_task_locked(RTTask *task)
 {
     task->sequence = ++completed_sequence;
     --outstanding;
+    if (task->waiting.head) {
+        enqueue_locked(&ready, task->waiting.head, task->waiting.tail);
+        task->waiting.head = task->waiting.tail = NULL;
+    }
+    schedule_reap_locked(task);
     /* Registered once, written once, never drained. The event remains
        readable for all subscribers until the future is finalized. */
     if (task->event_fd >= 0)
         while (eventfd_write(task->event_fd, 1) < 0 && errno == EINTR) {}
-    /* A result graph owns any payload leases it needs independently of the
-       predecessor's task record. Release scheduler dependencies immediately,
-       so waiting at a native boundary cannot prevent orphan cancellation. */
+    /* Result buffers have independent leases. Release dependencies as soon
+       as the consumer finishes, even while its own handle is still live. */
     RTTask *orphan = release_dependency_locked(task);
     pthread_cond_broadcast(&pool_changed);
     return orphan;
@@ -120,18 +166,9 @@ static void cancel_task_locked(RTTask *task)
     while (task && !terminal(task->state)) {
         atomic_store_explicit(&task->cancel, 1, memory_order_relaxed);
         if (task->state != RT_QUEUED) break;
-        RTTask **link = &queue_head, *previous = NULL;
-        while (*link && *link != task) {
-            previous = *link;
-            link = &(*link)->queue_next;
-        }
-        if (*link == task) {
-            *link = task->queue_next;
-            if (queue_tail == task) queue_tail = previous;
-            task->queue_next = NULL;
-            task->state = RT_CANCELLED;
-            task = finish_task_locked(task);
-        } else break;
+        dequeue_locked(task);
+        task->state = RT_CANCELLED;
+        task = finish_task_locked(task);
     }
     pthread_cond_broadcast(&pool_changed);
 }
@@ -175,30 +212,24 @@ static void reap_main(void)
         if (main_releases) {
             release = main_releases;
             main_releases = release->next;
-        } else {
-            RTTask **link = &all_tasks;
-            while (*link) {
-                RTTask *task = *link;
-                if (terminal(task->state)) {
-                    if (task->input) {
-                        input = task->input;
-                        task->input = NULL;
-                        break;
-                    }
-                    if (!task->handle && !task->dependent_refs) {
-                        *link = task->next;
-                        dead = task;
-                        result = task->result;
-                        break;
-                    }
-                }
-                link = &(*link)->next;
+        } else if (reap_tasks) {
+            RTTask *task = reap_tasks;
+            reap_tasks = task->reap_next;
+            task->reap_queued = 0;
+            input = task->input;
+            task->input = NULL;
+            if (!task->handle && !task->dependent_refs) {
+                *task->previous = task->next;
+                if (task->next) task->next->previous = task->previous;
+                --live_tasks;
+                dead = task;
+                result = task->result;
             }
         }
         pthread_mutex_unlock(&pool_mutex);
         if (release) release->destroy(release);
-        else if (input) R_thread_graph_drop(input);
-        else if (dead) {
+        else if (input || dead) {
+            if (input) R_thread_graph_drop(input);
             if (result) R_thread_graph_drop(result);
             free(dead);
         } else break;
@@ -297,25 +328,6 @@ static int cancellation_requested(void *data)
     return atomic_load_explicit(&task->cancel, memory_order_relaxed);
 }
 
-static RTTask *take_ready_task(void)
-{
-    RTTask **link = &queue_head;
-    RTTask *previous = NULL;
-    while (*link) {
-        RTTask *task = *link;
-        if (atomic_load_explicit(&task->cancel, memory_order_relaxed) ||
-            !task->dependency || terminal(task->dependency->state)) {
-            *link = task->queue_next;
-            if (queue_tail == task) queue_tail = previous;
-            task->queue_next = NULL;
-            return task;
-        }
-        previous = task;
-        link = &task->queue_next;
-    }
-    return NULL;
-}
-
 static void *worker_main(void *data)
 {
     RTWorker *worker = data;
@@ -365,13 +377,14 @@ static void *worker_main(void *data)
             pthread_cond_broadcast(&pool_changed);
             continue;
         }
-        RTTask *task = !detaching && worker->index < pool_limit ? take_ready_task() : NULL;
+        RTTask *task = !detaching && worker->index < pool_limit ? ready.head : NULL;
         if (!task) {
             if (worker->dirty) {
                 if (condition_wait() == ETIMEDOUT) worker->collect_requested = 1;
             } else pthread_cond_wait(&pool_changed, &pool_mutex);
             continue;
         }
+        dequeue_locked(task);
         task->worker = worker;
         if (cancellation_requested(task)) task->state = RT_CANCELLED;
         else if (task->dependency && task->dependency->state != RT_SUCCESS) {
@@ -670,6 +683,7 @@ static void future_finalizer(SEXP future)
     }
     if (!terminal(task->state) && !task->dependent_refs)
         cancel_task_locked(task);
+    schedule_reap_locked(task);
     pthread_cond_broadcast(&pool_changed);
     pthread_mutex_unlock(&pool_mutex);
     R_ClearExternalPtr(future);
@@ -707,11 +721,12 @@ static SEXP submit(SEXP expr, SEXP env, RTTask *dependency, int shared)
     R_SetExternalPtrAddr(future, task);
     pthread_mutex_lock(&pool_mutex);
     if (dependency) ++dependency->dependent_refs;
+    task->previous = &all_tasks;
     task->next = all_tasks;
+    if (all_tasks) all_tasks->previous = &task->next;
     all_tasks = task;
-    if (queue_tail) queue_tail->queue_next = task;
-    else queue_head = task;
-    queue_tail = task;
+    ++live_tasks;
+    enqueue_locked(task_queue(task), task, task);
     ++outstanding;
     pthread_cond_broadcast(&pool_changed);
     pthread_mutex_unlock(&pool_mutex);
@@ -862,10 +877,11 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
         return result;
     }
     const char *labels[] = {"backend", "workers", "pending", "max_workers",
-                           "experimental", "pinned_bytes", "detached_bytes"};
-    SEXP result = PROTECT(allocVector(VECSXP, 7));
-    SEXP names = PROTECT(allocVector(STRSXP, 7));
-    for (int i = 0; i < 7; ++i) SET_STRING_ELT(names, i, mkChar(labels[i]));
+                           "experimental", "pinned_bytes", "detached_bytes", "live_tasks"};
+    int n = (int) (sizeof(labels) / sizeof(*labels));
+    SEXP result = PROTECT(allocVector(VECSXP, n));
+    SEXP names = PROTECT(allocVector(STRSXP, n));
+    for (int i = 0; i < n; ++i) SET_STRING_ELT(names, i, mkChar(labels[i]));
     setAttrib(result, R_NamesSymbol, names);
     SET_VECTOR_ELT(result, 0, mkString("linux-glibc-isolated-libR"));
     SET_VECTOR_ELT(result, 1, ScalarInteger(worker_count));
@@ -877,6 +893,7 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
     SET_VECTOR_ELT(result, 4, ScalarLogical(TRUE));
     SET_VECTOR_ELT(result, 5, ScalarReal((double) R_thread_pinned_bytes()));
     SET_VECTOR_ELT(result, 6, ScalarReal((double) R_thread_detached_bytes()));
+    SET_VECTOR_ELT(result, 7, ScalarInteger(live_tasks));
     UNPROTECT(2);
     return result;
 }

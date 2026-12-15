@@ -112,7 +112,8 @@ returns whether a request was accepted for a nonterminal future.
 in the supplied list, or \code{NULL} for an empty list.
 \code{mtlapply} returns an ordered list with input names preserved.
 \code{thread_status} returns a status string. \code{thread_info()} reports
-pool size, pending work, the current bytes of pinned main-interpreter
+pool size, pending work, live task records (including retained futures),
+the current bytes of pinned main-interpreter
 storage (\code{pinned_bytes}) and the cumulative bytes copied at native
 boundaries (\code{detached_bytes}). \code{thread_info(future)} reports
 shared payload and snapshot bytes at submission and completion, and the
