@@ -376,10 +376,49 @@ pointer slots and pages. A numeric vector and a list with the same byte
 size have very different traversal costs. A scalar can retain one page.
 An identity call returning a shared argument retains zero worker pages.
 
+## Where execution must stop
+
+Make the decision at the operation actually reached. Resolving an alias
+of `options` must give the same answer as calling it by name. A forbidden
+operation in an untaken branch must cost nothing. Never retry failed R
+code on the session thread.
+
+| Operation | First shared-heap implementation |
+| --- | --- |
+| Local promise | Force and memoize locally, including the normal recursion check. |
+| Shared promise | Read an already forced value. Reject unforced user promises. Keep lazy loading of trusted base bindings on the session thread. |
+| Active binding or database-backed frame | Fail on access, before invoking user code. |
+| Shared ALTREP | Identity may pass through. Reject method dispatch, even for length, until a class has a proven read-only path. An ordinary vector needs no such dispatch. |
+| Symbol or string interning | Ask the session to look up or create the canonical object. |
+| Package loading, process settings, connections, RNG or finalizers | Keep execution on the session. Reject worker operations that would use or change that state. |
+
+**Session native calls.** Preserve the outermost native scope in
+[context.c](src/main/context.c), including nonlocal exits. Parking
+prevents concurrent access, but a native callback can replace a child of
+a list and run GC before returning. The worker must publish its own
+reference to that child. A safe point for a native writer is stricter
+than one for GC. No worker may resume with an invalidated data pointer,
+length or binding location. Finish such a read section first, servicing
+pending worker requests as needed to reach that boundary. Invalidate
+lookup caches on resumption. Reject a reentrant wait for parked work.
+
+**Worker native calls.** Today's direct primitive gate in
+[live.c](src/main/live.c) excludes `.Call`. The existing
+`R_ThreadCallMethods_v1` path in [dotcode.c](src/main/dotcode.c) uses an
+isolated library. It gives no assurance about concurrent use of one DLL.
+An old binary calling `Rf_allocVector` would enter the session allocator.
+Keep unmodified binaries working on the session. For direct calls, start
+with explicitly registered, reentrant routines. Check target and arity,
+pin the DLL and require that every permitted R API entry routes to the
+current interpreter. Put this routing in exported wrappers so internal
+serial calls can remain direct. Exclude access to mutable exported
+globals, retained pointers, callbacks and writes to borrowed inputs.
+No runtime check can make an arbitrary C pointer store safe.
+
 ## Where to resume
 
 The design review is in progress. Start with
 [live-lookup.R](tests/native-thread/live-lookup.R) and
 [live-publication.R](tests/native-thread/live-publication.R).
-Next, check the effect of native calls on parked workers and distinguish
-which collections actually require a session-wide pause.
+Next, map the other public APIs to the same invocation and define how a
+blocked event loop services a cold lexical lookup.
