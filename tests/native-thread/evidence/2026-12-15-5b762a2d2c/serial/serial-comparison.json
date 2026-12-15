@@ -1,0 +1,84 @@
+{
+  "baseline": {
+    "arithmetic_loop": {
+      "median_seconds": 0.307,
+      "minimum_seconds": 0.306,
+      "maximum_seconds": 0.322,
+      "repetitions": 14
+    },
+    "closures": {
+      "median_seconds": 0.2669999999999995,
+      "minimum_seconds": 0.263,
+      "maximum_seconds": 0.289000000000001,
+      "repetitions": 14
+    },
+    "allocations": {
+      "median_seconds": 0.2015000000000005,
+      "minimum_seconds": 0.198,
+      "maximum_seconds": 0.216,
+      "repetitions": 14
+    },
+    "vector_arithmetic": {
+      "median_seconds": 0.227,
+      "minimum_seconds": 0.223999999999998,
+      "maximum_seconds": 0.235,
+      "repetitions": 14
+    },
+    "environment_lookup": {
+      "median_seconds": 0.22,
+      "minimum_seconds": 0.218,
+      "maximum_seconds": 0.222,
+      "repetitions": 14
+    }
+  },
+  "candidate": {
+    "arithmetic_loop": {
+      "median_seconds": 0.309,
+      "minimum_seconds": 0.307,
+      "maximum_seconds": 0.323,
+      "repetitions": 14
+    },
+    "closures": {
+      "median_seconds": 0.2585,
+      "minimum_seconds": 0.254,
+      "maximum_seconds": 0.295,
+      "repetitions": 14
+    },
+    "allocations": {
+      "median_seconds": 0.1960000000000005,
+      "minimum_seconds": 0.195,
+      "maximum_seconds": 0.234,
+      "repetitions": 14
+    },
+    "vector_arithmetic": {
+      "median_seconds": 0.222,
+      "minimum_seconds": 0.22,
+      "maximum_seconds": 0.25,
+      "repetitions": 14
+    },
+    "environment_lookup": {
+      "median_seconds": 0.164000000000001,
+      "minimum_seconds": 0.162000000000001,
+      "maximum_seconds": 0.167,
+      "repetitions": 14
+    }
+  },
+  "elapsed_ratio_candidate_over_baseline": {
+    "arithmetic_loop": 1.006514657980456,
+    "closures": 0.9681647940074924,
+    "allocations": 0.9727047146401986,
+    "vector_arithmetic": 0.9779735682819383,
+    "environment_lookup": 0.74545454545455
+  },
+  "protocol": {
+    "process_order": [
+      "baseline",
+      "candidate",
+      "candidate",
+      "baseline"
+    ],
+    "batches_per_build": 2,
+    "warm_repetitions_per_batch": 7,
+    "note": "Container timings; no confidence claim from overlapping/noisy samples."
+  }
+}
