@@ -24,6 +24,7 @@ stopifnot(identical(wait(f), stats::dnorm(z)), identical(wait(g), stats::pnorm(z
 # Neither an unaudited routine nor the wrong arity is callable, including
 # through the bytecode evaluator's direct DOTCALL opcode.
 for (bad in list(function() stats::rnorm(10),
+                 function() stats::fft(1:10),
                  function() .Call(stats:::C_dnorm, 1),
                  function() .Call("notRegistered", 1))) {
     err <- try(wait(background(bad())), silent = TRUE)

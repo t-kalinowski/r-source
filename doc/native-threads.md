@@ -248,6 +248,12 @@ factors, ordered factors and dates can cross the bridge. Application-specific
 classes and S4 remain unsupported. Debugging source-file attributes are omitted.
 
 Worker session options and RNG state are not inherited from the main session.
+Every job starts unseeded. An explicit `set.seed(i)` initializes the worker's
+private RNG tables for that job. Mersenne-Twister and L'Ecuyer-CMRG use R's
+default normal and sample kinds. No worker writes `.Random.seed`. A
+continuation starts a new job. For reproducibility across pool widths,
+pass a seed with each input and call `set.seed()` inside `FUN`. At width
+one, `mtlapply()` retains normal serial RNG side effects.
 The first `wait()` on a future signals that job's unhandled warnings on the
 main interpreter, using the caller's warning policy. A continuation receives
 only the predecessor's value. Console output is not forwarded.

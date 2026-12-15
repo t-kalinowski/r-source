@@ -58,6 +58,20 @@ static RNGtype RNG_kind = RNG_DEFAULT;
 //extern double BM_norm_keep; /* ../nmath/snorm.c */
 static Sampletype Sample_kind = REJECTION;
 
+/* Each link map owns its RNG tables. A worker job may opt into a stream
+   with an explicit seed. Never read or publish the session's .Random.seed
+   and never let the previous job choose the next generator. */
+static bool worker_seeded;
+
+attribute_hidden void R_thread_reset_rng(void)
+{
+    worker_seeded = false;
+    RNG_kind = RNG_DEFAULT;
+    N01_kind = N01_DEFAULT;
+    Sample_kind = Sample_DEFAULT;
+    BM_norm_keep = 0.0;
+}
+
 /* typedef unsigned int Int32; in Random.h */
 
 /* .Random.seed == (RNGkind, i_seed[0],i_seed[1],..,i_seed[n_seed-1])
@@ -430,6 +444,11 @@ static void copy_seeds_in(Int32 *i_seed, SEXP seeds, int len_seed)
 
 void GetRNGstate(void)
 {
+    if (R_thread_worker) {
+	if (!worker_seeded)
+	    error("call set.seed() in this background job before drawing random numbers");
+	return;
+    }
     /* Get  .Random.seed  into proper variables */
     int len_seed;
     SEXP seeds;
@@ -461,6 +480,7 @@ static R_INLINE void copy_seeds_out(SEXP seeds, Int32 *i_seed, int len_seed)
 
 void PutRNGstate(void)
 {
+    if (R_thread_worker) return;
     if (RNG_kind > LECUYER_CMRG || N01_kind > KINDERMAN_RAMAGE ||
 	Sample_kind > REJECTION) {
 	warning("Internal .Random.seed is corrupt: not saving");
@@ -567,7 +587,7 @@ attribute_hidden SEXP do_RNGkind (SEXP call, SEXP op, SEXP args, SEXP env)
     SEXP ans, rng, norm, sample;
 
     checkArity(op,args);
-    GetRNGstate(); /* might not be initialized */
+    if (!R_thread_worker) GetRNGstate();
     PROTECT(ans = allocVector(INTSXP, 3));
     INTEGER(ans)[0] = RNG_kind;
     INTEGER(ans)[1] = N01_kind;
@@ -575,6 +595,12 @@ attribute_hidden SEXP do_RNGkind (SEXP call, SEXP op, SEXP args, SEXP env)
     rng = CAR(args);
     norm = CADR(args);
     sample = CADDR(args);
+    if (R_thread_worker) {
+	if (!isNull(rng) || !isNull(norm) || !isNull(sample))
+	    error("use set.seed() to select the background generator");
+	UNPROTECT(1);
+	return ans;
+    }
     GetRNGkind(R_NilValue); /* pull from .Random.seed if present */
     if(!isNull(rng)) { /* set a new RNG kind */
 	RNGkind((RNGtype) asInteger(rng));
@@ -596,6 +622,8 @@ attribute_hidden SEXP do_setseed (SEXP call, SEXP op, SEXP args, SEXP env)
     int seed;
 
     checkArity(op, args);
+    if (R_thread_worker && isNull(CAR(args)))
+	error("set.seed() requires an explicit seed in a background job");
     if(!isNull(CAR(args))) {
 	seed = asInteger(CAR(args));
 	if (seed == NA_INTEGER)
@@ -604,6 +632,17 @@ attribute_hidden SEXP do_setseed (SEXP call, SEXP op, SEXP args, SEXP env)
     skind = CADR(args);
     nkind = CADDR(args);
     sampkind = CADDDR(args);
+    if (R_thread_worker) {
+	int kind = isNull(skind) ? (int)RNG_kind : asInteger(skind);
+	if (kind == -1) kind = RNG_DEFAULT;
+	if ((kind != MERSENNE_TWISTER && kind != LECUYER_CMRG) ||
+	    !isNull(nkind) || !isNull(sampkind))
+	    error("background set.seed() supports Mersenne-Twister and L'Ecuyer-CMRG with default normal and sample kinds");
+	RNG_kind = (RNGtype)kind;
+	RNG_Init(RNG_kind, (Int32)seed);
+	worker_seeded = true;
+	return R_NilValue;
+    }
     GetRNGkind(R_NilValue); /* pull RNG_kind, N01_kind from
 			       .Random.seed if present */
     if (!isNull(skind)) RNGkind((RNGtype) asInteger(skind));

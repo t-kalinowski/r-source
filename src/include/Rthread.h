@@ -15,6 +15,7 @@ extern attribute_hidden void (*R_thread_completion_handler)(void *);
 extern attribute_hidden void (*R_thread_prepare_exit)(void);
 
 attribute_hidden void R_thread_check_cancel(void);
+attribute_hidden void R_thread_reset_rng(void);
 attribute_hidden void R_thread_native_barrier(void);
 attribute_hidden void R_thread_trust_finalizer(R_CFinalizer_t);
 attribute_hidden void R_thread_trust_altrep_class(SEXP);

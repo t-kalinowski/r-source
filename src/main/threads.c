@@ -478,6 +478,7 @@ static const char * const thread_primitives[] = {
     ".resetCondHands", ".signalCondition", ".dfltStop", ".dfltWarn",
     ".addRestart", ".getRestart", ".invokeRestart", ".addTryHandlers",
     "geterrmessage", "seterrmessage", "interruptsSuspended",
+    "set.seed", "RNGkind", "sample", "sample2",
     "C_tryCatchHelper", "getOption",
     "+", "-", "*", "/", "^", "%%", "%/%", "==", "!=", "<", "<=", ">=",
     "%*%", "crossprod", "tcrossprod",
@@ -681,6 +682,7 @@ attribute_visible int R_thread_worker_execute(RTGraph *input, RTGraph *dependenc
         int (*cancel)(void *), void *cancel_data)
 {
     RTExecution run = {input, dependency, NULL, message, capacity, 0};
+    R_thread_reset_rng();
     worker_cancelled = cancel;
     worker_cancel_data = cancel_data;
     int show = R_ShowErrorMessages;

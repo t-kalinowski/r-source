@@ -534,6 +534,8 @@ static void rt_capture_binding(RTCapture *c, SEXP env, SEXP symbol)
 static void rt_lookup(RTCapture *c, SEXP sym, SEXP env, int function_position)
 {
     if (sym == R_MissingArg || sym == R_UnboundValue) return;
+    if (sym == R_SeedsSymbol)
+        error("thread capture does not import .Random.seed; use set.seed() in the job");
     if (rt_symbol_named(sym, ".GlobalEnv"))
         error("thread capture cannot access .GlobalEnv dynamically; reference lexical variables directly");
     for (SEXP rho = env; rho != R_EmptyEnv && rho != R_NilValue;

@@ -75,9 +75,17 @@ validation limits.
 
 Workers load the distribution's \pkg{stats} namespace. Native calls are
 restricted to its registered \code{cor}, \code{cov}, \code{dnorm},
-\code{pnorm} and \code{qnorm} routines with their registered argument counts.
+\code{pnorm}, \code{qnorm} and selected random number generators.
 Each worker resolves its own addresses. This supports, for example,
 \code{stats::sd(x)} and \code{stats::dnorm(x)}.
+
+Call \code{set.seed} with an explicit integer seed inside each job before
+using \code{sample}, \code{sample.int}, \code{runif}, \code{rnorm},
+\code{rpois}, \code{rbinom}, \code{rexp}, \code{rgamma} or \code{rt}.
+Workers support Mersenne-Twister and L'Ecuyer-CMRG with default normal and
+sample kinds. Each job starts unseeded and does not use \code{.Random.seed}
+in the caller. For reproducible parallel maps, seed each call to \code{FUN}
+independently of the batch size or worker index.
 
 A literal \code{pkg::name} can also capture an already resolved R export
 from a loaded namespace. Resolve the function and its dependencies in the
@@ -152,6 +160,10 @@ f <- background({ total <- 0; for (i in 1:100000) total <- total + i; total })
 g <- then(f, function(x) x / 100000)
 wait(g)
 mtlapply(1:4, function(x) x * x)
+mtlapply(1:4, function(i) {
+    set.seed(i)
+    mean(stats::rnorm(10000L))
+})
 
 f <- background(sum(1:1000000), shared = FALSE)
 later::later_fd(function(ready) {

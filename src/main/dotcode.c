@@ -748,7 +748,7 @@ R_FUNTYPES(SEXP, S, SEXP)
 /* typedef void (*FUNV1)(void *); */
 R_FUNTYPES(void, V, void *)
 
-/* Resolve a small set of read-only stats routines in the worker's own
+/* Resolve selected stats routines in the worker's own
    loader namespace. Neither a name supplied by R code nor an address from
    the caller can authorize a native call. */
 static struct {
@@ -756,7 +756,9 @@ static struct {
     DL_FUNC fun;
     int arity;
 } worker_calls[] = {
-    {"C_cor"}, {"C_cov"}, {"C_dnorm"}, {"C_pnorm"}, {"C_qnorm"}
+    {"C_cor"}, {"C_cov"}, {"C_dnorm"}, {"C_pnorm"}, {"C_qnorm"},
+    {"C_runif"}, {"C_rnorm"}, {"C_rpois"}, {"C_rbinom"}, {"C_rexp"},
+    {"C_rgamma"}, {"C_rt"}
 };
 
 attribute_hidden void R_thread_init_calls(SEXP stats)
