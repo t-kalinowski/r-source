@@ -27,13 +27,34 @@ static SEXP native_error(void) {
     Rf_error("native expected condition");
     return R_NilValue;
 }
+static int initialized = 0;
+static SEXP native_worker(SEXP x) {
+    const double *data = REAL_RO(x);
+    double sum = 0;
+    for (R_xlen_t i = 0; i < XLENGTH(x); i++) sum += data[i];
+    SEXP result = PROTECT(Rf_allocVector(VECSXP, 2));
+    SET_VECTOR_ELT(result, 0, Rf_ScalarLogical(initialized));
+    SET_VECTOR_ELT(result, 1, Rf_ScalarReal(sum));
+    UNPROTECT(1);
+    return result;
+}
+
+/* Explicitly self-contained routines. Stock R ignores this export. */
+const R_CallMethodDef attribute_visible R_ThreadCallMethods_v1[] = {
+    {"native_apply", (DL_FUNC) &native_apply, 2},
+    {"native_error", (DL_FUNC) &native_error, 0},
+    {"native_worker", (DL_FUNC) &native_worker, 1},
+    {NULL, NULL, 0}
+};
 static const R_CallMethodDef methods[] = {
     {"native_make", (DL_FUNC) &native_make, 1},
+    {"native_worker", (DL_FUNC) &native_worker, 1},
     {"native_apply", (DL_FUNC) &native_apply, 2},
     {"native_error", (DL_FUNC) &native_error, 0},
     {NULL, NULL, 0}
 };
 void attribute_visible R_init_nativecompat(DllInfo *dll) {
+    initialized = 1;
     R_registerRoutines(dll, NULL, methods, NULL, NULL);
     R_useDynamicSymbols(dll, FALSE);
     R_forceSymbols(dll, TRUE);

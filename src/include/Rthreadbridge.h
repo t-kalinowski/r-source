@@ -28,6 +28,8 @@ size_t R_thread_end_task(void);
 SEXP R_thread_export(SEXP, SEXP);
 void R_thread_bridge_init(RTEnqueue, void *);
 void R_thread_init_calls(SEXP stats);
+int R_thread_describe_call(SEXP value, const char **path, const char **name);
+SEXP R_thread_import_call(const char *path, const char *name, int arity);
 void R_thread_register_loaders(SEXP env);
 void R_thread_freeze_bootstrap(void);
 /* Frame locks cover bindings only. Bit 10 of an ENVSXP's gp field marks

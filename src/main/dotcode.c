@@ -774,10 +774,103 @@ attribute_hidden void R_thread_init_calls(SEXP stats)
     }
 }
 
+#if defined(__linux__) && defined(__GLIBC__) && defined(HAVE_PTHREAD)
+#include <dlfcn.h>
+#include <link.h>
+
+/* An opt-in table is part of the package's own binary. It can list a
+   subset of its registered .Call methods. The DLL and its dependencies
+   must support isolated loading without R_init_* or .onLoad. */
+typedef struct RTLibrary {
+    struct RTLibrary *next;
+    const R_CallMethodDef *calls;
+    char path[];
+} RTLibrary;
+static RTLibrary *worker_libraries;
+
+static const R_CallMethodDef *thread_methods(void *handle)
+{
+    const R_CallMethodDef *calls = dlsym(handle, "R_ThreadCallMethods_v1");
+    struct link_map *map;
+    Dl_info info;
+    if (!calls || dlinfo(handle, RTLD_DI_LINKMAP, &map) ||
+        !dladdr(calls, &info) || info.dli_fbase != (void *)map->l_addr)
+        return NULL;
+    return calls;
+}
+
+static DL_FUNC thread_method(const R_CallMethodDef *calls,
+                             const char *name, int arity)
+{
+    for (const R_CallMethodDef *p = calls; p && p->name; p++)
+        if (p->numArgs == arity && !strcmp(p->name, name)) return p->fun;
+    return NULL;
+}
+#endif
+
+/* Only registration records created by the native loader establish
+   identity. Never use the name, path or argument count in the R list. */
+attribute_hidden int R_thread_describe_call(SEXP value, const char **path,
+                                             const char **name)
+{
+#if defined(__linux__) && defined(__GLIBC__) && defined(HAVE_PTHREAD)
+    if (!isNativeSymbolInfo(value)) return -1;
+    SEXP address = VECTOR_ELT(value, 1);
+    if (R_ExternalPtrTag(address) != install("registered native symbol")) return -1;
+    R_RegisteredNativeSymbol *record = R_ExternalPtrAddr(address);
+    if (!record || record->type != R_CALL_SYM || !record->dll ||
+        !record->dll->handle) return -1;
+    Rf_DotCallSymbol *call = record->symbol.call;
+    const R_CallMethodDef *methods = thread_methods(record->dll->handle);
+    if (call->numArgs < 0 || !call->fun ||
+        thread_method(methods, call->name, call->numArgs) != call->fun)
+        return -1;
+    *path = record->dll->path;
+    *name = call->name;
+    return call->numArgs;
+#else
+    return -1;
+#endif
+}
+
+attribute_hidden SEXP R_thread_import_call(const char *path, const char *name,
+                                            int arity)
+{
+#if defined(__linux__) && defined(__GLIBC__) && defined(HAVE_PTHREAD)
+    RTLibrary *lib = worker_libraries;
+    while (lib && strcmp(lib->path, path)) lib = lib->next;
+    if (!lib) {
+        /* dlopen runs inside the worker's link map. Keep the library
+           resident for this interpreter's lifetime, like libR itself. */
+        void *handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+        if (!handle) error("cannot load worker library '%s': %s", path, dlerror());
+        const R_CallMethodDef *methods = thread_methods(handle);
+        if (!methods || dlsym(handle, "Rf_allocVector") != (void *)Rf_allocVector)
+            error("invalid worker routine table or foreign libR in '%s'", path);
+        lib = malloc(sizeof(*lib) + strlen(path) + 1);
+        if (!lib) error("cannot allocate worker library record");
+        strcpy(lib->path, path);
+        lib->calls = methods;
+        lib->next = worker_libraries;
+        worker_libraries = lib;
+    }
+    DL_FUNC fun = thread_method(lib->calls, name, arity);
+    if (!fun) error("missing worker routine '%s' in '%s'", name, path);
+    return R_MakeExternalPtrFn(fun, install("native symbol"), R_NilValue);
+#else
+    error("native worker calls are unavailable");
+#endif
+}
+
 static void check_worker_call(DL_FUNC fun, int nargs)
 {
     for (size_t i = 0; i < sizeof(worker_calls) / sizeof(worker_calls[0]); i++)
         if (fun == worker_calls[i].fun && nargs == worker_calls[i].arity) return;
+#if defined(__linux__) && defined(__GLIBC__) && defined(HAVE_PTHREAD)
+    for (RTLibrary *lib = worker_libraries; lib; lib = lib->next)
+        for (const R_CallMethodDef *p = lib->calls; p->name; p++)
+            if (fun == p->fun && nargs == p->numArgs) return;
+#endif
     error("native routine or argument count is not supported in a background interpreter");
 }
 

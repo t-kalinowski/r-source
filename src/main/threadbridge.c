@@ -21,7 +21,7 @@
 
 enum {
     RT_BASE_ENV = 100, RT_BASE_NS, RT_EMPTY_ENV, RT_STATS_NS, RT_STATS_BINDING,
-    RT_MISSING, RT_UNBOUND, RT_NA_STRING
+    RT_MISSING, RT_UNBOUND, RT_NA_STRING, RT_NATIVE_CALL
 };
 
 typedef struct {
@@ -940,6 +940,22 @@ static size_t rt_capture_node(RTCapture *c, SEXP x)
     if (++c->depth > 512) error("thread snapshot is too deeply nested");
     size_t id;
     int type = TYPEOF(x);
+    if (OBJECT(x) && inherits(x, "NativeSymbolInfo") && c->graph->task) {
+        if (rt_map_find(c, x, &id)) { c->depth--; return id; }
+        const char *path, *name;
+        int arity = R_thread_describe_call(x, &path, &name);
+        if (arity >= 0) {
+            id = rt_new_node(c, RT_NATIVE_CALL);
+            rt_map_insert(c, x, id);
+            RTGraph *g = c->graph;
+            g->nodes[id].text = rt_string(g, path, strlen(path));
+            g->nodes[id].b = arity;
+            size_t symbol = rt_capture_node(c, install(name));
+            g->nodes[id].a = symbol;
+            c->depth--;
+            return id;
+        }
+    }
     if (type == EXTPTRSXP || (OBJECT(x) && inherits(x, "NativeSymbolInfo")))
         error("thread capture does not support external pointers or futures; use then() for dependencies");
     if (OBJECT(x) && !rt_bytecode_metadata(c, x) && !rt_base_value(x))
@@ -1387,6 +1403,11 @@ static SEXP rt_restore_node(RTRestore *r, size_t id)
     if (rt_atomic_type(n->type) || n->buffer) result = rt_restore_atomic(r, id);
     else switch (n->type) {
     case RT_BASE_ENV: result = R_BaseEnv; break;
+    case RT_NATIVE_CALL: {
+        SEXP name = rt_restore_node(r, n->a);
+        result = R_thread_import_call(n->text, CHAR(PRINTNAME(name)), (int)n->b);
+        break;
+    }
     case RT_BASE_NS: result = R_BaseNamespace; break;
     case RT_STATS_BINDING:
     case RT_STATS_NS:

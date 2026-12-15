@@ -73,11 +73,15 @@ does not request its capture. Unsupported operations signal errors. Existing
 native packages remain usable serially subject to the experimental runtime's
 validation limits.
 
-Workers load the distribution's \pkg{stats} namespace. Native calls are
-restricted to its registered \code{cor}, \code{cov}, \code{dnorm},
+Workers load the distribution's \pkg{stats} namespace and support its
+registered \code{cor}, \code{cov}, \code{dnorm},
 \code{pnorm}, \code{qnorm} and selected random number generators.
 Each worker resolves its own addresses. This supports, for example,
 \code{stats::sd(x)} and \code{stats::dnorm(x)}.
+Other packages may explicitly declare self-contained registered \code{.Call}
+routines in a versioned table exported by their DLL. A worker loads a private
+copy of the DLL without the package's R or DLL initialization hooks.
+See \file{doc/native-threads.md} for the package author contract.
 
 Call \code{set.seed} with an explicit integer seed inside each job before
 using \code{sample}, \code{sample.int}, \code{runif}, \code{rnorm},
@@ -90,7 +94,7 @@ independently of the batch size or worker index.
 A literal \code{pkg::name} can also capture an already resolved R export
 from a loaded namespace. Resolve the function and its dependencies in the
 caller first. Workers import these values for the current task without
-loading the package or its DLL. Active bindings, unresolved package
+loading the package namespace. Active bindings, unresolved package
 promises, arbitrary native symbols and private package lookups are
 unsupported. Calling a function once on representative input often
 resolves its lazy dependencies.

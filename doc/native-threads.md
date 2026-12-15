@@ -264,8 +264,48 @@ At worker startup the runtime replaces unsupported entries in that worker's
 private primitive dispatch table with one error handler. Ordinary serial and
 worker evaluation use the unmodified upstream dispatch path. Arbitrary `.Call`, `.C`,
 `.Fortran`, and `.External` entry points, process-global effects, loading,
-graphics, and unaudited callbacks are rejected. There is no package-name opt-in
-that pretends to establish arbitrary C code's thread safety.
+graphics, and unaudited callbacks are rejected. The runtime permits selected
+registered routines in the distribution's `stats` library. A package may
+also opt in individual registered `.Call` routines as described below.
+
+### Package author opt-in
+
+On Linux/glibc a package can export a second, read-only table from its DLL
+using the standard `R_CallMethodDef` type. It must still register the same
+routines normally in `R_init_<package>`. Existing R releases ignore this
+extra symbol. The fixture under `tests/native-thread/fixtures/nativecompat`
+builds with stock R and includes a routine omitted from this table.
+
+```c
+#include <R_ext/Rdynload.h>
+#include <R_ext/Visibility.h>
+
+const R_CallMethodDef attribute_visible R_ThreadCallMethods_v1[] = {
+    {"native_apply", (DL_FUNC) &native_apply, 2},
+    {NULL, NULL, 0}
+};
+```
+
+Capture uses the loader's registered symbol to identify the DLL, name,
+address and fixed arity. The DLL itself must export the table and the
+entry must match the registration. Only the path, name and arity travel
+to the worker. Its loader maps the DLL privately, checks that it links
+to that worker's libR, resolves the entry again and keeps the DLL resident.
+Both interpreted and byte-compiled calls check the local address and arity.
+The runtime never accepts a routine name supplied as a string to `.Call`.
+
+This is an explicit trust decision by the package author. The routine must
+work without the package's `R_init_*` or `.onLoad` running in the worker.
+Library constructors, destructors and dependencies must be safe in multiple
+link maps. R objects, function pointers and interpreter state must stay
+within their own interpreter. Do not retain inputs between tasks, write
+through borrowed pointers, call process-global APIs or assume that another
+package has registered callbacks. The runtime cannot verify these properties
+of arbitrary machine code. Do not unload or replace the installed DLL
+during the session. Packages without this declaration continue to work
+in the main interpreter under the usual ABI.
+
+### Main interpreter and native callbacks
 
 The main interpreter can keep running ordinary R code. Before an unaudited
 native callback, it pauses dispatch and waits for active readers. Each graph
