@@ -191,7 +191,8 @@ including one added after a cache hit.
 Cache eviction only drops the cache's own reference. A worker may still
 have the old value on its stack or inside a local list. For a first cache
 change, keep the existing root list and deduplicate repeated values.
-The collection protocol below can eventually eliminate that list.
+The collection protocol below can bound retention by the time to the
+next collection.
 
 **Why keep a session request on a miss?** `R_HashResize` relinks the
 chains. `BINDING_VALUE` can expand an immediate scalar. Symbol hash
@@ -309,7 +310,7 @@ objects and reuse freed cells. No session traversal, shared mark writes
 or pool lock is needed. The index belongs to the worker, so no owner
 field is needed in every `SEXPREC`.
 
-**Session collection.** Take advantage of the pause already required by
+**Joint collection.** Take advantage of the pause already used by
 `RunGenCollect`. Ask the same question as serial R at the instant of GC.
 What can still be reached? A job that has read ten thousand successive
 values of `x` and retained two need not keep all ten thousand alive.
@@ -334,10 +335,32 @@ values of `x` and retained two need not keep all ten thousand alive.
 
 This requires publishing a scannable context **before** a worker declares
 itself parked. A TLS pointer alone is insufficient. Keep the existing
-session roots until every park and return path has this property. Then
-remove the per-read `CONS` in `R_live_resolve`. A borrowed pointer crossing
-a safe point follows ordinary R protection rules even if a parent list
-subsequently loses the edge to that child.
+session roots until every park and return path has this property. A
+borrowed pointer crossing a safe point follows ordinary R protection
+rules even if a parent list subsequently loses the edge to that child.
+
+**Independent session collections.** Aim to reserve the joint protocol
+for collections that touch old generations. R already promotes survivors
+of a young collection. Immediately afterwards, every object a worker
+can currently reach in the session is old. How can a new session object
+become visible to a worker before the next collection?
+
+* A submission is protected by its call. A later handoff, including an
+  environment lookup or an interned string, goes through the session.
+  Have the session record these pointers in a temporary root table
+  before sending them. Use C storage visited alongside `R_PreciousList`
+  to avoid a `CONS` per read.
+* Below a stable aggregate the worker can follow ordinary edges. R's
+  existing old-to-new barrier covers children of old objects. A mutable
+  edge must be mediated by the session. If that invariant is interrupted,
+  for example by an unaudited native call, require a joint collection
+  before using this optimization again.
+
+For a young-only pass, visit the table and ordinary session roots, then
+clear the table after promotion. Workers can run through this pass only
+once they never touch the GC metadata being changed. Check the generation
+choice on **each** pass. `RunGenCollect` can escalate via `goto again`.
+Until these conditions are proved, coordinate every session collection.
 
 **Result handoff.** Trace from the result on the worker and drop empty
 pages. Between finishing and adoption, the worker has relinquished the
