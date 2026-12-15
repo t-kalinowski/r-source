@@ -239,10 +239,10 @@ package, cloning an environment or constructing a second symbol table.
 Bind a single thread-local pointer on entry. Start each job with a fresh
 context. Return through one teardown path on success, R error or
 cancellation. Retain only empty storage across calls. A nonlocal jump
-must never cross threads. An error caught by R should unwind the worker's
-handlers and `on.exit` code there. Deliver only an uncaught condition to
-the future. Today's `R_live_fail` escapes directly to the job boundary
-with a message. Full R unwinding is still work.
+must never cross threads. Run condition handlers and `on.exit` on the
+worker. Deliver uncaught errors and unhandled warnings to the future.
+Today even a warning can go straight to `R_live_fail` and end the job.
+Full R unwinding is still work.
 
 Keep the two builds of the same evaluator sources for now.
 [Makefile.in](src/main/Makefile.in) binds worker calls locally on Linux.
@@ -263,10 +263,12 @@ there says nothing about worker bytecode execution. On a threaded-code
 build, `R_bcEncode` embeds addresses of labels inside the session's
 `bcEval`. The worker's copy has **different addresses**.
 
-First keep the expression path as the reference. Then have the session
-decode a requested code stream with `R_bcDecode`, and the worker encode
-its own instructions once per body per job. Share the rooted constant
-pool, keep binding caches private and never rewrite shared bytecode.
+Keep the expression path as the reference. Initialize the worker's
+opcode table once before starting pool threads. Move `bcEval_loop`'s
+static interrupt counter into the interpreter. Have the session decode
+a requested code stream with `R_bcDecode`, and the worker encode its own
+instructions once per body per job. Share the rooted constant pool,
+keep binding caches private and never rewrite shared bytecode.
 Audit opcodes that bypass primitive dispatch, particularly native calls,
 binding stores and cached local lookups. Compare compiled and interpreted
 results and verify which evaluator actually executed before measuring
@@ -397,8 +399,9 @@ values of `x` and retained two need not keep all ten thousand alive.
 
 1. Close admission and wait for active workers to finish or park at
    GC-safe points. A worker waiting for a session request is already
-   parked. Pin both request and response slots across that wait. Never
-   wait for a worker that is itself waiting for the session to reply.
+   parked. Protect request arguments until the session replies and the
+   response until the worker takes it. Clear each slot after handoff.
+   Never wait for a worker that is itself waiting for the session.
 2. Enumerate the preserved call, pending transfers and each stopped
    context. Use one explicit root visitor for local and joint collection.
    Include protection and bytecode stacks, contexts, promises, condition
@@ -558,13 +561,14 @@ descriptor alone cannot release a native pause.
 
 ## Where to resume
 
-All nine [`live-*.R` scripts](tests/native-thread) passed individually
-on the existing Linux/glibc build, including direct invocation, private
-mutation, GC, cancellation and publication. I also ran both R examples
-in this file. [compare-symbols.py](tests/native-thread/compare-symbols.py)
-found all 1,256 stock dynamic symbols with unchanged symbol types and
-three additions. This checks neither structure layouts nor behavior.
-There was no rebuild, full suite or race-detector run in this review.
+I ran both R examples in this file and all nine
+[`live-*.R` scripts](tests/native-thread) on the existing Linux/glibc
+build. All nine passed. Helgrind reported zero errors on
+`live-concurrent.R`, as did Memcheck on `live-publication.R` (leak checks
+off). [compare-symbols.py](tests/native-thread/compare-symbols.py) found
+all 1,256 stock dynamic symbols with unchanged symbol types and three
+additions. This checks neither structure layouts nor behavior. There
+was no rebuild or full suite in this review.
 
 **When implementation is authorized**, start each change with a failing
 public R example. Keep the commits small and check the execution path.
