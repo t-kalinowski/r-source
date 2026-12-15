@@ -1,0 +1,46 @@
+options(threads = 2L, warn = 2)
+rejects <- function(f, reason) {
+    message <- tryCatch(wait(f), thread_error = conditionMessage)
+    stopifnot(is.character(message), grepl(reason, message, fixed = TRUE))
+}
+
+bad <- function() .Internal(options(example = 1))
+rejects(background(bad), "options")
+stopifnot(is.null(getOption("example")))
+
+forced <- FALSE
+makeActiveBinding("active", function() forced <<- TRUE, globalenv())
+touch <- function() active
+rejects(background(touch), "active binding")
+stopifnot(!forced)
+
+spin <- function() repeat {}
+loop <- background(spin)
+while (thread_status(loop) == "queued") {}
+stopifnot(cancel(loop))
+rejects(loop, "cancelled")
+
+add <- function(x) x + 1L
+job <- background(add, 20L)
+stopifnot(identical(wait(job), 21L))
+stopifnot(identical(wait(then(job, add)), 22L),
+          identical(wait(background(wait(job) * 2L)), 42L))
+
+# Register a diamond before the direct producer has begun. No wait on
+# the producer is needed to make progress, even with one worker.
+options(threads = 1L)
+block <- background(repeat {}, shared = FALSE)
+while (thread_status(block) == "queued") {}
+job <- background(add, 19L)
+left <- then(job, add)
+right <- background(wait(job) * 2L)
+total <- background(wait(left) + wait(right))
+rm(job, left, right)
+invisible(gc())
+stopifnot(cancel(block), identical(wait(total), 61L))
+
+task <- background(bad)
+dependent <- then(task, add)
+stopifnot(inherits(tryCatch(wait(dependent), error = identity),
+                   "thread_dependency_error"))
+cat("Worker failures, cancellation, reuse and composition passed\n")

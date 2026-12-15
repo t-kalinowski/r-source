@@ -172,7 +172,7 @@ static void future_finalizer(SEXP);
    for GC, or waiting for a session operation. Only the first counts as
    a reader. Never hold pool_mutex over a call into the R evaluator. */
 static int live_roots, live_readers, servicing;
-static atomic_int live_paused, requests_pending;
+static atomic_int live_paused, requests_pending, publication_pending;
 static RLiveJob *requests;
 static pthread_cond_t live_wake = PTHREAD_COND_INITIALIZER;
 
@@ -270,8 +270,12 @@ static void dequeue_locked(RTTask *task)
 
 static void schedule_reap_locked(RTTask *task)
 {
-    if (task->reap_queued || !terminal(task->state)) return;
-    if (!task->input && !(task->live && task->live->call) &&
+    if (!terminal(task->state)) return;
+    int publish = task->live && task->state == RT_SUCCESS &&
+        !task->result && task->consumers;
+    if (publish) publication_pending = 1;
+    if (task->reap_queued) return;
+    if (!publish && !task->input && !(task->live && task->live->call) &&
         (task->handle || task->consumers)) return;
     task->reap_queued = 1;
     task->reap_next = reap_tasks;
@@ -320,6 +324,7 @@ static void finish_task_locked(RTTask *first, RTState state)
             RTTask *child = e->child;
             if (terminal(child->state)) continue;
             if (task->state == RT_SUCCESS) {
+                if (task->live) continue; /* session publishes after adoption */
                 if (!e->input->result) e->input->result = task->result;
                 if (--child->remaining == 0) enqueue_locked(child);
             } else {
@@ -368,7 +373,11 @@ static void schedule_task_locked(RTTask *task)
         else parent->consumers = e;
         parent->last_consumer = e;
         if (parent->state == RT_SUCCESS) {
-            if (!d->result) d->result = parent->result;
+            if (parent->result) d->result = parent->result;
+            else {
+                ++task->remaining;
+                schedule_reap_locked(parent);
+            }
         } else {
             ++task->remaining;
             if (terminal(parent->state) && !task->dependency_failed)
@@ -410,23 +419,61 @@ static void queue_release(RTRelease *item)
     if (notify) notify_main();
 }
 
+/* Only crossing into the snapshot evaluator needs a graph. Direct waits
+   always receive the adopted SEXP, even if this conversion fails. */
+typedef struct { SEXP box; RTGraph *result; } RTBox;
+
+static void snapshot_box(void *data)
+{
+    RTBox *box = data;
+    box->result = R_thread_capture_value(box->box);
+}
+
+static void publish_box(RTTask *task)
+{
+    RTBox box = { .box = task->live->box };
+    int ok = R_ToplevelExec(snapshot_box, &box);
+    pthread_mutex_lock(&pool_mutex);
+    task->result = box.result;
+    if (ok) {
+        for (RTLink *e = task->consumers; e; e = e->following) {
+            RTTask *child = e->child;
+            if (terminal(child->state)) continue;
+            e->input->result = task->result;
+            if (!--child->remaining) enqueue_locked(child);
+        }
+        dispatch_locked();
+    } else {
+        RTTask failed = { .error = "cannot capture shared-heap dependency" };
+        while (task->consumers) {
+            RTTask *child = task->consumers->child;
+            fail_dependency(child, &failed);
+            finish_task_locked(child, RT_FAILED);
+        }
+    }
+    pthread_mutex_unlock(&pool_mutex);
+}
+
 static void reap_main(void)
 {
     if (pool_started && pool_pid != getpid()) return;
-    R_live_service();
     if (reaping) return;
     reaping = 1;
+    R_live_service();
     /* No R API under pool_mutex. Release may itself enqueue an origin lease. */
     for (;;) {
         RTGraph *input = NULL, *result = NULL;
         RTTask *dead = NULL;
+        RTTask *publish = NULL;
         RLiveJob *job = NULL;
+        int processed = 0;
         RTRelease *release = NULL;
         pthread_mutex_lock(&pool_mutex);
         if (main_releases) {
             release = main_releases;
             main_releases = release->next;
         } else if (reap_tasks) {
+            processed = 1;
             RTTask *task = reap_tasks;
             reap_tasks = task->reap_next;
             task->reap_queued = 0;
@@ -437,6 +484,8 @@ static void reap_main(void)
                 if (task->state != RT_SUCCESS) job->box = NULL;
                 job->call = NULL;
             }
+            if (task->live && !task->result && task->state == RT_SUCCESS &&
+                task->consumers) publish = task;
             if (!task->handle && !task->consumers) {
                 *task->previous = task->next;
                 if (task->next) task->next->previous = task->previous;
@@ -444,10 +493,10 @@ static void reap_main(void)
                 dead = task;
                 result = task->result;
             }
-        }
+        } else publication_pending = 0;
         pthread_mutex_unlock(&pool_mutex);
         if (release) release->destroy(release);
-        else if (input || job || dead) {
+        else if (processed) {
             if (job) {
                 R_live_adopt(job->heap, job->box);
                 job->heap = NULL;
@@ -455,6 +504,7 @@ static void reap_main(void)
                 SETCDR(job->roots, R_NilValue);
                 --live_roots;
             }
+            if (publish) publish_box(publish);
             if (input) R_thread_graph_drop(input);
             if (result) R_thread_graph_drop(result);
             if (dead && dead->live) {
@@ -492,6 +542,8 @@ static int condition_wait(pthread_cond_t *condition)
 
 attribute_hidden void R_live_service(void)
 {
+    if (atomic_load_explicit(&publication_pending, memory_order_acquire) &&
+        !reaping) reap_main();
     if (!atomic_load_explicit(&requests_pending, memory_order_acquire) ||
         servicing || pool_pid != getpid()) return;
     servicing = 1;
@@ -1352,7 +1404,7 @@ SEXP attribute_hidden do_thread_wait(SEXP call, SEXP op, SEXP args, SEXP rho)
     RTTask *task = get_future(future);
     pthread_mutex_lock(&pool_mutex);
     while (!terminal(task->state)) {
-        if (!requests) condition_wait(&main_wake);
+        if (!requests && !publication_pending) condition_wait(&main_wake);
         pthread_mutex_unlock(&pool_mutex);
         R_CheckUserInterrupt();
         R_live_service();
@@ -1452,7 +1504,7 @@ SEXP attribute_hidden do_thread_wait_any(SEXP call, SEXP op, SEXP args, SEXP rho
             UNPROTECT(1);
             return ScalarReal((double) found + 1);
         }
-        if (!requests) condition_wait(&main_wake);
+        if (!requests && !publication_pending) condition_wait(&main_wake);
         pthread_mutex_unlock(&pool_mutex);
         R_CheckUserInterrupt();
         R_live_service();

@@ -71,6 +71,9 @@ This experimental path supports a subset of base operations and requires
 method calls on shared ALTREP objects and native callbacks. Warnings
 terminate the invocation. Shared lookups run at session safe points, so
 a long native call in the session can delay progress.
+When a snapshot expression or a \code{then} continuation depends on a
+function call, the session prepares a snapshot of its result for those
+consumers. Direct calls to \code{wait} still return the original object.
 
 At one thread, \code{mtlapply} uses the ordinary \code{lapply} evaluator on
 the calling thread, including its side effects. At higher settings it takes
