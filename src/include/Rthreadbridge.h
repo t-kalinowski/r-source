@@ -19,7 +19,7 @@ struct RTDependency {
 };
 RTTask *R_thread_future(SEXP);
 RTDependency *R_thread_dependencies(RTGraph *);
-SEXP R_thread_dependency_box(SEXP);
+SEXP R_thread_dependency_box(SEXP, Rboolean);
 
 /* Every resource embeds its own queue entry. A last drop must work inside a
    finalizer, including when memory is scarce. Only the origin thread invokes

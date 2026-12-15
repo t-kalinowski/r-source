@@ -38,6 +38,20 @@ join <- function(n) {
     c(caller_join_bytes = after$snapshot_bytes - before$snapshot_bytes)
 }
 
+status <- function(n) {
+    parent <- background(lapply(seq_len(n), function(i) list(i)))
+    invisible(wait_any(list(parent)))
+    baseline <- wait(background(used()))
+    probe <- background({
+        stopifnot(resolved(parent), thread_status(parent) == "succeeded")
+        delta <- used() - baseline
+        list(delta, wait(parent)[[n]][[1L]])
+    })
+    result <- wait(probe)
+    stopifnot(identical(result[[2L]], n))
+    c(worker_status_vcells = result[[1L]])
+}
+
 slice <- function(n) {
     # Hold one of two workers. Seven small batches precede the only
     # large one on the other worker, so its GC peak is comparable.
@@ -61,10 +75,11 @@ slice <- function(n) {
 measure <- function(i) {
     options(threads = 1L)
     strings <- sparse_strings(262147L)
+    dependency <- status(131072L)
     options(threads = 2L)
     batches <- join(262147L)
     slices <- slice(131072L)
-    c(iteration = i, strings, batches, slices)
+    c(iteration = i, strings, dependency, batches, slices)
 }
 invisible(measure(0L))
 write.csv(do.call(rbind, lapply(1:5, measure)), stdout(), row.names = FALSE)

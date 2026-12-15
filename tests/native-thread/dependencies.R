@@ -13,6 +13,22 @@ stopifnot(identical(wait(job), list(42L, list(left = 19L, right = 23L, again = 1
 deferred <- then(first, function(x) function(y) x + y)
 stopifnot(identical(wait(deferred)(23L), 42L))
 
+# Scheduling needs the parent's status, not a reconstruction of its value.
+# Use one interpreter so the change in live vector cells is comparable.
+n <- 131072L
+large <- background(lapply(seq_len(n), function(i) list(i)))
+invisible(wait_any(list(large)))
+before <- wait(background(gc()[2L, "used"]))
+check <- background({
+    stopifnot(resolved(large), thread_status(large) == "succeeded")
+    used <- gc()[2L, "used"]
+    last <- wait(large)[[n]][[1L]]
+    list(used, last)
+})
+answer <- wait(check)
+stopifnot(identical(answer[[2L]], n), answer[[1L]] - before < n / 8)
+rm(large, check)
+
 # A dependency waiting on two parents cannot take a runnable slot. Hold
 # one indefinitely, let the other finish, then run an independent job.
 options(threads = 2L)

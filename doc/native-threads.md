@@ -130,7 +130,9 @@ worker inside the process.
 Each future in the captured graph is a dependency, including a reference
 inside a closure, list or conditional branch. All must succeed before the
 job runs. `wait()`, `resolved()` and `thread_status()` see local, successful
-futures on the worker. Repeated waits return the same private reconstruction.
+futures on the worker. Status checks need only an index into the job's
+input graph. The first `wait()` reconstructs that result. Repeated waits
+return the same private reconstruction.
 The first failed or cancelled input fails the child even if another input
 never finishes. Nested submission, cancellation from a worker and returning
 a future handle (including inside a closure) are unsupported.

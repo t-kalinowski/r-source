@@ -1149,7 +1149,7 @@ SEXP attribute_hidden do_thread_wait(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
     SEXP future = CAR(args);
-    if (R_thread_worker) return thread_value(R_thread_dependency_box(future));
+    if (R_thread_worker) return thread_value(R_thread_dependency_box(future, TRUE));
     RTTask *task = get_future(future);
     pthread_mutex_lock(&pool_mutex);
     while (!terminal(task->state)) {
@@ -1198,7 +1198,7 @@ SEXP attribute_hidden do_thread_status(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
     if (R_thread_worker) {
-        R_thread_dependency_box(CAR(args));
+        R_thread_dependency_box(CAR(args), FALSE);
         return PRIMVAL(op) == 0 ? R_TrueValue : mkString("succeeded");
     }
     RTTask *task = get_future(CAR(args));

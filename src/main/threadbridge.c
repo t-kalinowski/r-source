@@ -133,6 +133,7 @@ static R_altrep_class_t rt_integer, rt_real, rt_logical, rt_raw, rt_complex, rt_
 static RTEnqueue rt_enqueue;
 static void *rt_origin;
 static SEXP rt_task;
+static RTGraph *rt_input;
 static size_t rt_worker_copy_bytes;
 static RTBuffer **rt_pinned;
 static size_t rt_pinned_count, rt_bucket_count;
@@ -676,6 +677,7 @@ attribute_hidden size_t R_thread_end_task(void)
     size_t bytes = rt_worker_copy_bytes;
     rt_worker_copy_bytes = 0;
     rt_task = NULL;
+    rt_input = NULL;
     return bytes;
 }
 
@@ -1906,9 +1908,10 @@ static SEXP rt_restore_node(RTRestore *r, size_t id)
     else switch (n->type) {
     case RT_BASE_ENV: result = R_BaseEnv; break;
     case RT_FUTURE: {
-        RTDependency *edge = n->payload;
-        SEXP box = PROTECT(R_thread_restore_value(edge->result));
-        result = PROTECT(R_MakeExternalPtr(NULL, rt_task, box));
+        /* Node indices fit in an integer under the snapshot size limit.
+           Keep the scheduler's pointers out of the R handle. */
+        SEXP key = PROTECT(ScalarInteger((int)id));
+        result = PROTECT(R_MakeExternalPtr(NULL, rt_task, key));
         SEXP klass = PROTECT(mkString("thread_future"));
         classgets(result, klass);
         UNPROTECT(3);
@@ -2010,13 +2013,21 @@ static SEXP rt_restore_node(RTRestore *r, size_t id)
     return result;
 }
 
-/* A worker sees a local, already successful future. There is no address
-   for native code to dereference and no route back to the pool mutex. */
-attribute_hidden SEXP R_thread_dependency_box(SEXP future)
+/* Every dependency has succeeded before dispatch. The scheduler retains
+   its graph for this task. On the first wait replace the input index with
+   the local result box, preserving identity on repeated waits. */
+attribute_hidden SEXP R_thread_dependency_box(SEXP future, Rboolean read)
 {
     if (!rt_task || TYPEOF(future) != EXTPTRSXP || R_ExternalPtrTag(future) != rt_task)
         error("expected a captured native thread future");
-    return R_ExternalPtrProtected(future);
+    SEXP box = R_ExternalPtrProtected(future);
+    if (read && TYPEOF(box) == INTSXP) {
+        RTDependency *edge = rt_input->nodes[INTEGER(box)[0]].payload;
+        box = PROTECT(R_thread_restore_value(edge->result));
+        R_SetExternalPtrProtected(future, box);
+        UNPROTECT(1);
+    }
+    return box;
 }
 
 static void rt_restore_imports(RTRestore *r)
@@ -2061,6 +2072,7 @@ attribute_hidden void R_thread_restore_task(RTGraph *g, RTSlice slice,
                                            SEXP *expr, SEXP *env)
 {
     if (!g || !g->task) error("not a thread task snapshot");
+    rt_input = g;
     SEXP cache = PROTECT(rt_restore_cache(g->count));
     RTRestore restore = { g, cache, 0 };
     SEXP code = rt_restore_node(&restore, g->root);
