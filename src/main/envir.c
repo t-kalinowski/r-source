@@ -1186,6 +1186,11 @@ static SEXP findVarLocInFrame(SEXP rho, SEXP symbol, Rboolean *canCache)
     int hashcode;
     SEXP frame, c;
 
+#ifdef R_LIVE_HEAP
+    /* A location is writable. Even starting replacement assignment
+       changes its assignment-pending bit. Only values can cross heaps. */
+    if (R_LIVE_FOREIGN(rho)) R_live_fail("cannot modify a shared environment");
+#endif
     if (rho == R_BaseEnv || rho == R_BaseNamespace)
 	return (SYMVALUE(symbol) == R_UnboundValue) ? R_NilValue : symbol;
 
@@ -1360,6 +1365,10 @@ Rboolean R_existsVarInFrame(SEXP rho, SEXP symbol)
     int hashcode;
     SEXP frame, c;
 
+#ifdef R_LIVE_HEAP
+    if (R_LIVE_FOREIGN(rho))
+        return R_live_lookup(rho, symbol, LIVE_FRAME) != R_UnboundValue;
+#endif
     if (TYPEOF(rho) == NILSXP)
 	error(_("use of NULL environment is defunct"));
 
@@ -1585,7 +1594,7 @@ static SEXP findVarLoc(SEXP symbol, SEXP rho)
     if (!isEnvironment(rho))
 	error(_("argument to '%s' is not an environment"), "findVarLoc");
 
-#ifdef USE_GLOBAL_CACHE
+#if defined(USE_GLOBAL_CACHE) && !defined(R_LIVE_HEAP)
     /* This first loop handles local frames, if there are any.  It
        will also handle all frames if rho is a global frame other than
        R_GlobalEnv */
@@ -1600,7 +1609,7 @@ static SEXP findVarLoc(SEXP symbol, SEXP rho)
 	return R_NilValue;
 #else
     while (rho != R_EmptyEnv) {
-	vl = R_findVarInLocFrame(rho, symbol, NULL);
+	vl = findVarLocInFrame(rho, symbol, NULL);
 	if (vl != R_NilValue) return vl;
 	rho = ENCLOS(rho);
     }
@@ -2461,6 +2470,9 @@ static int RemoveVariable(SEXP name, int hashcode, SEXP env)
     int found;
     SEXP list;
 
+#ifdef R_LIVE_HEAP
+    if (R_LIVE_FOREIGN(env)) R_live_fail("cannot modify a shared environment");
+#endif
     if (env == R_BaseNamespace)
 	error(_("cannot remove variables from base namespace"));
     if (env == R_BaseEnv)

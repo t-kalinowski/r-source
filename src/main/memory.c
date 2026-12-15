@@ -1568,8 +1568,16 @@ static void old_to_new(SEXP x, SEXP y)
     } while (0)
 #endif
 
+#ifdef R_LIVE_HEAP
+/* Each worker has a single generation. Its store barrier must prevent
+   publishing private pointers into objects owned by the session. */
+#define CHECK_OLD_TO_NEW(x,y) do { \
+    if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify a shared object"); \
+} while (0)
+#else
 #define CHECK_OLD_TO_NEW(x,y) do { \
   if (NODE_IS_OLDER(CHK(x), CHK(y))) old_to_new(x,y);  } while (0)
+#endif
 
 
 /* Node Sorting.  SortNodes attempts to improve locality of reference
