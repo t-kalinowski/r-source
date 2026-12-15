@@ -65,4 +65,12 @@ if "$thread_rscript" --vanilla -e \
   echo "PASS unchanged CRAN package exports in workers"
 fi
 
+if "$thread_rscript" --vanilla -e \
+  'quit(status = !all(c("Matrix", "MASS", "survival", "rpart", "mgcv", "nlme", "dplyr", "data.table") %in% rownames(installed.packages())))' \
+  > /dev/null 2>&1; then
+  timeout 90 "$thread_rscript" --vanilla "$thread_tests/library.R" concurrent \
+    > "$thread_results/library.log" 2>&1
+  echo "PASS existing package library during background evaluation"
+fi
+
 echo "Results: $thread_results"
