@@ -64,8 +64,9 @@ Several jobs reading the same materialized vector retain one buffer.
 Returning a vector keeps that buffer alive independently of other inputs.
 
 Workers use the upstream evaluator and private collectors. S3 dispatch uses
-worker-local methods. Data frames, factors, ordered factors and dates can
-cross the boundary. Other application classes, S4 dispatch, native extension
+worker-local methods. Supported values include data frames, factors, dates,
+formulas, linear models and QR and eigen decompositions.
+Application classes, S4 dispatch, native extension
 calls, process effects and dynamic name lookup are restricted. Local
 \code{eval} and \code{get} can see bindings captured from the caller and
 bindings local to the worker. Naming a variable only inside a string
@@ -73,19 +74,22 @@ does not request its capture. Unsupported operations signal errors. Existing
 native packages remain usable serially subject to the experimental runtime's
 validation limits.
 
-Workers load the distribution's \pkg{stats} namespace and support its
-registered \code{cor}, \code{cov}, \code{dnorm},
-\code{pnorm}, \code{qnorm} and selected random number generators.
-Each worker resolves its own addresses. This supports, for example,
-\code{stats::sd(x)} and \code{stats::dnorm(x)}.
+Workers have access to the distribution's LAPACK module and selected
+registered \pkg{stats} routines. Supported operations include covariance,
+many probability distributions, complete cases and least-squares fits.
+For example, a worker can evaluate \code{stats::sd(x)},
+\code{stats::lm(y ~ x, data = df)} and \code{solve(m)}.
+Each worker resolves its own routine addresses. A threaded BLAS can
+start a separate pool in each interpreter. Consider limiting its thread
+count before starting R.
 Other packages may explicitly declare self-contained registered \code{.Call}
 routines in a versioned table exported by their DLL. A worker loads a private
 copy of the DLL without the package's R or DLL initialization hooks.
 See \file{doc/native-threads.md} for the package author contract.
 
 Call \code{set.seed} with an explicit integer seed inside each job before
-using \code{sample}, \code{sample.int}, \code{runif}, \code{rnorm},
-\code{rpois}, \code{rbinom}, \code{rexp}, \code{rgamma} or \code{rt}.
+sampling or drawing random numbers, for example with \code{sample},
+\code{runif}, \code{rnorm} or \code{rbinom}.
 Workers support Mersenne-Twister and L'Ecuyer-CMRG with default normal and
 sample kinds. Each job starts unseeded and does not use \code{.Random.seed}
 in the caller. For reproducible parallel maps, seed each call to \code{FUN}

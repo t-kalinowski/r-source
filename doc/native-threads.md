@@ -1,25 +1,25 @@
-# Native multithreading: experimental implementation
+# Native multithreading in R 4.6.2
 
 ## Status
 
 This branch starts at the unmodified **R 4.6.2 release** in `wch/r-source`,
 commit `e85781e32cde2aa7021b921ee183972bd7988448`, SVN revision 90785.
-It implements native OS-thread evaluation with the upstream R evaluator and
-garbage collector, a shared thread pool, futures, dependencies, and immutable
-vector-payload sharing. It is a fresh implementation.
+It runs ordinary R expressions on pthreads in the same process. Each worker
+uses the upstream evaluator and garbage collector. There is no interpreter
+lock around ordinary evaluation. Workers share large, immutable vector
+payloads and reconstruct the lexical bindings needed for each task.
 
-**This is an experimental Linux/glibc backend, not the completed general-purpose
-drop-in runtime described by the project vision.** In particular, worker package
-compatibility, dynamic evaluation, S3/S4 dispatch, portable subinterpreters, and
-IDE/Shiny integration remain incomplete. Unsupported operations produce errors.
-There is no interpreter lock around ordinary worker evaluation.
+**The backend is experimental and requires Linux, glibc and a shared libR.**
+Try it first in a separate installation. The calling thread can use its
+existing package library. Worker package calls, class dispatch and dynamic
+lookup are restricted. Unsupported operations can fail during submission
+or when retrieving the result. The [validation report](native-thread-validation.md)
+describes the tested configurations, performance and remaining limits.
 
 The serial interpreter retains the upstream evaluator, `SEXPREC` and
 `RCNTXT` layouts and public C API. Native entry records the enclosing R
 context of the outer callback. Normal return or a jump past that context
 clears the marker. A jump caught inside the callback keeps it active.
-The validation report records compatibility checks and measurements; it does not
-claim universal binary compatibility or negligible performance overhead.
 
 ## Build
 
@@ -67,7 +67,18 @@ to use the initialized workers. The prototype accepts `options(threads = 1L)` th
 defaults to two. Workers and loader namespaces live until process exit.
 
 To run upstream checks after a minimal runtime build, also generate package help
-and NEWS metadata, as described in `tests/native-thread/README.md`.
+and NEWS metadata, as described in [the test guide](../tests/native-thread/README.md).
+
+For an installation alongside an existing R, set a separate `--prefix` at
+configure time and run `make` and `make install`. For the Git mirror, supply
+the matching recommended package sources or use
+`--without-recommended-packages` and a matching package library. Start the new
+`bin/R` or `bin/Rscript` by its absolute path.
+
+Use a single-threaded BLAS for the first run. An external threaded BLAS may
+start a separate pool in each link map, even for a job that never performs
+matrix arithmetic. For pthread OpenBLAS, set `OPENBLAS_NUM_THREADS=1` **before**
+starting R. This setting also limits BLAS parallelism on the main thread.
 
 ## R API
 
@@ -213,6 +224,12 @@ the same bridge without copying their payloads. Forwarding a view retains its
 buffer directly, so intermediate task records, unrelated data and wrapper
 objects can be collected. Copy-on-write materialization remains local.
 
+The pool has a FIFO of runnable jobs. A continuation waits on its
+predecessor without occupying a thread. Completion moves the waiting
+list to the FIFO in one operation. Each dequeue can wake another idle
+worker. Origin-specific release queues wake only their owning workers.
+The main thread uses a separate condition variable for waits.
+
 The scheduler keeps both input and predecessor graphs alive until result
 capture finishes. Worker views borrow for this interval. A private task
 identity prevents a stale wrapper from dereferencing a former job's buffer.
@@ -245,9 +262,11 @@ Static lexical capture is not a complete dynamic environment snapshot.
 not request capture. S3 dispatch uses the worker's base method table and
 methods visible in the reconstructed or task-local environments. Methods
 installed only in the caller's session are not automatically imported. The
-base method table retains its lazy bindings. Data frames,
-factors, ordered factors and dates can cross the bridge. Application-specific
-classes and S4 remain unsupported. Debugging source-file attributes are omitted.
+base method table retains its lazy bindings. Data frames, factors, ordered
+factors, dates, formulas, terms, QR decompositions, eigendecompositions and
+linear models can cross the bridge. A formula captures its transformation
+functions in its lexical environment. Application-specific classes and S4
+remain unsupported. Debugging source-file attributes are omitted.
 
 Worker session options and RNG state are not inherited from the main session.
 Every job starts unseeded. An explicit `set.seed(i)` initializes the worker's
@@ -256,6 +275,9 @@ default normal and sample kinds. No worker writes `.Random.seed`. A
 continuation starts a new job. For reproducibility across pool widths,
 pass a seed with each input and call `set.seed()` inside `FUN`. At width
 one, `mtlapply()` retains normal serial RNG side effects.
+
+Error messages, deferred warnings, GC reporting, timing and torture
+controls are reset after each job, including after a nonlocal exit.
 The first `wait()` on a future signals that job's unhandled warnings on the
 main interpreter, using the caller's warning policy. A continuation receives
 only the predecessor's value. Console output is not forwarded.
@@ -264,11 +286,15 @@ only the predecessor's value. Console output is not forwarded.
 
 At worker startup the runtime replaces unsupported entries in that worker's
 private primitive dispatch table with one error handler. Ordinary serial and
-worker evaluation use the unmodified upstream dispatch path. Arbitrary `.Call`, `.C`,
-`.Fortran`, and `.External` entry points, process-global effects, loading,
-graphics, and unaudited callbacks are rejected. The runtime permits selected
-registered routines in the distribution's `stats` library. A package may
-also opt in individual registered `.Call` routines as described below.
+worker evaluation use the upstream dispatch path. Arbitrary native calls,
+process-global effects, package loading, graphics and unaudited callbacks are
+rejected. The worker can use the LAPACK module from its R installation and
+selected registered routines in the distribution's `stats` library. These
+include distributions, covariance, complete cases, model frames, design
+matrices and least squares. The worker checks routine identity and arity.
+The `.External` and `.External2` interfaces share a registration type, so
+the worker also checks the calling convention. A package can opt in
+individual registered `.Call` routines as described below.
 
 ### Package author opt-in
 
@@ -354,6 +380,13 @@ for late subscribers and when R drains the pool pipe. Watch it once for
 readability and call `wait(future)` on the main interpreter. Keep the future
 reachable until the callback runs. Its finalizer closes the descriptor.
 
+The [Shiny and Plumber spike](../tests/native-thread/integration/README.md)
+uses `later::later_fd()` to resolve promises in the main event loop.
+Return a future from a Shiny `ExtendedTask` or a Plumber handler. Read
+reactive values and request objects on the main thread first. Use
+`background(expr, shared = FALSE)` to permit progress alongside native
+callbacks. This explicitly pays the snapshot cost at submission.
+
 ## Known limits and next work
 
 1. Replace loader namespaces with explicit portable interpreter/heap state while
@@ -361,11 +394,10 @@ reachable until the callback runs. Its finalizer closes the descriptor.
    backend is Linux/glibc only and has loader/TLS limits.
 2. Implement complete dynamic-binding and method snapshots, then widen support
    for S3/S4, classed objects, namespace/package code, and dynamic evaluation.
-3. Develop an audited native-routine policy and adapters. Serial binary tests do
-   not establish concurrent safety for those packages.
-4. Add a reviewed event-loop adapter and native-reentry capture policy for
-   Shiny/IDEs. Avoid holding the main interpreter at callbacks that can safely
-   operate independently.
+3. Extend the audited native-routine set and test more third-party binaries.
+   Compatibility on the calling thread does not establish worker safety.
+4. Validate the event-loop adapters under sustained application traffic and
+   test embedded IDEs. Measure when the native barrier still stalls the caller.
 5. Improve whole-arena/result adoption and memory reclamation. Metadata is
    reconstructed and some boundaries intentionally copy. Loader instances are
    never unloaded during the session.
