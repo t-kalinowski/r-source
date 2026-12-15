@@ -102,6 +102,13 @@ used to pin thousands of distinct vectors. With the stock-built
 capture, native-call detachment and release separately. The benchmark
 holds the only worker busy to control when queued inputs are released.
 
+Use `Rscript --vanilla tests/native-thread/storage-benchmark.R` on two
+threaded builds to compare sparse character reads, the peak vector cells
+used to restore small map slices, and the caller-owned payload bytes
+retained after joining a map. The benchmark reports five samples after
+warmup. On a 64-bit build a vector cell holds eight bytes. These counts
+exclude C metadata and differ from process RSS.
+
 `evidence/` contains the measured outputs used by the implementation report.
 These are observations from one development host, not CI performance gates.
 The [integration guide](integration/README.md) covers the Shiny and Plumber
