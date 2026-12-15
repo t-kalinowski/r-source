@@ -423,25 +423,37 @@ failed:
 static void quiet_console(const char *text, int len, int type)
 { (void) text; (void) len; (void) type; }
 
-static void prepare_base_bindings(void *unused)
+static void force_bindings(SEXP env)
+{
+    SEXP names = PROTECT(R_lsInternal3(env, TRUE, FALSE));
+    for (R_xlen_t i = 0; i < XLENGTH(names); ++i) {
+        SEXP symbol = installChar(STRING_ELT(names, i));
+        SEXP value = findVarInFrame(env, symbol);
+        if (TYPEOF(value) == PROMSXP) eval(symbol, env);
+    }
+    UNPROTECT(1);
+}
+
+static void prepare_namespaces(void *unused)
 {
     (void) unused;
-    SEXP table = PROTECT(eval(install(".__S3MethodsTable__."), R_BaseNamespace));
-    SEXP envs[] = {R_BaseEnv, R_BaseNamespace, table};
-    for (int which = 0; which < 3; ++which) {
-        SEXP env = envs[which];
-        SEXP names = PROTECT(R_lsInternal3(env, TRUE, FALSE));
-        for (R_xlen_t i = 0; i < XLENGTH(names); ++i) {
-            SEXP symbol = installChar(STRING_ELT(names, i));
-            SEXP value = findVarInFrame(env, symbol);
-            if (TYPEOF(value) == PROMSXP) eval(symbol, env);
-        }
+    /* No user or site library may supply a DLL at trusted bootstrap. */
+    SEXP paths = PROTECT(lang3(install(".libPaths"), install(".Library"), R_FalseValue));
+    eval(paths, R_BaseNamespace);
+    SEXP stats = PROTECT(R_FindNamespace(mkString("stats")));
+    force_bindings(R_BaseEnv);
+    force_bindings(stats);
+    SEXP namespaces[] = {R_BaseNamespace, stats};
+    for (int i = 0; i < 2; i++) {
+        /* The registry persists across jobs. Resolve delayed methods before
+           switching on the primitive policy, then prevent registration. */
+        SEXP table = PROTECT(eval(install(".__S3MethodsTable__."), namespaces[i]));
+        force_bindings(table);
+        R_LockEnvironment(table, TRUE);
         UNPROTECT(1);
     }
-    /* The registry persists across jobs. Only task-local methods may be
-       installed by workers. Resolve the binding before locking its value. */
-    R_LockEnvironment(table, TRUE);
-    UNPROTECT(1);
+    R_thread_init_calls(stats);
+    UNPROTECT(2);
 }
 
 /* Called through dlsym ON the worker's permanent OS thread. None of the R
@@ -468,10 +480,8 @@ attribute_visible int R_thread_worker_initialize(void)
     ptr_R_WriteConsole = NULL;
     ptr_R_WriteConsoleEx = quiet_console;
     setup_Rmainloop();
-    /* Lazy loading is filesystem access. Complete trusted base bootstrap
-       before enabling the worker effect policy, rather than exempting an
-       arbitrary lazyLoadDBfetch call during user evaluation. */
-    if (!R_ToplevelExec(prepare_base_bindings, NULL)) return 0;
+    /* Load only the trusted distribution before enabling the effect policy. */
+    if (!R_ToplevelExec(prepare_namespaces, NULL)) return 0;
     R_thread_bridge_init();
     R_LockEnvironment(R_GlobalEnv, TRUE);
     R_thread_set_worker(1, NULL, NULL);

@@ -67,6 +67,12 @@ calls, process effects and dynamic name lookup are restricted. Local
 native packages remain usable serially subject to the experimental runtime's
 validation limits.
 
+Workers load the distribution's \pkg{stats} namespace. Native calls are
+restricted to its registered \code{cor}, \code{cov}, \code{dnorm},
+\code{pnorm} and \code{qnorm} routines with their registered argument counts.
+Each worker resolves its own addresses. This supports, for example,
+\code{stats::sd(x)} and \code{stats::dnorm(x)}.
+
 \code{then} schedules its function after a successful predecessor, without
 blocking a worker. It inherits the predecessor's input sharing policy.
 Nested worker submission is unsupported. Cancellation is

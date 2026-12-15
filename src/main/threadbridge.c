@@ -20,7 +20,7 @@
     (OBJECT(rho) && inherits((rho), "UserDefinedDatabase"))
 
 enum {
-    RT_BASE_ENV = 100, RT_BASE_NS, RT_EMPTY_ENV,
+    RT_BASE_ENV = 100, RT_BASE_NS, RT_EMPTY_ENV, RT_STATS_NS, RT_STATS_BINDING,
     RT_MISSING, RT_UNBOUND, RT_NA_STRING
 };
 
@@ -64,7 +64,7 @@ typedef struct {
     RTGraph *graph;
     RTMapEntry *map;
     size_t map_size, map_count;
-    SEXP value, environment;
+    SEXP value, environment, stats;
     int succeeded, depth, bytecode_constants, shared;
 } RTCapture;
 
@@ -419,7 +419,14 @@ static void rt_capture_binding(RTCapture *c, SEXP env, SEXP symbol)
     R_varloc_t location = R_findVarLocInFrame(env, symbol);
     n->bindings[at].missing = R_GetVarLocMISSING(location);
     SEXP value = PROTECT(R_GetVarLocValue(location));
-    size_t vid = rt_capture_node(c, value);
+    size_t vid;
+    if (TYPEOF(value) == PROMSXP && PRVALUE(value) == R_UnboundValue &&
+        c->stats != R_UnboundValue && findVarInFrame(c->stats, symbol) == value) {
+        /* Attached package bindings can alias the namespace's original
+           promise. Resolve that exact binding privately, never by spelling. */
+        vid = rt_new_node(c, RT_STATS_BINDING);
+        g->nodes[vid].a = sid;
+    } else vid = rt_capture_node(c, value);
     g->nodes[eid].bindings[at].value = vid;
     UNPROTECT(1);
 }
@@ -513,6 +520,7 @@ static size_t rt_capture_env(RTCapture *c, SEXP env, int complete)
     if (!rt_map_find(c, env, &id)) {
         int type = env == R_BaseEnv ? RT_BASE_ENV :
                    env == R_BaseNamespace ? RT_BASE_NS :
+                   env == c->stats ? RT_STATS_NS :
                    env == R_EmptyEnv ? RT_EMPTY_ENV : ENVSXP;
         id = rt_new_node(c, type);
         rt_map_insert(c, env, id);
@@ -758,6 +766,7 @@ static size_t rt_capture_node(RTCapture *c, SEXP x)
         size_t code = rt_capture_node(c, BODY(x));
         size_t env = rt_capture_env(c, CLOENV(x), 0);
         g->nodes[id].a = formals; g->nodes[id].b = code; g->nodes[id].c = env;
+        if (CLOENV(x) == c->stats) break;
         RTBound bound = { FORMALS(x), R_NilValue, NULL, NULL, 0 };
         rt_collect_assignments(body, &bound, 0);
         for (SEXP p = FORMALS(x); p != R_NilValue; p = CDR(p))
@@ -804,6 +813,7 @@ static SEXP rt_capture_body(void *data)
     RTCapture *c = data;
     PROTECT(c->value);
     PROTECT(c->environment);
+    c->stats = findVarInFrame(R_NamespaceRegistry, install("stats"));
     /* Node zero is always the local nil sentinel; default edge fields are nil. */
     rt_capture_node(c, R_NilValue);
     if (c->graph->task) {
@@ -1025,6 +1035,13 @@ static SEXP rt_restore_node(RTRestore *r, size_t id)
     else switch (n->type) {
     case RT_BASE_ENV: result = R_BaseEnv; break;
     case RT_BASE_NS: result = R_BaseNamespace; break;
+    case RT_STATS_BINDING:
+    case RT_STATS_NS:
+        result = findVarInFrame(R_NamespaceRegistry, install("stats"));
+        if (result == R_UnboundValue) error("stats namespace is not loaded");
+        if (n->type == RT_STATS_BINDING)
+            result = eval(rt_restore_node(r, n->a), result);
+        break;
     case RT_EMPTY_ENV: result = R_EmptyEnv; break;
     case RT_MISSING: result = R_MissingArg; break;
     case RT_UNBOUND: result = R_UnboundValue; break;

@@ -47,6 +47,7 @@ make -j4 check
 | `lapply-compat.R` | Ordering, names, dots, laziness, empty inputs and NULL results. |
 | `map.R` | Serial effects without pool creation, uneven parallel batches, names, errors and recovery. |
 | `methods.R` | Base S3 method dispatch, value classes, local evaluation and registry isolation. |
+| `stats.R` | Interpreted and compiled stats calls, routine identity, arity and native rejections. |
 | `bridge-semantics.R` | Operator rebinding, function lookup, promises, aliases/cycles, environment attributes, bytecode, restrictions. |
 | `shared-payload.R` | Large input/result payload borrowing, metadata counters, and independent copy-on-modify. |
 | `compact.R` | Constant-size transfer of unexpanded integer and double sequences. |

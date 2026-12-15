@@ -56,6 +56,7 @@ static SEXP EncSymbol = NULL;
 static SEXP CSingSymbol = NULL;
 
 #include <Rdynpriv.h>
+#include <Rthreadbridge.h>
 // Odd: 'type' is really this enum
 enum {NOT_DEFINED, FILENAME, DLL_HANDLE, R_OBJECT};
 typedef struct {
@@ -747,9 +748,41 @@ R_FUNTYPES(SEXP, S, SEXP)
 /* typedef void (*FUNV1)(void *); */
 R_FUNTYPES(void, V, void *)
 
+/* Resolve a small set of read-only stats routines in the worker's own
+   loader namespace. Neither a name supplied by R code nor an address from
+   the caller can authorize a native call. */
+static struct {
+    const char *binding;
+    DL_FUNC fun;
+    int arity;
+} worker_calls[] = {
+    {"C_cor"}, {"C_cov"}, {"C_dnorm"}, {"C_pnorm"}, {"C_qnorm"}
+};
+
+attribute_hidden void R_thread_init_calls(SEXP stats)
+{
+    for (size_t i = 0; i < sizeof(worker_calls) / sizeof(worker_calls[0]); i++) {
+        SEXP value = PROTECT(eval(install(worker_calls[i].binding), stats));
+        R_RegisteredNativeSymbol symbol = {R_CALL_SYM, {NULL}, NULL};
+        checkValidSymbolId(value, R_NilValue, &worker_calls[i].fun, &symbol, NULL);
+        if (!symbol.symbol.call || symbol.symbol.call->numArgs < 0)
+            error("expected a registered stats routine with fixed arity");
+        worker_calls[i].arity = symbol.symbol.call->numArgs;
+        UNPROTECT(1);
+    }
+}
+
+static void check_worker_call(DL_FUNC fun, int nargs)
+{
+    for (size_t i = 0; i < sizeof(worker_calls) / sizeof(worker_calls[0]); i++)
+        if (fun == worker_calls[i].fun && nargs == worker_calls[i].arity) return;
+    error("native routine or argument count is not supported in a background interpreter");
+}
+
 attribute_hidden SEXP R_doDotCall(DL_FUNC fun, int nargs, SEXP *cargs,
 				  SEXP call) {
-    R_thread_native_barrier();
+    /* Both .Call and the direct DOTCALL bytecode path enter here. */
+    if (R_thread_worker) check_worker_call(fun, nargs);
     R_thread_native_scope thread_scope;
     R_thread_enter_native(&thread_scope);
     SEXP retval = R_NilValue;	/* -Wall */
@@ -1413,6 +1446,8 @@ attribute_hidden SEXP R_doDotCall(DL_FUNC fun, int nargs, SEXP *cargs,
 /* .Call(name, <args>) */
 attribute_hidden SEXP do_dotcall(SEXP call, SEXP op, SEXP args, SEXP env)
 {
+    if (R_thread_worker && isString(CAR(args)))
+        error("native symbol lookup by name is not supported in a background interpreter");
     DL_FUNC ofun = NULL;
     SEXP retval, cargs[MAX_ARGS], pargs;
     R_RegisteredNativeSymbol symbol = {R_CALL_SYM, {NULL}, NULL};

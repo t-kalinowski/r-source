@@ -14,6 +14,7 @@ void R_thread_restore_task(RTGraph *, SEXP *expr, SEXP *env);
 RTGraph *R_thread_capture_value(SEXP value);
 SEXP R_thread_restore_value(RTGraph *);
 void R_thread_bridge_init(void);
+void R_thread_init_calls(SEXP stats);
 SEXP R_thread_sequence_info(SEXP);
 SEXP R_thread_make_sequence(int, SEXP);
 

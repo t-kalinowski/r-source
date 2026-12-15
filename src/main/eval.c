@@ -113,7 +113,7 @@ static const char * const thread_primitives[] = {
     "getDotType", "dotDelayedExpression", "dotDelayedEnvironment",
     "dotForcedExpression", "dotsLength", "dotsNames", "dotsElt",
     "isNamespaceEnv", "getRegisteredNamespace", "isRegisteredNamespace",
-    "getNamespaceValue", "::", ":::", "inherits",
+    "getNamespaceValue", "::", ":::", "inherits", ".Call",
     "sort", "is.unsorted", "sorted_fpass", "psort", "qsort", "radixsort",
     "wrap_meta", "tryWrap", "deparse", "make.names",
     "order", "rank", "t.default", "aperm", "xtfrm", "shortRowNames",
