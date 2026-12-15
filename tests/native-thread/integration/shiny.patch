@@ -1,18 +1,19 @@
 diff --git a/NEWS.md b/NEWS.md
-index 0e94cd1e..3cd4f752 100644
+index 0e94cd1e..24e743b6 100644
 --- a/NEWS.md
 +++ b/NEWS.md
-@@ -1,5 +1,8 @@
+@@ -1,5 +1,9 @@
  # shiny (development version)
 
 +* `ExtendedTask` accepts native thread futures on experimental R builds with
-+  `background(expr, shared = FALSE)` and {later} 1.4.0 or newer.
++  `background()` and `thread_events()`. Pending tasks on the same {later}
++  loop share one watcher. This requires {later} 1.4.0 or newer.
 +
  # shiny 1.16.0
 
  ## Changes
 diff --git a/R/extended-task.R b/R/extended-task.R
-index 38664e42..139d38e8 100644
+index 38664e42..d2819c91 100644
 --- a/R/extended-task.R
 +++ b/R/extended-task.R
 @@ -131,6 +131,11 @@ ExtendedTask <- R6Class("ExtendedTask", portable = TRUE, cloneable = FALSE,
@@ -47,34 +48,55 @@ index 38664e42..139d38e8 100644
 
        p <- promises::then(
          p,
-@@ -335,3 +347,16 @@ ExtendedTask <- R6Class("ExtendedTask", portable = TRUE, cloneable = FALSE,
+@@ -335,3 +347,36 @@ ExtendedTask <- R6Class("ExtendedTask", portable = TRUE, cloneable = FALSE,
      }
    )
  )
 +
-+# The callback holds the future (and its borrowed descriptor) until the
-+# event loop receives a terminal notification. Only the main thread enters
-+# the promise domain and updates reactive state.
++# One subscription per active later loop, regardless of the number of
++# pending jobs. Let a discarded loop take its pending callbacks with it.
++thread_loops <- new.env(parent = emptyenv())
++
++watch_thread_events <- function(events, loop) {
++  later::later_fd(function(ready) {
++    stopifnot(isTRUE(ready))
++    callbacks <- events$poll()
++    if (events$pending()) {
++      watch_thread_events(events, loop)
++    } else {
++      rm(list = as.character(loop$id), envir = thread_loops)
++    }
++    for (callback in callbacks) callback()
++  }, readfds = events$fd, loop = loop)
++}
++
 +thread_promise <- function(future) {
-+  fd <- baseenv()$thread_event_fd(future)
 +  promises::promise(function(resolve, reject) {
-+    later::later_fd(function(ready) {
-+      if (!isTRUE(ready)) return(reject(simpleError("Future notification failed")))
++    loop <- later::current_loop()
++    key <- as.character(loop$id)
++    ref <- thread_loops[[key]]
++    events <- if (is.null(ref)) baseenv()$thread_events() else rlang::wref_value(ref)
++    events$add(future, function() {
 +      tryCatch(resolve(baseenv()$wait(future)), error = reject)
-+    }, readfds = fd)
++    })
++    if (is.null(ref)) {
++      watch_thread_events(events, loop)
++      thread_loops[[key]] <- rlang::new_weakref(loop, events)
++    }
 +  })
 +}
 diff --git a/inst/skills/shiny-for-r/references/extended-tasks.md b/inst/skills/shiny-for-r/references/extended-tasks.md
-index 2e11845d..8f90a442 100644
+index 2e11845d..bf3ecc1c 100644
 --- a/inst/skills/shiny-for-r/references/extended-tasks.md
 +++ b/inst/skills/shiny-for-r/references/extended-tasks.md
-@@ -23,6 +23,18 @@ function), not inside a reactive. `func` must not read reactive inputs
+@@ -23,6 +23,19 @@ function), not inside a reactive. `func` must not read reactive inputs
  directly — they may have changed by run time — so pass any values it needs
  as arguments instead.
 
-+On experimental R builds with native thread futures and {later} 1.4.0 or
-+newer, `ExtendedTask` also accepts a future directly. Use detached capture
-+inside the event loop and pass plain values to the worker.
++On experimental R builds with `background()` and `thread_events()`,
++`ExtendedTask` also accepts a future directly with {later} 1.4.0 or newer.
++Use detached capture inside the event loop and pass plain values to the
++worker. Shiny shares one watcher across pending tasks on the same loop.
 +
 +```r
 +task <- shiny::ExtendedTask$new(function(n) {
@@ -104,25 +126,28 @@ index a849ecb1..0ffbbfaa 100644
  reactive inputs/sources, as inputs may change after the function is
  invoked; instead, if the function needs to access reactive inputs, it
 diff --git a/memory-bank/architecture.md b/memory-bank/architecture.md
-index 50e84945..f67d407b 100644
+index 50e84945..568b3561 100644
 --- a/memory-bank/architecture.md
 +++ b/memory-bank/architecture.md
-@@ -244,6 +244,9 @@ JS side, in `srcts/src/bindings/`:
+@@ -244,6 +244,12 @@ JS side, in `srcts/src/bindings/`:
    status, value and error. `invoke()` runs `func` under
    `maskReactiveContext()` and queues the call if a run is already active.
    While running, `result()` is `req(FALSE, cancelOutput = "progress")`.
-+  On R builds with native threads, `thread_promise()` watches a future's
-+  descriptor with `later::later_fd()`. The callback holds the future until
-+  completion. Keep reactive state and promise callbacks on the main thread.
++  On R builds with native threads, `thread_promise()` uses one
++  `thread_events()` set per active {later} loop. The set holds each future
++  and its promise callbacks until completion. Registering a separate
++  `later::later_fd()` callback for every future would start a watcher thread
++  per invocation. Re-arm the shared watcher before running callbacks, which
++  can enqueue more tasks. Keep reactive state on the main thread.
  - `bindCache()` (`R/bind-cache.R`) has S3 methods for `reactiveExpr`,
    `shiny.render.function` and `shiny.renderPlot`. The key is
    `rlang::hash(list(keyResult, cacheHint))`. The cache is resolved by
 diff --git a/tests/testthat/test-native-threads.R b/tests/testthat/test-native-threads.R
 new file mode 100644
-index 00000000..880ec947
+index 00000000..db582a51
 --- /dev/null
 +++ b/tests/testthat/test-native-threads.R
-@@ -0,0 +1,36 @@
+@@ -0,0 +1,64 @@
 +test_that("ExtendedTask accepts native futures and preserves invocation order", {
 +  skip_if_not(exists("thread_event_fd", baseenv()))
 +  withr::local_options(list(threads = 2L))
@@ -158,4 +183,32 @@ index 00000000..880ec947
 +  )
 +  expect_identical(isolate(task$status()), "error")
 +  expect_error(isolate(task$result()), "native task failed")
++})
++
++test_that("queued ExtendedTasks share one watcher on their event loop", {
++  skip_if_not(exists("thread_events", baseenv()))
++  withr::local_options(list(threads = 1L))
++  busy <- background(repeat {}, shared = FALSE)
++  on.exit(cancel(busy), add = TRUE)
++  while (thread_status(busy) == "queued") {}
++
++  # Hold the only worker until every task has subscribed. Adding more
++  # tasks on this loop must not start another descriptor-watching thread.
++  start <- function(i) {
++    task <- ExtendedTask$new(function(x) background(x * x, shared = FALSE))
++    task$invoke(i)
++    task
++  }
++  first <- start(1L)
++  threads <- list.files("/proc/self/task")
++  rest <- lapply(2:24, start)
++  expect_length(setdiff(list.files("/proc/self/task"), threads), 0L)
++
++  expect_true(cancel(busy))
++  tasks <- c(list(first), rest)
++  for (task in tasks) {
++    while (isolate(task$status()) == "running") stopifnot(later::run_now(10))
++  }
++  values <- vapply(tasks, function(task) isolate(task$result()), 0L)
++  expect_identical(values, seq_along(tasks) * seq_along(tasks))
 +})

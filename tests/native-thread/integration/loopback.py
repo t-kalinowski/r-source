@@ -1,4 +1,4 @@
-"""Check Shiny and Plumber progress alongside a cancellable HTTP request."""
+"""Exercise queued Shiny work and simultaneous HTTP requests in one process."""
 from http.client import HTTPConnection
 import json
 from pathlib import Path
@@ -20,6 +20,23 @@ def response(client: HTTPConnection, status: int = 200) -> object:
     return json.loads(body)
 
 
+def burst(server: subprocess.Popen[str], port: int, pid: int, start: int, size: int) -> None:
+    # Occupy every worker before opening requests. The control routes and
+    # event-loop markers remain usable even with a full work queue.
+    assert response(request(port, f"/hold?n={size}&start={start}")) is True
+    jobs = {i: request(port, f"/work?n={i}") for i in range(start, start + size)}
+    assert server.stdout.readline().strip() == "QUEUED"
+    # Four blockers, one Shiny task, and a pair of inputs plus a dependent
+    # result for every request. None of this work could have finished yet.
+    assert response(request(port, "/release")) == 5 + 3 * size
+    for i, client in reversed(jobs.items()):
+        if i % 11 == 0:
+            assert response(client, 422) == {"id": i, "error": "bad observation"}
+        else:
+            assert response(client) == {"pid": pid, "id": i, "value": 4 * i + 1}
+    assert server.stdout.readline().strip() == f"SHINY {start * start}"
+
+
 def main(rscript: str) -> None:
     script = Path(__file__).with_name("server.R")
     with subprocess.Popen([rscript, "--vanilla", str(script)],
@@ -33,6 +50,9 @@ def main(rscript: str) -> None:
             assert server.stdout.readline().strip() == "SHINY"
             square = response(request(port, "/square?n=7"))
             assert square == {"pid": int(pid), "value": 49}, square
+            size = 32
+            for start in range(1, 385, size):
+                burst(server, port, int(pid), start, size)
             assert response(request(port, "/cancel")) is True
             assert "cancelled" in response(busy, 409)
             server.stdin.close()  # signal shutdown after receiving the last response
@@ -40,7 +60,7 @@ def main(rscript: str) -> None:
         finally:
             if server.poll() is None:
                 server.kill()
-    print("PASS Shiny task, concurrent HTTP requests and cancellation in one R process")
+    print("PASS 384 concurrent HTTP jobs, Shiny, errors and cancellation in one R process")
 
 
 if __name__ == "__main__":

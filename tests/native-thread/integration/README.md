@@ -2,9 +2,10 @@
 
 Apply these patches to the indicated package revisions. The adapters accept
 a `background(expr, shared = FALSE)` return value in a Shiny `ExtendedTask`
-or Plumber handler. They subscribe to the future with `later::later_fd()`
-(later >= 1.4.0) and resolve or reject a promise on the main thread.
-Each callback retains the future for the lifetime of the subscription.
+or Plumber handler. Each adapter groups pending futures in a
+`thread_events()` set and registers one `later::later_fd()` watcher per
+active loop (later >= 1.4.0). The set retains each future and its promise
+callbacks until completion. The main thread resolves or rejects the promises.
 Only pass plain inputs to the computation. Access request, session and
 reactive objects on the main thread.
 
@@ -23,11 +24,15 @@ git -C "$PLUMBER" apply "$dir/plumber.patch"
 timeout 45 python3 "$dir/loopback.py" "$CANDIDATE/bin/Rscript"
 ```
 
-The driver opens a real HTTP request that cannot complete until cancelled.
-While that request remains outstanding, a Shiny task and a second request
-must complete in the server process. A third request cancels the first, whose
-error handler must send an HTTP 409. The driver closes stdin to stop the
-loopback server. Each patch also includes tests for its package's public API.
+The driver keeps one HTTP request open until cancellation. It sends 12
+bursts of 32 requests to the same server. Each burst starts with every
+worker occupied. A control request checks the pending count and releases
+three workers to run a Shiny task and 32 independent pairs of background
+computations. Each response depends on both results. The driver checks
+the process ID, response identity, typed HTTP 422 errors and cancellation
+with HTTP 409. Closing stdin stops the server, which checks that no tasks
+or input leases remain after collection. Each fork also tests that adding
+23 queued calls to an active loop starts no additional watcher threads.
 
 ## Embedding hosts
 
