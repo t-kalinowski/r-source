@@ -51,6 +51,13 @@ async function main() {
             await page.getByRole("heading", {name: "Native threads in R", exact: true}).waitFor();
             assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
             await screenshot("guide-" + width);
+            await visible(/reads x when g/);
+            await click("Before submission");
+            await visible("c(3, 2)");
+            await click("After both calls");
+            await visible("c(2, 1)");
+            await click("While queued");
+            await visible("c(2, 2)");
             await click("Serial map");
             await visible(/No worker starts/);
             await click("Background");
@@ -100,6 +107,13 @@ async function main() {
         await page.setViewportSize({width: 1350, height: 920});
         await page.goto(url);
         await page.reload();
+        for (const [when, answer] of [["Before submission", "c(3, 2)"],
+                                       ["While queued", "c(2, 2)"],
+                                       ["After both calls", "c(2, 1)"]]) {
+            await click("Direct call");
+            await click(when);
+            await example(0, "stopifnot(identical(answer, " + answer + "))");
+        }
         for (const mode of ["Serial map", "Parallel map", "Background"]) {
             await click(mode);
             await example(0, mode === "Background" ?

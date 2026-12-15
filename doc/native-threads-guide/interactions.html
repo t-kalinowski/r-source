@@ -2,7 +2,7 @@
 "use strict";
 {
 const $ = id => document.getElementById(id);
-const state = { api: "parallel", mode: "r", step: "2", workers: "2", outcome: "ok", workload: "loop" };
+const state = { api: "direct", timing: "queued", mode: "r", step: "2", workers: "2", outcome: "ok", workload: "loop" };
 const data = JSON.parse($("measurements").textContent);
 const fmt = n => n.toLocaleString("en-US", {maximumFractionDigits: 1});
 const ms = seconds => fmt(seconds * 1000);
@@ -29,7 +29,46 @@ function wire(from, to, color) {
         '" stroke-width="1.65" vector-effect="non-scaling-stroke"/>';
 }
 
+function directCall() {
+    const before = state.timing === "before";
+    const after = state.timing === "after";
+    const argument = before ? 2 : 1;
+    const free = after ? 1 : 2;
+    const move = when => state.timing === when ? [[2, "x <- 2"]] : [];
+    code("api-example", [
+        [0, "options(threads = 1L)"],
+        [0, "x <- 1"],
+        [0, "f <- function(y) y + 1"],
+        [0, "g <- function() x"],
+        [0, "hold <- function() repeat {}"],
+        [0, "gate <- background(hold)"],
+        ...move("before"),
+        [1, "a <- background(f, x)"],
+        [1, "b <- background(g)"],
+        ...move("queued"),
+        [0, "cancel(gate)"],
+        [0, "out <- c(wait(a), wait(b))"],
+        ...move("after"),
+        [0, "out"]
+    ], 2);
+    $("pool-size").textContent = "Caller + 1 worker · shared objects";
+    const event = (title, text, tone) => '<div class="binding-event" data-tone="' + tone +
+        '"><b>' + title + '</b><span>' + text + '</span></div>';
+    const write = event("Rebind", "x ← 2", "copy");
+    $("flow").innerHTML = (before ? write : "") +
+        event("Submit", "f gets " + argument + " · g keeps its environment", "main") +
+        (state.timing === "queued" ? write : "") +
+        event("Run f", argument + " + 1 = " + (argument + 1), "worker") +
+        event("Run g", "Look up x → " + free, "worker") + (after ? write : "");
+    $("runtime-state").textContent = "The caller reads x when it submits the argument to f. " +
+        "The worker reads x when g runs. " + (before ? "Both reads see 2." :
+        after ? "Both reads see 1." : "The first read sees 1 and the second sees 2.");
+    $("api-answer").innerHTML = "Returned vector<code>c(" + (argument + 1) + ", " + free + ")</code>";
+}
+
 function runtime() {
+    $("timing").hidden = state.api !== "direct";
+    if (state.api === "direct") return directCall();
     const serial = state.api === "serial";
     const background = state.api === "async";
     code("api-example", [
@@ -270,7 +309,7 @@ function download() {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-const render = {api: runtime, mode: memory, step: memory, workers: scheduling, outcome: scheduling, workload: performanceChart};
+const render = {api: runtime, timing: runtime, mode: memory, step: memory, workers: scheduling, outcome: scheduling, workload: performanceChart};
 for (const group of document.querySelectorAll("[data-controls]")) {
     const key = group.dataset.controls;
     group.addEventListener("click", event => {

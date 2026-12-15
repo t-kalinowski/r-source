@@ -26,20 +26,29 @@ description: An interactive guide to the experimental Linux native-thread implem
 <div class="hero">
   <div class="eyebrow"><span class="dot"></span> Experimental build <span class="split">/</span> Linux · glibc</div>
   <h1>Native threads in R</h1>
-  <p>Run ordinary R code on several cores in one process. Each worker has its own R interpreter and garbage collector. Workers can read the same vector data while the caller keeps working.</p>
+  <p>Run R closures on native threads in one process. A worker can read the same objects as the caller, allocate on its own pages and return a result without copying it.</p>
 </div>
 <section id="runtime" class="chapter first">
   <div class="section-head">
-    <h2><span class="idx">01</span> One process, separate heaps</h2>
+    <h2><span class="idx">01</span> When does R look up x?</h2>
     <div class="switch" role="group" aria-label="How to run the calculation" data-controls="api">
+      <button data-value="direct" aria-pressed="true">Direct call</button>
       <button data-value="serial" aria-pressed="false">Serial map</button>
-      <button data-value="parallel" aria-pressed="true">Parallel map</button>
+      <button data-value="parallel" aria-pressed="false">Parallel map</button>
       <button data-value="async" aria-pressed="false">Background</button>
     </div>
   </div>
   <div class="lab runtime">
     <div class="lab-stage">
       <div class="process-label"><span>One R session</span><span id="pool-size"></span></div>
+      <div id="timing">
+        <b>Move <code>x &lt;- 2</code></b>
+        <div class="switch" role="group" aria-label="When to rebind x" data-controls="timing">
+          <button data-value="before" aria-pressed="false">Before submission</button>
+          <button data-value="queued" aria-pressed="true">While queued</button>
+          <button data-value="after" aria-pressed="false">After both calls</button>
+        </div>
+      </div>
       <div id="flow"></div>
       <div id="runtime-state" aria-live="polite"></div>
     </div>
@@ -49,23 +58,32 @@ description: An interactive guide to the experimental Linux native-thread implem
       <div class="code-foot" id="api-answer"></div>
     </div>
   </div>
-  <p class="note">Switch examples to compare the caller and workers in a fresh session. Diagrams show possible schedules. Copy the code into the experimental R build to run it.</p>
+  <p class="note">The diagrams illustrate execution. Copy the R code to run it in the experimental build. In the direct example, a cancellable job holds the only worker so the order is reproducible.</p>
 </section>
 ```
 
 ::: {.reading}
-### What crosses a thread boundary?
+### One object, two ways to reach it
 
-**Data can stay in place.** The caller finds the bindings that the expression and its closures use. It records a snapshot of their structure. Here, all four calls can read one 4 MB integer buffer. Each interpreter has its own header for `x`.
+**Pass a value.** In `background(f, x)`, the caller evaluates the supplied arguments once. The job holds the function and its arguments alive. Rebinding `x` cannot change which object was passed. An environment passed this way keeps its identity and may still change.
 
-**R state stays private.** Each pool thread loads a separate instance of `libR.so` with glibc's `dlmopen()`. This isolates the evaluator, protection and bytecode stacks, error handlers, symbol table, allocator and collector. Workers reconstruct captured bindings in locked frames. They have their own base and stats namespaces and can mutate environments they create.
+**Read a name.** In `background(g)`, the worker calls `g()`. If its body reaches `x`, R starts at the call frame and follows the closure's enclosing environments. An untaken branch has no lookup cost. If the caller changed the binding before that lookup, the worker can see the new value. Code that needs a stable input should pass it explicitly.
 
-**Coordination happens at specific points.** A mutex protects the queue and future state. Workers release it before evaluating R code. A collector traces only its own heap, including any vectors it has lent out. A native call on the caller can pause readers and copy borrowed buffers before it runs.
+**Keep the object alive.** A closure holds its environment alive. That alone cannot protect an old value after the caller removes its last binding. The session keeps a root for each value it hands out until the job finishes. A weak reference could disappear just as the worker starts using the value.
+
+### How the shared heap works
+
+1. **One object space.** Direct calls share the session's symbols, environments and object headers. The build compiles the evaluator twice inside one `libR`. The serial evaluator and existing packages keep their usual global variables. Worker code uses thread-local state for evaluation, protection, contexts, stack limits and error recovery.
+2. **Independent evaluation.** The queue lock is released before R runs. Local frames are private. For now, a worker asks the session to read a shared binding at a safe point. This coordinates access to mutable environment tables. It can delay a worker while the caller is busy. Function lookups can be cached after first use.
+3. **Separate allocation pages.** A worker allocates ordinary R objects on its own pages. Its collector traces local objects and stops at shared edges. Shared objects count as already referenced for copy-on-modify. Writes into shared environments fail. A session collection briefly parks direct readers.
+4. **Return by adoption.** The worker traces from its result. The caller takes ownership of surviving storage, links it into R's generation lists and releases temporary roots. Pointers to returned vectors and environments stay valid. No serialization, proxy header or ALTREP view is needed for this transfer.
+
+**Two paths currently coexist.** The direct path is available for closure calls. The older expression form `background(f(x))` and parallel `mtlapply()` still use isolated interpreters with a snapshot of the bindings. They support more operations today. Both paths share the queue, cancellation, completion notifications and future API. The next diagram follows the snapshot path.
 
 <details>
 <summary>Build and run the examples</summary>
 
-Use a Linux system with glibc and R's build dependencies. Start in the source root of `native-threads-r-4.6.2`. This builds a separate R executable and leaves the system installation alone.
+Use Linux with glibc, GNU make, binutils (including `objcopy`) and R's build dependencies. Start in the source root of `native-threads-r-4.6.2`. This builds a separate R executable and leaves the system installation alone.
 
 ```sh
 mkdir ../r-thread-build
@@ -77,7 +95,7 @@ make -j6 R
 bin/R --vanilla
 ```
 
-Run `thread_info()` to inspect the backend. The default width is two. The first submission waits for worker startup. Increasing the width can start more workers, up to eight if the loader has capacity. Reducing the width limits dispatch. Previously created interpreters stay resident. See `?background` in a build with help installed.
+Run `thread_info()` to inspect the pool. The default width is two and the limit is eight. Direct jobs need only pthreads. Snapshot work also requires capacity for isolated loader namespaces. Reducing the width limits dispatch. Previously created interpreters stay resident. See `?background` in a build with help installed.
 
 </details>
 :::
@@ -85,7 +103,7 @@ Run `thread_info()` to inspect the backend. The default width is two. The first 
 ```{=html}
 <section id="ownership" class="chapter">
   <div class="section-head">
-    <h2><span class="idx">02</span> Follow a 32 MB vector</h2>
+    <h2><span class="idx">02</span> A 32 MB snapshot input</h2>
     <div class="switch" role="group" aria-label="How the caller handles the input" data-controls="mode">
       <button data-value="r" aria-pressed="true">R assignment</button>
       <button data-value="native" aria-pressed="false">Native write</button>
@@ -114,9 +132,9 @@ Run `thread_info()` to inspect the backend. The default width is two. The first 
 ```
 
 ::: {.reading}
-### Why share the data but keep the headers private?
+### How do expression snapshots share data?
 
-Even a read can change an R object's reference count, force a promise or populate a cache. Sharing the entire object would let one interpreter write to memory another interpreter's collector is inspecting.
+Each snapshot worker loads an isolated instance of `libR.so` using glibc's `dlmopen()`. The extra copy of R has its own symbol table, package namespaces and collector. Even a read can change a reference count, force a promise or populate a cache. Isolating those operations costs time and memory.
 
 The bridge reconstructs bindings, closures and object headers in the worker. For an ordinary numeric vector longer than 16 elements it can keep the original storage alive in the owner's heap. A local [ALTREP](#glossary) view lets R read that storage. A worker that writes gets a private copy. When the last reference goes away, the owner can release its root and eventually collect the vector.
 
@@ -171,15 +189,15 @@ options(threads = 4L)
 mtlapply(1:8, function(i) sum(sqrt(seq_len(i * 100000L))))
 ```
 
-Use `background(expr)` when the caller has other work. `resolved(f)` reports success, failure and cancellation as complete. `wait(f)` returns the cached value or signals an error. It delivers unhandled warnings on the first wait. `wait_any(list(a, b))` returns the index of the earliest completion. Remove handled futures before calling it again. `cancel(f)` requests cooperative cancellation at an interrupt check. `then(f, fun)` schedules a one-parent job and inherits its sharing policy.
+Use `background(f, x)` for a direct call or `background(f(x))` for a snapshot expression. `resolved(f)` counts success, failure and cancellation as complete. `wait(f)` returns the cached value or signals an error. The snapshot path delivers unhandled warnings on the first wait. `wait_any(list(a, b))` returns the index of the earliest completion. Remove handled futures before calling it again. `cancel(f)` requests cooperative cancellation. `then(f, fun)` schedules a one-parent job.
 
-All captured futures are prerequisites, even in an unused branch. A worker cannot submit another job. Build the dependency graph on the caller.
+In the snapshot path all captured futures are prerequisites, even in an unused branch. A snapshot consumer of a direct call gets a snapshot of its result. Waiting on the direct future still returns the adopted object. A worker cannot submit another job. Build the dependency graph on the caller.
 :::
 
 ```{=html}
 <section id="performance" class="chapter">
   <h2><span class="idx">04</span> What do extra workers buy?</h2>
-  <p class="intro">The comparison uses an unmodified build of R 4.6.2 on the same machine. Switch workloads to see how the cost of scheduling changes the answer.</p>
+  <p class="intro">These measurements compare the snapshot backend with an unmodified build of R 4.6.2 on the same machine. They predate the direct evaluator. Switch workloads to explore how scheduling and allocation affect the results.</p>
   <div class="results">
     <div class="switch" role="group" aria-label="Benchmark workload" data-controls="workload">
       <button data-value="loop" aria-pressed="true">R loops</button>
@@ -245,7 +263,9 @@ Use ordinary R values as inputs and results. Unsupported captures can fail at su
 <details>
 <summary>Local writes and shared bindings</summary>
 
-A job runs in a new mutable frame above locked captured bindings. A closure can use `<<-` to update an environment it created in the worker. It cannot use `<<-` to change a captured binding. An ordinary promise is reconstructed and forced privately. Active bindings and arbitrary lookup by computed name are restricted.
+A direct job runs in a fresh call frame over the closure's actual environment. It supports control flow, arithmetic, local closures, several vector operations and `Sys.sleep()`. It rejects active bindings, unforced user promises in shared frames, method calls on shared ALTREP objects, and native callbacks. A warning terminates the direct job. Compiled closures use their source expressions. Workers cannot start direct calls from a native callback.
+
+A snapshot job has a new mutable frame above locked captured bindings. An ordinary captured promise is reconstructed and forced privately. Both paths allow `<<-` into a worker's own enclosing frame and reject writing to shared frames.
 
 ```r
 counter <- 0L
@@ -309,9 +329,7 @@ Extract plain values from the request or session first. A detached submission pa
 
 ### Where the design is headed
 
-Keep one owner per heap and keep ordinary evaluation independent. The next priorities are to reduce repeated work when capturing and restoring R objects, broaden support for ordinary closures and package code, and measure how often callers wait for native callbacks.
-
-Longer term, moving interpreter state into explicit per-thread structures could replace loader namespaces. That would require accounting for R's exported global variables and existing binary packages. Portability, full package compatibility and linear speedup remain open goals.
+The target is one shared object space for closures, maps and expressions. The remaining work includes reducing the cost of shared lookup, auditing primitives that cache or mutate state, running bytecode directly and covering more package calls. The snapshot implementation provides a working comparison for those changes. Portability, full package compatibility and linear speedup remain open goals.
 :::
 
 ```{=html}

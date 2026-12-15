@@ -2,8 +2,9 @@
 
 Open `_site/index.html` in a browser after rendering. The page contains
 the diagrams, benchmark data and code examples. It works offline without
-an R process or a web server. Switch between a serial map, a parallel map
-and background calls, then follow a vector or a dependent job. Diagrams
+an R process or a web server. Move a rebinding across two direct calls
+and compare explicit arguments with lexical lookup. Switch to the
+snapshot examples to follow a vector or a dependent job. Diagrams
 show possible execution orders. The benchmarks show measured times,
 sample ranges, CPU use, collection times and resident memory.
 
