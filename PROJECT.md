@@ -259,10 +259,49 @@ binding stores and cached local lookups. Compare compiled and interpreted
 results and verify which evaluator actually executed before measuring
 scaling.
 
+## What a read may write
+
+R's copy-on-modify rule is useful for **payloads**. For example, if the
+caller runs `x[1] <- 7` after passing `x`, it must replace its binding
+with a modified copy. `MARK_NOT_MUTABLE` on the session side and the
+worker's foreign `REFCNT` rule implement the two directions. A worker
+that assigns `local <- x` still has to copy before modifying `local`.
+Superassignment may update an enclosing private frame. Stop at a shared
+target, including the implicit global target if no binding exists.
+
+The same reasoning doesn't protect the **header**. In `sxpinfo_struct`,
+`type`, `gp`, GC flags and `named` are adjacent nonzero-width bit-fields.
+They are one C memory location. A session update of the reference count
+can conflict with a worker's `TYPEOF`, even if neither ever changes the
+payload. See [C11 draft N1570, sections 3.14 and 5.1.2.4](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf).
+
+Separate the stable type byte, general-purpose flags, GC/debug flags and
+reference-count region into distinct C memory locations. I tried
+`unsigned char : 0` immediately before `gp`, `mark` and `named` in a
+standalone compiler probe. GCC 13.3 on x86-64 preserved size 8, alignment
+4 and the bit positions of all 13 fields initialized individually. A
+`gp` store became two byte stores. This is a candidate to check on each
+supported ABI, with package binaries and serial benchmarks. It does
+**not** allow a reader and writer to race on the same field.
+
+For each remaining mutation, fix it where the write originates.
+
+* The session alone handles binding flags, environment caches and
+  promise state. Worker code must avoid even incidental reads of those
+  mutable flags on foreign objects.
+* [names.c](src/main/names.c) can populate a hash in the `gp` bits and
+  `TRUELENGTH` of an existing string. Either compute it before sharing
+  or skip memoization while readers run. Encoding tests also read `gp`.
+* Defer session JIT replacement of a shared closure's `BODY` while
+  readers run. A worker may still be executing the old body.
+* Pause readers during session collection, including writes to the GC
+  lists. Audit writes through macros, bytecode fast paths and raw data
+  pointers in addition to the ordinary pointer-store barrier.
+
 ## Where to resume
 
 The design review is in progress. Start with
 [live-lookup.R](tests/native-thread/live-lookup.R) and
 [live-publication.R](tests/native-thread/live-publication.R).
-Next, check which writes can race even when the worker only reads an
-object and how long each borrowed edge has to survive.
+Next, specify collection and publication, including the case where
+session native code detaches a child from a borrowed list.
