@@ -184,6 +184,10 @@ are reconstructed. Memory counters distinguish initially borrowed bytes from
 snapshot storage; they are not total-process RSS or a guarantee that subsequent
 native-boundary detachment will never copy.
 
+`worker_copy_bytes` counts the bytes copied when a worker duplicates an
+input view or first requests a writable pointer. It excludes allocations
+for computed values and input copies already counted at submission.
+
 ### Lifetime and result transfer
 
 Each large buffer has an atomic reference count. The origin indexes pinned

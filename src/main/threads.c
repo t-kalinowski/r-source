@@ -80,6 +80,7 @@ struct RTTask {
     unsigned long sequence;
     size_t input_shared_bytes, input_snapshot_bytes;
     size_t result_shared_bytes, result_snapshot_bytes;
+    size_t worker_copy_bytes;
     RTWorker *worker;
     char *error;
 };
@@ -89,7 +90,7 @@ struct RTWorker {
     char error[RT_ERROR_SIZE];
     void *handle;
     int (*initialize)(RTEnqueue, void *, const RTStartup *, char *, size_t);
-    int (*execute)(RTGraph *, RTGraph *, RTGraph **, char *, size_t,
+    int (*execute)(RTGraph *, RTGraph *, RTGraph **, size_t *, char *, size_t,
                    int (*)(void *), void *);
     void (*collect)(void);
     RTRelease *releases;
@@ -431,6 +432,7 @@ static void *worker_main(void *data)
             readers += task->borrows_main;
             pthread_mutex_unlock(&pool_mutex);
             int ok = worker->execute(task->input, dependency, &task->result,
+                                     &task->worker_copy_bytes,
                                      worker->error, sizeof(worker->error),
                                      cancellation_requested, task);
             if (!ok) task->error = strdup(worker->error);
@@ -675,7 +677,7 @@ static void execute_task(void *data)
 }
 
 attribute_visible int R_thread_worker_execute(RTGraph *input, RTGraph *dependency,
-        RTGraph **result, char *message, size_t capacity,
+        RTGraph **result, size_t *copy_bytes, char *message, size_t capacity,
         int (*cancel)(void *), void *cancel_data)
 {
     RTExecution run = {input, dependency, NULL, message, capacity, 0};
@@ -684,7 +686,7 @@ attribute_visible int R_thread_worker_execute(RTGraph *input, RTGraph *dependenc
     int show = R_ShowErrorMessages;
     R_ShowErrorMessages = 0;
     Rboolean ok = R_ToplevelExec(execute_task, &run);
-    R_thread_end_task();
+    *copy_bytes = R_thread_end_task();
     if (!ok)
         snprintf(message, capacity, "%s", R_curErrorBuf());
     R_ShowErrorMessages = show;
@@ -1024,16 +1026,19 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
     if (CAR(args) != R_NilValue) {
         RTTask *task = get_future(CAR(args));
         const char *labels[] = {"input_shared_bytes", "input_snapshot_bytes",
-                               "result_shared_bytes", "result_snapshot_bytes", "worker"};
-        SEXP result = PROTECT(allocVector(REALSXP, 5));
-        SEXP names = PROTECT(allocVector(STRSXP, 5));
-        for (int i = 0; i < 5; ++i) SET_STRING_ELT(names, i, mkChar(labels[i]));
+                               "result_shared_bytes", "result_snapshot_bytes",
+                               "worker", "worker_copy_bytes"};
+        int n = (int) (sizeof(labels) / sizeof(*labels));
+        SEXP result = PROTECT(allocVector(REALSXP, n));
+        SEXP names = PROTECT(allocVector(STRSXP, n));
+        for (int i = 0; i < n; ++i) SET_STRING_ELT(names, i, mkChar(labels[i]));
         pthread_mutex_lock(&pool_mutex);
         REAL(result)[0] = (double) task->input_shared_bytes;
         REAL(result)[1] = (double) task->input_snapshot_bytes;
         REAL(result)[2] = terminal(task->state) ? (double)task->result_shared_bytes : NA_REAL;
         REAL(result)[3] = terminal(task->state) ? (double)task->result_snapshot_bytes : NA_REAL;
         REAL(result)[4] = task->worker ? task->worker->index + 1 : NA_REAL;
+        REAL(result)[5] = terminal(task->state) ? (double)task->worker_copy_bytes : NA_REAL;
         pthread_mutex_unlock(&pool_mutex);
         setAttrib(result, R_NamesSymbol, names);
         UNPROTECT(2);

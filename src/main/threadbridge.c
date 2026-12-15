@@ -41,8 +41,8 @@ struct RTBuffer {
     unsigned long generation;
     R_xlen_t length;
     const void *data;
-    /* Only the originating interpreter uses the following fields. */
     size_t bytes;
+    /* Only the originating interpreter uses the following fields. */
     SEXP root;
     RTBuffer **previous, *next;
 };
@@ -104,6 +104,7 @@ static R_altrep_class_t rt_integer, rt_real, rt_logical, rt_raw, rt_complex;
 static RTEnqueue rt_enqueue;
 static void *rt_origin;
 static SEXP rt_task;
+static size_t rt_worker_copy_bytes;
 #define RT_BUCKETS 1024
 static RTBuffer *rt_pinned[RT_BUCKETS];
 static size_t rt_pinned_bytes, rt_detached_bytes, rt_snapshot_bytes;
@@ -520,7 +521,13 @@ attribute_hidden SEXP R_thread_begin_task(void)
     return rt_task;
 }
 
-attribute_hidden void R_thread_end_task(void) { rt_task = NULL; }
+attribute_hidden size_t R_thread_end_task(void)
+{
+    size_t bytes = rt_worker_copy_bytes;
+    rt_worker_copy_bytes = 0;
+    rt_task = NULL;
+    return bytes;
+}
 
 attribute_hidden SEXP R_thread_export(SEXP pkg, SEXP name)
 {
@@ -1043,8 +1050,8 @@ static void *rt_dataptr(SEXP x, Rboolean writable)
         RTBuffer *buffer = rt_buffer(x);
         PROTECT(x);
         local = PROTECT(allocVector(TYPEOF(x), buffer->length));
-        memcpy(DATAPTR_RW(local), buffer->data,
-               (size_t)buffer->length * rt_element_size(TYPEOF(x)));
+        memcpy(DATAPTR_RW(local), buffer->data, buffer->bytes);
+        if (rt_task) rt_worker_copy_bytes += buffer->bytes;
         R_set_altrep_data2(x, local);
         R_set_altrep_data1(x, R_NilValue);
         UNPROTECT(2);
@@ -1060,8 +1067,10 @@ static SEXP rt_duplicate(SEXP x, Rboolean deep)
     PROTECT(x);
     R_xlen_t len = rt_length(x);
     SEXP result = PROTECT(allocVector(TYPEOF(x), len));
-    memcpy(DATAPTR_RW(result), rt_read_data(x),
-           (size_t)len * rt_element_size(TYPEOF(x)));
+    size_t bytes = (size_t)len * rt_element_size(TYPEOF(x));
+    memcpy(DATAPTR_RW(result), rt_read_data(x), bytes);
+    if (rt_task && R_altrep_data2(x) == R_NilValue)
+        rt_worker_copy_bytes += bytes;
     if (ATTRIB(x) != R_NilValue)
         SET_ATTRIB(result, deep ? duplicate(ATTRIB(x)) : shallow_duplicate(ATTRIB(x)));
     SET_OBJECT(result, OBJECT(x));

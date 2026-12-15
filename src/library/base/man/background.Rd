@@ -134,8 +134,11 @@ the current bytes of pinned main-interpreter
 storage (\code{pinned_bytes}), current large input buffers copied by
 the main interpreter (\code{snapshot_bytes}) and cumulative bytes copied at native
 boundaries (\code{detached_bytes}). \code{thread_info(future)} reports
-shared payload and snapshot bytes at submission and completion, and the
-one-based worker index. Per-future totals can count the same buffer
+shared payload and snapshot bytes at submission and completion, the
+one-based worker index and \code{worker_copy_bytes}. The latter counts
+bytes copied when a worker duplicates or obtains writable access to a
+borrowed view. It excludes allocations for newly computed values.
+Per-future totals can count the same buffer
 in more than one job.
 }
 \examples{
