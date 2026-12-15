@@ -68,10 +68,10 @@ Four rules should cover the fast path.
 2. **Separate the name from the value.** Only the environment owner
    follows mutable binding cells. A reader receives the selected value.
    It never retains a writable cell or a pointer into a hash chain.
-3. **Keep a borrowed value alive until its last possible use.** Root the
-   invocation before enqueueing. Register additional values on demand
-   before handing them to a worker. Keep those roots through result
-   publication or discard, including after cancellation is requested.
+3. **Keep the owner able to find every live pointer.** Root the invocation
+   before enqueueing. Transfer each lookup result from a protected
+   session slot into the worker's roots without a gap. Cancellation is
+   a request, never proof that the last reader has stopped.
 4. **Publish only finished graphs.** A worker stops mutating its result
    before the session adopts it. Other interpreters may then borrow it
    under the same rules as any session value.
@@ -175,8 +175,8 @@ including one added after a cache hit.
    that frame. A value lookup follows parents. A function lookup skips
    non-functions and respects a missing argument.
 2. On a hit return the borrowed pointer. On a miss use `R_live_request`.
-   The session resolves the name, roots the starting frame and selected
-   object, then signals the worker under the pool mutex. No other worker
+   The session resolves the name, protects the response in the job,
+   then signals the worker under the pool mutex. No other worker
    has to stop. Never run R while holding the pool mutex.
 3. Cache ordinary successful reads only. Keep misses, errors, active
    bindings and unforced promises out of the cache. Reject unsupported
@@ -188,13 +188,10 @@ including one added after a cache hit.
    reads may see the earlier value until a refresh. This gives no wall
    clock bound and makes polling an R variable unsuitable for coordination.
 
-Cache eviction never releases a borrow. A worker may still have the old
-value on its stack or inside a local list. Keep a session-owned set of
-distinct borrowed pointers per job, visited by `RunGenCollect`. Use the
-existing preserved call for initial arguments. Hold exactly one root for
-each additional distinct object, independent of how many cache misses
-selected it. Release them together at publication or discard. Measure the
-peak number of distinct roots before considering finer reclamation.
+Cache eviction only drops the cache's own reference. A worker may still
+have the old value on its stack or inside a local list. For a first cache
+change, keep the existing root list and deduplicate repeated values.
+The collection protocol below can eventually eliminate that list.
 
 **Why keep a session request on a miss?** `R_HashResize` relinks the
 chains. `BINDING_VALUE` can expand an immediate scalar. Symbol hash
@@ -298,10 +295,68 @@ For each remaining mutation, fix it where the write originates.
   lists. Audit writes through macros, bytecode fast paths and raw data
   pointers in addition to the ordinary pointer-store barrier.
 
+## Collect at the owner
+
+The reason to share the heap is to keep addresses stable. The reason
+to divide it into pages is to let a worker collect without asking who
+else might hold pointers into those pages. Until publication, nobody can.
+
+**Worker collection.** Keep `R_live_owns` and the current one-generation
+collector. Small nodes occupy aligned 8 KiB pages of one size class.
+Large allocations have individual entries in the ownership index. Trace
+from the worker's roots, follow only private edges, reclaim dead large
+objects and reuse freed cells. No session traversal, shared mark writes
+or pool lock is needed. The index belongs to the worker, so no owner
+field is needed in every `SEXPREC`.
+
+**Session collection.** Take advantage of the pause already required by
+`RunGenCollect`. Ask the same question as serial R at the instant of GC.
+What can still be reached? A job that has read ten thousand successive
+values of `x` and retained two need not keep all ten thousand alive.
+
+1. Close admission and wait for active workers to finish or park at
+   GC-safe points. A worker waiting for a session request is already
+   parked. Pin both request and response slots across that wait. Never
+   wait for a worker that is itself waiting for the session to reply.
+2. Enumerate the preserved call, pending transfers and each stopped
+   context. Use one explicit root visitor for local and joint collection.
+   Include protection and bytecode stacks, contexts, promises, condition
+   state, scratch allocations, caches (keys too) and temporary roots.
+3. Walk reachable private nodes once with private marks and a preallocated
+   worklist. On reaching a session pointer, hand it to the session's
+   existing root visitor and stop that path. Never pass a private object
+   to `FORWARD_NODE`, which would splice it into session generation lists.
+   Clear temporary marks before resuming. No R evaluation during tracing.
+4. Include finished jobs awaiting adoption. Their only live worker graph
+   starts at the result, which may itself be a session pointer. On failure
+   retain only the error to deliver. Resume after session GC, including
+   cleanup on exceptional exits.
+
+This requires publishing a scannable context **before** a worker declares
+itself parked. A TLS pointer alone is insufficient. Keep the existing
+session roots until every park and return path has this property. Then
+remove the per-read `CONS` in `R_live_resolve`. A borrowed pointer crossing
+a safe point follows ordinary R protection rules even if a parent list
+subsequently loses the edge to that child.
+
+**Result handoff.** Trace from the result on the worker and drop empty
+pages. Between finishing and adoption, the worker has relinquished the
+pages and the job owns them. On the session thread, integrate the live
+nodes into generation lists, account for bytes and outgoing references,
+then install the result in the rooted future box before releasing inputs.
+Only then may consumers run. A cancellation or abandoned job discards
+unpublished storage after the worker stops. Multiple waits return the
+same object, including the same environment or closure.
+
+Adoption moves no vector payload. Its cost depends on surviving nodes,
+pointer slots and pages. A numeric vector and a list with the same byte
+size have very different traversal costs. A scalar can retain one page.
+An identity call returning a shared argument retains zero worker pages.
+
 ## Where to resume
 
 The design review is in progress. Start with
 [live-lookup.R](tests/native-thread/live-lookup.R) and
 [live-publication.R](tests/native-thread/live-publication.R).
-Next, specify collection and publication, including the case where
-session native code detaches a child from a borrowed list.
+Next, check the effect of native calls on parked workers and distinguish
+which collections actually require a session-wide pause.
