@@ -5,6 +5,8 @@ stopifnot(identical(native_apply(identity, 3L), 3L))
 invisible(native_error)
 invisible(native_make)
 invisible(native_worker)
+invisible(native_pointer)
+invisible(native_trycatch)
 x <- rep(1.5, 10000L)
 callback <- function(x) {
     gc()
@@ -24,6 +26,17 @@ for (job in jobs)
 failure <- tryCatch(wait(background(native_error())), error = identity)
 stopifnot(inherits(failure, "thread_error"),
           identical(conditionMessage(failure), "native expected condition"))
+stopifnot(identical(wait(background(native_trycatch(identity, 7L))), 7L),
+          identical(wait(background(native_trycatch(function(x) stop("x"), 7L))),
+                    "caught"))
+
+# An R expression cannot use an arbitrary external pointer as a callback
+# record for the internal bridge used by the C tryCatch API.
+invalid_callback <- tryCatch(
+    wait(background(.Internal(C_tryCatchHelper(native_pointer(), 0L, NULL)))),
+    error = identity)
+stopifnot(inherits(invalid_callback, "thread_error"),
+          grepl("unsupported", conditionMessage(invalid_callback)))
 
 # An ordinary registration in the same DLL does not authorize worker use.
 unsafe <- tryCatch(background(native_make(5L)), error = identity)

@@ -2470,6 +2470,7 @@ static SEXP default_tryCatch_handler(SEXP cond, void *data)
 static void default_tryCatch_finally(void *data) { }
 
 static SEXP trycatch_callback = NULL;
+static SEXP trycatch_data_tag = NULL;
 static const char* trycatch_callback_source =
     "function(addr, classes, fin) {\n"
     "    handler <- function(cond)\n"
@@ -2489,6 +2490,9 @@ SEXP R_tryCatch(SEXP (*body)(void *), void *bdata,
 		void (*finally)(void *), void *fdata)
 {
     if (body == NULL) error("must supply a body function");
+
+    if (trycatch_data_tag == NULL)
+	trycatch_data_tag = install("R_tryCatchData");
 
     if (trycatch_callback == NULL) {
 	trycatch_callback = R_ParseEvalString(trycatch_callback_source,
@@ -2515,10 +2519,11 @@ SEXP R_tryCatch(SEXP (*body)(void *), void *bdata,
     if (conds == NULL) conds = allocVector(STRSXP, 0);
     PROTECT(conds);
     SEXP fin = finally != NULL ? R_TrueValue : R_FalseValue;
-    SEXP tcdptr = R_MakeExternalPtr(&tcd, R_NilValue, R_NilValue);
+    SEXP tcdptr = R_MakeExternalPtr(&tcd, trycatch_data_tag, R_NilValue);
     SEXP expr = lang4(trycatch_callback, tcdptr, conds, fin);
     PROTECT(expr);
     SEXP val = evalKeepVis(expr, R_GlobalEnv);
+    R_ClearExternalPtr(tcdptr);
     UNPROTECT(2); /* conds, expr */
     R_interrupts_suspended = tcd.suspended;
     return val;
@@ -2531,8 +2536,11 @@ SEXP do_tryCatchHelper(SEXP call, SEXP op, SEXP args, SEXP env)
     SEXP sw = CADR(args);
     SEXP cond = CADDR(args);
 
-    if (TYPEOF(eptr) != EXTPTRSXP)
-	error("not an external pointer");
+    if (TYPEOF(eptr) != EXTPTRSXP ||
+	trycatch_data_tag == NULL ||
+	R_ExternalPtrTag(eptr) != trycatch_data_tag ||
+	R_ExternalPtrAddr(eptr) == NULL)
+	error("unsupported C tryCatch callback pointer");
 
     tryCatchData_t *ptcd = R_ExternalPtrAddr(CAR(args));
 
@@ -2586,6 +2594,9 @@ SEXP R_withCallingErrorHandler(SEXP (*body)(void *), void *bdata,
 
     if (body == NULL) error("must supply a body function");
 
+    if (trycatch_data_tag == NULL)
+	trycatch_data_tag = install("R_tryCatchData");
+
     if (wceh_callback == NULL) {
 	wceh_callback = R_ParseEvalString(wceh_callback_source,
 					  R_BaseNamespace);
@@ -2600,7 +2611,7 @@ SEXP R_withCallingErrorHandler(SEXP (*body)(void *), void *bdata,
 	.handler = handler != NULL ? handler : default_tryCatch_handler,
 	.hdata = hdata
     };
-    SEXP tcdptr = R_MakeExternalPtr(&tcd, R_NilValue, R_NilValue);
+    SEXP tcdptr = R_MakeExternalPtr(&tcd, trycatch_data_tag, R_NilValue);
 
     /* create the R handler function closure */
     SEXP env = CONS(tcdptr, R_NilValue);
@@ -2622,6 +2633,7 @@ SEXP R_withCallingErrorHandler(SEXP (*body)(void *), void *bdata,
     UNPROTECT(1); /* h */
 
     SEXP val = body(bdata);
+    R_ClearExternalPtr(tcdptr);
 
     /* restore the handler stack */
     R_HandlerStack = oldstack;

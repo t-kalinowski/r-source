@@ -27,6 +27,27 @@ static SEXP native_error(void) {
     Rf_error("native expected condition");
     return R_NilValue;
 }
+static SEXP native_pointer(void) {
+    return R_MakeExternalPtr(NULL, R_NilValue, R_NilValue);
+}
+typedef struct {
+    SEXP function;
+    SEXP argument;
+} trycatch_args;
+static SEXP trycatch_body(void *data) {
+    trycatch_args *args = data;
+    SEXP call = PROTECT(Rf_lang2(args->function, args->argument));
+    SEXP value = Rf_eval(call, R_GlobalEnv);
+    UNPROTECT(1);
+    return value;
+}
+static SEXP trycatch_handler(SEXP condition, void *data) {
+    return Rf_mkString("caught");
+}
+static SEXP native_trycatch(SEXP function, SEXP argument) {
+    trycatch_args args = {function, argument};
+    return R_tryCatchError(trycatch_body, &args, trycatch_handler, NULL);
+}
 static int initialized = 0;
 static SEXP native_worker(SEXP x) {
     const double *data = REAL_RO(x);
@@ -43,6 +64,8 @@ static SEXP native_worker(SEXP x) {
 const R_CallMethodDef attribute_visible R_ThreadCallMethods_v1[] = {
     {"native_apply", (DL_FUNC) &native_apply, 2},
     {"native_error", (DL_FUNC) &native_error, 0},
+    {"native_pointer", (DL_FUNC) &native_pointer, 0},
+    {"native_trycatch", (DL_FUNC) &native_trycatch, 2},
     {"native_worker", (DL_FUNC) &native_worker, 1},
     {NULL, NULL, 0}
 };
@@ -51,6 +74,8 @@ static const R_CallMethodDef methods[] = {
     {"native_worker", (DL_FUNC) &native_worker, 1},
     {"native_apply", (DL_FUNC) &native_apply, 2},
     {"native_error", (DL_FUNC) &native_error, 0},
+    {"native_pointer", (DL_FUNC) &native_pointer, 0},
+    {"native_trycatch", (DL_FUNC) &native_trycatch, 2},
     {NULL, NULL, 0}
 };
 void attribute_visible R_init_nativecompat(DllInfo *dll) {
