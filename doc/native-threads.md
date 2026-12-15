@@ -295,8 +295,12 @@ assignments and scopes with explicit removal are scanned conservatively.
 
 Ordinary unforced promises are reconstructed, including their code and captured
 environment. They are forced privately if used. Capturing a promise does not
-force the original promise on the main interpreter. Side effects that reach
-captured bindings are rejected. A literal `pkg::name` can import a resolved
+force the original promise on the main interpreter. A reference to `..1`,
+`...elt()`, `...length()` or `...names()` captures the enclosing `...`
+binding unless a local variadic function supplies it. Side effects that
+reach captured bindings are rejected.
+
+A literal `pkg::name` can import a resolved
 export from an already loaded package. This walks the export mapping and its
 lexical dependencies and gives the job its own lookup table. Capture never
 forces a lazy package promise or runs a package loader. A caller may need to

@@ -804,7 +804,10 @@ static void rt_scan(RTCapture *c, SEXP expr, SEXP env, const RTBound *bound)
     if (++c->depth > 512) error("thread capture expression is too deeply nested");
     if (TYPEOF(expr) == BCODESXP) expr = R_BytecodeExpr(expr);
     if (TYPEOF(expr) == SYMSXP) {
-        if (!rt_bound(expr, bound)) rt_lookup(c, expr, env, 0);
+        /* The evaluator resolves ..n through the nearest ... binding.
+           Capture the promises, leaving indexing and forcing to R. */
+        SEXP name = DDVAL(expr) ? R_DotsSymbol : expr;
+        if (!rt_bound(name, bound)) rt_lookup(c, name, env, 0);
     } else if (TYPEOF(expr) == LANGSXP) {
         SEXP op = CAR(expr), args = CDR(expr);
         if (TYPEOF(op) == SYMSXP) rt_lookup(c, op, env, 1);
@@ -853,6 +856,9 @@ static void rt_scan(RTCapture *c, SEXP expr, SEXP env, const RTBound *bound)
             rt_scan(c, CADR(args), env, bound);
             rt_scan(c, CADDR(args), env, &local);
         } else {
+            if ((RT_CALL("...length") || RT_CALL("...names") || RT_CALL("...elt")) &&
+                !rt_bound(R_DotsSymbol, bound))
+                rt_lookup(c, R_DotsSymbol, env, 0);
             if (RT_CALL("UseMethod") && args != R_NilValue) {
                 rt_capture_methods(c, CAR(args), env);
                 if (c->environment != env)
