@@ -49,6 +49,20 @@ EXTRA_SOURCES_C = \
 DEPENDS = $(SOURCES_C:.c=.d) $(EXTRA_SOURCES_C:.c=.d)
 SOURCES = $(SOURCES_C) $(SOURCES_F)
 OBJECTS = $(SOURCES_C:.c=.o) $(SOURCES_F:.f=.o) @LIBOBJS@ @ALLOCA@
+
+## Compile the evaluator against worker state once, alongside the ordinary
+## session evaluator. A partial link binds calls between the worker objects
+## locally. Unresolved references (symbols, constants, session services)
+## still resolve in the same libR. No data symbols in the public ABI change.
+ifneq (,$(findstring linux,$(R_PLATFORM)))
+WORKER_SOURCES = altrep arithmetic array attrib bind builtin coerce complex \
+  context dstruct duplicate envir errors eval identical inlined list live logic \
+  match memory names objects print printutils relop seq subassign subscript subset summary \
+  sysutils unique util
+WORKER_OBJECTS = $(WORKER_SOURCES:%=%.worker.o)
+OBJECTS += evaluator.o
+OBJCOPY ?= objcopy
+endif
 HEADERS = \
 	RBufferUtils.h Rcomplex.h Rstrptime.h \
 	arithmetic.h \
@@ -119,6 +133,19 @@ LIBR_LDFLAGS = @LIBR_LDFLAGS@
 
 
 all: R
+
+ifneq (,$(WORKER_OBJECTS))
+%.worker.o: %.c $(top_srcdir)/src/include/Defn.h \
+  $(top_srcdir)/src/include/Rlive.h $(top_srcdir)/src/include/Rlivecontext.h \
+  $(top_srcdir)/src/include/Rinlinedfuns.h $(top_srcdir)/src/include/Rthread.h
+	$(CC) $(ALL_CPPFLAGS) -DR_SUBINTERPRETER $(ALL_CFLAGS) \
+	  -ffunction-sections -fdata-sections -c $< -o $@
+
+evaluator.o: $(WORKER_OBJECTS)
+	$(CC) -r -nostdlib -Wl,--gc-sections,-u,R_live_execute -o evaluator.tmp.o $^
+	$(OBJCOPY) --keep-global-symbol=R_live_execute evaluator.tmp.o $@
+	@rm -f evaluator.tmp.o
+endif
 
 Makefile: $(srcdir)/Makefile.in \
   $(top_builddir)/config.status \

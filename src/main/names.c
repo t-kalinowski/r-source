@@ -23,7 +23,9 @@
 #include <config.h>
 #endif
 
-#define __R_Names__ /* used in Defn.h for extern on R_FunTab */
+#ifndef R_SUBINTERPRETER
+# define __R_Names__ /* used in Defn.h for extern on R_FunTab */
+#endif
 #define R_USE_SIGNALS 1
 #include <Defn.h>
 #include <Internal.h>
@@ -80,6 +82,7 @@
  *
  */
 
+#ifndef R_SUBINTERPRETER
 FUNTAB R_FunTab[] =
 {
 
@@ -1044,6 +1047,7 @@ FUNTAB R_FunTab[] =
 
 {NULL,		NULL,		0,	0,	0,	{PP_INVALID, PREC_FN,	0}},
 };
+#endif
 
 
 /* Table of special names.  These are marked as special with
@@ -1315,6 +1319,9 @@ SEXP install(const char *name)
 attribute_hidden
 SEXP installNoTrChar(SEXP charSXP)
 {
+#ifdef R_LIVE_HEAP
+    return R_live_intern(CHAR(charSXP), -1, CE_NATIVE);
+#endif
     SEXP sym;
     int i, hashcode;
 

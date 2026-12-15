@@ -8,7 +8,7 @@
 
 extern attribute_hidden int R_thread_worker;
 struct RCNTXT;
-#if defined(__linux__) && defined(__GLIBC__) && defined(HAVE_PTHREAD)
+#ifdef R_LIVE_HEAP
 # define R_THREAD_LOCAL _Thread_local
 #else
 # define R_THREAD_LOCAL

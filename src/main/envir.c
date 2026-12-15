@@ -973,7 +973,7 @@ R_BindingType_t R_GetBindingType(SEXP sym, SEXP env) {
     return R_GetVarLocType(loc);
 }
 
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_OWNER
 /* Only the session follows mutable hash chains. Keep the value itself
    alive after lookup even if its last binding is subsequently removed. */
 attribute_hidden void R_live_resolve(void *data)

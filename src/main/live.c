@@ -9,14 +9,64 @@
 #include <Defn.h>
 #include <Internal.h>
 
-#ifdef R_LIVE_HEAP
+#if defined(R_LIVE_OWNER) || defined(R_LIVE_HEAP)
 #include "arithmetic.h"
+
+/* One list with two sets of addresses. The session owns R_FunTab. The
+   worker calls only the local implementations paired with its entries. */
+#ifdef R_LIVE_OWNER
+attribute_hidden const CCODE R_live_primitives[] =
+#else
+extern attribute_hidden const CCODE R_live_primitives[];
+static const CCODE worker_primitives[] =
+#endif
+{
+    do_if, do_begin, do_paren, do_set, do_while, do_for, do_repeat, do_break,
+    do_function, do_return, do_invisible, do_internal, do_quote, do_arith,
+    do_relop, do_logic, do_logic2, do_colon, do_seq_len, do_seq_along,
+    do_length, do_math1, do_log, do_log1arg, do_summary, do_abs, do_makelist,
+    do_subset, do_subset2, do_subset3, do_subassign, do_subassign2,
+    do_subassign3, do_is, do_isna, do_isfinite, do_makevector, do_newenv,
+    do_envir, do_stop
+};
+#endif
+
+#ifdef R_LIVE_HEAP
 #include <pthread.h>
 #include <math.h>
 #include <errno.h>
 #include <time.h>
 
 attribute_hidden _Thread_local RLiveInterpreter *R_live;
+attribute_hidden R_THREAD_LOCAL struct RCNTXT *R_thread_pointer_owner;
+
+attribute_hidden void R_live_checkpoint(void)
+{
+    if (R_live_cancelled(R_live->job))
+        R_live_fail("background computation cancelled");
+}
+
+attribute_hidden void R_thread_eval_interrupt(struct RCNTXT *owner)
+{
+    R_CheckUserInterrupt();
+}
+
+/* Session ALTREP method tables refer to the session allocator. Construct
+   local ranges with the worker allocator until those methods are shared. */
+attribute_hidden SEXP R_compact_intrange(R_xlen_t from, R_xlen_t to)
+{
+    R_xlen_t step = from <= to ? 1 : -1;
+    R_xlen_t n = (to - from) * step + 1;
+    if (n >= R_XLEN_T_MAX) R_live_fail("result would be too long a vector");
+    if (from <= INT_MIN || from > INT_MAX || to <= INT_MIN || to > INT_MAX) {
+        SEXP x = allocVector(REALSXP, n);
+        for (R_xlen_t i = 0; i < n; i++) REAL0(x)[i] = from + step * i;
+        return x;
+    }
+    SEXP x = allocVector(INTSXP, n);
+    for (R_xlen_t i = 0; i < n; i++) INTEGER0(x)[i] = (int)(from + step * i);
+    return x;
+}
 
 attribute_hidden void R_live_vfail(const char *fmt, va_list ap)
 {
@@ -60,19 +110,10 @@ attribute_hidden CCODE R_live_primitive(SEXP op)
 {
     CCODE f = R_FunTab[PRIMOFFSET(op)].cfun;
     if (f == do_syssleep) return live_sleep;
-    if (f == do_if || f == do_begin || f == do_paren || f == do_set ||
-        f == do_while || f == do_for || f == do_repeat || f == do_break ||
-        f == do_function || f == do_return || f == do_invisible ||
-        f == do_internal || f == do_quote || f == do_arith ||
-        f == do_relop || f == do_logic || f == do_logic2 ||
-        f == do_colon || f == do_seq_len || f == do_seq_along ||
-        f == do_length || f == do_math1 || f == do_log || f == do_log1arg ||
-        f == do_summary || f == do_abs || f == do_makelist ||
-        f == do_subset || f == do_subset2 || f == do_subset3 ||
-        f == do_subassign || f == do_subassign2 || f == do_subassign3 ||
-        f == do_is || f == do_isna || f == do_isfinite || f == do_makevector ||
-        f == do_newenv || f == do_envir || f == do_stop)
-        return f;
+    size_t n = sizeof(worker_primitives) / sizeof(*worker_primitives);
+    for (size_t i = 0; i < n; i++)
+        if (f == R_live_primitives[i] && worker_primitives[i] != f)
+            return worker_primitives[i];
     R_live_fail("'%s' is not supported in a shared-heap worker", PRIMNAME(op));
 }
 
@@ -91,6 +132,7 @@ attribute_hidden SEXP R_live_lookup(SEXP env, SEXP symbol, RLiveLookup mode)
     job->mode = mode;
     job->failure = NULL;
     R_live_request(job);
+    R_live_checkpoint();
     if (job->failure)
         R_live_fail("%s '%s' in a shared-heap worker", job->failure,
                     CHAR(PRINTNAME(symbol)));
@@ -111,6 +153,7 @@ attribute_hidden SEXP R_live_intern(const char *text, int n, cetype_t encoding)
     job->encoding = encoding;
     job->failure = NULL;
     R_live_request(job);
+    R_live_checkpoint();
     if (job->failure) R_live_fail("cannot intern string in a shared-heap worker");
     return job->value;
 }

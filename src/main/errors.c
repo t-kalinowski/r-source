@@ -159,7 +159,7 @@ void R_CheckUserInterrupt(void)
 	R_thread_check_cancel();
 	return;
     }
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_OWNER
     R_live_service();
 #endif
 

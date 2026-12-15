@@ -638,7 +638,7 @@ static RHeapClass R_GenHeap[NUM_NODE_CLASSES];
 
 static R_size_t R_NodesInUse = 0;
 
-#ifdef R_LIVE_HEAP
+#if defined(R_LIVE_HEAP) || defined(R_LIVE_OWNER)
 /* An invocation uses R's normal node layout and size classes. Its pages
    are outside the session's collector lists until the owner adopts them. */
 struct RLiveHeap {
@@ -650,13 +650,15 @@ struct RLiveHeap {
     SEXP *work;
     size_t used;
 };
-#define R_GenHeap (R_live ? R_live->heap->classes : R_GenHeap)
+#ifdef R_LIVE_HEAP
+#define R_GenHeap (R_live->heap->classes)
 #define R_NodesInUse R_LIVE_VAR(R_NodesInUse, heap->nodes)
 #define R_LargeVallocSize R_LIVE_VAR(R_LargeVallocSize, heap->large)
 #define R_SmallVallocSize R_LIVE_VAR(R_SmallVallocSize, heap->small)
 #define R_NSize R_LIVE_VAR(R_NSize, heap->nsize)
 #define R_VSize R_LIVE_VAR(R_VSize, heap->vsize)
 #define R_VStack R_LIVE_VAR(R_VStack, heap->vstack)
+#endif
 
 /* Only the worker that owns a page consults this index. A small node
    matches its aligned page, a large node only its exact address. */
@@ -668,6 +670,7 @@ static size_t live_slot(uintptr_t key, size_t capacity)
     return ((key >> 13) * (uintptr_t)0x9e3779b1U) & (capacity - 1);
 }
 
+#ifdef R_LIVE_HEAP
 static void live_insert(RLiveHeap *h, uintptr_t key)
 {
     size_t i = live_slot(key, h->capacity);
@@ -691,6 +694,7 @@ static void live_reserve(RLiveHeap *h)
         if (old[i]) live_insert(h, old[i]);
     free(old);
 }
+#endif
 
 static int live_contains(RLiveHeap *h, SEXP x)
 {
@@ -704,8 +708,10 @@ static int live_contains(RLiveHeap *h, SEXP x)
     return 0;
 }
 
+#ifdef R_LIVE_HEAP
 attribute_hidden int R_live_owns(SEXP x)
 { return live_contains(R_live->heap, x); }
+#endif
 #endif
 
 #define NEXT_NODE(s) (s)->gengc_next_node
@@ -1332,6 +1338,7 @@ attribute_hidden void R_live_finish_heap(SEXP result)
     live_sweep(h);
 }
 
+#elif defined(R_LIVE_OWNER)
 static void live_publish_edge(SEXP x, RLiveHeap *h)
 {
     if (x && !live_contains(h, x)) INCREMENT_REFCNT(x);
@@ -3598,7 +3605,7 @@ static void R_gc_internal(R_size_t size_needed)
     R_V_maxused = R_MAX(R_V_maxused, R_VSize - VHEAP_FREE());
 
     BEGIN_SUSPEND_INTERRUPTS {
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_OWNER
         R_live_pause();
 #endif
 	R_in_gc = TRUE;
@@ -3606,7 +3613,7 @@ static void R_gc_internal(R_size_t size_needed)
 	gens_collected = RunGenCollect(size_needed);
 	gc_end_timing();
 	R_in_gc = FALSE;
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_OWNER
         R_live_resume();
 #endif
     } END_SUSPEND_INTERRUPTS;

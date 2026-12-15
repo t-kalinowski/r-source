@@ -590,6 +590,7 @@ FILL_ELT_WITH_RECYCLE(Vector, VECTOR_ELT, SET_VECTOR_ELT) /* xfillVectorMatrixWi
 #define WRAP_THRESHOLD 64
 static SEXP duplicate_attr(SEXP x, Rboolean deep)
 {
+#ifndef R_LIVE_HEAP
     if (isVector(x) && XLENGTH(x) >= WRAP_THRESHOLD) {
 	SEXP val = R_tryWrap(x);
 	if (val != x) {
@@ -602,6 +603,7 @@ static SEXP duplicate_attr(SEXP x, Rboolean deep)
 	    return val;
 	}
     }
+#endif
     return deep ? duplicate(x) : shallow_duplicate(x);
 }
 

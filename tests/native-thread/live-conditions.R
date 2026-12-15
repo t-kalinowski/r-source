@@ -8,6 +8,13 @@ bad <- function() .Internal(options(example = 1))
 rejects(background(bad), "options")
 stopifnot(is.null(getOption("example")))
 
+# Errors raised in a primitive itself must use the executing worker's
+# escape context. A successful subsequent invocation restores visibility.
+invalid <- function() invisible(1, 2)
+rejects(background(invalid), "argument")
+quiet <- function() invisible(5L)
+stopifnot(identical(withVisible(wait(background(quiet))), withVisible(invisible(5L))))
+
 forced <- FALSE
 makeActiveBinding("active", function() forced <<- TRUE, globalenv())
 touch <- function() active

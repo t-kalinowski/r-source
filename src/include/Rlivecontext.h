@@ -27,6 +27,7 @@ struct RLiveJob {
     int pending;
 };
 
+#ifdef R_LIVE_HEAP
 struct RLiveContext {
     struct RCNTXT *global, *toplevel, *session, *exit;
     struct RPRSTACK *pending;
@@ -75,13 +76,15 @@ struct RLiveContext {
 #define R_jit_enabled R_LIVE_CTX(R_jit_enabled, jit)
 
 #undef PRIMFUN
-#define PRIMFUN(x) (R_live ? R_live_primitive(x) : R_FunTab[PRIMOFFSET(x)].cfun)
+#define PRIMFUN(x) R_live_primitive(x)
+#endif
 
 attribute_hidden RLiveHeap *R_live_create_heap(void);
 attribute_hidden void R_live_adopt(RLiveHeap *, SEXP);
 attribute_hidden void R_live_collect(void);
 attribute_hidden void R_live_finish_heap(SEXP);
 attribute_hidden void R_live_checkpoint(void);
+attribute_hidden int R_live_cancelled(RLiveJob *);
 attribute_hidden void R_live_service(void);
 attribute_hidden void R_live_pause(void);
 attribute_hidden void R_live_resume(void);

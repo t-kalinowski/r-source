@@ -2665,7 +2665,13 @@ static SEXP EnsureLocal(SEXP symbol, SEXP rho, R_varloc_t *ploc)
 /* to prevent evaluation.  As an example consider */
 /* e <- quote(f(x=1,y=2); names(e) <- c("","a","b") */
 
-static SEXP R_valueSym = NULL; /* initialized in R_initEvalSymbols below */
+/* Both evaluators use the symbols interned by the session during startup. */
+#ifdef R_LIVE_HEAP
+# define EVAL_SYMBOL extern attribute_hidden SEXP
+#else
+# define EVAL_SYMBOL attribute_hidden SEXP
+#endif
+EVAL_SYMBOL R_valueSym;
 
 static SEXP replaceCall(SEXP fun, SEXP val, SEXP args, SEXP rhs)
 {
@@ -3282,12 +3288,13 @@ static const char * const asym[] = {":=", "<-", "<<-", "="};
 static SEXP asymSymbol[NUM_ASYM];
 
 static SEXP R_ReplaceFunsTable = NULL;
-static SEXP R_SubsetSym = NULL;
-static SEXP R_SubassignSym = NULL;
-static SEXP R_Subset2Sym = NULL;
-static SEXP R_Subassign2Sym = NULL;
-static SEXP R_DollarGetsSymbol = NULL;
-static SEXP R_AssignSym = NULL;
+EVAL_SYMBOL R_SubsetSym;
+EVAL_SYMBOL R_SubassignSym;
+EVAL_SYMBOL R_Subset2Sym;
+EVAL_SYMBOL R_Subassign2Sym;
+EVAL_SYMBOL R_DollarGetsSymbol;
+EVAL_SYMBOL R_AssignSym;
+#undef EVAL_SYMBOL
 
 attribute_hidden void R_initEvalSymbols(void)
 {
@@ -3364,7 +3371,9 @@ static SEXP installAssignFcnSymbol(SEXP fun)
     snprintf(buf, ASSIGNBUFSIZ, "%s<-", CHAR(PRINTNAME(fun)));
     SEXP val = install(buf);
 
+#ifndef R_LIVE_HEAP
     enterAssignFcnSymbol(fun, val);
+#endif
     return val;
 }
 
@@ -3379,9 +3388,11 @@ static R_INLINE SEXP getAssignFcnSymbol(SEXP fun)
 	return R_DollarGetsSymbol;
 
     /* look up in the replacement functions table */
+#ifndef R_LIVE_HEAP
     SEXP val = lookupAssignFcnSymbol(fun);
     if (val != R_UnboundValue)
 	return val;
+#endif
 
     /* instal symbol, entern in table,  and return */
     return installAssignFcnSymbol(fun);

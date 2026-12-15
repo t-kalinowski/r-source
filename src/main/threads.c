@@ -586,19 +586,17 @@ attribute_hidden void R_live_request(RLiveJob *job)
         park_locked(job);
     }
     pthread_mutex_unlock(&pool_mutex);
-    R_live_checkpoint();
 }
 
-attribute_hidden void R_live_checkpoint(void)
+attribute_hidden int R_live_cancelled(RLiveJob *job)
 {
-    RLiveJob *job = R_live->job;
     RTTask *task = job->task;
-    if (atomic_load_explicit(&task->cancel, memory_order_relaxed))
-        R_live_fail("background computation cancelled");
-    if (!atomic_load_explicit(&live_paused, memory_order_relaxed)) return;
-    pthread_mutex_lock(&pool_mutex);
-    if (live_paused) park_locked(job);
-    pthread_mutex_unlock(&pool_mutex);
+    if (atomic_load_explicit(&live_paused, memory_order_relaxed)) {
+        pthread_mutex_lock(&pool_mutex);
+        if (live_paused) park_locked(job);
+        pthread_mutex_unlock(&pool_mutex);
+    }
+    return atomic_load_explicit(&task->cancel, memory_order_relaxed);
 }
 
 attribute_hidden void R_live_pause(void)

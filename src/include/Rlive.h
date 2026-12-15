@@ -17,12 +17,14 @@ typedef struct {
     jmp_buf escape;
 } RLiveInterpreter;
 
-/* One TLS slot. The main interpreter and existing extensions continue
-   using the ordinary exported data symbols, including on embedded R. */
+#ifdef R_LIVE_HEAP
+/* Only the worker evaluator uses these indirections. The session and
+   existing extensions continue using the ordinary exported data. */
 extern attribute_hidden _Thread_local RLiveInterpreter *R_live
     __attribute__((tls_model("initial-exec")));
-#define R_LIVE_VAR(name, field) (*(R_live ? &R_live->field : &(name)))
-#define R_LIVE_FOREIGN(x) (R_live && !R_live_owns(x))
+#define R_LIVE_VAR(name, field) (R_live->field)
+#define R_LIVE_FOREIGN(x) (!R_live_owns(x))
 attribute_hidden int R_live_owns(SEXP);
+#endif
 
 #endif

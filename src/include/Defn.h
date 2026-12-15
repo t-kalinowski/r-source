@@ -245,7 +245,11 @@ typedef union { VECTOR_SEXPREC s; double align; } SEXPREC_ALIGN;
 #define ANY_ATTRIB(x) (ATTRIB(x) != R_NilValue)
 
 #if defined(R_CORE_EXECUTION) && !defined(__MAIN__) && defined(__linux__) && defined(__GLIBC__) && defined(HAVE_PTHREAD)
-# define R_LIVE_HEAP 1
+# ifdef R_SUBINTERPRETER
+#  define R_LIVE_HEAP 1
+# else
+#  define R_LIVE_OWNER 1
+# endif
 # include <Rlive.h>
 #endif
 
@@ -1802,7 +1806,7 @@ extern0 int R_PCRE_limit_recursion;
 #endif
 #undef INI_as
 
-#ifdef R_LIVE_HEAP
+#if defined(R_LIVE_HEAP) || defined(R_LIVE_OWNER)
 # include <Rlivecontext.h>
 #endif
 
