@@ -1836,7 +1836,7 @@ static int RunGenCollect(R_size_t size_needed)
             for (i = 0; i < NUM_NODE_CLASSES; i++) {
                 SEXP head = R_GenHeap[i].Old[gen];
                 for (s = NEXT_NODE(head); s != head; s = NEXT_NODE(s))
-                    if (TYPEOF(s) == ENVSXP) R_LockEnvironment(s, TRUE);
+                    if (TYPEOF(s) == ENVSXP) R_thread_freeze_frame(s);
             }
     }
 

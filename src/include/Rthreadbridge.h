@@ -30,6 +30,15 @@ void R_thread_bridge_init(RTEnqueue, void *);
 void R_thread_init_calls(SEXP stats);
 void R_thread_register_loaders(SEXP env);
 void R_thread_freeze_bootstrap(void);
+/* Frame locks cover bindings only. Bit 10 of an ENVSXP's gp field marks
+   read-only attributes on worker bootstrap and captured environments.
+   This flag is local and is never transferred through the graph. */
+#define RT_READONLY_ENV (1 << 10)
+static R_INLINE void R_thread_freeze_frame(SEXP env)
+{
+    R_LockEnvironment(env, TRUE);
+    SET_ENVFLAGS(env, ENVFLAGS(env) | RT_READONLY_ENV);
+}
 SEXP R_thread_sequence_info(SEXP);
 SEXP R_thread_make_sequence(int, SEXP);
 

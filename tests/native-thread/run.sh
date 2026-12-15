@@ -33,7 +33,8 @@ for fixture in nativecompat threadpolicy; do
 done
 
 for test in inline-bindings thread-core scheduler lapply-compat map bridge-semantics methods stats lazy isolation shared-payload compact \
-            gc-torture nativecompat exports threadpolicy policy detached queued events retained-snapshot buffers custom-resource-gates; do
+            environment-attributes gc-torture nativecompat exports threadpolicy policy detached queued \
+            events retained-snapshot buffers custom-resource-gates; do
   timeout 90 "$thread_rscript" --vanilla "$thread_tests/$test.R" \
     > "$thread_results/$test.log" 2>&1
   echo "PASS $test"

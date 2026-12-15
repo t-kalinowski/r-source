@@ -1250,7 +1250,7 @@ static void rt_finish_restore(RTRestore *r)
         if (n->type != ENVSXP) continue;
         SEXP env = VECTOR_ELT(r->cache, (R_xlen_t)i);
         if (env == R_NilValue) continue;
-        if (r->graph->task) R_LockEnvironment(env, TRUE);
+        if (r->graph->task) R_thread_freeze_frame(env);
         else {
             for (size_t b = 0; b < n->nbindings; b++)
                 if (n->bindings[b].locked)

@@ -130,8 +130,10 @@ lazy-load promises, resolves their environment index and locks their database
 frames. Only a registered pending promise can fetch its database entry.
 A full collection traces the namespace registry and R-visible startup roots
 before the runtime's internal roots. The worker locks these reachable
-environments once, including namespace metadata and method tables. Private
-evaluator caches, such as the replacement-function cache, stay writable.
+environments once, including namespace metadata and method tables. A
+worker-local flag protects their attributes and those of captured frames.
+Ordinary private frame locks retain the usual R semantics. Private evaluator
+caches, such as the replacement-function cache, stay writable.
 
 This isolates existing global variables without changing exported R data
 symbols to TLS or changing `SEXPREC`. It also duplicates runtime metadata and

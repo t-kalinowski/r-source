@@ -23,6 +23,7 @@
 #endif
 
 #include <Defn.h>
+#include <Rthreadbridge.h>
 #include <Internal.h>
 #include <Rmath.h>
 
@@ -246,8 +247,15 @@ SEXP do_copyDFattr(SEXP call, SEXP op, SEXP args, SEXP env)
 
 
 /* 'name' should be 1-element STRSXP or SYMSXP */
+static R_INLINE void check_env_attributes(SEXP x)
+{
+    if (TYPEOF(x) == ENVSXP && R_thread_worker && (ENVFLAGS(x) & RT_READONLY_ENV))
+        error("cannot change attributes of a read-only environment");
+}
+
 SEXP setAttrib(SEXP vec, SEXP name, SEXP val)
 {
+    check_env_attributes(vec);
     PROTECT(vec);
     PROTECT(name);
 
@@ -1370,6 +1378,8 @@ attribute_hidden SEXP do_attributesgets(SEXP call, SEXP op, SEXP args, SEXP env)
 
     SEXP object = CAR(args),
 	attrs = CADR(args), names;
+
+    check_env_attributes(object);
 
     /* Do checks before duplication */
     if (!isNewList(attrs))
