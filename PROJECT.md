@@ -61,10 +61,11 @@ every interpreter. Allocation and collection can still be private.
 
 Four rules should cover the fast path.
 
-1. **One writer per object.** Each allocator owns disjoint pages. The
-   worker checks the destination before writing, including through a
-   cached binding location. It treats every foreign value as shared for
-   copy-on-modify. A private variable may contain a shared value.
+1. **An in-place writer needs exclusive access.** Each allocator owns
+   disjoint pages. Check the destination before writing, including
+   through a cached binding location. Treat every foreign value as
+   shared for copy-on-modify. Once the session decides to write in
+   place, it cannot grant a new borrow until the write ends.
 2. **Separate the name from the value.** Only the environment owner
    follows mutable binding cells. A reader receives the selected value.
    It never retains a writable cell or a pointer into a hash chain.
@@ -288,7 +289,7 @@ stock serial bytecode. These are existing builds, GCC `-O2` on the same
 host, with stock `libR.so` hash prefix `d53907969e435c6b`. One loop cannot
 establish general serial overhead.
 
-## What a read may write
+## When the session can lend a value
 
 R's copy-on-modify rule is useful for **payloads**. For example, if the
 caller runs `x[1] <- 7` after passing `x`, it must replace its binding
@@ -297,6 +298,48 @@ worker's foreign `REFCNT` rule implement the two directions. A worker
 that assigns `local <- x` still has to copy before modifying `local`.
 Superassignment may update an enclosing private frame. Stop at a shared
 target, including the implicit global target if no binding exists.
+
+### A counterexample to checking uniqueness only once
+
+I ran this in a fresh session. One occupied worker makes the observation
+deterministic. The submitted job cannot run until after the replacement.
+
+```r
+options(threads = 1L)
+spin <- function() repeat {}
+block <- background(spin)
+while (thread_status(block) == "queued") {}
+echo <- function(v) v
+job <- NULL
+x <- c(1, 2, 3)
+withCallingHandlers(
+    x[1:3] <- c(7, 8),
+    warning = function(w) {
+        stopifnot(identical(x, c(1, 2, 3)))
+        job <<- background(echo, x)
+        invokeRestart("muffleWarning")
+    }
+)
+stopifnot(thread_status(job) == "queued", cancel(block))
+wait(job)
+```
+
+The handler saw `1 2 3`. The queued call returned **`7 8 7`**. Stock R
+also changed an alias saved with `held <<- x` in that handler.
+In [subassign.c](src/main/subassign.c), `do_subassign_dflt` checks
+`MAYBE_SHARED` before `VectorAssign` warns about the replacement length.
+The handler creates a new reader after that decision. This demonstrates
+a late alias, without needing to provoke a concurrent data race.
+
+**First safety change.** From an in-place decision through the last
+store, defer granting new lookup requests and reject reentrant direct
+submissions or blocking waits. Restore this state on every unwind.
+Record the region even before the first pool exists. Existing readers
+can keep evaluating because their borrows preceded the uniqueness check.
+Cover reentrant paths in R primitives as well as native calls. Operations
+with no possible handoff between check and store need no extra machinery.
+
+### Header access
 
 The same reasoning doesn't protect the **header**. In `sxpinfo_struct`,
 `type`, `gp`, GC flags and `named` are adjacent nonzero-width bit-fields.
