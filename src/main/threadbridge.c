@@ -48,15 +48,23 @@ struct RTBuffer {
 };
 
 typedef struct {
-    int type, object, encoding;
-    int complete_env, lock_env;
-    size_t attr, a, b, c, length, bytes;
-    void *payload; /* small constants and decoded instructions */
+    int type;
+    unsigned char object, encoding, complete_env, lock_env;
+    size_t attr, a;
+    /* The node type determines the remaining edges and owned storage.
+       Even a scalar job includes the caller's enclosing frames. */
+    union {
+        struct { size_t b, c; };
+        struct { size_t length, bytes; };
+        struct { size_t nbindings, binding_capacity; };
+    };
+    union {
+        void *payload; /* small constants and decoded instructions */
+        char *text;
+        size_t *elements;
+        RTBinding *bindings;
+    };
     RTBuffer *buffer;
-    char *text;
-    size_t *elements;
-    RTBinding *bindings;
-    size_t nbindings, binding_capacity;
 } RTNode;
 
 struct RTGraph {
@@ -158,7 +166,7 @@ static size_t rt_hash(SEXP x)
 
 static void rt_map_grow(RTCapture *c)
 {
-    size_t n = c->map_size ? c->map_size * 2 : 1024;
+    size_t n = c->map_size ? c->map_size * 2 : 32;
     if (n < c->map_size || n > SIZE_MAX / sizeof(RTMapEntry))
         error("thread identity map is too large");
     RTMapEntry *map = calloc(n, sizeof(*map));
@@ -202,7 +210,7 @@ static size_t rt_new_node(RTCapture *c, int type)
     if (g->count >= 1000000)
         error("thread snapshot exceeds one million metadata nodes");
     if (g->count == g->capacity) {
-        size_t old = g->capacity, n = old ? old * 2 : 128;
+        size_t old = g->capacity, n = old ? old * 2 : 8;
         RTNode *p = realloc(g->nodes, n * sizeof(*p));
         if (!p) error("cannot grow thread snapshot");
         memset(p + old, 0, (n - old) * sizeof(*p));
@@ -313,9 +321,6 @@ static void rt_destroy_graph(RTRelease *item)
     }
     for (size_t i = 0; i < g->count; i++) {
         RTNode *n = g->nodes + i;
-        free(n->text);
-        free(n->elements);
-        free(n->bindings);
         free(n->payload);
         if (n->buffer) rt_drop(n->buffer);
     }
