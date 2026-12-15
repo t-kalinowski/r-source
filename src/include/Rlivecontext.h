@@ -11,8 +11,10 @@ typedef enum {
 
 struct RLiveJob {
     void *task;
-    SEXP roots, call, box;
+    SEXP roots, call, box, result;
+    Rboolean visible;
     RLiveHeap *heap;
+    size_t lookups, collections, adopted_pages, adopted_bytes;
     char *message;
     size_t capacity;
     int expressions;
@@ -92,6 +94,14 @@ struct RLiveContext {
 #define SET_RDEBUG(x, v) ((void)0)
 #define SET_RSTEP(x, v) ((void)0)
 #define SET_RTRACE(x, v) ((void)0)
+
+/* The session writes BASE_SYM_CACHED into the same gp field. Workers
+   search all local frames and recognize ..n by its immutable spelling. */
+#undef IS_SPECIAL_SYMBOL
+#undef DDVAL
+#define IS_SPECIAL_SYMBOL(x) 0
+attribute_hidden int R_live_ddval(SEXP);
+#define DDVAL(x) (CHAR(PRINTNAME(x))[0] == '.' && R_live_ddval(PRINTNAME(x)))
 
 #undef PRIMFUN
 #define PRIMFUN(x) R_live_primitive(x)

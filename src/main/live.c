@@ -201,13 +201,10 @@ static void run_closure(RLiveJob *job)
     R_live_checkpoint();
     SEXP value = PROTECT(applyClosure(call, CAR(call), args,
                                      R_GlobalEnv, R_NilValue, TRUE));
-    Rboolean visible = R_Visible;
-    SEXP box = PROTECT(allocVector(VECSXP, 3));
-    SET_VECTOR_ELT(box, 0, value);
-    SET_VECTOR_ELT(box, 2, ScalarLogical(visible));
-    R_live_finish_heap(box);
-    job->box = box;
-    UNPROTECT(3);
+    job->visible = R_Visible;
+    R_live_finish_heap(value);
+    job->result = value;
+    UNPROTECT(2);
 }
 
 static void evaluate_job(RLiveJob *job)
@@ -226,6 +223,6 @@ attribute_hidden int R_live_execute(RLiveJob *job, char *message, size_t capacit
     free(R_live->stack);
     free(R_live->context->bcbase);
     R_live = NULL;
-    return job->box != NULL;
+    return job->result != NULL;
 }
 #endif

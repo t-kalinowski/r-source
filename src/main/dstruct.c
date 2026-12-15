@@ -143,6 +143,13 @@ static int isDDName(SEXP name)
     return 0;
 }
 
+#ifdef R_LIVE_HEAP
+attribute_hidden int R_live_ddval(SEXP name)
+{
+    return isDDName(name);
+}
+#endif
+
 attribute_hidden SEXP mkSYMSXP(SEXP name, SEXP value)
 
 {

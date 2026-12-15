@@ -38,7 +38,8 @@ for fixture in nativecompat threadpolicy; do
     > "$thread_results/install-$fixture.log" 2>&1
 done
 
-for test in live-lookup live-ownership live-boundaries live-conditions live-concurrent live-native live-access \
+for test in live-lookup live-ownership live-boundaries live-conditions live-concurrent live-native \
+            live-access live-publication \
             width inline-bindings members thread-core conditions warnings visibility completion scheduler dependencies lapply-compat map map-capture jit bridge-semantics methods s3-lookup stats utils lazy lazy-list isolation job-state shared-payload compact \
             text characters matrices lapack reductions radix tables random distributions regression models glm optimization local-scope lookups dots environment-attributes gc-torture nativecompat native-workers exports threadpolicy policy detached queued \
             events event-sets event-load checkpoints retained-snapshot buffers task-storage lease-roots metadata scalar-lists batch-results times worker-copies custom-resource-gates; do

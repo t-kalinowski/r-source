@@ -674,7 +674,10 @@ static size_t live_slot(uintptr_t key, size_t capacity)
 static void live_insert(RLiveHeap *h, uintptr_t key)
 {
     size_t i = live_slot(key, h->capacity);
-    while (h->index[i]) i = (i + 1) & (h->capacity - 1);
+    while (h->index[i]) {
+        if (h->index[i] == key) return;
+        i = (i + 1) & (h->capacity - 1);
+    }
     h->index[i] = key;
     h->entries++;
 }
@@ -1260,7 +1263,7 @@ static void live_begin_mark(RLiveHeap *h)
     if (!h->work) R_live_fail("cannot allocate worker mark stack");
 }
 
-static void live_sweep(RLiveHeap *h)
+static void live_sweep(RLiveHeap *h, int final)
 {
     while (h->used) {
         SEXP node = h->work[--h->used];
@@ -1274,14 +1277,15 @@ static void live_sweep(RLiveHeap *h)
     h->entries = 0;
     for (int i = 0; i < NUM_NODE_CLASSES; i++) {
         RHeapClass *c = &h->classes[i];
-        for (PAGE_HEADER *p = c->pages; p; p = p->next)
-            live_insert(h, (uintptr_t)p);
-        SEXP next;
+        SEXP next, last = c->New;
         for (SEXP x = NEXT_NODE(c->New); x != c->Free && x != c->New; x = next) {
             next = NEXT_NODE(x);
             if (MARK(x)) {
                 UNMARK_NODE(x);
                 if (i == LARGE_NODE_CLASS) live_insert(h, (uintptr_t)x | 1);
+                else if (final)
+                    live_insert(h, (uintptr_t)x & ~(uintptr_t)(LIVE_PAGE_SIZE - 1));
+                last = x;
                 continue;
             }
             UNSNAP_NODE(x);
@@ -1296,12 +1300,27 @@ static void live_sweep(RLiveHeap *h)
                 if (c->Free == c->New) c->Free = x;
             }
         }
+        /* Reuse empty pages between local collections. On publication
+           the index contains only pages with a surviving node. */
+        PAGE_HEADER **link = &c->pages;
+        while (*link) {
+            PAGE_HEADER *page = *link;
+            if (final && !live_contains(h, (SEXP) page)) {
+                *link = page->next;
+                ReleasePage(page, i);
+            } else {
+                if (!final) live_insert(h, (uintptr_t)page);
+                link = &page->next;
+            }
+        }
+        c->Free = NEXT_NODE(last);
     }
 }
 
 attribute_hidden void R_live_collect(void)
 {
     RLiveHeap *h = R_live->heap;
+    ++R_live->job->collections;
     live_begin_mark(h);
     live_mark(R_CurrentExpr, h);
     live_mark(R_ReturnedValue, h);
@@ -1327,15 +1346,22 @@ attribute_hidden void R_live_collect(void)
         if (p->tag == RAWMEM_TAG) p += p->u.ival;
         else if (!p->tag || IS_PARTIAL_SXP_TAG(p->tag)) live_mark(p->u.sxpval, h);
     }
-    live_sweep(h);
+    live_sweep(h, 0);
 }
 
 attribute_hidden void R_live_finish_heap(SEXP result)
 {
     RLiveHeap *h = R_live->heap;
+    if (!live_contains(h, result)) return;
     live_begin_mark(h);
     live_mark(result, h);
-    live_sweep(h);
+    live_sweep(h, 1);
+    RLiveJob *job = R_live->job;
+    for (int i = 0; i < NUM_SMALL_NODE_CLASSES; i++)
+        job->adopted_pages += h->classes[i].PageCount;
+    job->adopted_bytes = job->adopted_pages * LIVE_PAGE_SIZE +
+        h->large * sizeof(VECREC) +
+        h->classes[LARGE_NODE_CLASS].AllocCount * sizeof(SEXPREC_ALIGN);
 }
 
 #elif defined(R_LIVE_OWNER)
@@ -1349,6 +1375,7 @@ static void live_publish_edge(SEXP x, RLiveHeap *h)
 attribute_hidden void R_live_adopt(RLiveHeap *h, SEXP result)
 {
     if (!h) return;
+    if (result && !live_contains(h, result)) result = NULL;
     for (int i = 0; i < NUM_NODE_CLASSES; i++) {
         RHeapClass *from = &h->classes[i], *to = &R_GenHeap[i];
         SEXP x = NEXT_NODE(from->New);

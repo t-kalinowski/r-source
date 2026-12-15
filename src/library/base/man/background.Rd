@@ -241,6 +241,16 @@ Duplicate headers can share a lease. The count excludes allocations for
 newly computed values.
 Per-future totals can count the same buffer
 in more than one job.
+
+For a direct closure invocation, \code{direct} is 1. \code{lookups}
+counts requests to resolve bindings in session environments. Local reads
+and cache hits require no such request. \code{collections} counts private
+garbage collections, excluding the final scan for surviving objects.
+After a successful call, \code{adopted_pages} counts small-object pages
+retained by the session and \code{adopted_bytes} includes these pages and
+the separate allocations for large vectors, including their headers.
+Borrowed objects contribute zero bytes. These four counters are
+\code{NA} for snapshot jobs.
 }
 \examples{
 \dontrun{

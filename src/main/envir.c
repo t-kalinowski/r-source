@@ -980,6 +980,8 @@ attribute_hidden void R_live_resolve(void *data)
 {
     RLiveJob *job = data;
     SEXP symbol = job->symbol, value = R_UnboundValue;
+    if (job->mode == LIVE_FRAME || job->mode == LIVE_VALUE ||
+        job->mode == LIVE_FUNCTION) ++job->lookups;
     if (job->mode == LIVE_FORMALS) {
         SEXP formals = PROTECT(allocList(job->length));
         SEXP cell = formals;
@@ -2062,11 +2064,7 @@ SEXP findFun3(SEXP symbol, SEXP rho, SEXP call)
     /* If the symbol is marked as special, skip to the first
        environment that might contain such a symbol. */
     if (IS_SPECIAL_SYMBOL(symbol)) {
-	while (rho != R_EmptyEnv &&
-#ifdef R_LIVE_HEAP
-               !R_LIVE_FOREIGN(rho) &&
-#endif
-               NO_SPECIAL_SYMBOLS(rho))
+        while (rho != R_EmptyEnv && NO_SPECIAL_SYMBOLS(rho))
 	    rho = ENCLOS(rho);
     }
 

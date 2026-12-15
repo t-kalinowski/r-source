@@ -511,8 +511,12 @@ static void reap_main(void)
         if (release) release->destroy(release);
         else if (processed) {
             if (job) {
-                R_live_adopt(job->heap, job->box);
+                R_live_adopt(job->heap, job->box ? job->result : NULL);
                 job->heap = NULL;
+                if (job->box) {
+                    SET_VECTOR_ELT(job->box, 0, job->result);
+                    SET_VECTOR_ELT(job->box, 2, ScalarLogical(job->visible));
+                }
                 SETCAR(job->roots, job->box ? job->box : R_NilValue);
                 SETCDR(job->roots, R_NilValue);
                 --live_roots;
@@ -1323,7 +1327,10 @@ static SEXP submit_closure(SEXP fun, SEXP values)
         if (names != R_NilValue && LENGTH(STRING_ELT(names, i)))
             SET_TAG(p, installTrChar(STRING_ELT(names, i)));
     }
-    SEXP roots = PROTECT(CONS(call, R_NilValue));
+    /* Allocate the bookkeeping on this side. Returning an argument then
+       needs no pages from the worker, even for a reference object. */
+    SEXP box = PROTECT(allocVector(VECSXP, 3));
+    SEXP roots = PROTECT(CONS(call, CONS(box, R_NilValue)));
     R_PreserveObject(roots);
     RTTask *task = calloc(1, sizeof(*task));
     RLiveJob *job = calloc(1, sizeof(*job));
@@ -1337,6 +1344,7 @@ static SEXP submit_closure(SEXP fun, SEXP values)
     job->task = task;
     job->roots = roots;
     job->call = call;
+    job->box = box;
     job->expressions = R_Expressions;
     task->shared = task->handle = 1;
     task->event_fd = -1;
@@ -1352,7 +1360,7 @@ static SEXP submit_closure(SEXP fun, SEXP values)
     ++outstanding;
     schedule_task_locked(task);
     pthread_mutex_unlock(&pool_mutex);
-    UNPROTECT(5);
+    UNPROTECT(6);
     return future;
 }
 
@@ -1718,7 +1726,8 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
         RTTask *task = get_future(CAR(args));
         const char *labels[] = {"input_shared_bytes", "input_snapshot_bytes",
                                "result_shared_bytes", "result_snapshot_bytes",
-                               "worker", "worker_copy_bytes"};
+                               "worker", "worker_copy_bytes", "direct", "lookups",
+                               "collections", "adopted_pages", "adopted_bytes"};
         int n = (int) (sizeof(labels) / sizeof(*labels));
         SEXP result = PROTECT(allocVector(REALSXP, n));
         SEXP names = PROTECT(allocVector(STRSXP, n));
@@ -1730,6 +1739,13 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
         REAL(result)[3] = terminal(task->state) ? (double)task->result_snapshot_bytes : NA_REAL;
         REAL(result)[4] = task->worker ? task->worker->index + 1 : NA_REAL;
         REAL(result)[5] = terminal(task->state) ? (double)task->worker_copy_bytes : NA_REAL;
+        RLiveJob *job = task->live;
+        REAL(result)[6] = job != NULL;
+        REAL(result)[7] = job ? (double)job->lookups : NA_REAL;
+        REAL(result)[8] = job && terminal(task->state) ? (double)job->collections : NA_REAL;
+        int published = job && task->state == RT_SUCCESS;
+        REAL(result)[9] = published ? (double)job->adopted_pages : NA_REAL;
+        REAL(result)[10] = published ? (double)job->adopted_bytes : NA_REAL;
         pthread_mutex_unlock(&pool_mutex);
         setAttrib(result, R_NamesSymbol, names);
         UNPROTECT(2);
