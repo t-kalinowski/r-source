@@ -1,0 +1,161 @@
+diff --git a/NEWS.md b/NEWS.md
+index 0e94cd1e..3cd4f752 100644
+--- a/NEWS.md
++++ b/NEWS.md
+@@ -1,5 +1,8 @@
+ # shiny (development version)
+
++* `ExtendedTask` accepts native thread futures on experimental R builds with
++  `background(expr, shared = FALSE)` and {later} 1.4.0 or newer.
++
+ # shiny 1.16.0
+
+ ## Changes
+diff --git a/R/extended-task.R b/R/extended-task.R
+index 38664e42..139d38e8 100644
+--- a/R/extended-task.R
++++ b/R/extended-task.R
+@@ -131,6 +131,11 @@ ExtendedTask <- R6Class("ExtendedTask", portable = TRUE, cloneable = FALSE,
+     #'   [`mirai`][mirai::mirai()], [`Future`][future::future()], `promise`,
+     #'   or something else that [promises::as.promise()] understands.)
+     #'
++    #'   On experimental R builds with native threads, `func` can also return
++    #'   `background(expr, shared = FALSE)`. This requires {later} 1.4.0 or newer.
++    #'   The worker receives a private snapshot of its inputs. Shiny handles
++    #'   completion and errors on the main event loop.
++    #'
+     #'   It's also important that this logic does not read from any
+     #'   reactive inputs/sources, as inputs may change after the function is
+     #'   invoked; instead, if the function needs to access reactive inputs, it
+@@ -286,9 +291,16 @@ ExtendedTask <- R6Class("ExtendedTask", portable = TRUE, cloneable = FALSE,
+       private$rv_value(NULL)
+       private$rv_error(NULL)
+
+-      p <- promise_resolve(
+-        maskReactiveContext(do.call(private$func, args))
+-      )
++      p <- promise_resolve({
++        result <- withVisible(maskReactiveContext(do.call(private$func, args)))
++        if (inherits(result$value, "thread_future")) {
++          thread_promise(result$value)
++        } else if (result$visible) {
++          result$value
++        } else {
++          invisible(result$value)
++        }
++      })
+
+       p <- promises::then(
+         p,
+@@ -335,3 +347,16 @@ ExtendedTask <- R6Class("ExtendedTask", portable = TRUE, cloneable = FALSE,
+     }
+   )
+ )
++
++# The callback holds the future (and its borrowed descriptor) until the
++# event loop receives a terminal notification. Only the main thread enters
++# the promise domain and updates reactive state.
++thread_promise <- function(future) {
++  fd <- baseenv()$thread_event_fd(future)
++  promises::promise(function(resolve, reject) {
++    later::later_fd(function(ready) {
++      if (!isTRUE(ready)) return(reject(simpleError("Future notification failed")))
++      tryCatch(resolve(baseenv()$wait(future)), error = reject)
++    }, readfds = fd)
++  })
++}
+diff --git a/inst/skills/shiny-for-r/references/extended-tasks.md b/inst/skills/shiny-for-r/references/extended-tasks.md
+index 2e11845d..8f90a442 100644
+--- a/inst/skills/shiny-for-r/references/extended-tasks.md
++++ b/inst/skills/shiny-for-r/references/extended-tasks.md
+@@ -23,6 +23,18 @@ function), not inside a reactive. `func` must not read reactive inputs
+ directly — they may have changed by run time — so pass any values it needs
+ as arguments instead.
+
++On experimental R builds with native thread futures and {later} 1.4.0 or
++newer, `ExtendedTask` also accepts a future directly. Use detached capture
++inside the event loop and pass plain values to the worker.
++
++```r
++task <- shiny::ExtendedTask$new(function(n) {
++  background(sum(seq_len(n)), shared = FALSE)
++})
++```
++
++For a process-based task, use the following pattern.
++
+ ```r
+ library(shiny)
+ library(mirai)
+diff --git a/man/ExtendedTask.Rd b/man/ExtendedTask.Rd
+index a849ecb1..0ffbbfaa 100644
+--- a/man/ExtendedTask.Rd
++++ b/man/ExtendedTask.Rd
+@@ -154,6 +154,11 @@ package. (In short, the return value of \code{func} should be a
+ \code{\link[mirai:mirai]{mirai}}, \code{\link[future:future]{Future}}, \code{promise},
+ or something else that \code{\link[promises:as.promise]{promises::as.promise()}} understands.)
+
++On experimental R builds with native threads, \code{func} can also return
++\code{background(expr, shared = FALSE)}. This requires {later} 1.4.0 or newer.
++The worker receives a private snapshot of its inputs. Shiny handles
++completion and errors on the main event loop.
++
+ It's also important that this logic does not read from any
+ reactive inputs/sources, as inputs may change after the function is
+ invoked; instead, if the function needs to access reactive inputs, it
+diff --git a/memory-bank/architecture.md b/memory-bank/architecture.md
+index 50e84945..f67d407b 100644
+--- a/memory-bank/architecture.md
++++ b/memory-bank/architecture.md
+@@ -244,6 +244,9 @@ JS side, in `srcts/src/bindings/`:
+   status, value and error. `invoke()` runs `func` under
+   `maskReactiveContext()` and queues the call if a run is already active.
+   While running, `result()` is `req(FALSE, cancelOutput = "progress")`.
++  On R builds with native threads, `thread_promise()` watches a future's
++  descriptor with `later::later_fd()`. The callback holds the future until
++  completion. Keep reactive state and promise callbacks on the main thread.
+ - `bindCache()` (`R/bind-cache.R`) has S3 methods for `reactiveExpr`,
+   `shiny.render.function` and `shiny.renderPlot`. The key is
+   `rlang::hash(list(keyResult, cacheHint))`. The cache is resolved by
+diff --git a/tests/testthat/test-native-threads.R b/tests/testthat/test-native-threads.R
+new file mode 100644
+index 00000000..880ec947
+--- /dev/null
++++ b/tests/testthat/test-native-threads.R
+@@ -0,0 +1,36 @@
++test_that("ExtendedTask accepts native futures and preserves invocation order", {
++  skip_if_not(exists("thread_event_fd", baseenv()))
++  withr::local_options(list(threads = 2L))
++  # A second worker must be able to finish while the first stays busy.
++  busy <- background(repeat {}, shared = FALSE)
++  on.exit(cancel(busy), add = TRUE)
++  started <- integer()
++  task <- ExtendedTask$new(function(n) {
++    started <<- c(started, n)
++    background(list(pid = Sys.getpid(), value = n * n), shared = FALSE)
++  })
++  task$invoke(3L)
++  task$invoke(4L)
++  expect_identical(isolate(task$status()), "running")
++  expect_identical(started, 3L)
++  while (length(started) < 2L || isolate(task$status()) == "running") {
++    stopifnot(later::run_now(10))
++  }
++  expect_identical(started, c(3L, 4L))
++  expect_identical(isolate(task$result()), list(pid = Sys.getpid(), value = 16L))
++  expect_false(resolved(busy))
++})
++
++test_that("a failed native future follows the ExtendedTask error path", {
++  skip_if_not(exists("thread_event_fd", baseenv()))
++  task <- ExtendedTask$new(function() {
++    background(stop("native task failed"), shared = FALSE)
++  })
++  task$invoke()
++  expect_warning(
++    while (isolate(task$status()) == "running") stopifnot(later::run_now(10)),
++    "An error occurred when invoking the ExtendedTask"
++  )
++  expect_identical(isolate(task$status()), "error")
++  expect_error(isolate(task$result()), "native task failed")
++})
