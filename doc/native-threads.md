@@ -289,9 +289,14 @@ forces a lazy package promise or runs a package loader. A caller may need to
 resolve those dependencies first. A continuation receiving a closure also
 receives its imports. Arbitrary native symbols cannot cross the bridge.
 
-Static lexical capture is not a complete dynamic environment snapshot.
-`eval()` sees only captured and worker-local bindings. Quoted names alone do
-not request capture. S3 dispatch uses the worker's base method table and
+An unmasked call to `get("x")`, `get0("x")`, `exists("x")` or
+`do.call("f", args)` captures a literal first argument in the default
+lexical search path. This includes `mget(c("x", "y"), inherits = TRUE)`.
+Capture does not evaluate computed names or inspect an explicit target
+frame. `eval()` sees only captured and worker-local bindings. Quoted names
+alone do not request capture.
+
+S3 dispatch uses the worker's base method table and
 methods visible in the reconstructed or task-local environments. Methods
 installed only in the caller's session are not automatically imported. The
 base method table retains its lazy bindings. Data frames, factors, ordered

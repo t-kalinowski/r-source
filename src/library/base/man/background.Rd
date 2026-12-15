@@ -71,8 +71,11 @@ formulas, linear models and QR and eigen decompositions.
 Application classes, S4 dispatch, native extension
 calls, process effects and dynamic name lookup are restricted. Local
 \code{eval} and \code{get} can see bindings captured from the caller and
-bindings local to the worker. Naming a variable only inside a string
-does not request its capture. Unsupported operations signal errors. Existing
+bindings local to the worker. In a default lexical lookup, a literal first
+argument to \code{get}, \code{get0}, \code{exists} or \code{do.call} requests
+capture. This also works for \code{mget(c("x", "y"), inherits = TRUE)}.
+Computed names and quoted expressions alone do not request capture.
+Unsupported operations signal errors. Existing
 native packages remain usable serially subject to the experimental runtime's
 validation limits.
 

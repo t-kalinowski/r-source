@@ -480,10 +480,9 @@ static int rt_operator_shadowed(SEXP symbol, const RTBound *scope)
     return 0;
 }
 
-/* Identify a special form by its resolved primitive, never its spelling.
-   Unforced promises and active bindings are unknown; do not evaluate either
-   during capture.  R's function lookup skips ordinary nonfunction values. */
-static const char *rt_resolved_primitive(SEXP op, SEXP env,
+/* Match primitive aliases and unmasked base functions. Do not force a
+   promise or invoke an active binding to discover what it calls. */
+static const char *rt_resolved_operator(SEXP op, SEXP env,
                                         const RTBound *scope)
 {
     if (TYPEOF(op) == BUILTINSXP || TYPEOF(op) == SPECIALSXP)
@@ -495,6 +494,7 @@ static const char *rt_resolved_primitive(SEXP op, SEXP env,
         R_BindingType_t kind = R_GetBindingType(op, rho);
         if (kind == R_BindingTypeUnbound) continue;
         if (kind == R_BindingTypeActive) return NULL;
+        if (rho == R_BaseEnv || rho == R_BaseNamespace) return CHAR(PRINTNAME(op));
         SEXP value = R_GetVarLocValue(R_findVarLocInFrame(rho, op));
         if (TYPEOF(value) == PROMSXP) {
             if (PRVALUE(value) == R_UnboundValue) return NULL;
@@ -665,6 +665,52 @@ static void rt_capture_import(RTCapture *c, SEXP args)
     UNPROTECT(1);
 }
 
+static void rt_lookup_string(RTCapture *c, SEXP x, SEXP env,
+                             const RTBound *bound, int function)
+{
+    if (TYPEOF(x) != STRSXP) return;
+    SEXP sym = rt_literal_name(x);
+    /* A function lookup can skip a locally bound non-function. */
+    if (sym != R_NilValue && (function || !rt_bound(sym, bound)))
+        rt_lookup(c, sym, env, function);
+}
+
+/* Treat a literal name in an inherited lookup like a lexical reference.
+   An explicit target frame already has its own capture rules. Do not
+   evaluate arguments to discover the frame, names, mode or inheritance. */
+static void rt_lookup_names(RTCapture *c, const char *fun, SEXP args, SEXP env,
+                            const RTBound *bound)
+{
+    if (args == R_NilValue) return;
+    int call = !strcmp(fun, "do.call"), many = !strcmp(fun, "mget");
+    if (TAG(args) != R_NilValue && !rt_symbol_named(TAG(args), call ? "what" : "x"))
+        return;
+    int search = !many, function = call;
+    int position = 1;
+    for (SEXP p = CDR(args); p != R_NilValue; p = CDR(p)) {
+        SEXP name = TAG(p), value = CAR(p);
+        if (call) {
+            if (name == R_NilValue && ++position >= 4) return;
+            if (rt_symbol_named(name, "envir")) return;
+        } else if (rt_symbol_named(name, "inherits")) {
+            search = IS_SCALAR(value, LGLSXP) && LOGICAL_ELT(value, 0) == TRUE;
+        } else if (rt_symbol_named(name, "mode")) {
+            function = TYPEOF(value) == STRSXP && XLENGTH(value) == 1 &&
+                !strcmp(CHAR(STRING_ELT(value, 0)), "function");
+        } else if (!rt_symbol_named(name, "ifnotfound")) return;
+    }
+    if (!search) return;
+    SEXP x = CAR(args);
+    if (!many || TYPEOF(x) != LANGSXP)
+        rt_lookup_string(c, x, env, bound, function);
+    else {
+        const char *op = rt_resolved_operator(CAR(x), env, bound);
+        if (op && !strcmp(op, "c"))
+            for (SEXP p = CDR(x); p != R_NilValue; p = CDR(p))
+                rt_lookup_string(c, CAR(p), env, bound, function);
+    }
+}
+
 static void rt_scan(RTCapture *c, SEXP expr, SEXP env, const RTBound *bound)
 {
     if (++c->depth > 512) error("thread capture expression is too deeply nested");
@@ -675,11 +721,11 @@ static void rt_scan(RTCapture *c, SEXP expr, SEXP env, const RTBound *bound)
         SEXP op = CAR(expr), args = CDR(expr);
         if (TYPEOF(op) == SYMSXP) rt_lookup(c, op, env, 1);
         else rt_scan(c, op, env, bound);
-        const char *primitive = rt_resolved_primitive(op, env, bound);
-#define RT_IS_PRIMITIVE(name) (primitive && !strcmp(primitive, (name)))
-        if (RT_IS_PRIMITIVE("quote") || RT_IS_PRIMITIVE("expression")) {
+        const char *target = rt_resolved_operator(op, env, bound);
+#define RT_CALL(name) (target && !strcmp(target, (name)))
+        if (RT_CALL("quote") || RT_CALL("expression")) {
             /* Quoted symbols are data. */
-        } else if (RT_IS_PRIMITIVE("{")) {
+        } else if (RT_CALL("{")) {
             /* Only a direct assignment in an ordinary block definitely
                binds a local name for the statements that follow. Scan its
                right-hand side in the previous scope. A function-position
@@ -689,13 +735,13 @@ static void rt_scan(RTCapture *c, SEXP expr, SEXP env, const RTBound *bound)
                 rt_scan(c, stmt, env, bound);
                 if (TYPEOF(stmt) != LANGSXP || CDR(stmt) == R_NilValue ||
                     TYPEOF(CADR(stmt)) != SYMSXP) continue;
-                const char *fn = rt_resolved_primitive(CAR(stmt), env, bound);
+                const char *fn = rt_resolved_operator(CAR(stmt), env, bound);
                 if (!fn || (strcmp(fn, "<-") && strcmp(fn, "="))) continue;
                 RTBound *local = (RTBound *)R_alloc(1, sizeof(*local));
                 *local = (RTBound){ R_NilValue, CADR(stmt), bound, NULL, 0 };
                 bound = local;
             }
-        } else if (RT_IS_PRIMITIVE("function") && args != R_NilValue &&
+        } else if (RT_CALL("function") && args != R_NilValue &&
                    CDR(args) != R_NilValue) {
             SEXP formals = CAR(args);
             RTBound local = { formals, R_NilValue, bound, NULL, 0 };
@@ -703,26 +749,29 @@ static void rt_scan(RTCapture *c, SEXP expr, SEXP env, const RTBound *bound)
             for (SEXP p = formals; p != R_NilValue; p = CDR(p))
                 if (CAR(p) != R_MissingArg) rt_scan(c, CAR(p), env, &local);
             rt_scan(c, CADR(args), env, &local);
-        } else if ((RT_IS_PRIMITIVE("<-") || RT_IS_PRIMITIVE("=") ||
-                    RT_IS_PRIMITIVE("<<-")) && args != R_NilValue &&
+        } else if ((RT_CALL("<-") || RT_CALL("=") ||
+                    RT_CALL("<<-")) && args != R_NilValue &&
                    CDR(args) != R_NilValue) {
-            if (TYPEOF(CAR(args)) != SYMSXP || RT_IS_PRIMITIVE("<<-"))
+            if (TYPEOF(CAR(args)) != SYMSXP || RT_CALL("<<-"))
                 rt_scan(c, CAR(args), env, bound);
             rt_scan(c, CADR(args), env, bound);
-        } else if ((RT_IS_PRIMITIVE("$") || RT_IS_PRIMITIVE("@")) &&
+        } else if ((RT_CALL("$") || RT_CALL("@")) &&
                    args != R_NilValue) {
             rt_scan(c, CAR(args), env, bound);
-        } else if (RT_IS_PRIMITIVE("::") || RT_IS_PRIMITIVE(":::")) {
-            if (RT_IS_PRIMITIVE("::")) rt_capture_import(c, args);
-        } else if (RT_IS_PRIMITIVE("for") && length(args) == 3) {
+        } else if (RT_CALL("::") || RT_CALL(":::")) {
+            if (RT_CALL("::")) rt_capture_import(c, args);
+        } else if (RT_CALL("for") && length(args) == 3) {
             RTBound local = { R_NilValue, CAR(args), bound, NULL, 0 };
             rt_scan(c, CADR(args), env, bound);
             rt_scan(c, CADDR(args), env, &local);
         } else {
+            if (RT_CALL("get") || RT_CALL("get0") || RT_CALL("exists") ||
+                RT_CALL("mget") || RT_CALL("do.call"))
+                rt_lookup_names(c, target, args, env, bound);
             for (SEXP p = args; p != R_NilValue; p = CDR(p))
                 if (CAR(p) != R_MissingArg) rt_scan(c, CAR(p), env, bound);
         }
-#undef RT_IS_PRIMITIVE
+#undef RT_CALL
     } else if (TYPEOF(expr) == EXPRSXP) {
         for (R_xlen_t i = 0; i < XLENGTH(expr); i++)
             rt_scan(c, VECTOR_ELT(expr, i), env, bound);

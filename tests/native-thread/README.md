@@ -55,6 +55,7 @@ make -j4 check
 | `thread-core.R`, `scheduler.R`, `dependencies.R`, `completion.R` | Concurrent R evaluation, dependency graphs, errors and completion ordering. |
 | `lapply-compat.R`, `map.R`, `map-capture.R` | Serial and parallel mapping, single capture, alias identity, names, dots, dependencies and failure recovery. |
 | `jit.R` | First-call compilation of background functions, loops and maps, including disabled JIT and lazy bindings. |
+| `lookups.R` | Literal lexical lookups, function lookup past data, explicit environments, promises and masked operators. |
 | `methods.R`, `stats.R`, `models.R`, `regression.R` | Supported S3, distributions, LAPACK and formula-based model evaluation. |
 | `bridge-semantics.R`, `lazy-list.R`, `shared-payload.R`, `compact.R` | Lexical capture, lazy values, aliases, ownership and large-vector sharing. |
 | `metadata.R`, `scalar-lists.R` | Snapshot size, graph growth, scalar storage modes and million-element maps. |
