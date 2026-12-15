@@ -74,7 +74,7 @@ static pthread_mutex_t pool_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t pool_changed = PTHREAD_COND_INITIALIZER;
 static RTWorker workers[RT_MAX_WORKERS];
 static int worker_count, pool_limit, pool_started, outstanding, reaping, shutting_down;
-static int readers, need_detach;
+static int readers, detaching;
 static unsigned long completed_sequence;
 static RTTask *all_tasks, *queue_head, *queue_tail;
 static RTRelease *main_releases;
@@ -103,7 +103,6 @@ static RTTask *finish_task_locked(RTTask *task)
 {
     task->sequence = ++completed_sequence;
     --outstanding;
-    readers -= task->borrows_main;
     /* Registered once, written once, never drained. The event remains
        readable for all subscribers until the future is finalized. */
     if (task->event_fd >= 0)
@@ -233,10 +232,13 @@ static void quiesce(int all)
 {
     if (pool_started && pool_pid != getpid()) return;
     /* Only startup and shutdown require every interpreter to stop. An
-       unaudited native call may write through a main-heap pointer, but
-       cannot reach a detached job's private storage. */
-    if (!all && !need_detach) return;
+       unaudited native call may write through a main-heap pointer. */
+    if (!all && !R_thread_pinned_bytes()) return;
     pthread_mutex_lock(&pool_mutex);
+    /* A job queued behind a busy worker has no live data pointers. Freeze
+       dispatch while redirecting its buffers instead of waiting for a
+       worker which might itself need the main thread to make progress. */
+    detaching = !all;
     while (all ? outstanding : readers) {
         /* Do not pump R events here: an event may reenter this same native
            barrier. Cancel readers cooperatively on Ctrl-C, then let the
@@ -244,7 +246,7 @@ static void quiesce(int all)
         if (R_interrupts_pending) {
             for (RTTask *task = all_tasks; task; task = task->next)
                 if (!terminal(task->state) && (all || task->borrows_main))
-                    atomic_store_explicit(&task->cancel, 1, memory_order_relaxed);
+                    cancel_task_locked(task);
             pthread_cond_broadcast(&pool_changed);
         }
         condition_wait();
@@ -266,10 +268,12 @@ static void quiesce(int all)
     }
     pthread_mutex_unlock(&pool_mutex);
     reap_main();
-    if (need_detach) {
-        R_thread_detach_inputs();
-        need_detach = 0;
-    }
+    int ok = !R_thread_pinned_bytes() || R_thread_detach_inputs();
+    pthread_mutex_lock(&pool_mutex);
+    detaching = 0;
+    pthread_cond_broadcast(&pool_changed);
+    pthread_mutex_unlock(&pool_mutex);
+    if (!ok) error("cannot detach shared thread input");
 }
 
 static void native_barrier(void) { quiesce(0); }
@@ -361,7 +365,7 @@ static void *worker_main(void *data)
             pthread_cond_broadcast(&pool_changed);
             continue;
         }
-        RTTask *task = worker->index < pool_limit ? take_ready_task() : NULL;
+        RTTask *task = !detaching && worker->index < pool_limit ? take_ready_task() : NULL;
         if (!task) {
             if (worker->dirty) {
                 if (condition_wait() == ETIMEDOUT) worker->collect_requested = 1;
@@ -378,6 +382,9 @@ static void *worker_main(void *data)
         } else {
             task->state = RT_RUNNING;
             RTGraph *dependency = task->dependency ? task->dependency->result : NULL;
+            task->borrows_main = R_thread_graph_borrows_main(task->input) ||
+                                 R_thread_graph_borrows_main(dependency);
+            readers += task->borrows_main;
             pthread_mutex_unlock(&pool_mutex);
             int ok = worker->execute(task->input, dependency, &task->result,
                                      task->error, sizeof(task->error),
@@ -385,6 +392,7 @@ static void *worker_main(void *data)
             task->result_shared_bytes = R_thread_graph_shared_bytes(task->result);
             task->result_snapshot_bytes = R_thread_graph_bytes(task->result);
             pthread_mutex_lock(&pool_mutex);
+            readers -= task->borrows_main;
             worker->dirty = 1;
             task->state = cancellation_requested(task) ? RT_CANCELLED :
                           ok ? RT_SUCCESS : RT_FAILED;
@@ -693,10 +701,6 @@ static SEXP submit(SEXP expr, SEXP env, RTTask *dependency, int shared)
     task->input_snapshot_bytes = R_thread_graph_bytes(input);
     task->dependency = dependency;
     task->shared = shared;
-    /* A dependent may consume a forwarded view of its parent's input. Count
-       it through completion, including time waiting in the scheduler. */
-    task->borrows_main = task->input_shared_bytes != 0 ||
-        (dependency && dependency->borrows_main);
     task->handle = 1;
     task->event_fd = -1;
     atomic_init(&task->cancel, 0);
@@ -709,8 +713,6 @@ static SEXP submit(SEXP expr, SEXP env, RTTask *dependency, int shared)
     else queue_head = task;
     queue_tail = task;
     ++outstanding;
-    readers += task->borrows_main;
-    if (task->borrows_main) need_detach = 1;
     pthread_cond_broadcast(&pool_changed);
     pthread_mutex_unlock(&pool_mutex);
     UNPROTECT(2);

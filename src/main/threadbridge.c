@@ -33,6 +33,7 @@ typedef struct RTBuffer RTBuffer;
 struct RTBuffer {
     RTRelease release;
     unsigned int references;
+    unsigned long generation;
     R_xlen_t length;
     const void *data;
     /* Only the originating interpreter uses the following fields. */
@@ -55,6 +56,7 @@ typedef struct {
 
 struct RTGraph {
     RTRelease release;
+    unsigned long generation;
     RTNode *nodes;
     size_t count, capacity, root, environment;
     size_t descriptor_bytes, shared_bytes;
@@ -90,6 +92,9 @@ static void *rt_origin;
 #define RT_BUCKETS 1024
 static RTBuffer *rt_pinned[RT_BUCKETS];
 static size_t rt_pinned_bytes, rt_detached_bytes;
+/* Zero denotes private storage. One detachment redirects all current main
+   buffers, including views forwarded through completed result graphs. */
+static unsigned long rt_generation = 1;
 
 static size_t rt_capture_node(RTCapture *, SEXP);
 static size_t rt_capture_env(RTCapture *, SEXP, int);
@@ -265,6 +270,7 @@ static void rt_borrow(RTGraph *g, RTNode *node, SEXP x)
     MARK_NOT_MUTABLE(x);
     buffer->root = x;
     buffer->data = data;
+    if (!rt_origin) buffer->generation = rt_generation;
     buffer->previous = bucket;
     buffer->next = *bucket;
     if (*bucket) (*bucket)->previous = &buffer->next;
@@ -301,7 +307,12 @@ static void rt_destroy_graph(RTRelease *item)
     free(g);
 }
 
-attribute_hidden void R_thread_detach_inputs(void)
+attribute_hidden int R_thread_graph_borrows_main(const RTGraph *g)
+{
+    return g && g->generation == rt_generation;
+}
+
+attribute_hidden int R_thread_detach_inputs(void)
 {
     /* No worker is reading these buffers. Redirect every alias at once and
        immediately let the collector reclaim the original vector. */
@@ -309,13 +320,15 @@ attribute_hidden void R_thread_detach_inputs(void)
         while (rt_pinned[i]) {
             RTBuffer *buffer = rt_pinned[i];
             void *copy = malloc(buffer->bytes);
-            if (!copy) error("cannot detach shared thread input");
+            if (!copy) return 0;
             memcpy(copy, buffer->data, buffer->bytes);
             buffer->data = copy;
             rt_detached_bytes += buffer->bytes;
             rt_unpin(buffer);
         }
     }
+    rt_generation++;
+    return 1;
 }
 
 static int rt_bound(SEXP sym, const RTBound *bound)
@@ -724,6 +737,9 @@ static size_t rt_capture_node(RTCapture *c, SEXP x)
             rt_borrow(g, g->nodes + id, view ? R_altrep_data2(x) : x);
             g->shared_bytes += (size_t)len * size;
         }
+        RTBuffer *buffer = g->nodes[id].buffer;
+        if (buffer && buffer->generation > g->generation)
+            g->generation = buffer->generation;
     } else switch (type) {
     case NILSXP: case RT_MISSING: case RT_UNBOUND: case RT_NA_STRING:
         break;

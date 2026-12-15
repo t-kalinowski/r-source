@@ -24,6 +24,7 @@ h <- native_callback(function() then(g, function(z) sum(z) + 1))
 stopifnot(identical(wait(h), 300001), !resolved(slow))
 # A simultaneous borrowed input still needs protection at the native boundary.
 reader <- background(x)
+while (thread_status(reader) == "queued") {}
 native_mutate(x, 77)
 stopifnot(resolved(reader), wait(reader)[[1L]] == 42, x[[1L]] == 77,
           !resolved(slow), native_callback(function() cancel(slow)))

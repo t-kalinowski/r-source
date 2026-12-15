@@ -21,6 +21,7 @@ f <- background({
     for (i in seq_len(3000000L)) n <- n + (i %% 7L)
     sum(x)
 })
+while (thread_status(f) == "queued") {}
 native_mutate(x, 99)
 stopifnot(resolved(f), x[[1L]] == 99, identical(wait(f), 2000000))
 

@@ -81,6 +81,7 @@ if (scenario == "environment") {
     x <- rep(1, 1000L)
     future <- background({ sum(x); repeat {} })
     stopifnot(thread_info(future)[["input_shared_bytes"]] == 8000)
+    while (thread_status(future) == "queued") {}
     cat("SIGNAL_READY\n")
     caught <- tryCatch({
         # .C enters the native barrier before resolving this missing symbol.

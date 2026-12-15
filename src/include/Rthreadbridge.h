@@ -32,7 +32,8 @@ SEXP R_thread_make_sequence(int, SEXP);
 /* Origin interpreter only, with all borrower evaluation quiescent.  Preserve
    completed-future snapshots before an unaudited native caller can mutate an
    original R vector through a raw pointer. */
-void R_thread_detach_inputs(void);
+int R_thread_detach_inputs(void);
+int R_thread_graph_borrows_main(const RTGraph *);
 
 /* The scheduler owns each graph. Restored vectors retain only their buffers. */
 void R_thread_graph_drop(RTGraph *);

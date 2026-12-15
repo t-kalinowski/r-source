@@ -88,8 +88,9 @@ future is finalized. Without an argument, the descriptor signals pool
 activity. The normal R input handler and \code{thread_poll} drain only the
 pool descriptor.
 
-Before unaudited main-thread native callbacks, the runtime waits for jobs
-borrowing main-interpreter memory and detaches retained input snapshots.
+Before unaudited main-thread native callbacks, the runtime waits for active
+readers of main-interpreter memory. It detaches any retained buffers,
+including queued inputs, before allowing the native call to proceed.
 With \code{shared = FALSE}, the worker can keep running during these callbacks.
 This setting is required for submission from a native callback. Live custom
 connections or custom-allocated vectors still prevent submission.
