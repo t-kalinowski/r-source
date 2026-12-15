@@ -156,6 +156,14 @@ This is a diagnostic, without a clean rebuild or a stock R comparison.
 The extra 4,096 lookups matter more than the timings. The current design
 adds a session allocation and a synchronization point for each one.
 
+I also kept a single job in `repeat { weight }`, sampled
+`thread_info(job)[["lookups"]]` and `gc()[1L, "used"]` while running,
+then cancelled and waited. Another 100,000 requests for the **same**
+value retained 100,008 additional session Ncells after collection. The
+count dropped back near baseline after cancellation. This is the cost
+of the current per-lookup root list. Deduplication matters independently
+of how frequently a lookup cache expires.
+
 ## Lookup design
 
 **Resolve on demand. Cache successful shared reads for a short interval.**
