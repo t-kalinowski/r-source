@@ -35,12 +35,23 @@ typedef struct RTImport {
 } RTImport;
 
 typedef struct RTBuffer RTBuffer;
+typedef struct {
+    const char *data;
+    int length;
+    cetype_t encoding;
+} RTString;
+typedef struct {
+    size_t *index, count;
+    RTString *values;
+} RTStrings;
+
 struct RTBuffer {
     RTRelease release;
     unsigned int references;
     unsigned long generation;
     R_xlen_t length;
     const void *data;
+    RTStrings *strings;
     size_t bytes;
     /* Only the originating interpreter uses the following fields. */
     SEXP root;
@@ -100,7 +111,7 @@ typedef struct RTBound {
 
 typedef struct { RTGraph *graph; SEXP cache; int depth; } RTRestore;
 
-static R_altrep_class_t rt_integer, rt_real, rt_logical, rt_raw, rt_complex;
+static R_altrep_class_t rt_integer, rt_real, rt_logical, rt_raw, rt_complex, rt_character;
 static RTEnqueue rt_enqueue;
 static void *rt_origin;
 static SEXP rt_task;
@@ -118,6 +129,7 @@ static size_t rt_capture_attributes(RTCapture *, SEXP);
 static void rt_scan(RTCapture *, SEXP, SEXP, const RTBound *);
 static SEXP rt_restore_node(RTRestore *, size_t);
 static RTBuffer *rt_buffer(SEXP);
+static SEXP rt_local(SEXP);
 
 static size_t rt_element_size(int type)
 {
@@ -241,6 +253,11 @@ static void rt_destroy_buffer(RTRelease *item)
         rt_snapshot_bytes -= buffer->bytes;
         free((void *) buffer->data);
     }
+    if (buffer->strings) {
+        free(buffer->strings->index);
+        free(buffer->strings->values);
+        free(buffer->strings);
+    }
     free(buffer);
 }
 
@@ -267,7 +284,7 @@ static RTBuffer *rt_new_buffer(RTGraph *g, RTNode *node)
     return buffer;
 }
 
-static void rt_borrow(RTGraph *g, RTNode *node, SEXP x)
+static RTBuffer *rt_existing(SEXP x)
 {
     RTBuffer **bucket = &rt_pinned[rt_hash(x) % RT_BUCKETS];
     for (RTBuffer *p = *bucket; p; p = p->next) {
@@ -278,23 +295,49 @@ static void rt_borrow(RTGraph *g, RTNode *node, SEXP x)
         while (refs) {
             if (__atomic_compare_exchange_n(&p->references, &refs, refs + 1,
                     0, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
-                node->buffer = p;
-                return;
+                return p;
             }
         }
     }
-    RTBuffer *buffer = rt_new_buffer(g, node);
-    const void *data = DATAPTR_RO(x);
+    return NULL;
+}
+
+static void rt_pin(RTBuffer *buffer, SEXP x)
+{
+    RTBuffer **bucket = &rt_pinned[rt_hash(x) % RT_BUCKETS];
     R_PreserveObject(x);
     MARK_NOT_MUTABLE(x);
     buffer->root = x;
-    buffer->data = data;
     if (!rt_origin) buffer->generation = rt_generation;
     buffer->previous = bucket;
     buffer->next = *bucket;
     if (*bucket) (*bucket)->previous = &buffer->next;
     *bucket = buffer;
     rt_pinned_bytes += buffer->bytes;
+}
+
+static void rt_borrow(RTGraph *g, RTNode *node, SEXP x)
+{
+    node->buffer = rt_existing(x);
+    if (node->buffer) return;
+    RTBuffer *buffer = rt_new_buffer(g, node);
+    const void *data = DATAPTR_RO(x);
+    rt_pin(buffer, x);
+    buffer->data = data;
+}
+
+/* Copy each distinct string once, leaving the immutable index intact. */
+static void rt_copy_strings(RTBuffer *buffer, char *data)
+{
+    RTStrings *strings = buffer->strings;
+    for (size_t i = 0; i < strings->count; i++) {
+        RTString *s = strings->values + i;
+        if (!s->data) continue; /* NA */
+        size_t bytes = (size_t)s->length + 1;
+        memcpy(data, s->data, bytes);
+        s->data = data;
+        data += bytes;
+    }
 }
 
 attribute_hidden void R_thread_graph_drop(RTGraph *g)
@@ -343,7 +386,8 @@ attribute_hidden int R_thread_detach_inputs(void)
             RTBuffer *buffer = rt_pinned[i];
             void *copy = malloc(buffer->bytes);
             if (!copy) return 0;
-            memcpy(copy, buffer->data, buffer->bytes);
+            if (buffer->strings) rt_copy_strings(buffer, copy);
+            else memcpy(copy, buffer->data, buffer->bytes);
             buffer->data = copy;
             rt_detached_bytes += buffer->bytes;
             rt_snapshot_bytes += buffer->bytes;
@@ -746,6 +790,81 @@ static void rt_copy_atomic(SEXP src, void *dst, R_xlen_t length)
     }
 }
 
+/* A STRSXP contains interpreter-local pointers. Build a directory of byte
+   spans and encodings once per source vector. The scratch hash only stores
+   source positions, and no SEXP is ever published to another interpreter. */
+static void rt_index_strings(RTGraph *g, RTBuffer *buffer, SEXP x)
+{
+    RTStrings *strings = buffer->strings = rt_allocate(g, 1, sizeof(*strings));
+    size_t len = (size_t)buffer->length;
+    strings->index = rt_allocate(g, len, sizeof(size_t));
+    size_t size = 1;
+    while (size < len * 2) size *= 2;
+    const void *vmax = vmaxget();
+    size_t *slots = (size_t *)R_alloc(size, sizeof(size_t));
+    memset(slots, 0, size * sizeof(size_t));
+    for (size_t i = 0; i < len; i++) {
+        SEXP s = STRING_ELT(x, i);
+        size_t at = rt_hash(s) & (size - 1);
+        while (slots[at] && STRING_ELT(x, slots[at] - 1) != s)
+            at = (at + 1) & (size - 1);
+        if (!slots[at]) {
+            slots[at] = i + 1;
+            strings->index[i] = strings->count++;
+        } else strings->index[i] = strings->index[slots[at] - 1];
+    }
+    vmaxset(vmax);
+    strings->values = rt_allocate(g, strings->count, sizeof(RTString));
+    size_t next = 0;
+    for (size_t i = 0; i < len; i++) {
+        if (strings->index[i] != next) continue;
+        RTString *value = strings->values + next++;
+        SEXP s = STRING_ELT(x, i);
+        if (s == NA_STRING) continue;
+        value->data = CHAR(s);
+        value->length = LENGTH(s);
+        value->encoding = getCharCE(s);
+        size_t bytes = (size_t)value->length + 1;
+        if (bytes > SIZE_MAX - buffer->bytes) error("thread string data is too large");
+        buffer->bytes += bytes;
+    }
+}
+
+static int rt_capture_strings(RTCapture *c, RTNode *node, SEXP x)
+{
+    SEXP owner = x, storage = ALTREP(x) ? R_thread_vector_data(x, &owner) : x;
+    int view = ALTREP(storage) && R_altrep_inherits(storage, rt_character);
+    if (ALTREP(storage) && !view) return 0;
+    if (view && rt_local(storage) == R_NilValue && c->shared) {
+        node->buffer = rt_buffer(storage);
+        rt_retain(node->buffer);
+    } else {
+        if (view && rt_local(storage) != R_NilValue) {
+            MARK_NOT_MUTABLE(owner);
+            storage = owner = rt_local(storage);
+        }
+        if (c->shared) node->buffer = rt_existing(owner);
+        if (!node->buffer) {
+            RTBuffer *buffer = rt_new_buffer(c->graph, node);
+            rt_index_strings(c->graph, buffer, storage);
+            if (buffer->bytes) {
+                if (c->shared) rt_pin(buffer, owner);
+                else {
+                    char *data = rt_allocate(c->graph, buffer->bytes, 1);
+                    rt_copy_strings(buffer, data);
+                    buffer->data = data;
+                    rt_snapshot_bytes += buffer->bytes;
+                }
+            }
+        }
+    }
+    RTBuffer *buffer = node->buffer;
+    if (c->shared) c->graph->shared_bytes += buffer->bytes;
+    if (buffer->generation > c->graph->generation)
+        c->graph->generation = buffer->generation;
+    return 1;
+}
+
 /* These integer classes are compiler location metadata, inspected directly
    by the bytecode interpreter, not user objects participating in dispatch.
    Source-file attributes are omitted by the usual attribute copier. */
@@ -881,6 +1000,8 @@ static size_t rt_capture_node(RTCapture *c, SEXP x)
     case VECSXP: case EXPRSXP: case STRSXP: {
         R_xlen_t len = XLENGTH(x);
         g->nodes[id].length = (size_t)len;
+        if (type == STRSXP && len > 16 && rt_capture_strings(c, g->nodes + id, x))
+            break;
         g->nodes[id].elements = rt_allocate(g, (size_t)len, sizeof(size_t));
         for (R_xlen_t i = 0; i < len; i++) {
             size_t child = rt_capture_node(c, type == STRSXP ? STRING_ELT(x, i) :
@@ -1030,9 +1151,17 @@ static void rt_lease_finalizer(SEXP ptr)
     rt_drop(buffer);
 }
 
-static R_xlen_t rt_length(SEXP x)
+/* A string view may have a partial cache of local CHARSXPs. Only a full
+   STRSXP is writable. Numeric views never need an element cache. */
+static SEXP rt_local(SEXP x)
 {
     SEXP local = R_altrep_data2(x);
+    return TYPEOF(local) == VECSXP ? R_NilValue : local;
+}
+
+static R_xlen_t rt_length(SEXP x)
+{
+    SEXP local = rt_local(x);
     return local == R_NilValue ? rt_buffer(x)->length : XLENGTH(local);
 }
 
@@ -1074,10 +1203,59 @@ static SEXP rt_duplicate(SEXP x, Rboolean deep)
     /* The external pointer owns one immutable lease and can be shared by
        multiple headers. Writable access replaces only that header's data.
        Let R copy attributes and handle already materialized vectors. */
-    if (R_altrep_data2(x) != R_NilValue) return NULL;
+    if (rt_local(x) != R_NilValue) return NULL;
     R_altrep_class_t cls = R_SUBTYPE_INIT(ALTREP_CLASS(x));
-    return R_new_altrep(cls, R_altrep_data1(x), R_NilValue);
+    return R_new_altrep(cls, R_altrep_data1(x), R_altrep_data2(x));
 }
+
+static SEXP rt_string_elt(SEXP x, R_xlen_t i)
+{
+    SEXP cache = R_altrep_data2(x);
+    if (TYPEOF(cache) == STRSXP) return STRING_ELT(cache, i);
+    RTStrings *strings = rt_buffer(x)->strings;
+    size_t id = strings->index[i];
+    RTString *s = strings->values + id;
+    if (!s->data) return NA_STRING;
+    if (cache == R_NilValue) {
+        cache = allocVector(VECSXP, strings->count);
+        R_set_altrep_data2(x, cache);
+    }
+    SEXP value = VECTOR_ELT(cache, id);
+    if (value == R_NilValue) {
+        value = mkCharLenCE(s->data, s->length, s->encoding);
+        SET_VECTOR_ELT(cache, id, value);
+    }
+    return value;
+}
+
+static SEXP rt_string_vector(SEXP x)
+{
+    SEXP local = rt_local(x);
+    if (local == R_NilValue) {
+        R_xlen_t n = rt_length(x);
+        PROTECT(x);
+        local = PROTECT(allocVector(STRSXP, n));
+        for (R_xlen_t i = 0; i < n; i++)
+            SET_STRING_ELT(local, i, rt_string_elt(x, i));
+        if (rt_task) rt_worker_copy_bytes += n * sizeof(SEXP);
+        R_set_altrep_data2(x, local);
+        R_set_altrep_data1(x, R_NilValue);
+        UNPROTECT(2);
+    }
+    return local;
+}
+
+static void *rt_string_dataptr(SEXP x, Rboolean writable)
+{ return DATAPTR_RW(rt_string_vector(x)); }
+
+static const void *rt_string_dataptr_or_null(SEXP x)
+{
+    SEXP local = rt_local(x);
+    return local == R_NilValue ? NULL : DATAPTR_RO(local);
+}
+
+static void rt_string_set_elt(SEXP x, R_xlen_t i, SEXP value)
+{ SET_STRING_ELT(rt_string_vector(x), i, value); }
 
 static int rt_integer_elt(SEXP x, R_xlen_t i)
 { return ((const int *)rt_read_data(x))[i]; }
@@ -1119,9 +1297,16 @@ attribute_hidden void R_thread_bridge_init(RTEnqueue enqueue, void *origin)
     rt_logical = R_make_altlogical_class("thread_logical", "base", NULL);
     rt_raw = R_make_altraw_class("thread_raw", "base", NULL);
     rt_complex = R_make_altcomplex_class("thread_complex", "base", NULL);
+    rt_character = R_make_altstring_class("thread_character", "base", NULL);
     rt_common_methods(rt_integer); rt_common_methods(rt_real);
     rt_common_methods(rt_logical); rt_common_methods(rt_raw);
     rt_common_methods(rt_complex);
+    R_set_altrep_Length_method(rt_character, rt_length);
+    R_set_altrep_Duplicate_method(rt_character, rt_duplicate);
+    R_set_altvec_Dataptr_method(rt_character, rt_string_dataptr);
+    R_set_altvec_Dataptr_or_null_method(rt_character, rt_string_dataptr_or_null);
+    R_set_altstring_Elt_method(rt_character, rt_string_elt);
+    R_set_altstring_Set_elt_method(rt_character, rt_string_set_elt);
     R_set_altinteger_Elt_method(rt_integer, rt_integer_elt);
     R_set_altinteger_Get_region_method(rt_integer, rt_integer_region);
     R_set_altreal_Elt_method(rt_real, rt_real_elt);
@@ -1137,6 +1322,7 @@ attribute_hidden void R_thread_bridge_init(RTEnqueue enqueue, void *origin)
     R_thread_trust_altrep_class(R_SEXP(rt_logical));
     R_thread_trust_altrep_class(R_SEXP(rt_raw));
     R_thread_trust_altrep_class(R_SEXP(rt_complex));
+    R_thread_trust_altrep_class(R_SEXP(rt_character));
     R_thread_trust_finalizer(rt_lease_finalizer);
 }
 
@@ -1162,7 +1348,7 @@ static SEXP rt_restore_atomic(RTRestore *r, size_t id)
     R_SetExternalPtrAddr(ptr, n->buffer);
     R_altrep_class_t cls = n->type == INTSXP ? rt_integer :
         n->type == REALSXP ? rt_real : n->type == LGLSXP ? rt_logical :
-        n->type == RAWSXP ? rt_raw : rt_complex;
+        n->type == RAWSXP ? rt_raw : n->type == STRSXP ? rt_character : rt_complex;
     SEXP result = R_new_altrep(cls, ptr, R_NilValue);
     UNPROTECT(1);
     return result;
@@ -1177,7 +1363,7 @@ static SEXP rt_restore_node(RTRestore *r, size_t id)
     if (result != R_NilValue || n->type == NILSXP) {
         r->depth--; return result;
     }
-    if (rt_atomic_type(n->type)) result = rt_restore_atomic(r, id);
+    if (rt_atomic_type(n->type) || n->buffer) result = rt_restore_atomic(r, id);
     else switch (n->type) {
     case RT_BASE_ENV: result = R_BaseEnv; break;
     case RT_BASE_NS: result = R_BaseNamespace; break;
@@ -1251,6 +1437,7 @@ static SEXP rt_restore_node(RTRestore *r, size_t id)
         break;
     }
     case STRSXP:
+        if (n->buffer) break;
         for (size_t i = 0; i < n->length; i++)
             SET_STRING_ELT(result, (R_xlen_t)i, rt_restore_node(r, n->elements[i]));
         break;

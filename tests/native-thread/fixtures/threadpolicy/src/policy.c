@@ -126,6 +126,13 @@ static SEXP native_mutate(SEXP x, SEXP value) {
     write[0] = Rf_asReal(value);
     return R_NilValue;
 }
+static SEXP native_replace_strings(SEXP x) {
+    SEXP value = PROTECT(Rf_mkChar("replacement"));
+    for (R_xlen_t i = 0; i < XLENGTH(x); i++)
+        SET_STRING_ELT(x, i, value);
+    UNPROTECT(1);
+    return R_NilValue;
+}
 static SEXP native_callback(SEXP f) {
     SEXP call = PROTECT(Rf_lang1(f));
     SEXP out = Rf_eval(call, R_GlobalEnv);
@@ -141,6 +148,7 @@ static SEXP native_readable(SEXP fd) {
 static const R_CallMethodDef methods[] = {
     {"native_readable", (DL_FUNC) &native_readable, 1},
     {"native_mutate", (DL_FUNC) &native_mutate, 2},
+    {"native_replace_strings", (DL_FUNC) &native_replace_strings, 1},
     {"native_callback", (DL_FUNC) &native_callback, 1},
     {"native_custom_vector", (DL_FUNC) &native_custom_vector, 2},
     {"native_custom_connection", (DL_FUNC) &native_custom_connection, 0},

@@ -177,17 +177,26 @@ their thread settings need separate validation. For ordinary vectors inside
 base attribute wrappers, the bridge pins the backing vector or the first
 wrapper that has locked its backing storage.
 
+For a large ordinary character vector, the origin builds one index of
+distinct string byte spans and encodings. Workers intern elements on demand
+in their own string caches. The index is reused across live submissions and
+forwarded results. A native write to the original requires a copy of each
+distinct string, including its terminating zero, before releasing the root.
+The shared byte counter includes those distinct encoded lengths. The initial
+index is charged to the first submission, which takes linear time.
+
 Small constants (at most 16 elements) are copied. Unexpanded compact sequences
 transfer their length, start and step. Expanded sequences are copied into
-detached storage. Strings and graph edges
+detached storage. Small strings and graph edges
 are reconstructed. Memory counters distinguish initially borrowed bytes from
 snapshot storage; they are not total-process RSS or a guarantee that subsequent
 native-boundary detachment will never copy.
 
 `worker_copy_bytes` counts the bytes copied when a worker first requests a
-writable pointer to an input view. Duplicate headers can share the original
-lease until either needs writable storage. The counter excludes allocations
-for computed values and input copies already counted at submission.
+writable pointer to an input view or materializes a character pointer array.
+Duplicate headers can share the original lease until either needs writable
+storage. The counter excludes string interning, allocations for computed
+values and input copies already counted at submission.
 
 ### Lifetime and result transfer
 

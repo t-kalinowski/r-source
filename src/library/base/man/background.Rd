@@ -55,8 +55,10 @@ argument once per batch.
 
 Captured bindings are immutable snapshots. Worker-local environments and
 ordinary local mutation are supported. Large materialized atomic vector payloads
-are shared through local headers. Metadata, strings, small constants and certain
-ALTREP values are copied. Unexpanded compact sequences retain their compact
+are shared through local headers. Large ordinary character vectors share an
+index of string bytes and encodings. Workers intern requested strings locally.
+Metadata, small constants and certain ALTREP values are copied.
+Unexpanded compact sequences retain their compact
 representation. Results can share worker payloads without serialization.
 Several jobs reading the same materialized vector retain one buffer.
 Returning a vector keeps that buffer alive independently of other inputs.
@@ -136,7 +138,8 @@ the main interpreter (\code{snapshot_bytes}) and cumulative bytes copied at nati
 boundaries (\code{detached_bytes}). \code{thread_info(future)} reports
 shared payload and snapshot bytes at submission and completion, the
 one-based worker index and \code{worker_copy_bytes}. The latter counts
-bytes copied when a worker obtains writable access to a borrowed view.
+bytes copied when a worker obtains writable access to a borrowed view
+or materializes a character vector's pointer array.
 Duplicate headers can share a lease. The count excludes allocations for
 newly computed values.
 Per-future totals can count the same buffer
