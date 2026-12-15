@@ -58,7 +58,7 @@ make -j4 check
 | `jit.R` | First-call compilation of background functions, loops and maps, including disabled JIT and lazy bindings. |
 | `lookups.R` | Literal lexical lookups, function lookup past data, explicit environments, promises and masked operators. |
 | `dots.R` | Enclosing variadic arguments in expressions, maps and returned closures. |
-| `methods.R`, `s3-lookup.R`, `stats.R`, `models.R`, `regression.R` | Lexical S3 dispatch, distributions, LAPACK and formula-based model evaluation. |
+| `methods.R`, `s3-lookup.R`, `stats.R`, `utils.R`, `models.R`, `regression.R` | Lexical S3 dispatch, local package methods, distributions, LAPACK and formula-based model evaluation. |
 | `bridge-semantics.R`, `lazy-list.R`, `shared-payload.R`, `compact.R` | Lexical capture, lazy values, aliases, ownership and large-vector sharing. |
 | `metadata.R`, `scalar-lists.R` | Snapshot size, graph growth, scalar storage modes and million-element maps. |
 | `checkpoints.R`, `detached.R`, `threadpolicy.R`, `policy.R` | Active-reader checkpoints, native callback snapshots, pointer mutation barriers and worker primitive limits. |

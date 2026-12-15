@@ -148,8 +148,11 @@ New workers initialize concurrently. The main interpreter waits for the
 requested pool size before queuing a job. Existing workers keep running.
 Each link map has its own libc locale and receives a private copy of the
 environment before R starts. Worker temporary directories live under the
-main session's temporary directory for cleanup at exit. Startup prepares the base and
-`stats` namespaces from the distribution library. It records the exact
+main session's temporary directory for cleanup at exit. Startup prepares the base,
+`stats` and `utils` namespaces from the distribution library. The bridge
+resolves references to these namespaces against the receiver's local
+function and method tables. This lets `head()` and `tail()` dispatch on
+data frames without importing the caller's method table. It records the exact
 lazy-load promises, resolves their environment index and locks their database
 frames. Only a registered pending promise can fetch its database entry.
 A full collection traces the namespace registry and R-visible startup roots

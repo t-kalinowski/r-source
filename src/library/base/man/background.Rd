@@ -87,6 +87,11 @@ Unsupported operations signal errors. Existing
 native packages remain usable serially subject to the experimental runtime's
 validation limits.
 
+Workers resolve base, \pkg{stats} and \pkg{utils} functions against
+their private namespaces and S3 tables. This includes \code{head} and
+\code{tail} on vectors, matrices and data frames. Process effects and
+file access remain restricted.
+
 Workers have access to the distribution's LAPACK module and selected
 registered \pkg{stats} routines. Supported operations include covariance,
 many probability distributions, complete cases and least-squares fits.

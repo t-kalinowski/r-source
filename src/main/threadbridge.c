@@ -22,9 +22,15 @@
     (OBJECT(rho) && inherits((rho), "UserDefinedDatabase"))
 
 enum {
-    RT_BASE_ENV = 100, RT_BASE_NS, RT_EMPTY_ENV, RT_STATS_NS, RT_STATS_BINDING,
+    RT_BASE_ENV = 100, RT_BASE_NS, RT_EMPTY_ENV, RT_NAMESPACE,
     RT_MISSING, RT_UNBOUND, RT_NA_STRING, RT_NATIVE_CALL, RT_FUTURE
 };
+
+/* These distribution namespaces are already loaded at worker startup.
+   An index identifies the receiver's private namespace and method table.
+   No caller-side environment or promise is published to a worker. */
+static const char *const rt_namespaces[] = { "stats", "utils" };
+#define RT_NAMESPACES (int)(sizeof(rt_namespaces) / sizeof(rt_namespaces[0]))
 
 typedef struct {
     size_t name, value;
@@ -99,7 +105,7 @@ typedef struct {
     RTGraph *graph;
     RTMapEntry *map;
     size_t map_size, map_count;
-    SEXP value, environment, stats, values;
+    SEXP value, environment, namespaces[RT_NAMESPACES], values;
     SEXP temporaries;
     PROTECT_INDEX temporary_index;
     int succeeded, depth, bytecode_constants, shared;
@@ -554,6 +560,24 @@ static const char *rt_resolved_operator(SEXP op, SEXP env,
     return NULL;
 }
 
+static int rt_namespace_index(RTCapture *c, SEXP env)
+{
+    for (int i = 0; i < RT_NAMESPACES; ++i)
+        if (env == c->namespaces[i]) return i;
+    return -1;
+}
+
+static int rt_namespace_promise(RTCapture *c, SEXP symbol, SEXP promise)
+{
+    for (int i = 0; i < RT_NAMESPACES; ++i) {
+        SEXP ns = c->namespaces[i];
+        if (ns == R_UnboundValue) continue;
+        if (R_GetBindingType(symbol, ns) == R_BindingTypeDelayed &&
+            findVarInFrame(ns, symbol) == promise) return i;
+    }
+    return -1;
+}
+
 static void rt_capture_binding(RTCapture *c, SEXP env, SEXP symbol,
                                int function_position)
 {
@@ -584,12 +608,14 @@ static void rt_capture_binding(RTCapture *c, SEXP env, SEXP symbol,
     if (function_position && g->task)
         R_thread_prepare_function(TYPEOF(value) == PROMSXP ? PRVALUE(value) : value);
     size_t vid;
-    if (TYPEOF(value) == PROMSXP && PRVALUE(value) == R_UnboundValue &&
-        c->stats != R_UnboundValue && findVarInFrame(c->stats, symbol) == value) {
+    int package = TYPEOF(value) == PROMSXP && PRVALUE(value) == R_UnboundValue ?
+        rt_namespace_promise(c, symbol, value) : -1;
+    if (package >= 0) {
         /* Attached package bindings can alias the namespace's original
            promise. Resolve that exact binding privately, never by spelling. */
-        vid = rt_new_node(c, RT_STATS_BINDING);
-        g->nodes[vid].a = sid;
+        vid = rt_new_node(c, RT_NAMESPACE);
+        g->nodes[vid].a = package;
+        g->nodes[vid].b = sid;
     } else vid = rt_capture_node(c, value);
     g->nodes[eid].bindings[at].value = vid;
     UNPROTECT(1);
@@ -604,7 +630,8 @@ static void rt_lookup(RTCapture *c, SEXP sym, SEXP env, int function_position)
         error("thread capture cannot access .GlobalEnv dynamically; reference lexical variables directly");
     for (SEXP rho = env; rho != R_EmptyEnv && rho != R_NilValue;
          rho = ENCLOS(rho)) {
-        if (rho == R_BaseEnv || rho == R_BaseNamespace || rho == c->stats) return;
+        if (rho == R_BaseEnv || rho == R_BaseNamespace || rt_namespace_index(c, rho) >= 0)
+            return;
         if (RT_USER_DATABASE(rho))
             error("thread capture does not support database environments");
         R_BindingType_t kind = R_GetBindingType(sym, rho);
@@ -686,9 +713,9 @@ static void rt_capture_import(RTCapture *c, SEXP args)
 {
     if (length(args) != 2) return;
     SEXP pkg = rt_literal_name(CAR(args)), name = rt_literal_name(CADR(args));
-    if (pkg == R_NilValue || name == R_NilValue ||
-        pkg == R_BaseSymbol || pkg == install("stats")) return;
+    if (pkg == R_NilValue || name == R_NilValue || pkg == R_BaseSymbol) return;
     SEXP ns = findVarInFrame(R_NamespaceRegistry, pkg);
+    if (ns != R_UnboundValue && rt_namespace_index(c, ns) >= 0) return;
     SEXP value = R_UnboundValue;
     if (R_thread_worker) {
         /* A closure returned to a continuation can use the same imports. */
@@ -887,12 +914,14 @@ static size_t rt_capture_env(RTCapture *c, SEXP env, int complete)
     size_t id;
     RTGraph *g = c->graph;
     if (!rt_map_find(c, env, &id)) {
+        int package = rt_namespace_index(c, env);
         int type = env == R_BaseEnv ? RT_BASE_ENV :
                    env == R_BaseNamespace ? RT_BASE_NS :
-                   env == c->stats ? RT_STATS_NS :
+                   package >= 0 ? RT_NAMESPACE :
                    env == R_EmptyEnv ? RT_EMPTY_ENV : ENVSXP;
         id = rt_new_node(c, type);
         rt_map_insert(c, env, id);
+        if (type == RT_NAMESPACE) g->nodes[id].a = package;
         if (type != ENVSXP) return id;
         if (env == R_GlobalEnv) g->global = id;
         if (RT_USER_DATABASE(env))
@@ -1370,7 +1399,7 @@ static size_t rt_capture_node(RTCapture *c, SEXP x)
         size_t code = rt_capture_node(c, BODY(x));
         size_t env = rt_capture_env(c, CLOENV(x), 0);
         g->nodes[id].a = formals; g->nodes[id].b = code; g->nodes[id].c = env;
-        if (CLOENV(x) == c->stats) break;
+        if (g->nodes[env].type == RT_NAMESPACE) break;
         RTBound bound = { FORMALS(x), R_NilValue, NULL, NULL, 0 };
         rt_collect_assignments(body, &bound, 0);
         for (SEXP p = FORMALS(x); p != R_NilValue; p = CDR(p))
@@ -1415,7 +1444,8 @@ static SEXP rt_capture_body(void *data)
     PROTECT(c->value);
     PROTECT(c->environment);
     PROTECT_WITH_INDEX(c->temporaries = R_NilValue, &c->temporary_index);
-    c->stats = findVarInFrame(R_NamespaceRegistry, install("stats"));
+    for (int i = 0; i < RT_NAMESPACES; ++i)
+        c->namespaces[i] = findVarInFrame(R_NamespaceRegistry, install(rt_namespaces[i]));
     /* Node zero is always the local nil sentinel; default edge fields are nil. */
     rt_capture_node(c, R_NilValue);
     if (c->graph->task) {
@@ -1831,12 +1861,11 @@ static SEXP rt_restore_node(RTRestore *r, size_t id)
         break;
     }
     case RT_BASE_NS: result = R_BaseNamespace; break;
-    case RT_STATS_BINDING:
-    case RT_STATS_NS:
-        result = findVarInFrame(R_NamespaceRegistry, install("stats"));
-        if (result == R_UnboundValue) error("stats namespace is not loaded");
-        if (n->type == RT_STATS_BINDING)
-            result = eval(rt_restore_node(r, n->a), result);
+    case RT_NAMESPACE:
+        result = findVarInFrame(R_NamespaceRegistry, install(rt_namespaces[n->a]));
+        if (result == R_UnboundValue)
+            error("namespace '%s' is not loaded", rt_namespaces[n->a]);
+        if (n->b) result = eval(rt_restore_node(r, n->b), result);
         break;
     case RT_EMPTY_ENV: result = R_EmptyEnv; break;
     case RT_MISSING: result = R_MissingArg; break;

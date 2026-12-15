@@ -771,6 +771,7 @@ static void prepare_namespaces(void *unused)
     SEXP stats = PROTECT(R_FindNamespace(mkString("stats")));
     R_thread_register_loaders(R_BaseEnv);
     R_thread_register_loaders(stats);
+    R_thread_register_loaders(findVarInFrame(R_NamespaceRegistry, install("utils")));
     R_thread_init_calls(stats);
     UNPROTECT(2);
     R_thread_freeze_bootstrap();
