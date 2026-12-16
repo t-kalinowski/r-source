@@ -142,8 +142,12 @@ worker inside the process.
 For a direct parent, the scheduler passes its adopted result to the
 continuation. Additional arguments are eager. A direct worker can
 inspect a future with `resolved()` and `thread_status()` or read a
-published direct result with `wait()`. Waiting on unfinished work
-fails immediately. Build dependencies on the caller with `then()`.
+published direct result with `wait()`. A worker can also wait for
+an earlier running direct producer or a result awaiting publication.
+It holds its slot until it resumes. `thread_info(f)[["waiting"]]` is
+1 while `f` is parked on another future. Waiting on a queued job,
+the current job or a later running job fails. With `then()` the
+continuation uses a slot only once its input is ready.
 
 **Snapshot jobs.** Each future in the captured graph is a dependency, including a reference
 inside a closure, list or conditional branch. All must succeed before the

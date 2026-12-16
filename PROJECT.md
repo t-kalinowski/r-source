@@ -1070,12 +1070,21 @@ that want isolation. Never switch execution models on an error.
 * **Dynamic waits.** The worker now asks the session for `resolved(f)`,
   `thread_status(f)` or `wait(f)` only when execution reaches the call.
   The answer goes through the same handoff table as a lexical lookup.
-  A published direct result keeps its identity and visibility. An unresolved
-  wait fails immediately, even if another worker happens to be free.
+  A published direct result keeps its identity and visibility. If a
+  direct producer started earlier, park the reader until publication.
+  A job that has already left its evaluator can also finish publishing.
+  While parked, the reader holds its slot and contributes roots to a
+  joint GC. It does no polling. The session requeues its request at
+  publication or unlinks it on cancellation. Running waits strictly
+  decrease in start order, so one producer can always run. Reject waits
+  on queued or later running jobs. Use `then` to avoid occupying a slot.
   A snapshot needs one session wait first for reconstruction and warning
-  delivery. The single-worker test puts the producer behind the reader
-  and verifies that the producer still runs. Snapshot expressions retain
-  their scheduler edges.
+  delivery. Snapshot expressions retain their scheduler edges.
+  [live-wait.R](tests/native-thread/live-wait.R) exercises a two-input
+  expression, a chain retained only by suspended frames, sibling
+  cancellation and cycle rejection. It passed 80 times and under both
+  detectors. The shutdown test exits from a native callback with one
+  producer and one parked reader.
 * **Completion.** Direct jobs now enter a FIFO in `RT_PUBLISHING` on
   worker exit or queued cancellation. The session adopts or drops the
   heap and releases the call before `finish_task_locked` signals readiness,

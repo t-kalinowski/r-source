@@ -144,6 +144,9 @@ struct RTWorker {
     pthread_t thread;
     pthread_cond_t wake;
     int initialized, bootstrap, snapshot_state, index, idle, dirty, collect_requested;
+    unsigned long started;
+    RTTask *waiting_for;
+    RLiveJob *waiter;
     char error[RT_ERROR_SIZE];
     void *handle;
     int (*initialize)(RTEnqueue, void *, const RTStartup *, char *, size_t);
@@ -165,7 +168,7 @@ static char snapshot_error[RT_ERROR_SIZE];
 static int readers;
 static atomic_int detaching;
 static pthread_cond_t resume_readers = PTHREAD_COND_INITIALIZER;
-static unsigned long completed_sequence;
+static unsigned long started_sequence, completed_sequence;
 static RTTask *all_tasks, *reap_tasks;
 static RTQueue ready, handoffs;
 static int publishing;
@@ -187,7 +190,7 @@ static size_t young_collections, joint_collections;
 static RLivePause pause_reason;
 static double parked_at, park_seconds, gc_pause_seconds, native_pause_seconds;
 static atomic_int live_paused, requests_pending, publication_pending;
-enum { LIVE_IDLE, LIVE_REQUEST, LIVE_MAP_DOT };
+enum { LIVE_IDLE, LIVE_REQUEST, LIVE_MAP_DOT, LIVE_RESULT };
 static RLiveJob *requests;
 static RLiveJob *forcing_dot; /* session only */
 static pthread_cond_t live_wake = PTHREAD_COND_INITIALIZER;
@@ -352,8 +355,13 @@ static void retire_locked(RTTask **todo, RTTask *task, RTState state)
 static void signal_cancel_locked(RTTask *task)
 {
     atomic_store(&task->cancel, 1);
-    /* A map may be unwinding. Nobody will wait for the next dot. */
-    if (task->live && task->live->pending == LIVE_MAP_DOT) {
+    /* A suspended request is no longer on the session's work list. */
+    if (task->live && (task->live->pending == LIVE_MAP_DOT ||
+                       task->live->pending == LIVE_RESULT)) {
+        if (task->live->pending == LIVE_RESULT) {
+            task->worker->waiting_for = NULL;
+            task->worker->waiter = NULL;
+        }
         task->live->pending = LIVE_IDLE;
         pthread_cond_broadcast(&live_wake);
     }
@@ -462,6 +470,15 @@ static void notify_main(void)
     }
 }
 
+static void enqueue_request_locked(RLiveJob *job)
+{
+    job->next = requests;
+    requests = job;
+    job->pending = LIVE_REQUEST;
+    requests_pending = 1;
+    notify_main();
+}
+
 static void queue_release(RTRelease *item)
 {
     if (pool_started && pool_pid != getpid()) return;
@@ -560,6 +577,16 @@ static void publish_live(RTTask *task)
     pthread_mutex_lock(&pool_mutex);
     --publishing;
     finish_task_locked(task, task->outcome);
+    /* Deliver through the ordinary resolver, including its root handoff
+       and visibility rules. No result is readable before publication. */
+    for (int i = 0; i < launched_workers; i++) {
+        RTWorker *worker = &workers[i];
+        if (worker->waiting_for == task) {
+            enqueue_request_locked(worker->waiter);
+            worker->waiting_for = NULL;
+            worker->waiter = NULL;
+        }
+    }
     pthread_mutex_unlock(&pool_mutex);
 }
 
@@ -654,6 +681,29 @@ static void finish_request(RLiveJob *job)
     pthread_mutex_unlock(&pool_mutex);
 }
 
+/* Called on the session thread while the caller is parked. A running
+   producer must already have its own slot and precede the caller in
+   start order. Every chain therefore ends at a runnable producer or
+   at publication. Never occupy a slot waiting for a queued task. */
+static int defer_wait(RLiveJob *job)
+{
+    RTTask *target = R_thread_future(job->env);
+    if (!target || !target->live) return 0;
+    RTTask *caller = job->task;
+    RTWorker *worker = caller->worker;
+    pthread_mutex_lock(&pool_mutex);
+    int defer = !atomic_load(&caller->cancel) &&
+        (target->state == RT_PUBLISHING ||
+         (target->state == RT_RUNNING && target->worker->started < worker->started));
+    if (defer) {
+        worker->waiting_for = target;
+        worker->waiter = job;
+        job->pending = LIVE_RESULT;
+    }
+    pthread_mutex_unlock(&pool_mutex);
+    return defer;
+}
+
 attribute_hidden void R_live_service(void)
 {
     if (R_live_writer) return;
@@ -670,6 +720,7 @@ attribute_hidden void R_live_service(void)
     while (list) {
         RLiveJob *job = list;
         list = job->next;
+        if (job->mode == LIVE_WAIT && defer_wait(job)) continue;
         if (!R_ToplevelExec(R_live_resolve, job))
             job->failure = "session could not resolve";
         finish_request(job);
@@ -703,13 +754,7 @@ attribute_hidden void R_live_request(RLiveJob *job)
            A generic session checkpoint must never run that user code. */
         if (job->map && job->mode == LIVE_PROMISE)
             job->pending = LIVE_MAP_DOT;
-        else {
-            job->next = requests;
-            requests = job;
-            job->pending = LIVE_REQUEST;
-            requests_pending = 1;
-            notify_main();
-        }
+        else enqueue_request_locked(job);
         park_locked(job);
         double elapsed = R_live_time() - start;
         if (!job->requests++) job->first_request_seconds = elapsed;
@@ -1004,7 +1049,10 @@ static void *worker_main(void *data)
         task->state = RT_RUNNING;
         if (cancellation_requested(task)) finish_task_locked(task, RT_CANCELLED);
         else {
-            if (task->live) ++live_readers;
+            if (task->live) {
+                worker->started = ++started_sequence;
+                ++live_readers;
+            }
             else start_read_locked(task);
             pthread_mutex_unlock(&pool_mutex);
             int ok = task->live ?
@@ -1732,8 +1780,8 @@ static SEXP task_status(RTState state, int name)
     return name ? mkString(names[state]) : ScalarLogical(terminal(state));
 }
 
-/* A dynamic read is not a scheduler edge. Never wait on the session or
-   run a warning handler while serving the worker's request. */
+/* Eligible dynamic waits have already parked in defer_wait. Never block
+   the session or run a warning handler while serving this request. */
 attribute_hidden SEXP R_live_future_value(RLiveJob *job)
 {
     SEXP future = job->env;
@@ -1746,7 +1794,7 @@ attribute_hidden SEXP R_live_future_value(RLiveJob *job)
     RTState state = task->state;
     pthread_mutex_unlock(&pool_mutex);
     if (job->mode != LIVE_WAIT) return task_status(state, job->mode == LIVE_STATUS);
-    if (!terminal(state)) job->failure = "cannot wait for an unresolved future in a worker, use then()";
+    if (!terminal(state)) job->failure = "unresolved future must be an earlier running direct job, use then()";
     else if (state != RT_SUCCESS) job->failure = task_error(task);
     else {
         SEXP box = task->live ? task->live->box : R_ExternalPtrProtected(future);
@@ -2070,7 +2118,7 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
                                "collections", "adopted_pages", "adopted_bytes",
                                "peak_roots", "bytecode", "native_calls", "requests",
                                "first_request_seconds", "request_seconds",
-                               "collection_seconds", "peak_heap_bytes"};
+                               "collection_seconds", "peak_heap_bytes", "waiting"};
         int n = (int) (sizeof(labels) / sizeof(*labels));
         SEXP result = PROTECT(allocVector(REALSXP, n));
         SEXP names = PROTECT(allocVector(STRSXP, n));
@@ -2098,6 +2146,8 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
         REAL(result)[16] = done ? job->request_seconds : NA_REAL;
         REAL(result)[17] = done ? job->collection_seconds : NA_REAL;
         REAL(result)[18] = done ? (double)job->peak_heap_bytes : NA_REAL;
+        REAL(result)[19] = job && task->state == RT_RUNNING &&
+            job->pending == LIVE_RESULT;
         pthread_mutex_unlock(&pool_mutex);
         setAttrib(result, R_NamesSymbol, names);
         UNPROTECT(2);

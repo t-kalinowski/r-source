@@ -145,9 +145,14 @@ Only snapshot consumers require a snapshot of that result. Failure to
 create the snapshot leaves direct consumers and \code{wait} unaffected.
 
 A direct worker can call \code{resolved} and \code{thread_status}.
-It can read the published value of a direct job with \code{wait}.
-An unresolved wait fails immediately. Use \code{then} to schedule work
-after another job without blocking a worker. For a snapshot result,
+It can read a published direct result with \code{wait}, or wait for
+an earlier running direct job or a result awaiting publication.
+This occupies one worker until the result is published. For example,
+after submitting two direct calls, a direct expression can combine
+their values with \code{background(wait(a) + wait(b))}.
+Waiting on a queued job, the current job or a later running job fails.
+Use \code{then} to schedule work after another job without occupying
+a worker. For a snapshot result,
 call \code{wait} in the session first to reconstruct it and deliver warnings.
 
 At one thread, \code{mtlapply} uses the ordinary \code{lapply} evaluator on
@@ -328,7 +333,8 @@ newly computed values.
 Per-future totals can count the same buffer
 in more than one job.
 
-For a direct invocation, \code{direct} is 1. \code{lookups}
+For a direct invocation, \code{direct} is 1. \code{waiting} is 1
+while the worker is suspended on a future. \code{lookups}
 counts requests to resolve bindings in session environments. Local reads
 and cache hits require no such request. \code{peak_roots} counts the most
 distinct session objects handed to a job as lookup results or cache keys

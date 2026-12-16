@@ -205,7 +205,9 @@ mtlapply(1:8, function(i) sum(sqrt(seq_len(i * 100000L))))
 
 Use `background()` for a single task. `resolved(f)` counts success, failure and cancellation as complete. `wait(f)` returns the cached value or signals an error. The first wait also delivers unhandled warnings. `wait_any(list(a, b))` returns the index of the earliest completion. Remove handled futures before calling it again. `cancel(f)` requests cooperative cancellation.
 
-Use `then(f, fun, ...)` to pass the result of a direct call to another direct job. The caller evaluates extra arguments at submission. A direct worker can use `wait(f)` on an already published direct result. A dynamic wait on unfinished work fails so the job cannot block the pool.
+Use `then(f, fun, ...)` to pass a direct result to another job. The caller evaluates extra arguments at submission. The continuation needs a worker only once the result is ready.
+
+A direct job can also combine earlier calls with `background(wait(a) + wait(b))`. Each wait happens only if the code reaches it. Waiting for an earlier running direct producer occupies a worker until the session publishes the result. A wait on a queued job, itself or a later running job fails to prevent cycles and pool deadlocks.
 
 In the snapshot path all captured futures are prerequisites, even in an unused branch. A snapshot consumer of a direct call gets a snapshot of its result. Waiting on the direct future still returns the adopted object. A worker cannot submit another job. Build the dependency graph on the caller.
 :::
