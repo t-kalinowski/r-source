@@ -184,6 +184,8 @@ attribute_hidden int R_live_jobs;
 static int live_readers, servicing, pause_depth;
 static int joint_required;
 static size_t young_collections, joint_collections;
+static RLivePause pause_reason;
+static double parked_at, park_seconds, gc_pause_seconds, native_pause_seconds;
 static atomic_int live_paused, requests_pending, publication_pending;
 enum { LIVE_IDLE, LIVE_REQUEST, LIVE_MAP_DOT };
 static RLiveJob *requests;
@@ -684,9 +686,17 @@ static void park_locked(RLiveJob *job)
     ++live_readers;
 }
 
+attribute_hidden double R_live_time(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec + t.tv_nsec * 1e-9;
+}
+
 attribute_hidden void R_live_request(RLiveJob *job)
 {
     RTTask *task = job->task;
+    double start = R_live_time();
     pthread_mutex_lock(&pool_mutex);
     if (!shutting_down && !atomic_load(&task->cancel)) {
         /* Only the map's own wait loop may evaluate its arguments.
@@ -701,6 +711,9 @@ attribute_hidden void R_live_request(RLiveJob *job)
             notify_main();
         }
         park_locked(job);
+        double elapsed = R_live_time() - start;
+        if (!job->requests++) job->first_request_seconds = elapsed;
+        job->request_seconds += elapsed;
     }
     pthread_mutex_unlock(&pool_mutex);
 }
@@ -716,7 +729,7 @@ attribute_hidden int R_live_cancelled(RLiveJob *job)
     return atomic_load(&task->cancel);
 }
 
-attribute_hidden void R_live_pause(void)
+attribute_hidden void R_live_pause(RLivePause reason)
 {
     /* A native callback may re-enter R and collect. Only its outermost
        exit can guarantee that no native pointer remains in use. */
@@ -726,19 +739,28 @@ attribute_hidden void R_live_pause(void)
     }
     if (!R_live_jobs || pool_pid != getpid()) return;
     ++pause_depth;
+    pause_reason = reason;
+    double start = R_live_time();
     pthread_mutex_lock(&pool_mutex);
     live_paused = 1;
     while (live_readers) pthread_cond_wait(&main_wake, &pool_mutex);
     pthread_mutex_unlock(&pool_mutex);
+    parked_at = R_live_time();
+    park_seconds += parked_at - start;
 }
 
-attribute_hidden void R_live_resume(Rboolean mutated)
+attribute_hidden void R_live_resume(void)
 {
     if (!pause_depth || --pause_depth) return;
+    /* Attribute nested collections to the enclosing native call. Count
+       the time to reach a checkpoint separately from the time parked. */
+    double duration = R_live_time() - parked_at;
+    if (pause_reason == LIVE_PAUSE_GC) gc_pause_seconds += duration;
+    if (pause_reason == LIVE_PAUSE_NATIVE) {
+        native_pause_seconds += duration;
+        joint_required = R_live_jobs != 0;
+    }
     pthread_mutex_lock(&pool_mutex);
-    /* Borrowed values remain rooted even after a binding changes.
-       A native write may still have severed an edge below a root. */
-    if (mutated) joint_required = R_live_jobs != 0;
     live_paused = 0;
     pthread_cond_broadcast(&live_wake);
     dispatch_locked();
@@ -754,9 +776,9 @@ attribute_hidden int R_thread_host_wait(void (*block)(void *), void *data)
     if (pause_depth) {
         if (pause_depth != 1 || R_thread_native_parent->previous || R_live_writer)
             return 0;
-        R_live_resume(TRUE);
+        R_live_resume();
         block(data);
-        R_live_pause();
+        R_live_pause(LIVE_PAUSE_NATIVE);
     }
     else block(data);
     return 1;
@@ -767,7 +789,7 @@ attribute_hidden int R_thread_host_wait(void (*block)(void *), void *data)
 attribute_hidden int R_live_prepare_gc(int old_generations)
 {
     if (!old_generations && !pause_depth && !joint_required) return 0;
-    R_live_pause();
+    R_live_pause(LIVE_PAUSE_GC);
     joint_required = 0;
     return 1;
 }
@@ -1509,7 +1531,7 @@ static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, SEXP dots)
     /* The outer native scope may have started with no direct jobs.
        Close admission before queueing its first one. Only leaving
        that scope can guarantee its writable pointers are gone. */
-    if (R_thread_native_parent && !pause_depth) R_live_pause();
+    if (R_thread_native_parent && !pause_depth) R_live_pause(LIVE_PAUSE_NATIVE);
     pthread_mutex_lock(&pool_mutex);
     task->previous = &all_tasks;
     task->next = all_tasks;
@@ -2037,7 +2059,9 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
                                "result_shared_bytes", "result_snapshot_bytes",
                                "worker", "worker_copy_bytes", "direct", "lookups",
                                "collections", "adopted_pages", "adopted_bytes",
-                               "peak_roots", "bytecode", "native_calls"};
+                               "peak_roots", "bytecode", "native_calls", "requests",
+                               "first_request_seconds", "request_seconds",
+                               "collection_seconds"};
         int n = (int) (sizeof(labels) / sizeof(*labels));
         SEXP result = PROTECT(allocVector(REALSXP, n));
         SEXP names = PROTECT(allocVector(STRSXP, n));
@@ -2059,6 +2083,11 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
         REAL(result)[11] = job ? (double)job->peak_roots : NA_REAL;
         REAL(result)[12] = job && terminal(task->state) ? (double)job->bytecode : NA_REAL;
         REAL(result)[13] = job ? (double)job->native_calls : NA_REAL;
+        int done = job && terminal(task->state);
+        REAL(result)[14] = done ? (double)job->requests : NA_REAL;
+        REAL(result)[15] = done && job->requests ? job->first_request_seconds : NA_REAL;
+        REAL(result)[16] = done ? job->request_seconds : NA_REAL;
+        REAL(result)[17] = done ? job->collection_seconds : NA_REAL;
         pthread_mutex_unlock(&pool_mutex);
         setAttrib(result, R_NamesSymbol, names);
         UNPROTECT(2);
@@ -2067,7 +2096,8 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
     const char *labels[] = {"backend", "workers", "pending", "max_workers",
                            "experimental", "pinned_bytes", "detached_bytes", "live_tasks",
                            "snapshot_bytes", "snapshot_workers",
-                           "young_collections", "joint_collections"};
+                           "young_collections", "joint_collections", "park_seconds",
+                           "gc_pause_seconds", "native_pause_seconds"};
     int n = (int) (sizeof(labels) / sizeof(*labels));
     SEXP result = PROTECT(allocVector(VECSXP, n));
     SEXP names = PROTECT(allocVector(STRSXP, n));
@@ -2088,6 +2118,9 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
     SET_VECTOR_ELT(result, 9, ScalarInteger(snapshot_count));
     SET_VECTOR_ELT(result, 10, ScalarReal((double)young_collections));
     SET_VECTOR_ELT(result, 11, ScalarReal((double)joint_collections));
+    SET_VECTOR_ELT(result, 12, ScalarReal(park_seconds));
+    SET_VECTOR_ELT(result, 13, ScalarReal(gc_pause_seconds));
+    SET_VECTOR_ELT(result, 14, ScalarReal(native_pause_seconds));
     UNPROTECT(2);
     return result;
 }

@@ -80,4 +80,8 @@ compute <- function(x, n) {
 jobs <- lapply(1:3, function(i) background(compute, x, 50000L))
 while (!all(vapply(jobs, resolved, FALSE))) invisible(gc())
 stopifnot(all(vapply(lapply(jobs, wait), identical, FALSE, compute(x, 50000L))))
+for (job in jobs) {
+    info <- thread_info(job)
+    stopifnot(info[["collections"]] > 0, info[["collection_seconds"]] > 0)
+}
 cat("Shared identity, private mutation, local GC and result lifetime passed\n")

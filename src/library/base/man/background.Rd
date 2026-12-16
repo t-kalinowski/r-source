@@ -293,6 +293,10 @@ boundaries (\code{detached_bytes}). While direct jobs are outstanding,
 \code{young_collections} counts session collection passes that leave
 workers running and \code{joint_collections} counts passes that trace
 parked workers. Both counts are cumulative across jobs.
+\code{park_seconds} totals elapsed time waiting for readers to stop.
+\code{gc_pause_seconds} and \code{native_pause_seconds} measure the
+subsequent time parked for session collections and native calls.
+A collection inside a native call counts towards that call once.
 \code{thread_info(future)} reports
 shared payload and snapshot bytes at submission and completion, the
 one-based worker index and \code{worker_copy_bytes}. The latter counts
@@ -311,6 +315,12 @@ between session collections, excluding the initial call. \code{collections}
 counts private garbage collections, excluding the final scan for surviving
 objects. \code{bytecode} counts entries into the worker bytecode evaluator.
 \code{native_calls} counts direct native calls authorized by the session.
+For a finished direct job, \code{requests} counts all round trips to
+the session, including interning and other operations besides lookups.
+\code{first_request_seconds} measures the first round trip, if any.
+\code{request_seconds} totals elapsed time for all round trips, including
+scheduling delays. \code{collection_seconds} totals time in private
+collections. These times for different jobs can overlap.
 After a successful call, \code{adopted_pages} counts small-object pages
 retained by the session and \code{adopted_bytes} includes these pages and
 the separate allocations for large vectors, including their headers.

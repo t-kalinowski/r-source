@@ -934,6 +934,15 @@ path, including compiled code.
 3. Migrate expressions, maps, dependencies and host loops
    with the [existing regression suite](tests/native-thread/README.md).
 
+**Timing.** Use `thread_info(future)` after completion for the number of
+session requests, elapsed time on the first and all round trips, and
+time spent collecting private pages. The pool reports cumulative
+`park_seconds` to reach a checkpoint, then `gc_pause_seconds` and
+`native_pause_seconds` with the readers parked. A nested collection
+counts towards the enclosing call. Per-job times overlap. These clocks
+are read only during direct work. Helgrind and Memcheck report zero
+errors in the updated generation test.
+
 Measure end-to-end time, cold lookup latency, peak memory, adopted
 bytes and time paused for GC or native calls. Compare the same total
 work against stock R and one direct worker. Measure serial performance

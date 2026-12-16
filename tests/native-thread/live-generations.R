@@ -30,9 +30,19 @@ for (i in seq_len(3L)) invisible(gc(full = FALSE))
 stopifnot(isTRUE(thread_info()$young_collections > before$young_collections))
 before <- thread_info()
 invisible(gc())
-stopifnot(isTRUE(thread_info()$joint_collections > before$joint_collections))
+after <- thread_info()
+stopifnot(isTRUE(after$joint_collections > before$joint_collections),
+          isTRUE(after$gc_pause_seconds > before$gc_pause_seconds),
+          isTRUE(after$park_seconds >= before$park_seconds),
+          isTRUE(is.na(thread_info(jobs[[1L]])[["request_seconds"]])))
 gate <- TRUE
-for (job in jobs) stopifnot(identical(wait(job), rep(2.5, 65536L)))
+for (job in jobs) {
+    stopifnot(identical(wait(job), rep(2.5, 65536L)))
+    info <- thread_info(job)
+    stopifnot(info[["requests"]] >= info[["lookups"]],
+              info[["request_seconds"]] >= info[["first_request_seconds"]],
+              info[["first_request_seconds"]] > 0)
+}
 
 # Native code can invalidate the path from a root to a young object.
 # Even a young pass must scan the stopped worker after such a callback.
@@ -42,7 +52,9 @@ fresh <- list(new.env(parent = emptyenv()))
 fresh[[1L]]$id <- 123L
 invisible(reg.finalizer(fresh[[1L]], function(x) finalized <<- TRUE))
 job <- start()
+before <- thread_info()
 native_clear_first(fresh)
+stopifnot(isTRUE(thread_info()$native_pause_seconds > before$native_pause_seconds))
 before <- thread_info()
 invisible(gc(full = FALSE))
 stopifnot(thread_info()$joint_collections > before$joint_collections,

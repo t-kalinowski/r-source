@@ -31,6 +31,8 @@ struct RLiveJob {
     SEXP *borrowed;
     size_t count, slots;
     size_t lookups, peak_roots, collections, adopted_pages, adopted_bytes, bytecode;
+    size_t requests;
+    double first_request_seconds, request_seconds, collection_seconds;
     DllInfo **libraries; /* membership and lifetime managed by the session */
     size_t library_count, native_calls;
     DL_FUNC routine;
@@ -145,8 +147,10 @@ attribute_hidden void R_live_finish_heap(SEXP);
 attribute_hidden void R_live_checkpoint(void);
 attribute_hidden int R_live_cancelled(RLiveJob *);
 attribute_hidden void R_live_service(void);
-attribute_hidden void R_live_pause(void);
-attribute_hidden void R_live_resume(Rboolean mutated);
+typedef enum { LIVE_PAUSE_NATIVE, LIVE_PAUSE_GC, LIVE_PAUSE_CLASS } RLivePause;
+attribute_hidden double R_live_time(void);
+attribute_hidden void R_live_pause(RLivePause);
+attribute_hidden void R_live_resume(void);
 attribute_hidden void R_live_request(RLiveJob *);
 attribute_hidden void R_live_vfail(const char *, va_list) __attribute__((noreturn));
 attribute_hidden void R_live_fail(const char *, ...) __attribute__((noreturn));
@@ -170,9 +174,9 @@ static R_INLINE void live_set_object(SEXP x, int value)
 {
     if (R_live_jobs && live_reference(x)) {
         if (OBJECT(x) == value) return;
-        R_live_pause();
+        R_live_pause(LIVE_PAUSE_CLASS);
         SET_OBJECT(x, value);
-        R_live_resume(FALSE);
+        R_live_resume();
     }
     else SET_OBJECT(x, value);
 }

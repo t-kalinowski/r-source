@@ -1399,11 +1399,13 @@ static void live_sweep(RLiveHeap *h, int final)
 
 attribute_hidden void R_live_collect(void)
 {
+    double start = R_live_time();
     ++R_live->job->collections;
     R_in_gc = TRUE;
     live_mark_roots(R_live);
     live_sweep(R_live->heap, 0);
     R_in_gc = FALSE;
+    R_live->job->collection_seconds += R_live_time() - start;
 }
 
 attribute_hidden void R_live_finish_heap(SEXP result)
@@ -2450,7 +2452,7 @@ static int RunGenCollect(R_size_t size_needed)
 #endif
 
 #ifdef R_LIVE_OWNER
-    if (paused) R_live_resume(FALSE);
+    if (paused) R_live_resume();
 #endif
     return gens_collected;
 }
