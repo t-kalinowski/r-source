@@ -559,7 +559,7 @@ code on the session thread.
 | Local promise | Force and memoize locally, including the normal recursion check. |
 | Shared promise | Read an already forced value. Reject unforced user promises. Keep lazy loading of trusted base bindings on the session thread. |
 | Active binding or database-backed frame | Fail on access, before invoking user code. |
-| Shared ALTREP | Identity may pass through. For the two base compact sequence classes, workers read the immutable descriptor. Reject other classes on dispatch. |
+| Shared ALTREP | Identity may pass through. Read compact sequences by descriptor and base attribute wrappers through the owner. Reject dispatch on other classes. |
 | Symbol or string interning | Ask the session to look up or create the canonical object. |
 | Package loading, process settings, connections, RNG or finalizers | Keep execution on the session. Reject worker operations that would use or change that state. |
 
@@ -587,6 +587,18 @@ new ranges with the session's class identity, so the session takes over
 dispatch at publication. Returning a million-element descending range
 adopted two pages (16,384 bytes) for both integer and double results.
 The fixture confirmed both arrived without an expanded buffer.
+
+**Attribute wrappers.** Adding names to a long vector can make R wrap
+the vector. Even a read-only pointer request can change which vector
+the wrapper holds. The session uses `R_thread_vector_data` to select
+the payload and the object that owns it. For locked storage only the
+wrapper gets an extra reference. Worker accessors act on that payload
+and leave attributes on the original object. A borrowed pointer keeps
+its storage rooted until the invocation ends. Both detectors pass on
+the seven base wrapper types, including a native pointer request
+before and after a worker read. `names()` can enumerate a private
+environment created with the usual `new.env()` default parent.
+Enumerating shared frames still requires session assistance and fails.
 
 **Session native calls.** Preserve the outermost native scope in
 [context.c](src/main/context.c), including nonlocal exits. Parking
@@ -639,9 +651,9 @@ that want isolation. Never switch execution models on an error.
   the caller's handlers. Cleanup wakes the reader and cancellation
   releases any other readers waiting for dots. A nested blocking wait
   fails because all slots could be waiting for this argument. Both
-  detectors pass on the expanded test. The direct version of
-  [map.R](tests/native-thread/map.R) still rejects long named sequences
-  wrapped by base ALTREP.
+  detectors pass on the expanded test. The existing
+  [map.R](tests/native-thread/map.R) and [lapply-compat.R](tests/native-thread/lapply-compat.R)
+  pass in separate sessions with the direct option enabled.
 * **Dependencies.** A direct `then(f, fun, ...)` now evaluates its
   extra arguments in the caller and waits in the scheduler. The parent
   keeps its adopted result rooted until the last consumer finishes.
@@ -741,7 +753,7 @@ Both Helgrind and Memcheck reported zero errors on `live-dependencies`.
 Both Helgrind and Memcheck reported zero errors on `live-generations`.
 Memcheck reported zero errors on the expanded `live-boundaries` test.
 The full [native-thread suite](tests/native-thread/run.sh) passed all
-81 checks at `5a226e9b3d`, including the optional CRAN binary and export tests.
+88 checks at `79fdaf4aa3`, including the optional CRAN binary and export tests.
 
 Keep the detector results for isolated interpreters separate. On this
 host a single snapshot `background(42L)` reproduces Memcheck reports

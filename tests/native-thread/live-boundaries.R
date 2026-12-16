@@ -29,6 +29,39 @@ for (x in list(1:100000, 100000:1, as.double(1:100000), as.double(100000:1))) {
               identical(twice, x + x))
 }
 
+# Adding attributes to large vectors can introduce base ALTREP wrappers.
+# Both the original and its attributes must survive an independent write.
+named <- function(x) setNames(x, rep(c("a", "b"), length.out = length(x)))
+peek <- function(x) list(length(x), x[[1L]], x[[length(x)]], x[3:6], names(x))
+e <- new.env()
+for (data in list(1:1000, as.double(1:1000), rep(TRUE, 1000L),
+                  rep(1+2i, 1000L), raw(1000L), rep("a", 1000L),
+                  rep(list(e), 1000L))) {
+    x <- named(data)
+    job <- background(peek, x)
+    invisible(gc())
+    stopifnot(identical(wait(job), peek(x)))
+}
+x <- named(1:1000)
+stopifnot(identical(wait(background(replace_first, x)), replace_first(x)),
+          identical(wait(background(arithmetic, x)), x + x), x[[1L]] == 1L)
+
+# Obtaining a pointer locks the wrapper. Its storage must stay exclusively
+# owned even across a worker read and a second native pointer request.
+x <- named(rep(1.5, 1000L))
+stopifnot(native_materialized(x), identical(wait(background(peek, x)), peek(x)),
+          native_materialized(x))
+read_names <- function(x) names(x)
+problem <- tryCatch(wait(background(read_names, e)), error = identity)
+stopifnot(inherits(problem, "thread_error"),
+          grepl("shared environment", conditionMessage(problem), fixed = TRUE))
+local_names <- function() {
+    env <- new.env()
+    env$a <- 1L
+    names(env)
+}
+stopifnot(identical(wait(background(local_names)), "a"))
+
 # Ranges created on a worker retain their compact representation through
 # transfer. The session takes over dispatch after the future is gone.
 generate <- function(start, end) start:end

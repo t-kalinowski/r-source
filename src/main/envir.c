@@ -1029,6 +1029,21 @@ attribute_hidden void R_live_resolve(void *data)
         return;
     }
     if (job->mode != LIVE_STRING) ++job->lookups;
+    if (job->mode == LIVE_STORAGE) {
+        /* Only the session can follow the mutable link under a base
+           attribute wrapper. A locked wrapper must retain exclusive
+           ownership of its storage, including its reference count. */
+        SEXP owner;
+        value = R_thread_vector_data(job->env, &owner);
+        if (value == job->env) {
+            job->failure = "cannot dispatch on a shared ALTREP object";
+            return;
+        }
+        borrow_value(job, job->env);
+        borrow_value(job, owner);
+        job->value = value;
+        return;
+    }
     if (job->mode == LIVE_PROMISE) {
         if (!PROMISE_IS_EVALUATED(job->env)) {
             job->failure = "cannot force shared promise";
@@ -3496,6 +3511,10 @@ attribute_hidden SEXP do_ls(SEXP call, SEXP op, SEXP args, SEXP rho)
 // In Rinternals.h
 SEXP R_lsInternal3(SEXP env, Rboolean all, Rboolean sorted)
 {
+#ifdef R_LIVE_HEAP
+    if (R_LIVE_FOREIGN(env))
+        R_live_fail("cannot enumerate a shared environment");
+#endif
     if(IS_USER_DATABASE(env)) {
 	R_ObjectTable *tb = (R_ObjectTable*)
 	    R_ExternalPtrAddr(HASHTAB(env));

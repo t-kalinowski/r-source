@@ -1133,6 +1133,50 @@ static void *range_dataptr(SEXP x, Rboolean writable)
     .Is_sorted = prefix##_Is_sorted_default, .No_NA = prefix##_No_NA_default, \
     .Min = prefix##_Min_default, .Max = prefix##_Max_default
 
+/* Base attribute wrappers can replace their backing vector even on a
+   read-only pointer request. Get the vector from its owner and use only
+   worker accessors on it. Keep the original wrapper for attributes. */
+static SEXP wrapped_data(SEXP x)
+{
+    return R_live_lookup(x, R_NilValue, LIVE_STORAGE);
+}
+
+static R_xlen_t wrapped_length(SEXP x)
+{
+    return XLENGTH(wrapped_data(x));
+}
+
+static void *wrapped_dataptr(SEXP x, Rboolean writable)
+{
+    if (writable) R_live_fail("cannot write to a shared attribute wrapper");
+    SEXP data = R_live_translate(x, wrapped_data);
+    return (void *) DATAPTR_RO(data);
+}
+
+#define WRAPPED_ELT(type, name)                                    \
+    static type wrapped_##name(SEXP x, R_xlen_t i)                  \
+    { return name##_ELT(wrapped_data(x), i); }
+WRAPPED_ELT(int, INTEGER)
+WRAPPED_ELT(double, REAL)
+WRAPPED_ELT(int, LOGICAL)
+WRAPPED_ELT(Rcomplex, COMPLEX)
+WRAPPED_ELT(Rbyte, RAW)
+WRAPPED_ELT(SEXP, STRING)
+WRAPPED_ELT(SEXP, VECTOR)
+#undef WRAPPED_ELT
+
+#define WRAPPED_METHODS(name)                                      \
+    .Length = wrapped_length, .Elt = wrapped_##name,                \
+    .Dataptr = wrapped_dataptr, .Dataptr_or_null = altvec_Dataptr_or_null_default, \
+    .DuplicateEX = altrep_DuplicateEX_default, .Duplicate = altrep_Duplicate_default, \
+    .Coerce = altrep_Coerce_default, .Extract_subset = altvec_Extract_subset_default
+#define WRAPPED_ORDER(prefix)                                      \
+    .Is_sorted = prefix##_Is_sorted_default, .No_NA = prefix##_No_NA_default
+#define WRAPPED_NUMERIC(name, prefix)                              \
+    WRAPPED_METHODS(name), WRAPPED_ORDER(prefix),                   \
+    .Get_region = prefix##_Get_region_default, .Sum = prefix##_Sum_default, \
+    .Min = prefix##_Min_default, .Max = prefix##_Max_default
+
 static const RLiveMethods *live_methods(SEXP x)
 {
     static const RLiveMethods integers = {
@@ -1143,8 +1187,24 @@ static const RLiveMethods *live_methods(SEXP x)
     };
     if (R_altrep_inherits(x, R_compact_intseq_class)) return &integers;
     if (R_altrep_inherits(x, R_compact_realseq_class)) return &reals;
-    R_live_fail("cannot dispatch on a shared ALTREP object");
+    static const RLiveMethods wrapped[] = {
+        [INTSXP].ALTINTEGER = { WRAPPED_NUMERIC(INTEGER, altinteger) },
+        [REALSXP].ALTREAL = { WRAPPED_NUMERIC(REAL, altreal) },
+        [LGLSXP].ALTLOGICAL = { WRAPPED_METHODS(LOGICAL), WRAPPED_ORDER(altlogical),
+            .Get_region = altlogical_Get_region_default, .Sum = altlogical_Sum_default },
+        [CPLXSXP].ALTCOMPLEX = { WRAPPED_METHODS(COMPLEX),
+            .Get_region = altcomplex_Get_region_default },
+        [RAWSXP].ALTRAW = { WRAPPED_METHODS(RAW), .Get_region = altraw_Get_region_default },
+        [STRSXP].ALTSTRING = { WRAPPED_METHODS(STRING), WRAPPED_ORDER(altstring) },
+        [VECSXP].ALTLIST = { WRAPPED_METHODS(VECTOR) }
+    };
+    if (!R_LIVE_FOREIGN(x)) R_live_fail("unsupported private ALTREP class");
+    wrapped_data(x); /* the session checks class identity before any method */
+    return &wrapped[TYPEOF(x)];
 }
+#undef WRAPPED_NUMERIC
+#undef WRAPPED_ORDER
+#undef WRAPPED_METHODS
 #undef RANGE_METHODS
 #endif
 

@@ -17,7 +17,7 @@ closures <- mtlapply(1:37, function(i) function() i)
 invisible(gc())
 stopifnot(identical(vapply(closures, function(f) f(), 0L), 1:37))
 
-x <- setNames(1:37, rep(c("one", "", "one", NA), length.out = 37))
+x <- setNames(1:137, rep(c("one", "", "one", NA), length.out = 137))
 f <- function(i, unused) if (i %% 3L) i + e$n else NULL
 for (input in list(x, as.list(x), list(), integer()))
     stopifnot(identical(mtlapply(input, f, unused = stop("unused")),

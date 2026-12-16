@@ -29,7 +29,8 @@ static const CCODE worker_primitives[] =
     do_subassign3, do_is, do_isna, do_isfinite, do_makevector, do_newenv,
     do_envir, do_stop, do_dotsLength, do_dotsNames, do_dotsElt, do_lapply,
     do_isvector, do_typeof, do_inherits, do_asatomic, do_islistfactor,
-    do_unlist, do_paste, do_gettext, do_thread_wait, do_thread_status
+    do_unlist, do_paste, do_gettext, do_thread_wait, do_thread_status, do_names,
+    do_parentframe
 };
 #endif
 
@@ -61,8 +62,8 @@ attribute_hidden void R_thread_eval_interrupt(struct RCNTXT *owner)
     R_CheckUserInterrupt();
 }
 
-/* One private representation per source per invocation. Keys are
-   bytecode bodies or compact ranges requiring a contiguous buffer. */
+/* Keep bytecode translations and storage behind borrowed data pointers
+   reachable for the entire invocation. */
 attribute_hidden SEXP R_live_translate(SEXP key, SEXP (*translate)(SEXP))
 {
     RLiveContext *c = R_live->context;
@@ -150,6 +151,8 @@ attribute_hidden SEXP R_live_lookup(SEXP env, SEXP symbol, RLiveLookup mode)
     if (!job->failure && job->value != R_UnboundValue && job->value != R_MissingArg)
         cache[i] = (RLiveBinding){env, symbol, job->value, mode};
     R_live_checkpoint();
+    if (job->failure && symbol == R_NilValue)
+        R_live_fail("%s", job->failure);
     if (job->failure)
         R_live_fail("%s '%s' in a shared-heap worker", job->failure,
                     CHAR(PRINTNAME(symbol)));

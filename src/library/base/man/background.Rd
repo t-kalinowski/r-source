@@ -86,7 +86,8 @@ environment passed as an argument keeps its identity.
 This experimental path supports a subset of base operations and requires
 \code{shared = TRUE}. It rejects active bindings, unforced user promises,
 method calls on shared ALTREP objects other than base compact integer
-and double sequences, and native callbacks. Warnings
+and double sequences and base attribute wrappers over supported storage,
+and native callbacks. Warnings
 terminate the invocation. Shared lookups run at session safe points, so
 a long native call in the session can delay progress.
 The worker can construct error messages from strings, integers and
