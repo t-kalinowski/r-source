@@ -1013,6 +1013,9 @@ int Rcons_vprintf(const char *format, va_list arg)
 
 void Rvprintf(const char *format, va_list arg)
 {
+#if defined(R_LIVE_HEAP) || defined(R_LIVE_OWNER)
+    if (R_live) R_live_api.fail("a worker cannot write to the session console");
+#endif
     int i=0, con_num=R_OutputCon;
     Rconnection con;
     va_list argcopy;
@@ -1048,6 +1051,9 @@ void Rvprintf(const char *format, va_list arg)
 attribute_hidden
 int REvprintf_internal(const char *format, va_list arg)
 {
+#if defined(R_LIVE_HEAP) || defined(R_LIVE_OWNER)
+    if (R_live) R_live_api.fail("a worker cannot write to the session console");
+#endif
     static char *malloc_buf = NULL;
     int res;
 

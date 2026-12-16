@@ -54,6 +54,7 @@ typedef struct {
     SEXP (*set_element)(SEXP, R_xlen_t, SEXP);
     void (*raise_error)(SEXP, const char *, va_list) __attribute__((noreturn));
     void (*raise_warning)(SEXP, const char *, va_list);
+    void (*fail)(const char *, ...) __attribute__((noreturn));
     void (*interrupt)(void);
 } RLiveAPI;
 extern attribute_hidden const RLiveAPI R_live_api;

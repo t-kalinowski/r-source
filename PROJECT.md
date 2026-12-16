@@ -1138,6 +1138,13 @@ The one-, two- and three-parameter samplers now convert only the
 initialized prefix, including missing values, then continue filling
 the double vector. Memcheck reports zero errors on the corrected build.
 
+**Console boundary.** A diagnostic in Mathlib can reach `REprintf`.
+The stock-built [fixture](tests/native-thread/fixtures/nativecompat/src/compat.c)
+confirmed that a registered direct routine could also print through
+the session's ordinary output connection. Both variadic entry points
+now terminate direct jobs before accessing a connection, static output
+buffer or host callback. The session still owns console output.
+
 Keep the detector results for isolated interpreters separate. On this
 host a single snapshot `background(42L)` reproduces Memcheck reports
 in 150 contexts on both the review build and the current build, starting

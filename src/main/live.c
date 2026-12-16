@@ -88,7 +88,7 @@ attribute_hidden const RLiveAPI R_live_api = {
     .read_real = REAL_RO, .write_real = REAL, .write_integer = INTEGER,
     .write_logical = LOGICAL, .element = VECTOR_ELT, .set_element = SET_VECTOR_ELT,
     .raise_error = R_live_error, .raise_warning = R_live_warning,
-    .interrupt = R_CheckUserInterrupt
+    .fail = R_live_fail, .interrupt = R_CheckUserInterrupt
 };
 
 /* The parser's constructors allocate on the session heap. The worker

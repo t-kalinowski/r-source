@@ -55,6 +55,8 @@ static SEXP native_condition(SEXP call, SEXP kind) {
     case 1: Rf_warning("numeric argument %d", 1); break;
     case 2: Rf_warningcall(call, "numeric argument %d\n", 2); break;
     case 3: Rf_warningcall_immediate(call, "numeric argument %d", 3); break;
+    case 5: Rprintf("native output\n"); break;
+    case 6: REprintf("native diagnostic\n"); break;
     default: Rf_errorcall(call, "numeric argument %d", 4);
     }
     return call;

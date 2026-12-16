@@ -455,6 +455,8 @@ The supported R API is deliberately small.
   warnings. `R_CheckUserInterrupt` checks cancellation and allows the
   session to park this worker.
 * The constants `R_NilValue` and `NA_INTEGER` have session identity.
+  Direct writes to the session's console through `Rprintf` and
+  `REprintf` terminate the job. Use a condition or return a value.
 
 The bundled `stats` library opts in the density, distribution and
 quantile functions for normal, uniform, Cauchy, logistic, log-normal,

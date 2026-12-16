@@ -29,6 +29,13 @@ for (i in 1:4) {
 stopifnot(identical(wait(background(suppressWarnings(.Call(signal, source_call, 2L)))),
                     source_call))
 
+# Even an authorized routine must not write through session connections.
+for (i in 5:6) {
+    failed <- tryCatch(wait(background(handler, i)), error = identity)
+    stopifnot(inherits(failed, "thread_error"),
+              grepl("console", conditionMessage(failed), fixed = TRUE))
+}
+
 # Only the registered record determines which code can run. An isolated
 # interpreter opt-in does not authorize calls in the session's DLL.
 other <- calls$native_pointer
