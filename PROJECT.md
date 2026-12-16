@@ -364,8 +364,17 @@ exercises computed names with `get`, `get0`, `mget` and `exists`.
 Default existence checks ask the owner only about presence, so a
 promise or active binding stays untouched. Inherited mode searches
 and `as.environment` follow shared parent links through the owner.
-`assign`, `list2env` and `rm(list = ...)` can change private frames.
+`assign`, `list2env` and `rm` can change private frames.
 Both detectors passed this test.
+
+[live-frames.R](tests/native-thread/live-frames.R) checks the worker's
+own `sys.*` stack, `match.call`, `rm` with dots and named `vapply`
+results. A compiled nested call lost its source reference. Saved
+instruction offsets subtracted the session's code address from a
+pointer into the worker's translation. Both the running and saved
+locations now use the executing stream. The complete call matches
+serial R with source retention on. `as.vector` leaves interned symbols
+intact and uses the ordinary list behavior. Both detectors passed.
 
 `isNamespaceLoaded` and `loadedNamespaces` see the session registry.
 [live-packages.R](tests/native-thread/live-packages.R) compares direct

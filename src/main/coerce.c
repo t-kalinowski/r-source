@@ -1514,6 +1514,7 @@ attribute_hidden SEXP do_asatomic(SEXP call, SEXP op, SEXP args, SEXP rho)
 
 /* _R_IS_AS_VECTOR_EXPERIMENTS_ : aiming for is.vector(as.vector(.))
    consistency; specified at *start* of R session : */
+#ifndef R_LIVE_HEAP
 static int do_is_as_vector_experiments = -1;
 #define MAYBE_CACHE_DO_IS_AS_VECTORS_EXPERI				\
 do {									\
@@ -1523,6 +1524,7 @@ do {									\
  	((vector_experi != NULL) && StringTrue(vector_experi)) ? 1 : 0;	\
   }									\
 } while(0)
+#endif
 
 
 /* NB: as.vector is used for several other as.xxxx, including
@@ -1562,6 +1564,7 @@ attribute_hidden SEXP do_asvector(SEXP call, SEXP op, SEXP args, SEXP rho)
 	    return ans;
 	case EXPRSXP:
 	case VECSXP: {
+#ifndef R_LIVE_HEAP
 	    MAYBE_CACHE_DO_IS_AS_VECTORS_EXPERI;
 	    if(do_is_as_vector_experiments) {
 		if(ATTRIB(x) == R_NilValue) return x;
@@ -1574,6 +1577,7 @@ attribute_hidden SEXP do_asvector(SEXP call, SEXP op, SEXP args, SEXP rho)
 		    setAttrib(ans, R_NamesSymbol, nms);
 		return ans;
 	    } else
+#endif
 		return x;
 	}
 	default:
@@ -1607,6 +1611,9 @@ attribute_hidden SEXP do_asvector(SEXP call, SEXP op, SEXP args, SEXP rho)
     }
     ans = ascommon(call, x, type);
     switch(TYPEOF(ans)) { /* keep attributes for these: */
+#ifdef R_LIVE_HEAP
+    case SYMSXP: /* An interned symbol belongs to the session. */
+#endif
     case NILSXP: /* doesn't have any */
     case LISTSXP: /* but ascommon fiddled */
     case LANGSXP:

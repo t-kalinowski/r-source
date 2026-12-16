@@ -7070,12 +7070,21 @@ static SEXP getLocTableElt(ptrdiff_t relpc, SEXP table, SEXP constants)
     return VECTOR_ELT(constants, cidx);
 }
 
+#if defined(R_LIVE_HEAP) && defined(THREADED_CODE)
+/* A worker's PC is inside its private translation. Offsets and source
+   locations must use that same stream, even in a saved context. */
+static SEXP live_code(SEXP);
+# define EXEC_BCCODE(body) BCODE_PTR(live_code(body))
+#else
+# define EXEC_BCCODE(body) BCCODE(body)
+#endif
+
 attribute_hidden ptrdiff_t R_BCRelPC(SEXP body, void *currentpc)
 {
     /* used to capture the pc offset from its codebase at the time a
        context is created */
     if (body && currentpc)
-	return *((BCODE **) currentpc) - BCCODE(body);
+	return *((BCODE **) currentpc) - EXEC_BCCODE(body);
     else
 	return -1;
 }
@@ -7100,7 +7109,7 @@ static SEXP R_findBCInterpreterLocation(RCNTXT *cptr, const char *iname)
     if (cptr && cptr->relpc > 0)
 	return getLocTableElt(cptr->relpc, ltable, constants);
 
-    BCODE *codebase = BCCODE(body);
+    BCODE *codebase = EXEC_BCCODE(body);
     ptrdiff_t relpc = (*((BCODE **)(cptr ? cptr->bcpc : R_BCpc))) - codebase;
 
     return getLocTableElt(relpc, ltable, constants);
@@ -7348,8 +7357,6 @@ static SEXP live_code(SEXP body)
     return R_live_translate(body, translate_code);
 }
 
-#undef BCCODE
-#define BCCODE(e) BCODE_PTR(live_code(e))
 #endif
 
 struct bcEval_globals {
@@ -7421,7 +7428,7 @@ struct bcEval_locals {
 
 #define RESTORE_BCEVAL_LOCALS(loc) do {		\
 	body = (loc)->body;			\
-	codebase = BCCODE(body);		\
+	codebase = EXEC_BCCODE(body);		\
 	constants = BCCONSTS(body);		\
 	rho = (loc)->rho;			\
 	vcache = (loc)->vcache;			\
@@ -7555,7 +7562,7 @@ bcode_setup_locals(SEXP body, SEXP rho)
     struct bcEval_locals loc;
     loc.body = body;
     loc.rho = rho;
-    loc.pc = BCCODE(body) + 1; /* pop off version */
+    loc.pc = EXEC_BCCODE(body) + 1; /* pop off version */
     struct vcache_info vcinfo = setup_vcache(body);
     loc.vcache = vcinfo.vcache;
     loc.smallcache = vcinfo.smallcache;
