@@ -360,21 +360,32 @@ THREAD_DISPATCH_VOID(ALTLIST, altlist, Set_elt,
 #define DISPATCH_TARGET(...) DISPATCH_TARGET_HELPER(__VA_ARGS__, dummy)
 #define DISPATCH_TARGET_HELPER(x, ...) x
 
-/* Even a Length or Elt method may memoize into the object or call an
-   extension. Check the receiver before consulting the method table. */
-static R_INLINE SEXP dispatch_class(SEXP x)
-{
 #ifdef R_LIVE_HEAP
-    if (R_LIVE_FOREIGN(x))
-        R_live_fail("cannot dispatch on a shared ALTREP object");
-#endif
-    return ALTREP_CLASS(x);
-}
-
+/* The interpreter must never call a session method, even for Length.
+   Inspect only the common initial sequence of these method tables. */
+typedef union {
+    altrep_methods_t ALTREP;
+    altvec_methods_t ALTVEC;
+    altinteger_methods_t ALTINTEGER;
+    altreal_methods_t ALTREAL;
+    altlogical_methods_t ALTLOGICAL;
+    altraw_methods_t ALTRAW;
+    altcomplex_methods_t ALTCOMPLEX;
+    altstring_methods_t ALTSTRING;
+    altlist_methods_t ALTLIST;
+} RLiveMethods;
+static const RLiveMethods *live_methods(SEXP);
+#define DO_DISPATCH(type, fun, ...) __extension__ ({                 \
+    const RLiveMethods *m = live_methods(DISPATCH_TARGET(__VA_ARGS__)); \
+    if (!m->type.fun) R_live_fail("unsupported ALTREP method '" #fun "'"); \
+    m->type.fun(__VA_ARGS__);                                       \
+})
+#else
 #define DO_DISPATCH(type, fun, ...)					\
     R_thread_dispatch_##type##_##fun( \
-        dispatch_class(DISPATCH_TARGET(__VA_ARGS__)), \
+        ALTREP_CLASS(DISPATCH_TARGET(__VA_ARGS__)), \
         type##_METHODS_TABLE(DISPATCH_TARGET(__VA_ARGS__))->fun, __VA_ARGS__)
+#endif
 
 #define ALTREP_DISPATCH(fun, ...) DO_DISPATCH(ALTREP, fun, __VA_ARGS__)
 #define ALTVEC_DISPATCH(fun, ...) DO_DISPATCH(ALTVEC, fun, __VA_ARGS__)
@@ -1021,6 +1032,72 @@ static const void *altlist_Dataptr_or_null_default(SEXP x)
 {
     return NULL;
 }
+
+#ifdef R_LIVE_HEAP
+/* Both base sequence classes store (length, first, increment) as three
+   immutable doubles in data1. The session may populate data2 at any
+   time. Never read it, even to check whether it has been expanded. */
+extern R_altrep_class_t R_compact_intseq_class, R_compact_realseq_class;
+
+static R_xlen_t range_length(SEXP x)
+{
+    return (R_xlen_t)REAL0(R_altrep_data1(x))[0];
+}
+
+static double range_real(SEXP x, R_xlen_t i)
+{
+    const double *info = REAL0(R_altrep_data1(x));
+    return info[1] + i * info[2];
+}
+
+static int range_integer(SEXP x, R_xlen_t i)
+{
+    return (int)range_real(x, i);
+}
+
+static SEXP range_sum(SEXP x, Rboolean narm)
+{
+    const double *info = REAL0(R_altrep_data1(x));
+    double sum = (info[0] / 2) * (2 * info[1] + info[2] * (info[0] - 1));
+    if (TYPEOF(x) == INTSXP && sum > INT_MIN && sum <= INT_MAX)
+        return ScalarInteger((int)sum);
+    return ScalarReal(sum);
+}
+
+static SEXP range_duplicate(SEXP x, Rboolean deep)
+{
+    R_xlen_t n = range_length(x);
+    SEXP copy = PROTECT(allocVector(TYPEOF(x), n));
+    if (TYPEOF(x) == INTSXP) INTEGER_GET_REGION(x, 0, n, INTEGER0(copy));
+    else REAL_GET_REGION(x, 0, n, REAL0(copy));
+    UNPROTECT(1);
+    return copy;
+}
+
+#define RANGE_METHODS(prefix, elt)                                 \
+    .Length = range_length, .Elt = elt, .Sum = range_sum,           \
+    .DuplicateEX = altrep_DuplicateEX_default,                      \
+    .Duplicate = range_duplicate, .Coerce = altrep_Coerce_default,  \
+    .Dataptr_or_null = altvec_Dataptr_or_null_default,             \
+    .Extract_subset = altvec_Extract_subset_default,                \
+    .Get_region = prefix##_Get_region_default,                      \
+    .Is_sorted = prefix##_Is_sorted_default, .No_NA = prefix##_No_NA_default, \
+    .Min = prefix##_Min_default, .Max = prefix##_Max_default
+
+static const RLiveMethods *live_methods(SEXP x)
+{
+    static const RLiveMethods integers = {
+        .ALTINTEGER = { RANGE_METHODS(altinteger, range_integer) }
+    };
+    static const RLiveMethods reals = {
+        .ALTREAL = { RANGE_METHODS(altreal, range_real) }
+    };
+    if (R_altrep_inherits(x, R_compact_intseq_class)) return &integers;
+    if (R_altrep_inherits(x, R_compact_realseq_class)) return &reals;
+    R_live_fail("cannot dispatch on a shared ALTREP object");
+}
+#undef RANGE_METHODS
+#endif
 
 /**
  ** ALTREP Initial Method Tables

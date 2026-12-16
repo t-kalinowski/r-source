@@ -139,6 +139,10 @@ static SEXP native_clear_first(SEXP x) {
     return R_NilValue;
 }
 
+static SEXP native_materialized(SEXP x) {
+    return Rf_ScalarLogical(DATAPTR_OR_NULL(x) != NULL);
+}
+
 static SEXP native_callback(SEXP f) {
     SEXP call = PROTECT(Rf_lang1(f));
     SEXP out = Rf_eval(call, R_GlobalEnv);
@@ -173,6 +177,7 @@ static const R_CallMethodDef methods[] = {
     {"native_mutate", (DL_FUNC) &native_mutate, 2},
     {"native_replace_strings", (DL_FUNC) &native_replace_strings, 1},
     {"native_clear_first", (DL_FUNC) &native_clear_first, 1},
+    {"native_materialized", (DL_FUNC) &native_materialized, 1},
     {"native_callback", (DL_FUNC) &native_callback, 1},
     {"native_custom_vector", (DL_FUNC) &native_custom_vector, 2},
     {"native_custom_connection", (DL_FUNC) &native_custom_connection, 0},

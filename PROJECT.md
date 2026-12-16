@@ -521,7 +521,7 @@ code on the session thread.
 | Local promise | Force and memoize locally, including the normal recursion check. |
 | Shared promise | Read an already forced value. Reject unforced user promises. Keep lazy loading of trusted base bindings on the session thread. |
 | Active binding or database-backed frame | Fail on access, before invoking user code. |
-| Shared ALTREP | Identity may pass through. Reject method dispatch, even for length, until a class has a proven read-only path. An ordinary vector needs no such dispatch. |
+| Shared ALTREP | Identity may pass through. For the two base compact sequence classes, workers read the immutable descriptor. Reject other classes on dispatch. |
 | Symbol or string interning | Ask the session to look up or create the canonical object. |
 | Package loading, process settings, connections, RNG or finalizers | Keep execution on the session. Reject worker operations that would use or change that state. |
 
@@ -533,6 +533,16 @@ promise error on its own read. Now the session resolves the dots
 environment and checks an individual shared promise only on demand.
 [live-ownership.R](tests/native-thread/live-ownership.R) verifies that
 the session can still force it and a later worker can use the value.
+
+**Compact sequences.** The session can expand an integer or double
+range while a worker is reading it. The direct evaluator checks the
+class by identity, uses its own [methods](src/main/altrep.c) and reads
+only the three doubles in `data1`. It never checks `data2` for an
+expansion. Length, indexing, summaries and copying for replacement
+pass [live-boundaries.R](tests/native-thread/live-boundaries.R) on
+increasing and decreasing ranges. The stock-built fixture checks that
+the original remains compact. Helgrind reported zero errors. Arithmetic
+that requests a contiguous input buffer still fails at `Dataptr`.
 
 **Session native calls.** Preserve the outermost native scope in
 [context.c](src/main/context.c), including nonlocal exits. Parking
@@ -656,8 +666,7 @@ path, including compiled code.
 2. Stress the joint visitor during request handling and before adoption.
    Audit the path to a young session object
    before allowing the session to collect while workers run.
-3. Support immutable compact sequences without invoking shared ALTREP
-   methods or reading the session's mutable expansion cache. Migrate
+3. Handle compact sequences in arithmetic and worker results. Migrate
    expressions, maps, dependencies and host loops
    with the [existing regression suite](tests/native-thread/README.md).
 
