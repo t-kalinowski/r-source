@@ -601,6 +601,16 @@ the expanded matrix test with data-frame dispatch, proxy labels,
 list columns, recycling and private GC torture. The entire LAPACK
 workload, including the subsetted model summaries, passes directly.
 
+[models.R](tests/native-thread/models.R) runs weighted `lm` with
+missing rows, factors, summaries and predictions on both paths. A
+gate orders a transformation change before a direct fit. After GC
+the returned model still sees a second change through the original
+formula environment. Snapshot predictions keep the old transform.
+The direct run passed Helgrind and Memcheck. Coefficients, residuals,
+summaries, predictions and design matrices from 60 weighted fits were
+`identical()` to stock R. The RDS sizes differed because the worker
+created ordinary strings for row labels instead of deferring conversion.
+
 An explicit `environment<-` call in the session retargeted a formula
 already passed to a job. The replacement now copies a borrowed formula
 on either side and brackets reentrant calls like other attribute setters.
@@ -1365,8 +1375,9 @@ The standalone Mathlib build and its test program also passed.
 **Same public tests on both paths.** [run.sh](tests/native-thread/run.sh)
 also runs members, conditions, warnings, lapply compatibility, map,
 local scope, time, distributions, inline bindings, width, visibility,
-completion, scheduler, text, table and LAPACK tests with direct evaluation enabled.
-Each must start workers and leave the isolated pool empty. All 16
+completion, scheduler, text, table, LAPACK and linear model tests with
+direct evaluation enabled. Each must start workers and leave the isolated
+pool empty. All 17
 passed. The direct stats table covers the two-, three- and four-argument
 math families except signed ranks and Wilcoxon, which have mutable
 tables. Multinomial draws normalize private probabilities. The stats

@@ -499,6 +499,8 @@ call-local state, including when the caller uses the same formula.
 `model.frame` calls R for row selection and missing-value handling.
 `model.matrix` reads the original columns and evaluates contrasts in
 the worker.
+A returned `lm` fit keeps its formula environment. Later predictions
+can see a rebinding of a transformation function in that environment.
 After `set.seed()` in the job, the registered generators draw from a
 private stream. This includes normal, uniform, Poisson, binomial,
 gamma and multinomial draws. `GetRNGstate`, `unif_rand`, `norm_rand` and
