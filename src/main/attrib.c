@@ -249,6 +249,10 @@ SEXP do_copyDFattr(SEXP call, SEXP op, SEXP args, SEXP env)
 /* 'name' should be 1-element STRSXP or SYMSXP */
 static R_INLINE void check_env_attributes(SEXP x)
 {
+#ifdef R_LIVE_HEAP
+    if (TYPEOF(x) == ENVSXP && R_LIVE_FOREIGN(x))
+        R_live_fail("cannot change attributes of a shared environment");
+#endif
     if (TYPEOF(x) == ENVSXP && R_thread_worker && (ENVFLAGS(x) & RT_READONLY_ENV))
         error("cannot change attributes of a read-only environment");
 }
@@ -1289,6 +1293,11 @@ SEXP dimgets(SEXP vec, SEXP val)
 
 SEXP R_getAttributes(SEXP x)
 {
+#ifdef R_LIVE_HEAP
+    if ((TYPEOF(x) == ENVSXP || TYPEOF(x) == EXTPTRSXP || TYPEOF(x) == WEAKREFSXP)
+        && R_LIVE_FOREIGN(x))
+        R_live_fail("cannot inspect attributes of a shared reference object");
+#endif
     if (TYPEOF(x) == ENVSXP)
 	R_CheckStack(); /* in case attributes might lead to a cycle */
 
@@ -1418,6 +1427,10 @@ attribute_hidden SEXP do_attributesgets(SEXP call, SEXP op, SEXP args, SEXP env)
 
 
     /* Empty the existing attribute list */
+#ifdef R_LIVE_HEAP
+    /* Duplicating a reference object can return the original object. */
+    if (R_LIVE_FOREIGN(object)) R_live_fail("cannot modify a shared object");
+#endif
 
     /* FIXME: the code below treats pair-based structures */
     /* in a special way.  This can probably be dropped down */

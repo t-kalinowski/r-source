@@ -31,7 +31,8 @@ static const CCODE worker_primitives[] =
     do_isvector, do_typeof, do_inherits, do_asatomic, do_islistfactor,
     do_unlist, do_paste, do_gettext, do_thread_wait, do_thread_status, do_names,
     do_parentframe, do_emptyenv, do_baseenv, do_globalenv, do_withVisible, do_c,
-    do_missing, do_addCondHands, do_onexit, do_warning, do_getRestart, do_invokeRestart
+    do_missing, do_addCondHands, do_onexit, do_warning, do_getRestart, do_invokeRestart,
+    do_match, do_logic3, do_attributes, do_attributesgets, do_nargs
 };
 #endif
 

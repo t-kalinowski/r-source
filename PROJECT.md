@@ -289,7 +289,12 @@ removes them from the cached box before delivery on first wait.
 [live-warnings.R](tests/native-thread/live-warnings.R) verifies reentrant
 waits, suppression, the caller's warning policy and delivery across
 worker and joint collections. Helgrind and Memcheck reported zero errors.
-User-defined conditions still need the R constructor and S3 methods.
+The [constructor tests](tests/native-thread/live-classes.R) exercise
+`errorCondition`, `warningCondition`, `structure`, `match` and
+attribute replacement. Both detectors pass. The worker can change
+attributes on a private environment. Ordinary shared vectors undergo
+copy-on-modify. Shared reference objects cannot be retagged. Signalling
+a user-defined condition still needs S3 dispatch.
 
 The expression, node and protection stack overflow conditions are the
 immutable objects preserved by the session at startup. Worker copies of
