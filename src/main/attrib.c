@@ -258,8 +258,11 @@ SEXP do_copyDFattr(SEXP call, SEXP op, SEXP args, SEXP env)
 static R_INLINE void check_env_attributes(SEXP x)
 {
 #ifdef R_LIVE_HEAP
-    if (TYPEOF(x) == ENVSXP && R_LIVE_FOREIGN(x))
-        R_live_fail("cannot change attributes of a shared environment");
+    if (live_reference(x) && R_LIVE_FOREIGN(x)) {
+        if (TYPEOF(x) == ENVSXP)
+            R_live_fail("cannot change attributes of a shared environment");
+        R_live_fail("cannot change attributes of a shared object");
+    }
 #endif
     if (TYPEOF(x) == ENVSXP && R_thread_worker && (ENVFLAGS(x) & RT_READONLY_ENV))
         error("cannot change attributes of a read-only environment");
@@ -626,6 +629,7 @@ SEXP classgets(SEXP vec, SEXP klass)
 attribute_hidden SEXP do_classgets(SEXP call, SEXP op, SEXP args, SEXP env)
 {
     checkArity(op, args);
+    check_env_attributes(CAR(args));
     // have 2 args: check1arg(args, call, "x");
 
     if (MAYBE_SHARED(CAR(args)) ||
@@ -1655,6 +1659,9 @@ attribute_hidden SEXP do_attrgets(SEXP call, SEXP op, SEXP args, SEXP env)
     checkArity(op, args);
 
     if(PRIMVAL(op)) { /* @<- */
+#ifdef R_LIVE_HEAP
+        R_live_fail("cannot assign S4 slots in a shared-heap worker");
+#endif
 	SEXP input, nlist, ans, value;
 	PROTECT(input = allocVector(STRSXP, 1));
 

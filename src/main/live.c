@@ -40,7 +40,9 @@ static const CCODE worker_primitives[] =
     do_as_environment, do_assign, do_list2env, do_remove, do_sys, do_matchcall,
     do_vapply, do_asvector, do_substitute, do_expression, do_eval,
     do_delayed, do_lockEnv, do_envIsLocked, do_lockBnd, do_bndIsLocked,
-    do_mkActiveBnd, do_bndIsActive, do_activeBndFun, do_getOption
+    do_mkActiveBnd, do_bndIsActive, do_activeBndFun, do_getOption,
+    do_dim, do_dimgets, do_dimnames, do_dimnamesgets, do_attr, do_attrgets,
+    do_class, do_classgets, R_do_set_class, do_namesgets
 };
 #endif
 

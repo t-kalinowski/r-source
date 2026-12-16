@@ -11,7 +11,7 @@ typedef enum {
     LIVE_STORAGE, LIVE_MISSING, LIVE_PARENT, LIVE_ATTRIBUTE, LIVE_NATIVE,
     LIVE_FRAME_SIZE, LIVE_FRAME_NAMES, LIVE_ATTRIBUTES, LIVE_S4, LIVE_EXISTS,
     LIVE_SUBSTITUTE, LIVE_ENV_LOCKED, LIVE_BINDING_LOCKED, LIVE_BINDING_ACTIVE,
-    LIVE_OPTION
+    LIVE_OPTION, LIVE_ATTRIBUTE_CELLS
 } RLiveLookup;
 
 #ifdef R_LIVE_OWNER
@@ -201,6 +201,21 @@ static R_INLINE int live_s4(SEXP x)
 }
 #undef IS_S4_OBJECT
 #define IS_S4_OBJECT(x) live_s4(x)
+
+/* Unlike a vector, a reference object keeps its identity when its
+   attribute list is edited. Raw traversals (e.g. partial matching)
+   need stable cells just as exact reads need a stable value. The
+   allocator itself uses the field as an lvalue on its own nodes. */
+#ifndef COMPILING_MEMORY_C
+static R_INLINE SEXP live_attrib(SEXP x)
+{
+    if (live_reference(x) && R_LIVE_FOREIGN(x))
+        return R_live_lookup(x, R_NilValue, LIVE_ATTRIBUTE_CELLS);
+    return ATTRIB(x);
+}
+#undef ATTRIB
+#define ATTRIB(x) live_attrib(x)
+#endif
 #endif
 
 #endif

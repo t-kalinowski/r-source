@@ -1116,6 +1116,7 @@ attribute_hidden void R_live_resolve(void *data)
         value = IS_S4_OBJECT(job->env) ? R_TrueValue : R_FalseValue;
     else if (job->mode == LIVE_PARENT) value = ENCLOS(job->env);
     else if (job->mode == LIVE_ATTRIBUTES) value = R_getAttributes(job->env);
+    else if (job->mode == LIVE_ATTRIBUTE_CELLS) value = shallow_duplicate(ATTRIB(job->env));
     else if (job->mode == LIVE_ATTRIBUTE) value = getAttrib(job->env, symbol);
     else if (job->mode == LIVE_PROMISE) {
         if (!PROMISE_IS_EVALUATED(job->env)) {

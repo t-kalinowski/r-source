@@ -295,6 +295,14 @@ attribute replacement. Both detectors pass. The worker can change
 attributes on a private environment. Ordinary shared vectors undergo
 copy-on-modify. Shared reference objects cannot be retagged.
 
+[live-attributes.R](tests/native-thread/live-attributes.R) checks named
+and partial attribute access, dimensions, dimension names, classes and
+nested replacement in both kinds of R closure. Ordinary vectors use
+their existing attributes. For a shared reference object the owner
+answers exact queries and provides stable attribute cells for list
+traversal. The test edits attributes during reads, then forces a joint
+collection. Helgrind and Memcheck both passed.
+
 **S3 dispatch.** `UseMethod` searches private caller frames, registered
 methods and the remaining search path in R's usual order. Direct map
 batches have the same lexical parent as `lapply` (the base namespace).
@@ -957,7 +965,7 @@ Both Helgrind and Memcheck reported zero errors on `live-dependencies`.
 Both Helgrind and Memcheck reported zero errors on `live-generations`.
 Memcheck reported zero errors on the expanded `live-boundaries` test.
 The full [native-thread suite](tests/native-thread/run.sh) passed all
-97 checks at `279238d573`, including the optional CRAN binary and export
+101 checks at `eabfc09218`, including the optional CRAN binary and export
 tests. Both detectors reported zero errors on concurrent cold package
 lookups and on the expanded S3 test.
 
