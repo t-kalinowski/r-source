@@ -38,7 +38,7 @@ static const CCODE worker_primitives[] =
     do_getRegNS, do_getNSRegistry, do_nextmethod, do_unclass,
     do_asCharacterFactor, do_primitive, do_get, do_mget, do_pos2env,
     do_as_environment, do_assign, do_list2env, do_remove, do_sys, do_matchcall,
-    do_vapply, do_asvector
+    do_vapply, do_asvector, do_substitute, do_expression, do_eval
 };
 #endif
 

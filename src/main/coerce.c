@@ -2850,7 +2850,12 @@ SEXP substitute(SEXP lang, SEXP rho)
 	return substitute(PREXPR(lang), rho);
     case SYMSXP:
 	if (rho != R_NilValue) {
-	    t = R_findVarInFrame( rho, lang);
+#ifdef R_LIVE_HEAP
+	    if (R_LIVE_FOREIGN(rho))
+		t = R_live_lookup(rho, lang, LIVE_SUBSTITUTE);
+	    else
+#endif
+		t = R_findVarInFrame(rho, lang);
 	    if (t != R_UnboundValue) {
 		if (TYPEOF(t) == PROMSXP) {
 		    do {
@@ -2934,7 +2939,7 @@ attribute_hidden SEXP substituteList(SEXP el, SEXP rho)
 attribute_hidden SEXP do_substitute(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     SEXP argList, env, s, t;
-    static SEXP do_substitute_formals = NULL;
+    static R_THREAD_LOCAL SEXP do_substitute_formals = NULL;
 
     if (do_substitute_formals == NULL)
 	do_substitute_formals = allocFormalsList2(install("expr"),

@@ -1127,6 +1127,11 @@ attribute_hidden void R_live_resolve(void *data)
         }
         if (kind != R_BindingTypeUnbound) {
             value = R_findVarInFrame(env, symbol);
+            if (job->mode == LIVE_SUBSTITUTE) {
+                /* Even a forced promise substitutes its original code. */
+                while (TYPEOF(value) == PROMSXP) value = PREXPR(value);
+                break;
+            }
             if (job->mode == LIVE_DOTS) {
                 if (value == R_MissingArg || TYPEOF(value) == DOTSXP) {
                     value = env;
@@ -1158,7 +1163,7 @@ attribute_hidden void R_live_resolve(void *data)
                 value == R_MissingArg) break;
             value = R_UnboundValue;
         }
-        if (job->mode == LIVE_FRAME) break;
+        if (job->mode == LIVE_FRAME || job->mode == LIVE_SUBSTITUTE) break;
     }
     if (job->mode == LIVE_DOTS && value == R_UnboundValue) value = R_EmptyEnv;
     if (value != R_UnboundValue) {

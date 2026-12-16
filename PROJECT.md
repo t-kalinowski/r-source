@@ -376,6 +376,13 @@ locations now use the executing stream. The complete call matches
 serial R with source retention on. `as.vector` leaves interned symbols
 intact and uses the ordinary list behavior. Both detectors passed.
 
+[live-eval.R](tests/native-thread/live-eval.R) checks `eval`, `evalq`,
+`eval.parent`, `expression` and `substitute` on worker frames and shared
+environments. To substitute a shared promise the session returns its
+original expression, even when the value is already known. This lookup
+has its own cache key. It bypasses neither the active binding restriction
+nor the write checks when the result is evaluated. Both detectors passed.
+
 `isNamespaceLoaded` and `loadedNamespaces` see the session registry.
 [live-packages.R](tests/native-thread/live-packages.R) compares direct
 calls and maps with exports from xfun, assertthat, magrittr
