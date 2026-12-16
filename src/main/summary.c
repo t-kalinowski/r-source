@@ -1259,9 +1259,10 @@ attribute_hidden SEXP do_pmin(SEXP call, SEXP op, SEXP args, SEXP rho)
     switch(anstype) {
     case INTSXP:
     {
-	int *r,  *ra = INTEGER(ans), tmp;
+	const int *r;
+	int *ra = INTEGER(ans), tmp;
 	PROTECT(x = coerceVector(CAR(args), anstype));
-	r = INTEGER(x);
+	r = INTEGER_RO(x);
 	n = XLENGTH(x);
 	xcopyIntegerWithRecycle(ra, r, 0, len, n);
 	UNPROTECT(1);
@@ -1269,7 +1270,7 @@ attribute_hidden SEXP do_pmin(SEXP call, SEXP op, SEXP args, SEXP rho)
 	    x = CAR(a);
 	    PROTECT(x = coerceVector(CAR(a), anstype));
 	    n = XLENGTH(x);
-	    r = INTEGER(x);
+	    r = INTEGER_RO(x);
 	    MOD_ITERATE1(len, n, i, i1, {
 		tmp = r[i1];
 		if(PRIMVAL(op) == 1) {
@@ -1292,16 +1293,17 @@ attribute_hidden SEXP do_pmin(SEXP call, SEXP op, SEXP args, SEXP rho)
 	break;
     case REALSXP:
     {
-	double *r, *ra = REAL(ans), tmp;
+	const double *r;
+	double *ra = REAL(ans), tmp;
 	PROTECT(x = coerceVector(CAR(args), anstype));
-	r = REAL(x);
+	r = REAL_RO(x);
 	n = XLENGTH(x);
 	xcopyRealWithRecycle(ra, r, 0, len, n);
 	UNPROTECT(1);
 	for(a = CDR(args); a != R_NilValue; a = CDR(a)) {
 	    PROTECT(x = coerceVector(CAR(a), anstype));
 	    n = XLENGTH(x);
-	    r = REAL(x);
+	    r = REAL_RO(x);
 	    MOD_ITERATE1(len, n, i, i1, {
 		tmp = r[i1];
 		if(PRIMVAL(op) == 1) {

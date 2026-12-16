@@ -2123,6 +2123,17 @@ R_InsertRestartHandlers(RCNTXT *cptr, const char *cname)
     addInternalRestart(cptr, cname);
 }
 
+#ifdef R_LIVE_HEAP
+static void live_default_warning(SEXP cond, SEXP msg, SEXP call)
+{
+    RLiveContext *ctx = R_live->context;
+    if (ctx->warn < 0) return;
+    if (ctx->warn >= 2)
+        errorcall(call, _("(converted from warning) %s"), translateChar(STRING_ELT(msg, 0)));
+    ctx->warnings = CONS(cond, ctx->warnings);
+}
+#endif
+
 attribute_hidden SEXP do_dfltWarn(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
@@ -2134,8 +2145,7 @@ attribute_hidden SEXP do_dfltWarn(SEXP call, SEXP op, SEXP args, SEXP rho)
        muffleWarning. Queue only the unhandled warning. */
     SEXP cond = CADDR(args);
     if (!inherits(cond, "condition")) error("invalid warning condition");
-    RLiveContext *ctx = R_live->context;
-    ctx->warnings = CONS(cond, ctx->warnings);
+    live_default_warning(cond, CAR(args), CADR(args));
 #else
     const char *msg = translateChar(STRING_ELT(CAR(args), 0));
     SEXP ecall = CADR(args);
@@ -2853,9 +2863,8 @@ void R_signalWarningCondition(SEXP cond)
        handler may instead take this private muffleWarning restart.
        No restart contains an address on the worker's C stack. */
     PROTECT(cond);
-    RLiveContext *ctx = R_live->context;
     if (R_HandlerStack == R_NilValue)
-        ctx->warnings = CONS(cond, ctx->warnings);
+        live_default_warning(cond, VECTOR_ELT(cond, 0), VECTOR_ELT(cond, 1));
     else {
         Rboolean visible = R_Visible;
         SEXP returned = PROTECT(R_ReturnedValue);
@@ -2870,7 +2879,7 @@ void R_signalWarningCondition(SEXP cond)
         if (!SETJMP(boundary.cjmpbuf)) {
             R_RestartStack = CONS(restart, R_RestartStack);
             R_signalCondition(cond, VECTOR_ELT(cond, 1), TRUE, FALSE);
-            ctx->warnings = CONS(cond, ctx->warnings);
+            live_default_warning(cond, VECTOR_ELT(cond, 0), VECTOR_ELT(cond, 1));
         }
         endcontext(&boundary);
         R_ReturnedValue = returned;

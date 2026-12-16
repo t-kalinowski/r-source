@@ -63,6 +63,48 @@ out <- observe(mtlapply(1:8, function(i) { warning("item ", i); i }))
 stopifnot(identical(out, as.list(1:8)),
           identical(sort(vapply(seen, conditionMessage, "")), paste0("item ", 1:8)))
 
+# A job starts in deferred mode independently of the session. Base
+# functions such as table() temporarily promote warnings to errors.
+policy <- function(mode) {
+    old <- options(warn = mode)
+    on.exit(options(old))
+    from_r <- tryCatch({ warning("in R"); TRUE }, error = conditionMessage)
+    from_c <- tryCatch(log(-1), error = conditionMessage)
+    handled <- tryCatch(warning("catch"), warning = conditionMessage)
+    current <- getOption("warn")
+    options(old)
+    list(old, from_r, from_c, handled, current, options("warn"))
+}
+jobs <- list(background(policy, 2L), background(policy, -1L))
+strict <- wait(jobs[[1L]])
+quiet <- wait(jobs[[2L]])
+stopifnot(identical(strict[[1L]], list(warn = 0L)),
+          grepl("converted from warning", strict[[2L]], fixed = TRUE),
+          grepl("converted from warning", strict[[3L]], fixed = TRUE),
+          identical(strict[[4L]], "catch"), identical(strict[[5L]], 2L),
+          identical(strict[[6L]], strict[[1L]]),
+          identical(quiet, list(list(warn = 0L), TRUE, NaN, "catch", -1L,
+                                list(warn = 0L))),
+          identical(getOption("warn"), 2L))
+stopifnot(identical(wait(background(getOption("warn"))), 0L))
+
+nest <- function() {
+    old <- options(warn = 2L)
+    nested <- function() {
+        local <- options(warn = -1L)
+        on.exit(options(local))
+        stop("nested")
+    }
+    invisible(tryCatch(nested(), error = identity))
+    strict <- options()$warn
+    muted <- suppressWarnings(log(-1))
+    converted <- tryCatch(warning(simpleWarning("custom")), error = conditionMessage)
+    options(old)
+    list(strict, muted, converted, options()$warn)
+}
+stopifnot(identical(wait(background(nest)),
+                    list(2L, NaN, "(converted from warning) custom", 0L)))
+
 # The result has no private pages of its own. Its warning must still
 # survive worker collections, a joint collection and publication.
 retain <- function(e, n) {

@@ -80,7 +80,7 @@ struct RLiveContext {
     struct R_PrintData *printing;
     struct RLiveEncoder *encoder;
     char *decimal;
-    int browse;
+    int browse, warn;
     uintptr_t start, cstack, oldlimit;
     Rboolean visible, suspended;
     bool warned_sequence;

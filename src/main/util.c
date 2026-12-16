@@ -2932,8 +2932,11 @@ attribute_hidden SEXP do_findinterval(SEXP call, SEXP op, SEXP args, SEXP rho)
 	error(_("invalid '%s' argument"), "rightmost.closed");
     if (si == NA_INTEGER)
     error(_("invalid '%s' argument"), "all.inside"); */
+    /* findInterval2 predates const in the public API. It only reads xt.
+       An ALTREP pointer request can allocate, including on the worker. */
+    double *rxt = (double *) REAL_RO(xt);
+    const double *rx = REAL_RO(x);
     SEXP ans = allocVector(INTSXP, nx);
-    double *rxt = REAL(xt), *rx = REAL(x);
     int ii = 1, mfl;
     if (chkNA)
       for(int i = 0; i < nx; i++) {

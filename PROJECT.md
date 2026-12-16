@@ -397,7 +397,12 @@ pairlist spine and retain the values. `getOption` consults the owner
 through the value cache. A one-million-element option returns with zero
 adopted bytes. Partial-match warning switches, like the expression
 limit, are evaluator settings captured at submission. Workers cannot
-change session options. Both detectors passed.
+change session options. Their local `warn` starts at zero. This lets
+`table()` set `warn = 2` around a factor conversion and restore its
+prior policy. Run local handlers before discarding, deferring or
+converting an unhandled warning to an error. `getOption("warn")` and
+`options()` report the job's policy. A lexical read of `.Options`
+still returns the actual session pairlist. Both detectors passed.
 
 [live-frames.R](tests/native-thread/live-frames.R) checks the worker's
 own `sys.*` stack, `match.call`, `rm` with dots and named `vapply`
@@ -886,6 +891,12 @@ and check that the input is unchanged. They exercise automatic and
 explicit row names, `head`, `tail`, `subset`, `transform`, `lengths` and
 factors in concurrent compiled and interpreted calls. Both detectors
 passed.
+
+[live-groups.R](tests/native-thread/live-groups.R) compares grouped
+data-frame and vector splits, `table` with missing values, numeric
+bins, `findInterval` and elementwise extrema with the serial results.
+It checks that shared compact inputs stay unexpanded on the session.
+Both detectors passed.
 
 **Attribute wrappers.** Adding names to a long vector can make R wrap
 the vector. Even a read-only pointer request can change which vector

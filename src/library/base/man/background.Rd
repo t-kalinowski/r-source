@@ -83,8 +83,12 @@ its own frames, install active and delayed bindings, lock them and
 return a closure over them. It cannot change a shared frame. A shared
 environment passed as an argument keeps its identity.
 \code{getOption} reads the session's values with the same caching rules
-as a free variable. Workers cannot change session options. The expression
-limit and partial matching warning settings are copied at submission.
+as a free variable, except for \code{warn}. Each direct invocation starts
+with \code{warn = 0L}. The worker may set this option locally. Negative
+values suppress unhandled warnings, values of two or more convert them
+to errors, and zero and one queue them for delivery at \code{wait}.
+Workers cannot change session options. The expression limit and partial
+matching warning settings are copied at submission.
 
 This experimental path supports a subset of base operations and requires
 \code{shared = TRUE}. It rejects reads of shared active bindings and
@@ -103,9 +107,13 @@ Ordinary errors and warnings run worker-local handlers. An uncaught
 error runs exit actions and retains its message and classes at \code{wait}.
 Unhandled warnings are delivered at the first session wait. Cancellation and
 unsupported runtime operations terminate evaluation directly.
-The worker can construct error messages from strings, integers and
-logical values. It leaves messages untranslated by default. Formatting
-double or complex numbers and deparsing expressions are unsupported.
+The worker can format numeric and complex values and deparse ordinary
+expressions. It leaves messages untranslated by default. Calls to
+\code{gc()} collect the invocation's private heap and report its usage.
+Both values of \code{full} collect its single generation. Verbose output
+is unsupported. GC torture settings also belong to one invocation.
+While direct jobs are active, the session cannot change the locale or
+reconfigure its ICU collator.
 Indexing a compact range does not expand it in the session. An operation
 requiring contiguous data can allocate a private buffer for the job.
 The session defers automatic compilation of uncompiled closures while
