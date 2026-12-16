@@ -1031,6 +1031,15 @@ The stock-built fixture returns the current worker frame and counts
 arguments. It rejects swapped conventions, a different name at the
 same address, wrong arity and stale handles without entering C.
 
+The first audited variadic routine is `stats::complete.cases`. It now
+builds against public headers and accesses dimensions with the typed
+element reader. An existing edge case compared the first row name of
+a zero-column data frame with the number of cases from another input.
+[live-cases.R](tests/native-thread/live-cases.R) reproduces that
+argument-order discrepancy, also observed on stock R. Both paths
+now check the length of the row names. Mixed columns, private GC
+torture and errors passed Helgrind and Memcheck.
+
 The public C functions in the [direct native contract](doc/native-threads.md#package-author-opt-in)
 now route through `R_live_api` when the worker TLS pointer is set.
 The partial link binds this table to the worker implementations. Inline

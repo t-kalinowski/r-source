@@ -339,6 +339,11 @@ static const R_FortranMethodDef FortEntries[] = {
 };
 
 #define EXTDEF(name, n)  {#name, (DL_FUNC) &name, n}
+const R_ExternalMethodDef attribute_visible R_ThreadSharedExternalMethods_v1[] = {
+    EXTDEF(compcases, -1),
+    {NULL, NULL, 0}
+};
+
 // These argument counts are not checked
 static const R_ExternalMethodDef ExtEntries[] = {
     EXTDEF(compcases, -1),

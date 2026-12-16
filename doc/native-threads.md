@@ -480,6 +480,8 @@ maintain mutable global tables. Its covariance and correlation
 code uses the public API to reach the worker's own protection stack.
 This supports `var`, `sd` and Pearson covariance and correlation.
 The QR solver in `.lm.fit`, `lm.fit` and `lm.wfit` uses private work arrays.
+The variadic `complete.cases` routine traverses its argument list in the
+worker and reads the original columns.
 After `set.seed()` in the job, the registered generators draw from a
 private stream. This includes normal, uniform, Poisson, binomial,
 gamma and multinomial draws. `GetRNGstate`, `unif_rand`, `norm_rand` and

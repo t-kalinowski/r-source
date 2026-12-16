@@ -22,7 +22,8 @@
 #include <config.h>
 #endif
 
-#include <Defn.h>
+#include <R.h>
+#include <Rinternals.h>
 
 #include "statsErr.h"
 
@@ -64,7 +65,7 @@ static void mark_missing(SEXP column, int *complete, int rows)
 	    if (STRING_ELT(column, i) == NA_STRING) complete[i % rows] = 0;
 	break;
     default:
-	error(R_MSG_type, R_typeToChar(column));
+	error(R_MSG_type, type2char(TYPEOF(column)));
     }
     UNPROTECT(1);
 }
@@ -85,8 +86,8 @@ SEXP compcases(SEXP args)
 		if (isMatrix(CAR(t))) {
 		    u = getAttrib(CAR(t), R_DimSymbol);
 		    if (len < 0)
-			len = INTEGER(u)[0];
-		    else if (len != INTEGER(u)[0])
+			len = INTEGER_ELT(u, 0);
+		    else if (len != INTEGER_ELT(u, 0))
 			goto bad;
 		}
 		else if (isVector(CAR(t))) {
@@ -96,7 +97,7 @@ SEXP compcases(SEXP args)
 			goto bad;
 		}
 		else
-		    error(R_MSG_type, R_typeToChar(CAR(t)));
+		    error(R_MSG_type, type2char(TYPEOF(CAR(t))));
 	}
 	/* FIXME : Need to be careful with the use of isVector() */
 	/* since this includes lists and expressions. */
@@ -110,8 +111,8 @@ SEXP compcases(SEXP args)
 		    if (isMatrix(VECTOR_ELT(t, it))) {
 			u = getAttrib(VECTOR_ELT(t, it), R_DimSymbol);
 			if (len < 0)
-			    len = INTEGER(u)[0];
-			else if (len != INTEGER(u)[0])
+			    len = INTEGER_ELT(u, 0);
+			else if (len != INTEGER_ELT(u, 0))
 			    goto bad;
 		    }
 		    else if (isVector(VECTOR_ELT(t, it))) {
@@ -128,7 +129,7 @@ SEXP compcases(SEXP args)
 		if (!isNull(u)) {
 		    if (len < 0)
 			len = LENGTH(u);
-		    else if (len != INTEGER(u)[0])
+		    else if (len != LENGTH(u))
 			goto bad;
 		}
 	    }
@@ -136,8 +137,8 @@ SEXP compcases(SEXP args)
 	else if (isMatrix(CAR(s))) {
 	    u = getAttrib(CAR(s), R_DimSymbol);
 	    if (len < 0)
-		len = INTEGER(u)[0];
-	    else if (len != INTEGER(u)[0])
+		len = INTEGER_ELT(u, 0);
+	    else if (len != INTEGER_ELT(u, 0))
 		goto bad;
 	}
 	else if (isVector(CAR(s))) {
@@ -147,7 +148,7 @@ SEXP compcases(SEXP args)
 		goto bad;
 	}
 	else
-	    error(R_MSG_type, R_typeToChar(CAR(s)));
+	    error(R_MSG_type, type2char(TYPEOF(CAR(s))));
     }
 
     if (len < 0)
