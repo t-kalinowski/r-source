@@ -27,7 +27,6 @@ struct RLiveJob {
     SEXP *borrowed;
     size_t count, slots;
     size_t lookups, peak_roots, collections, adopted_pages, adopted_bytes, bytecode;
-    int refresh;
     char *message;
     size_t capacity;
     int expressions;

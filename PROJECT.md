@@ -211,16 +211,18 @@ if a previous call found the same name in the shared cache.
    bindings only if reached. Treat `...` and `..n` as R argument mechanisms.
 4. Expire value and frame entries at the worker's periodic
    `R_thread_eval_interrupt`. Function entries can last for the invocation
-   so loops over local arguments keep their operators. Invalidate both
-   caches after a native pause. A session GC alone preserves the selected
-   pointers. The two 32-entry caches are private to one invocation.
+   so loops over local arguments keep their operators. Both caches
+   retain rooted values across a native pause. A binding can change,
+   but a previously selected value remains usable. The two 32-entry
+   caches are private to one invocation.
    Polling an R variable is unsuitable for application synchronization.
 
 Cache eviction only drops the cache's own reference. A worker may still
 have the old value on its stack or inside a local list. The session
 visits both at GC. It records distinct handoffs in a C table cleared
 on every session collection. `thread_info(job)[["peak_roots"]]` gives
-the high-water count. Entries alone no longer keep a value alive.
+the high-water count. A young pass promotes the entries. A joint trace
+keeps only reachable values.
 
 On fresh builds the same free-variable loop took 31.0 ms before caching
 and 1.6 ms after it (five warm batches, one job). Four jobs took 80.8 ms
@@ -585,8 +587,9 @@ a list and run GC before returning. The worker must publish its own
 reference to that child. A safe point for a native writer is stricter
 than one for GC. No worker may resume with an invalidated data pointer,
 length or binding location. Finish such a read section first, servicing
-pending worker requests as needed to reach that boundary. Invalidate
-lookup caches on resumption. Reject a reentrant wait for parked work.
+pending worker requests as needed to reach that boundary. No cache stores
+a raw payload pointer or binding location. Reject a reentrant wait for
+parked work.
 
 **Worker native calls.** Today's direct primitive gate in
 [live.c](src/main/live.c) excludes `.Call`. The existing
@@ -671,8 +674,11 @@ native frame. Helgrind reported zero errors. See the
 The [blocking test](tests/native-thread/integration/direct-loop.R) timed
 out with stock later even with both descriptors watched. It passed
 three times with the patch built by stock R. One instrumented run
-needed 43,440 watcher registrations for 40,960 additions. Inspect
-native cache invalidation before using this in a server.
+needed 43,440 watcher registrations for 40,960 additions. Clearing the
+cache at every native return also cleared an answer delivered during
+that callback. Preserving rooted values across the pause reduced this
+to 116–130 registrations in five runs. The fixture now compares lookup
+counts with and without a blocking host and gets the same count.
 
 ## Where to resume
 

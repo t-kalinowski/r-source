@@ -163,14 +163,16 @@ static void wait_for_activity(void *data) {
     poll(p, 1, 5000);
 }
 
-static SEXP native_idle(SEXP fd, SEXP submit) {
+static SEXP native_idle(SEXP fd, SEXP submit, SEXP ready) {
     typedef int (*host_wait)(void (*)(void *), void *);
     host_wait idle = (host_wait) R_GetCCallable("base", "R_ThreadWait_v1");
     struct pollfd p = { Rf_asInteger(fd), POLLIN, 0 };
     SEXP result = PROTECT(native_callback(submit));
-    if (!idle(wait_for_activity, &p))
-        Rf_error("cannot release an enclosing native scope");
-    if (!(p.revents & POLLIN)) Rf_error("no pool activity during native wait");
+    do {
+        if (!idle(wait_for_activity, &p))
+            Rf_error("cannot release an enclosing native scope");
+        if (!(p.revents & POLLIN)) Rf_error("no pool activity during native wait");
+    } while (ready != R_NilValue && !Rf_asLogical(native_callback(ready)));
     UNPROTECT(1);
     return result;
 }
@@ -193,7 +195,7 @@ static SEXP native_lazy_list(SEXP n, SEXP fun) {
 static const R_CallMethodDef methods[] = {
     {"native_lazy_list", (DL_FUNC) &native_lazy_list, 2},
     {"native_readable", (DL_FUNC) &native_readable, 1},
-    {"native_idle", (DL_FUNC) &native_idle, 2},
+    {"native_idle", (DL_FUNC) &native_idle, 3},
     {"native_mutate", (DL_FUNC) &native_mutate, 2},
     {"native_replace_strings", (DL_FUNC) &native_replace_strings, 1},
     {"native_clear_first", (DL_FUNC) &native_clear_first, 1},

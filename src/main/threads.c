@@ -184,7 +184,6 @@ attribute_hidden int R_live_jobs;
 static int live_readers, servicing, pause_depth;
 static int joint_required;
 static size_t young_collections, joint_collections;
-static unsigned long native_epoch;
 static atomic_int live_paused, requests_pending, publication_pending;
 static RLiveJob *requests;
 static pthread_cond_t live_wake = PTHREAD_COND_INITIALIZER;
@@ -641,12 +640,10 @@ attribute_hidden void R_live_service(void)
 
 static void park_locked(RLiveJob *job)
 {
-    unsigned long before = native_epoch;
     --live_readers;
     pthread_cond_signal(&main_wake);
     while (job->pending || live_paused)
         pthread_cond_wait(&live_wake, &pool_mutex);
-    if (native_epoch != before) job->refresh = 1;
     ++live_readers;
 }
 
@@ -695,12 +692,9 @@ attribute_hidden void R_live_resume(Rboolean mutated)
 {
     if (!pause_depth || --pause_depth) return;
     pthread_mutex_lock(&pool_mutex);
-    /* GC preserves addresses and bindings. Reentrant native code can
-       change them while a reader waits for a lookup response. */
-    if (mutated) {
-        ++native_epoch;
-        joint_required = R_live_jobs != 0;
-    }
+    /* Borrowed values remain rooted even after a binding changes.
+       A native write may still have severed an edge below a root. */
+    if (mutated) joint_required = R_live_jobs != 0;
     live_paused = 0;
     pthread_cond_broadcast(&live_wake);
     dispatch_locked();

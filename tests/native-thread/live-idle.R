@@ -15,6 +15,23 @@ job <- native_idle(fd, function() {
 thread_poll()
 stopifnot(identical(wait(job), 42L), thread_info(job)[["lookups"]] > 0)
 
+# Every transfer passes through the host's native wait. Looking up a
+# function once must suffice across trips to this loop.
+calculate <- function(n, weight) {
+    total <- 0
+    for (i in seq_len(n)) total <- total + weight
+    total
+}
+control <- background(calculate, 4096L, 2)
+stopifnot(identical(wait(control), 8192))
+hosted <- native_idle(fd, function() job <<- background(calculate, 4096L, 2),
+                      function() {
+                          thread_poll()
+                          resolved(job)
+                      })
+stopifnot(identical(wait(hosted), 8192),
+          thread_info(hosted)[["lookups"]] == thread_info(control)[["lookups"]])
+
 # No native caller may give up an outer scope's writable pointers.
 job <- NULL
 problem <- tryCatch(native_callback(function() {

@@ -4,7 +4,7 @@ native_clear_first <- function(x) invisible(.Call(C_native_clear_first, x))
 native_materialized <- function(x) .Call(C_native_materialized, x)
 native_callback <- function(f) .Call(C_native_callback, f)
 native_readable <- function(fd) .Call(C_native_readable, fd)
-native_idle <- function(fd, submit) .Call(C_native_idle, fd, submit)
+native_idle <- function(fd, submit, ready = NULL) .Call(C_native_idle, fd, submit, ready)
 native_lazy_list <- function(n, fun) .Call(C_native_lazy_list, as.integer(n), fun)
 native_custom_vector <- function(n = 4096L, failure = c("none", "null", "error")) {
     failure <- match.arg(failure)

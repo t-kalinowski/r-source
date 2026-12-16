@@ -51,12 +51,6 @@ attribute_hidden void R_live_checkpoint(void)
 {
     if (R_live_cancelled(R_live->job))
         R_live_fail("background computation cancelled");
-    if (R_live->job->refresh) {
-        RLiveContext *c = R_live->context;
-        memset(c->functions, 0, sizeof(c->functions));
-        memset(c->values, 0, sizeof(c->values));
-        R_live->job->refresh = 0;
-    }
 }
 
 attribute_hidden void R_thread_eval_interrupt(struct RCNTXT *owner)
@@ -155,7 +149,6 @@ attribute_hidden SEXP R_live_lookup(SEXP env, SEXP symbol, RLiveLookup mode)
     R_live_request(job);
     if (!job->failure && job->value != R_UnboundValue && job->value != R_MissingArg)
         cache[i] = (RLiveBinding){env, symbol, job->value, mode};
-    /* A native pause during the request invalidates this answer too. */
     R_live_checkpoint();
     if (job->failure)
         R_live_fail("%s '%s' in a shared-heap worker", job->failure,

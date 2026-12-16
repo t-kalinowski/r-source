@@ -6,7 +6,9 @@ loop <- create_loop(parent = NULL)
 events <- thread_events()
 pool <- thread_event_fd()
 answers <- list()
+registrations <- 0L
 watch <- function() {
+    registrations <<- registrations + 1L
     later_fd(function(ready) {
         stopifnot(any(ready))
         thread_poll()
@@ -27,5 +29,6 @@ later(function() {
 while (length(answers) < 4L)
     stopifnot(run_now(5, loop = loop))
 stopifnot(!events$pending(), identical(sort(unlist(answers)), (1:4) * 8192))
+stopifnot(registrations < sum(1:4) * 4096L / 8L)
 destroy_loop(loop)
-cat("Direct jobs wake a blocking later loop for lookup and completion\n")
+cat("Direct jobs finished with", registrations, "watcher registrations\n")
