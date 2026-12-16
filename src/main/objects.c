@@ -546,12 +546,7 @@ int usemethod(const char *generic, SEXP obj, SEXP call, SEXP args,
 NORET attribute_hidden 
 SEXP do_usemethod(SEXP call, SEXP op, SEXP args, SEXP env)
 {
-    static R_THREAD_LOCAL SEXP do_usemethod_formals = NULL;
-    if (do_usemethod_formals == NULL)
-	do_usemethod_formals = allocFormalsList2(install("generic"),
-						 install("object"));
-
-    SEXP argList = PROTECT(matchArgs_NR(do_usemethod_formals, args, call));
+    SEXP argList = PROTECT(matchArgs_NR(R_primitive_formals.usemethod_args, args, call));
     if (CAR(argList) == R_MissingArg)
 	errorcall(call, _("there must be a 'generic' argument"));
     // else

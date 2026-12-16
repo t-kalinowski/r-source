@@ -425,9 +425,13 @@ Keep the two builds of the same evaluator sources for now.
 This keeps the serial evaluator and existing exported data symbols usable
 by old packages. It does **not** make a C static private to each worker.
 Audit writable statics and unresolved references in `evaluator.o` from
-each admitted primitive. For example, `do_log_formals` uses thread-local
-storage and needs session-owned formals that outlive a job. Thread-local
-storage alone would still leave a dangling pointer into a previous heap.
+each admitted primitive. For example, primitive argument lists outlive a
+worker heap. [InitPrimitiveFormals](src/main/names.c) now preserves one
+immutable set at session startup. This removes a request type and cuts
+static TLS per libR from 152 to 112 bytes on this build. The first
+named `log` call in [live-calls.R](tests/native-thread/live-calls.R)
+now makes the same two lexical lookups as a warm call, down from four
+requests on a fresh worker.
 
 **Messages.** Ordinary `stop("item ", 3L, " failed")` now runs the base
 R message builder, including dots, `lapply`, character coercion, `unlist`

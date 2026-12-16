@@ -7,7 +7,7 @@
 
 typedef enum {
     LIVE_FRAME, LIVE_VALUE, LIVE_FUNCTION, LIVE_DOTS, LIVE_PROMISE,
-    LIVE_INSTALL, LIVE_STRING, LIVE_FORMALS, LIVE_RESOLVED, LIVE_STATUS, LIVE_WAIT,
+    LIVE_INSTALL, LIVE_STRING, LIVE_RESOLVED, LIVE_STATUS, LIVE_WAIT,
     LIVE_STORAGE, LIVE_MISSING, LIVE_PARENT, LIVE_ATTRIBUTE, LIVE_NATIVE,
     LIVE_FRAME_SIZE, LIVE_FRAME_NAMES, LIVE_ATTRIBUTES, LIVE_S4, LIVE_EXISTS,
     LIVE_SUBSTITUTE, LIVE_ENV_LOCKED, LIVE_BINDING_LOCKED, LIVE_BINDING_ACTIVE,
@@ -47,7 +47,6 @@ struct RLiveJob {
        is asleep. No worker stack or worker-owned node crosses this edge. */
     RLiveLookup mode;
     SEXP env, symbol, value; /* LIVE_PROMISE uses the promise as the key */
-    SEXP formal_tags[6]; /* allocFormalsList2 through allocFormalsList6 */
     const char *text;
     int length;
     cetype_t encoding;

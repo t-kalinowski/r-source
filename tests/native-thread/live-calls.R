@@ -1,4 +1,15 @@
-options(threads.direct = TRUE, threads = 3L, warn = 2)
+options(threads.direct = TRUE, threads = 1L, warn = 2)
+
+# Even the first named call on a pool thread should only need its
+# lexical lookups. Matching primitive arguments needs no new symbols.
+log2_named <- compiler::cmpfun(function(y) log(base = 2, x = y))
+for (i in 1:2) {
+    job <- background(log2_named, 4)
+    stopifnot(identical(wait(job), 2))
+    info <- thread_info(job)
+    stopifnot(info[["requests"]] == info[["lookups"]])
+}
+options(threads = 3L)
 
 build <- function(i) {
     local <- new.env(parent = emptyenv())

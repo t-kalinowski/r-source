@@ -2520,7 +2520,6 @@ static bool anyNA(SEXP call, SEXP op, SEXP args, SEXP env)
 attribute_hidden SEXP do_anyNA(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     SEXP ans;
-    static SEXP do_anyNA_formals = NULL;
 
     if (length(args) < 1 || length(args) > 2)
 	errorcall(call, "anyNA takes 1 or 2 arguments");
@@ -2536,10 +2535,7 @@ attribute_hidden SEXP do_anyNA(SEXP call, SEXP op, SEXP args, SEXP rho)
 	/* This is a primitive, so we manage argument matching ourselves.
 	   But this takes a little time.
 	 */
-	if (do_anyNA_formals == NULL)
-	    do_anyNA_formals = allocFormalsList2(install("x"),
-						 R_RecursiveSymbol);
-	PROTECT(args = matchArgs_NR(do_anyNA_formals, args, call));
+	PROTECT(args = matchArgs_NR(R_primitive_formals.anyna_args, args, call));
 	if(CADR(args) ==  R_MissingArg) SETCADR(args, ScalarLogical(FALSE));
 	ans = ScalarLogical(anyNA(call, op, args, rho));
 	UNPROTECT(1);
@@ -2939,14 +2935,9 @@ attribute_hidden SEXP substituteList(SEXP el, SEXP rho)
 attribute_hidden SEXP do_substitute(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     SEXP argList, env, s, t;
-    static R_THREAD_LOCAL SEXP do_substitute_formals = NULL;
-
-    if (do_substitute_formals == NULL)
-	do_substitute_formals = allocFormalsList2(install("expr"),
-						  install("env"));
 
     /* argument matching */
-    PROTECT(argList = matchArgs_NR(do_substitute_formals, args, call));
+    PROTECT(argList = matchArgs_NR(R_primitive_formals.substitute_args, args, call));
 
     /* set up the environment for substitution */
     if (CADR(argList) == R_MissingArg)

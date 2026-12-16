@@ -1728,19 +1728,14 @@ static R_INLINE SEXP match_round_gen_args(SEXP args, SEXP call)
 #ifdef OPTIMIZE_MATCH
     // for now this optimization is worth while to avoid matchArgs
     // overhead in common cases
-    static SEXP R_x_Symbol = NULL;
-    if (R_x_Symbol == NULL)
-        R_x_Symbol = install("x");
+    SEXP R_x_Symbol = TAG(R_primitive_formals.round_args);
     if (args != R_NilValue &&           // at least one arg
         TAG(args) == R_NilValue &&      // first arg is not named
         TAG(CDR(args)) != R_x_Symbol && // second arg, if any, is not named 'x'
         CDDR(args) == R_NilValue)       // not more than two arguments
         return args;
 #endif
-    static SEXP round_gen_formals = NULL;
-    if (round_gen_formals == NULL)
-        round_gen_formals = allocFormalsList2(install("x"), R_DotsSymbol);
-    args = matchArgs_NR(round_gen_formals, args, call);
+    args = matchArgs_NR(R_primitive_formals.round_args, args, call);
 
     // merge ... result back into args
     SEXP rest = CADR(args);
@@ -1771,11 +1766,7 @@ static R_INLINE SEXP match_Math2_dflt_args(SEXP args, SEXP call)
              TAG(CDR(args)) == R_NilValue)
         return args;
 #endif
-    static SEXP do_Math2_dflt_formals = NULL;
-    if (do_Math2_dflt_formals == NULL)
-        do_Math2_dflt_formals = allocFormalsList2(install("x"),
-                                                  install("digits"));
-    return matchArgs_NR(do_Math2_dflt_formals, args, call);
+    return matchArgs_NR(R_primitive_formals.math2_args, args, call);
 }
 
 /* The S4 Math2 group, round and signif */
@@ -1905,12 +1896,7 @@ attribute_hidden SEXP do_log_builtin(SEXP call, SEXP op, SEXP args, SEXP env)
 	}
     }
 
-    static R_THREAD_LOCAL SEXP do_log_formals = NULL;
-    static R_THREAD_LOCAL SEXP R_x_Symbol = NULL;
-    if (do_log_formals == NULL) {
-	R_x_Symbol = install("x");
-	do_log_formals = allocFormalsList2(R_x_Symbol, R_BaseSymbol);
-    }
+    SEXP R_x_Symbol = TAG(R_primitive_formals.log_args);
 
     if (n == 1) {
 	if (CAR(args) == R_MissingArg ||
@@ -1930,7 +1916,7 @@ attribute_hidden SEXP do_log_builtin(SEXP call, SEXP op, SEXP args, SEXP env)
 	/* match argument names if supplied */
 	/* will signal an error unless there are one or two arguments */
 	/* after the match, length(args) will be 2 */
-	PROTECT(args = matchArgs_NR(do_log_formals, args, call));
+	PROTECT(args = matchArgs_NR(R_primitive_formals.log_args, args, call));
 
 	if(CAR(args) == R_MissingArg)
 	    R_MissingArgError_c("x", call, "log2Error");

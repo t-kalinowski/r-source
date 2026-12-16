@@ -635,7 +635,6 @@ attribute_hidden SEXP do_rep(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     SEXP ans, x, times = R_NilValue;
     R_xlen_t i, lx, len = NA_INTEGER, each = 1, nt;
-    static SEXP do_rep_formals = NULL;
 
     /* includes factors, POSIX[cl]t, Date */
     /* DispatchOrEval internal generic: rep */
@@ -649,11 +648,7 @@ attribute_hidden SEXP do_rep(SEXP call, SEXP op, SEXP args, SEXP rho)
        so we manage the argument matching ourselves.  We pretend this is
        rep(x, times, length.out, each, ...)
     */
-    if (do_rep_formals == NULL)
-	do_rep_formals = allocFormalsList5(install("x"), install("times"),
-					   install("length.out"),
-					   install("each"), R_DotsSymbol);
-    PROTECT(args = matchArgs_NR(do_rep_formals, args, call));
+    PROTECT(args = matchArgs_NR(R_primitive_formals.rep_args, args, call));
 
     x = CAR(args);
     /* supported in R 2.15.x */
@@ -813,12 +808,7 @@ attribute_hidden SEXP do_seq(SEXP call, SEXP op, SEXP args, SEXP rho)
        We pretend this is
        seq.int(from, to, by, length.out, along.with, ...)
     */
-    static SEXP do_seq_formals = NULL;
-    if (do_seq_formals == NULL)
-	do_seq_formals = allocFormalsList6(install("from"), install("to"),
-					   install("by"), install("length.out"),
-					   install("along.with"), R_DotsSymbol);
-    PROTECT(args = matchArgs_NR(do_seq_formals, args, call));
+    PROTECT(args = matchArgs_NR(R_primitive_formals.seq_args, args, call));
 
     from = CAR(args); args = CDR(args);
     to   = CAR(args); args = CDR(args);

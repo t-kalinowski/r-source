@@ -1513,13 +1513,8 @@ attribute_hidden SEXP do_attr(SEXP call, SEXP op, SEXP args, SEXP env)
     const char *str;
     int nargs = length(args), exact = 0;
     enum { NONE, PARTIAL, PARTIAL2, FULL } match = NONE;
-    static SEXP do_attr_formals = NULL;
 
-    if (do_attr_formals == NULL)
-	do_attr_formals = allocFormalsList3(install("x"), install("which"),
-					    R_ExactSymbol);
-
-    argList = matchArgs_NR(do_attr_formals, args, call);
+    argList = matchArgs_NR(R_primitive_formals.attr_args, args, call);
 
     if (nargs < 2 || nargs > 3)
 	errorcall(call, "either 2 or 3 arguments are required");
@@ -1699,7 +1694,6 @@ attribute_hidden SEXP do_attrgets(SEXP call, SEXP op, SEXP args, SEXP env)
 	return obj;
     }
     else { // attr(obj, "name") <- value :
-	static SEXP do_attrgets_formals = NULL;
 	obj = CAR(args);
 	if (MAYBE_SHARED(obj) ||
 	    ((! IS_ASSIGNMENT_CALL(call)) && MAYBE_REFERENCED(obj)))
@@ -1708,10 +1702,7 @@ attribute_hidden SEXP do_attrgets(SEXP call, SEXP op, SEXP args, SEXP env)
 	    PROTECT(obj);
 
 	/* argument matching */
-	if (do_attrgets_formals == NULL)
-	    do_attrgets_formals = allocFormalsList3(install("x"), install("which"),
-						    install("value"));
-	SEXP argList = matchArgs_NR(do_attrgets_formals, args, call);
+	SEXP argList = matchArgs_NR(R_primitive_formals.attrgets_args, args, call);
 	PROTECT(argList);
 	SEXP name = CADR(argList);
 	SEXP val = CADDR(argList);

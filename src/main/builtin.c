@@ -162,15 +162,10 @@ attribute_hidden SEXP do_onexit(SEXP call, SEXP op, SEXP args, SEXP rho)
     SEXP code, oldcode, argList;
     int addit = FALSE;
     int after = TRUE;
-    static R_THREAD_LOCAL SEXP do_onexit_formals = NULL;
 
     checkArity(op, args);
-    if (do_onexit_formals == NULL)
-        do_onexit_formals = allocFormalsList3(install("expr"),
-                                              install("add"),
-                                              install("after"));
 
-    PROTECT(argList =  matchArgs_NR(do_onexit_formals, args, call));
+    PROTECT(argList = matchArgs_NR(R_primitive_formals.onexit_args, args, call));
     if (CAR(argList) == R_MissingArg) code = R_NilValue;
     else code = CAR(argList);
 

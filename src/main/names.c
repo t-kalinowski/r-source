@@ -1235,6 +1235,31 @@ static SEXP mkSymMarker(SEXP pname)
     return ans;
 }
 
+#ifndef R_SUBINTERPRETER
+attribute_hidden struct RPrimitiveFormals R_primitive_formals;
+
+/* Argument matching only reads these lists. Allocate and preserve one
+   copy per session, before an evaluator can start using the symbols. */
+static void InitPrimitiveFormals(void)
+{
+    SEXP x = install("x"), expr = install("expr"), which = install("which");
+    struct RPrimitiveFormals *f = &R_primitive_formals;
+    f->log_args = allocFormalsList2(x, R_BaseSymbol);
+    f->onexit_args = allocFormalsList3(expr, install("add"), install("after"));
+    f->usemethod_args = allocFormalsList2(install("generic"), install("object"));
+    f->substitute_args = allocFormalsList2(expr, install("env"));
+    f->attr_args = allocFormalsList3(x, which, R_ExactSymbol);
+    f->attrgets_args = allocFormalsList3(x, which, install("value"));
+    f->rep_args = allocFormalsList5(x, install("times"), install("length.out"),
+                                    install("each"), R_DotsSymbol);
+    f->seq_args = allocFormalsList6(install("from"), install("to"), install("by"),
+                                    install("length.out"), install("along.with"), R_DotsSymbol);
+    f->anyna_args = allocFormalsList2(x, R_RecursiveSymbol);
+    f->round_args = allocFormalsList2(x, R_DotsSymbol);
+    f->math2_args = allocFormalsList2(x, install("digits"));
+}
+#endif
+
 /* initialize the symbol table */
 attribute_hidden void InitNames(void)
 {
@@ -1268,6 +1293,9 @@ attribute_hidden void InitNames(void)
     /* Set up a set of globals so that a symbol table search can be
        avoided when matching something like dim or dimnames. */
     SymbolShortcuts();
+#ifndef R_SUBINTERPRETER
+    InitPrimitiveFormals();
+#endif
 
     /*  Builtin Functions */
     for (int i = 0; R_FunTab[i].name; i++) installFunTab(i);

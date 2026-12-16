@@ -1838,6 +1838,13 @@ int Rf_asLogical2(SEXP x, int checking, SEXP call);
 typedef enum { iSILENT, iWARN, iERROR } warn_type;
 
 /* Other Internally Used Functions, excluding those which are inline-able*/
+/* Immutable primitive argument names, shared with the worker evaluator. */
+struct RPrimitiveFormals {
+    SEXP log_args, onexit_args, usemethod_args, substitute_args;
+    SEXP attr_args, attrgets_args, rep_args, seq_args, anyna_args;
+    SEXP round_args, math2_args;
+};
+extern attribute_hidden struct RPrimitiveFormals R_primitive_formals;
 SEXP Rf_applyClosure(SEXP, SEXP, SEXP, SEXP, SEXP, Rboolean);
 void Rf_addMissingVarsToNewEnv(SEXP, SEXP);
 SEXP Rf_allocFormalsList2(SEXP sym1, SEXP sym2);
