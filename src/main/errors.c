@@ -1240,6 +1240,11 @@ attribute_hidden SEXP do_gettext(SEXP call, SEXP op, SEXP args, SEXP rho)
 
     if(!isString(string)) error(_("invalid '%s' value"), "string");
 
+#ifdef R_LIVE_HEAP
+    /* Do not walk the session's mutable namespace chain to infer a
+       translation domain. A direct call reports its original message. */
+    if (isNull(CAR(args))) return string;
+#endif
     const char * domain = determine_domain_gettext(CAR(args), /*up*/TRUE);
 
     if(domain && strlen(domain)) {

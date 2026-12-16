@@ -298,6 +298,9 @@ attribute_hidden Rcomplex ComplexFromString(SEXP x, int *warn)
 
 attribute_hidden SEXP StringFromLogical(int x)
 {
+#ifdef R_LIVE_HEAP
+    return x == NA_LOGICAL ? NA_STRING : mkChar(x ? "TRUE" : "FALSE");
+#else
     static SEXP lglcache = NULL;
     if (x == NA_LOGICAL) return NA_STRING;
     if (lglcache == NULL) {
@@ -307,15 +310,23 @@ attribute_hidden SEXP StringFromLogical(int x)
 	SET_STRING_ELT(lglcache, 1, mkChar("TRUE"));
     }
     return STRING_ELT(lglcache, x ? 1 : 0);
+#endif
 }
 
 /* The conversions for small non-negative integers are saved in a cache. */
 #define SFI_CACHE_SIZE 512
+#ifndef R_LIVE_HEAP
 static SEXP sficache = NULL;
+#endif
 
 attribute_hidden SEXP StringFromInteger(int x, int *warn)
 {
     if (x == NA_INTEGER) return NA_STRING;
+#ifdef R_LIVE_HEAP
+    char buf[16];
+    snprintf(buf, sizeof(buf), "%d", x);
+    return mkChar(buf);
+#else
     else if (x >= 0 && x < SFI_CACHE_SIZE) {
 	if (sficache == NULL) {
 	    sficache = allocVector(STRSXP, SFI_CACHE_SIZE);
@@ -335,6 +346,7 @@ attribute_hidden SEXP StringFromInteger(int x, int *warn)
 	formatInteger(&x, 1, &w);
 	return mkChar(EncodeInteger(x, w));
     }
+#endif
 }
 
 // dropTrailing0 and StringFromReal moved to printutils.c
@@ -1175,6 +1187,12 @@ SEXP coerceVector(SEXP v, SEXPTYPE type)
     if (TYPEOF(v) == type)
 	return v;
 
+#ifdef R_LIVE_HEAP
+    /* Avoid the session's printer, deparser and deferred string class. */
+    if (type == STRSXP && TYPEOF(v) != INTSXP && TYPEOF(v) != LGLSXP &&
+        TYPEOF(v) != RAWSXP && TYPEOF(v) != SYMSXP && v != R_NilValue)
+        R_live_fail("cannot format '%s' in a shared-heap worker", R_typeToChar(v));
+#endif
     SEXP ans = R_NilValue;	/* -Wall */
     if (ALTREP(v)) {
 	PROTECT(v); /* the methods should protect, but ... */
@@ -1292,6 +1310,7 @@ SEXP coerceVector(SEXP v, SEXPTYPE type)
 	case RAWSXP:
 	    ans = coerceToRaw(v);	    break;
 	case STRSXP:
+#ifndef R_LIVE_HEAP
 	    if (ATTRIB(v) == R_NilValue)
 		switch(TYPEOF(v)) {
 		case INTSXP:
@@ -1300,6 +1319,7 @@ SEXP coerceVector(SEXP v, SEXPTYPE type)
 		    UNPROTECT(1); /* v */
 		    return ans;
 		}
+#endif
 	    ans = coerceToString(v);	    break;
 	case EXPRSXP:
 	    ans = coerceToExpression(v);    break;
@@ -2209,6 +2229,7 @@ attribute_hidden SEXP do_isvector(SEXP call, SEXP op, SEXP args, SEXP rho)
 
     if (LOGICAL0(ans)[0]) {
       bool IS_vector = false;
+#ifndef R_LIVE_HEAP
       MAYBE_CACHE_DO_IS_AS_VECTORS_EXPERI;
       if(do_is_as_vector_experiments) {
 	if((IS_vector = any && isVectorList(x) && OBJECT(x))) {
@@ -2221,6 +2242,7 @@ attribute_hidden SEXP do_isvector(SEXP call, SEXP op, SEXP args, SEXP rho)
 	  UNPROTECT(1);
 	}
       }
+#endif
       if(IS_vector) {
 	  // list or expression w/ is.object() and no dim(): stay TRUE
       } else if (ATTRIB(x) != R_NilValue) {

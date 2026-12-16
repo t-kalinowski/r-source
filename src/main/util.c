@@ -250,7 +250,16 @@ SEXPTYPE str2type(const char *s)
     return (SEXPTYPE) -1;
 }
 
-static struct {
+/* Initialized once during session startup. Both evaluators must see
+   the same preserved strings and symbols. */
+#ifdef R_LIVE_HEAP
+extern attribute_hidden
+#elif defined(R_LIVE_OWNER)
+attribute_hidden
+#else
+static
+#endif
+struct RTypeEntry {
     const char *cstrName;
     SEXP rcharName;
     SEXP rstrName;

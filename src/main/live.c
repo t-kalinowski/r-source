@@ -27,7 +27,9 @@ static const CCODE worker_primitives[] =
     do_length, do_math1, do_log, do_log1arg, do_summary, do_abs, do_makelist,
     do_subset, do_subset2, do_subset3, do_subassign, do_subassign2,
     do_subassign3, do_is, do_isna, do_isfinite, do_makevector, do_newenv,
-    do_envir, do_stop
+    do_envir, do_stop, do_dotsLength, do_dotsNames, do_dotsElt, do_lapply,
+    do_isvector, do_typeof, do_inherits, do_asatomic, do_islistfactor,
+    do_unlist, do_paste, do_gettext
 };
 #endif
 
@@ -39,6 +41,11 @@ static const CCODE worker_primitives[] =
 
 attribute_hidden _Thread_local RLiveInterpreter *R_live;
 attribute_hidden R_THREAD_LOCAL struct RCNTXT *R_thread_pointer_owner;
+
+/* The parser's constructors allocate on the session heap. The worker
+   evaluator only needs logical values and can use the shared constants. */
+SEXP mkTrue(void) { return R_TrueValue; }
+SEXP mkFalse(void) { return R_FalseValue; }
 
 attribute_hidden void R_live_checkpoint(void)
 {

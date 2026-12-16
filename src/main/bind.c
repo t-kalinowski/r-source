@@ -31,7 +31,7 @@
 #define imax2(x, y) ((x < y) ? y : x)
 
 #include "RBufferUtils.h"
-static R_StringBuffer cbuff = {NULL, 0, MAXELTSIZE};
+static R_THREAD_LOCAL R_StringBuffer cbuff = {NULL, 0, MAXELTSIZE};
 
 #include "duplicate.h"
 

@@ -36,7 +36,7 @@
 
 #include "Print.h"
 #include "RBufferUtils.h"
-static R_StringBuffer cbuff = {NULL, 0, MAXELTSIZE};
+static R_THREAD_LOCAL R_StringBuffer cbuff = {NULL, 0, MAXELTSIZE};
 
 #ifndef HAVE_STPCPY
 static char *R_stpcpy(char *dest, const char *src)
@@ -96,7 +96,9 @@ attribute_hidden SEXP do_paste(SEXP call, SEXP op, SEXP args, SEXP env)
 
     /* We use formatting and so we must initialize printing. */
 
+#ifndef R_LIVE_HEAP
     PrintDefaults();
+#endif
 
     /* Check the arguments */
 

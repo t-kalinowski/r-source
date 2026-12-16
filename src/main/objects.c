@@ -1084,6 +1084,10 @@ attribute_hidden SEXP do_inherits(SEXP call, SEXP op, SEXP args, SEXP env)
     SEXP what = CADR(args);
     SEXP which = CADDR(args);
 
+#ifdef R_LIVE_HEAP
+    if (IS_S4_OBJECT(x) || (OBJECT(what) && TYPEOF(what) != STRSXP))
+        R_live_fail("cannot use class definitions in a shared-heap worker");
+#endif
     if (OBJECT(what) && TYPEOF(what) != STRSXP) {
 	SEXP name = nameOfClass(what, env);
 	if (name != R_NilValue) {

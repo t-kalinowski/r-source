@@ -270,6 +270,21 @@ each admitted primitive. For example, `do_log_formals` uses thread-local
 storage and needs session-owned formals that outlive a job. Thread-local
 storage alone would still leave a dangling pointer into a previous heap.
 
+**Messages.** Ordinary `stop("item ", 3L, " failed")` now runs the base
+R message builder, including dots, `lapply`, character coercion, `unlist`
+and `paste`. The worker reads the session's initialized type table. String
+scratch buffers are thread-local and integer and logical formatting bypass
+the session caches. Workers leave the message untranslated when no domain
+is supplied. Formatting doubles, complex numbers or language objects is
+still excluded until the relevant print and deparse state is isolated.
+
+[live-messages.R](tests/native-thread/live-messages.R) also caught
+an indirect call into the session allocator. `inherits()` used the parser's
+`mkFalse` to allocate a logical scalar. Helgrind showed conflicts on
+the session generation lists and allocation counters. The worker now
+uses the existing logical constants. The same run went from 42 reports
+in 28 contexts to zero. Memcheck also reported zero errors.
+
 ### Bytecode is a separate execution path
 
 On a threaded-code build, `R_bcEncode` embeds addresses of labels in
@@ -659,6 +674,12 @@ Both Helgrind and Memcheck reported zero errors on `live-generations`.
 Memcheck reported zero errors on the expanded `live-boundaries` test.
 The full [native-thread suite](tests/native-thread/run.sh) passed all
 81 checks at `5a226e9b3d`, including the optional CRAN binary and export tests.
+
+Keep the detector results for isolated interpreters separate. On this
+host a single snapshot `background(42L)` reproduces Memcheck reports
+in 150 contexts on both the review build and the current build, starting
+in libc initialization under `dlmopen`. The mixed tests are not clean
+under Memcheck. No suppression was applied to the direct tests.
 
 **Build both sides together.** Changing `RLiveJob` exposed an incremental
 build bug. The worker objects knew about `Rlivecontext.h` but the session
