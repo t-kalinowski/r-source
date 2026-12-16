@@ -358,6 +358,15 @@ through a local session frame and `stats::median` exposed an
 uninitialized second copy of the namespace marker. Use the existing
 session symbol. `seq_along` borrows the permanent length primitive.
 Both detectors pass on the expanded call and S3 tests.
+
+[live-environments.R](tests/native-thread/live-environments.R)
+exercises computed names with `get`, `get0`, `mget` and `exists`.
+Default existence checks ask the owner only about presence, so a
+promise or active binding stays untouched. Inherited mode searches
+and `as.environment` follow shared parent links through the owner.
+`assign`, `list2env` and `rm(list = ...)` can change private frames.
+Both detectors passed this test.
+
 `isNamespaceLoaded` and `loadedNamespaces` see the session registry.
 [live-packages.R](tests/native-thread/live-packages.R) compares direct
 calls and maps with exports from xfun, assertthat, magrittr

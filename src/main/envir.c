@@ -1085,7 +1085,15 @@ attribute_hidden void R_live_resolve(void *data)
         job->value = value;
         return;
     }
-    if (job->mode == LIVE_FRAME_SIZE || job->mode == LIVE_FRAME_NAMES) {
+    if (job->mode == LIVE_EXISTS) {
+        /* Existence in mode "any" never invokes a binding. */
+        if (IS_USER_DATABASE(job->env)) {
+            job->failure = "cannot access user database binding";
+            return;
+        }
+        value = R_existsVarInFrame(job->env, symbol) ? R_TrueValue : R_FalseValue;
+    }
+    else if (job->mode == LIVE_FRAME_SIZE || job->mode == LIVE_FRAME_NAMES) {
         if (IS_USER_DATABASE(job->env)) {
             job->failure = "cannot enumerate a user database";
             return;
@@ -1483,7 +1491,7 @@ Rboolean R_existsVarInFrame(SEXP rho, SEXP symbol)
 
 #ifdef R_LIVE_HEAP
     if (R_LIVE_FOREIGN(rho))
-        return R_live_lookup(rho, symbol, LIVE_FRAME) != R_UnboundValue;
+        return R_live_lookup(rho, symbol, LIVE_EXISTS) == R_TrueValue;
 #endif
     if (TYPEOF(rho) == NILSXP)
 	error(_("use of NULL environment is defunct"));
@@ -1814,7 +1822,7 @@ findVar1mode(SEXP symbol, SEXP rho, SEXPTYPE mode, Rboolean wants_S4,
 	    }
 	}
 	if (inherits)
-	    rho = ENCLOS(rho);
+	    rho = R_ParentEnv(rho);
 	else
 	    return (R_UnboundValue);
     }
@@ -3925,7 +3933,7 @@ static SEXP pos2env(int pos, SEXP call)
     }
     else {
 	for (env = R_GlobalEnv; env != R_EmptyEnv && pos > 1;
-	     env = ENCLOS(env))
+	     env = R_ParentEnv(env))
 	    pos--;
 	if (pos != 1)
 	    errorcall(call, _("invalid '%s' argument"), "pos");
@@ -3966,7 +3974,7 @@ static SEXP matchEnvir(SEXP call, const char *what)
 	return R_GlobalEnv;
     if(!strcmp("package:base", what))
 	return R_BaseEnv;
-    for (t = ENCLOS(R_GlobalEnv); t != R_EmptyEnv ; t = ENCLOS(t)) {
+    for (t = R_ParentEnv(R_GlobalEnv); t != R_EmptyEnv ; t = R_ParentEnv(t)) {
 	name = getAttrib(t, R_NameSymbol);
 	if(isString(name) && length(name) > 0 &&
 	   !strcmp(translateChar(STRING_ELT(name, 0)), what)) {
