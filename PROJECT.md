@@ -137,8 +137,8 @@ its own copy using R's regular replacement machinery.
 
 This distinction matters for tests and benchmarks. Check
 `thread_info(job)[["direct"]]`. The paths support different operations.
-The direct path rejects `shared = FALSE` and submission inside a native
-callback. A direct result only needs conversion to a graph if a snapshot
+At the review commit the direct path rejected `shared = FALSE` and
+submission inside a native callback. A direct result only needs conversion to a graph if a snapshot
 consumer needs it. Prior snapshot benchmarks say little about direct calls.
 
 Follow a direct call in the current implementation.
@@ -154,7 +154,7 @@ Follow a direct call in the current implementation.
    the actual environments and roots the result before waking the worker.
 3. [`R_live_collect`](src/main/memory.c#L1320) traces worker allocations
    only. The session [parks direct workers](src/main/threads.c#L624)
-   around generational collection and unaudited native calls.
+   around joint collections and unaudited native calls.
 4. [`R_live_finish_heap`](src/main/memory.c#L1352) traces the result.
    [`reap_main`](src/main/threads.c#L471) calls
    [`R_live_adopt`](src/main/memory.c#L1375) to link surviving allocations
@@ -652,13 +652,16 @@ On readability let the session run `thread_poll()`. Use the completion
 set for delivering results to subscribers. Keep reactive updates and
 HTTP responses on the session.
 
-There is a second constraint. On the measured build, submitting
-`background(g)` inside `later::run_now()` with later 1.4.8 failed with
-`cannot start a shared-heap worker inside a native callback`.
+Submitting `background(g)` inside `later::run_now()` now works with
+later 1.4.8. Even the very first submission closes admission before
+the task becomes runnable. [live-native.R](tests/native-thread/live-native.R)
+checks that the job and its continuation stay queued through an inner
+callback, a collection and a native write. The normal return and nonlocal
+exit paths both release the pause. A blocking wait inside that scope
+still fails. Helgrind reported zero errors on the expanded test.
+
 The [Shiny and Plumber spike](tests/native-thread/integration/README.md)
-uses detached work. To support direct calls, allow a callback to enqueue
-a rooted invocation and defer its start until the outer native scope
-exits. A blocking host loop also needs an audited place to relinquish
+uses detached work. A blocking host loop still needs an audited place to relinquish
 writable pointers and let workers run while it sleeps. Watching another
 descriptor alone cannot release a native pause.
 

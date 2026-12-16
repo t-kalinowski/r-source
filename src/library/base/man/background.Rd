@@ -39,7 +39,8 @@ thread_poll()
   \item{envir}{The environment from which lexical dependencies are captured.}
   \item{shared}{May the worker borrow storage from the main interpreter?
     Use \code{FALSE} to copy inputs before they reach an event loop.
-    Submissions from a native callback always copy automatically.}
+    Snapshot expressions submitted inside a native callback copy
+    automatically. Direct calls wait for the callback to return.}
   \item{future}{A future from \code{background} or \code{then}. For
     \code{thread_info} and \code{thread_event_fd}, \code{NULL} selects the pool.}
   \item{futures}{A list of futures.}
@@ -90,9 +91,10 @@ The worker uses bytecode for supported arithmetic and control flow.
 It evaluates the stored expression for a body containing other instructions.
 The choice is made before that body begins execution.
 During a native callback the runtime parks direct readers. A callback
-can inspect completion and request cancellation. It cannot start a direct
-job or block on unfinished work while readers are paused. A non-local
-exit from the callback releases the pause. The debugger runs only in
+can submit direct calls, inspect completion and request cancellation.
+Direct jobs stay queued until the outermost native callback returns.
+The callback cannot block on unfinished work while readers are paused.
+A non-local exit also releases the pause. The debugger runs only in
 the session. During in-place vector or list replacement, a handler cannot
 submit shared work or block on an unfinished job. The session defers
 requests for new bindings until the replacement ends.

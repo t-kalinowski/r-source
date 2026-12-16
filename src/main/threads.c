@@ -1402,8 +1402,6 @@ static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent)
         error("expected a closure or builtin for background evaluation");
     if (R_live_writer)
         error("cannot share values during an in-place replacement");
-    if (R_thread_native_parent)
-        error("cannot start a shared-heap worker inside a native callback");
     initialize_pool(R_thread_width(), 0);
     reap_main();
     SEXP klass = PROTECT(mkString("thread_future"));
@@ -1450,6 +1448,10 @@ static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent)
     atomic_init(&task->cancel, 0);
     R_SetExternalPtrAddr(future, task);
     ++R_live_jobs;
+    /* The outer native scope may have started with no direct jobs.
+       Close admission before queueing its first one. Only leaving
+       that scope can guarantee its writable pointers are gone. */
+    if (R_thread_native_parent && !pause_depth) R_live_pause();
     pthread_mutex_lock(&pool_mutex);
     task->previous = &all_tasks;
     task->next = all_tasks;
