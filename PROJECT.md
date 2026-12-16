@@ -632,11 +632,16 @@ that want isolation. Never switch execution models on an error.
   Only snapshot consumers request conversion. A failed conversion signals
   an error at the affected wait and leaves direct readers alone, as
   [live-conditions.R](tests/native-thread/live-conditions.R) checks with
-  an external pointer. Ordinary `wait(f)` reached dynamically cannot disclose an
-  untaken dependency in advance. A worker can read a published result.
-  Fail explicitly on an unresolved worker wait until the scheduler can
-  suspend the calling job without occupying the last execution slot.
-  Keep existing snapshot dependency support during this migration.
+  an external pointer.
+* **Dynamic waits.** The worker now asks the session for `resolved(f)`,
+  `thread_status(f)` or `wait(f)` only when execution reaches the call.
+  The answer goes through the same handoff table as a lexical lookup.
+  A published direct result keeps its identity and visibility. An unresolved
+  wait fails immediately, even if another worker happens to be free.
+  A snapshot needs one session wait first for reconstruction and warning
+  delivery. The single-worker test puts the producer behind the reader
+  and verifies that the producer still runs. Snapshot expressions retain
+  their scheduler edges.
 * **Completion.** Direct jobs now enter a FIFO in `RT_PUBLISHING` on
   worker exit or queued cancellation. The session adopts or drops the
   heap and releases the call before `finish_task_locked` signals readiness,
@@ -704,7 +709,9 @@ was no rebuild or full suite in this review.
 
 **Current validation.** Fresh branch and stock builds use the same
 Linux/glibc shared-library configuration. The two fixture packages were
-built by stock R. The first eleven `live-*.R` scripts pass after the joint
+built by stock R. Upstream `make check` passed on both builds at
+`a9a11e278a` with the same `tools` example note about `grid.Rnw`.
+The first eleven `live-*.R` scripts pass after the joint
 collector change. The new `live-roots` test passed three consecutive
 runs. Memcheck and Helgrind each reported zero errors on it.
 The publication test, scheduler, dependency, completion, event and

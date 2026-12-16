@@ -1591,6 +1591,41 @@ static SEXP thread_value(SEXP box)
     return VECTOR_ELT(box, 0);
 }
 
+static SEXP task_status(RTState state, int name)
+{
+    static const char *const names[] =
+        {"queued", "running", "running", "succeeded", "failed", "cancelled"};
+    return name ? mkString(names[state]) : ScalarLogical(terminal(state));
+}
+
+/* A dynamic read is not a scheduler edge. Never wait on the session or
+   run a warning handler while serving the worker's request. */
+attribute_hidden SEXP R_live_future_value(RLiveJob *job)
+{
+    SEXP future = job->env;
+    RTTask *task = R_thread_future(future);
+    if (!task) {
+        job->failure = "expected a live native thread future";
+        return R_NilValue;
+    }
+    pthread_mutex_lock(&pool_mutex);
+    RTState state = task->state;
+    pthread_mutex_unlock(&pool_mutex);
+    if (job->mode != LIVE_WAIT) return task_status(state, job->mode == LIVE_STATUS);
+    if (!terminal(state)) job->failure = "cannot wait for an unresolved future in a worker, use then()";
+    else if (state != RT_SUCCESS) job->failure = task_error(task);
+    else {
+        SEXP box = task->live ? task->live->box : R_ExternalPtrProtected(future);
+        if (box == R_NilValue)
+            job->failure = "wait for the snapshot result in the session before reading it in a worker";
+        else {
+            job->visible = LOGICAL_ELT(VECTOR_ELT(box, 2), 0) == TRUE;
+            return VECTOR_ELT(box, 0);
+        }
+    }
+    return R_NilValue;
+}
+
 /* The native caller may hold a writable pointer until its callback
    returns. A future can depend on a parked reader even indirectly. */
 static void wait_for_progress(void)
@@ -1674,9 +1709,7 @@ SEXP attribute_hidden do_thread_status(SEXP call, SEXP op, SEXP args, SEXP rho)
     pthread_mutex_lock(&pool_mutex);
     RTState state = task->state;
     pthread_mutex_unlock(&pool_mutex);
-    if (PRIMVAL(op) == 0) return ScalarLogical(terminal(state));
-    static const char *names[] = {"queued", "running", "running", "succeeded", "failed", "cancelled"};
-    return mkString(names[state]);
+    return task_status(state, PRIMVAL(op));
 }
 
 SEXP attribute_hidden do_thread_cancel(SEXP call, SEXP op, SEXP args, SEXP rho)

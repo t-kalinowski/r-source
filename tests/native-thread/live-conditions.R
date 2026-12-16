@@ -65,4 +65,12 @@ reported <- capture.output({
 }, type = "message")
 stopifnot(!length(reported), inherits(err, "thread_dependency_error"),
           identical(wait(direct), ptr), identical(wait(parent), ptr))
+
+# A snapshot needs its first reconstruction and warning delivery on the
+# owning session. The cached result can then be read like any other value.
+snap <- background(42L, shared = FALSE)
+fetch <- function(f) wait(f)
+stopifnot(wait_any(list(snap)) == 1)
+rejects(background(fetch, snap), "snapshot result")
+stopifnot(identical(wait(snap), 42L), identical(wait(background(fetch, snap)), 42L))
 cat("Worker failures, cancellation, reuse and composition passed\n")

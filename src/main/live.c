@@ -29,7 +29,7 @@ static const CCODE worker_primitives[] =
     do_subassign3, do_is, do_isna, do_isfinite, do_makevector, do_newenv,
     do_envir, do_stop, do_dotsLength, do_dotsNames, do_dotsElt, do_lapply,
     do_isvector, do_typeof, do_inherits, do_asatomic, do_islistfactor,
-    do_unlist, do_paste, do_gettext
+    do_unlist, do_paste, do_gettext, do_thread_wait, do_thread_status
 };
 #endif
 
@@ -173,6 +173,35 @@ attribute_hidden SEXP R_live_intern(const char *text, int n, cetype_t encoding)
     job->text = NULL;
     job->value = NULL;
     return value;
+}
+
+static SEXP inspect_future(SEXP future, RLiveLookup mode)
+{
+    if (TYPEOF(future) != EXTPTRSXP || !R_LIVE_FOREIGN(future))
+        R_live_fail("expected a live native thread future");
+    RLiveJob *job = R_live->job;
+    job->env = future;
+    job->mode = mode;
+    job->failure = NULL;
+    R_live_request(job);
+    R_live_checkpoint();
+    if (job->failure) R_live_fail("%s", job->failure);
+    SEXP value = job->value;
+    job->env = job->value = NULL;
+    if (mode == LIVE_WAIT) R_Visible = job->visible;
+    return value;
+}
+
+attribute_hidden SEXP do_thread_wait(SEXP call, SEXP op, SEXP args, SEXP rho)
+{
+    checkArity(op, args);
+    return inspect_future(CAR(args), LIVE_WAIT);
+}
+
+attribute_hidden SEXP do_thread_status(SEXP call, SEXP op, SEXP args, SEXP rho)
+{
+    checkArity(op, args);
+    return inspect_future(CAR(args), PRIMVAL(op) ? LIVE_STATUS : LIVE_RESOLVED);
 }
 
 static void run_call(RLiveJob *job)

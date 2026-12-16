@@ -104,6 +104,12 @@ original result as its first argument after the session adopts it.
 Only snapshot consumers require a snapshot of that result. Failure to
 create the snapshot leaves direct consumers and \code{wait} unaffected.
 
+A direct worker can call \code{resolved} and \code{thread_status}.
+It can read the published value of a direct job with \code{wait}.
+An unresolved wait fails immediately. Use \code{then} to schedule work
+after another job without blocking a worker. For a snapshot result,
+call \code{wait} in the session first to reconstruct it and deliver warnings.
+
 At one thread, \code{mtlapply} uses the ordinary \code{lapply} evaluator on
 the calling thread, including its side effects. At higher settings it takes
 one snapshot of \code{X}, \code{FUN} and \code{...} and divides the indices

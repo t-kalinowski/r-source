@@ -8,6 +8,17 @@ second <- then(first, echo)
 stopifnot(identical(wait(second), e), thread_info(second)[["direct"]] == 1,
           thread_info(second)[["adopted_bytes"]] == 0)
 
+# A dynamic reference to a published value needs no snapshot. A status
+# query must observe the task at the call site, even behind a branch.
+inspect <- function(f) list(resolved(f), thread_status(f), wait(f), wait(f))
+reader <- background(inspect, first)
+stopifnot(identical(wait(reader), list(TRUE, "succeeded", e, e)))
+quiet <- background(invisible, 9L)
+stopifnot(identical(wait(quiet), 9L))
+read <- function(f) wait(f)
+stopifnot(identical(withVisible(wait(background(read, quiet))),
+                    withVisible(invisible(9L))))
+
 # Register a chain and two siblings before the producer runs. Only
 # the leaves remain reachable from R while the scheduler holds the edges.
 spin <- function() repeat {}
@@ -27,6 +38,26 @@ rm(producer, child)
 invisible(gc())
 stopifnot(cancel(gate), identical(wait(left), 10L), identical(wait(right), e),
           inherits(tryCatch(wait(gone), error = identity), "thread_cancelled"))
+
+# With one worker, a dynamic wait for a queued successor would deadlock.
+# No scheduling dependency is exposed by an untaken branch.
+gate <- background(spin)
+while (thread_status(gate) == "queued") {}
+maybe <- function(take) {
+    if (take) wait(later_job)
+    else list(resolved(later_job), thread_status(later_job))
+}
+status <- background(maybe, FALSE)
+blocked <- background(maybe, TRUE)
+later_job <- background(echo, 42L)
+stopifnot(cancel(gate), identical(wait(status), list(FALSE, "queued")))
+err <- tryCatch(wait(blocked), error = identity)
+stopifnot(inherits(err, "thread_error"),
+          grepl("unresolved", conditionMessage(err), fixed = TRUE),
+          identical(wait(later_job), 42L))
+err <- tryCatch(wait(background(read, gate)), error = identity)
+stopifnot(inherits(err, "thread_error"),
+          grepl("cancelled", conditionMessage(err), fixed = TRUE))
 
 # Preserve values that look like expressions and valid NULL results.
 for (x in list(NULL, quote(unknown), quote(stop("data"))))
@@ -48,6 +79,9 @@ bad <- function() stop("upstream failure")
 failed <- then(then(background(bad), echo), echo)
 err <- tryCatch(wait(failed), error = identity)
 stopifnot(inherits(err, "thread_dependency_error"),
+          grepl("upstream failure", conditionMessage(err), fixed = TRUE))
+err <- tryCatch(wait(background(read, failed)), error = identity)
+stopifnot(inherits(err, "thread_error"),
           grepl("upstream failure", conditionMessage(err), fixed = TRUE))
 rm(list = ls())
 invisible(gc())

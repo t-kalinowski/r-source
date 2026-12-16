@@ -1021,6 +1021,13 @@ attribute_hidden void R_live_resolve(void *data)
         job->value = install(job->text);
         return;
     }
+    if (job->mode == LIVE_WAIT || job->mode == LIVE_STATUS || job->mode == LIVE_RESOLVED) {
+        value = PROTECT(R_live_future_value(job));
+        borrow_value(job, value);
+        job->value = value;
+        UNPROTECT(1);
+        return;
+    }
     if (job->mode != LIVE_STRING) ++job->lookups;
     if (job->mode == LIVE_PROMISE) {
         if (!PROMISE_IS_EVALUATED(job->env)) {

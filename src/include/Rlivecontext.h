@@ -7,7 +7,7 @@
 
 typedef enum {
     LIVE_FRAME, LIVE_VALUE, LIVE_FUNCTION, LIVE_DOTS, LIVE_PROMISE,
-    LIVE_INSTALL, LIVE_STRING, LIVE_FORMALS
+    LIVE_INSTALL, LIVE_STRING, LIVE_FORMALS, LIVE_RESOLVED, LIVE_STATUS, LIVE_WAIT
 } RLiveLookup;
 
 #ifdef R_LIVE_OWNER
@@ -148,6 +148,7 @@ attribute_hidden SEXP R_live_lookup(SEXP, SEXP, RLiveLookup);
 attribute_hidden SEXP R_live_translate(SEXP, SEXP (*)(SEXP));
 attribute_hidden SEXP R_live_intern(const char *, int, cetype_t);
 attribute_hidden void R_live_resolve(void *);
+attribute_hidden SEXP R_live_future_value(RLiveJob *);
 attribute_hidden int R_live_execute(RLiveJob *, char *, size_t);
 
 #endif
