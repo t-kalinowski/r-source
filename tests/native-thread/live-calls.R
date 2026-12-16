@@ -46,4 +46,27 @@ factory <- function(...) function() probe(1L, ...)
 called <- FALSE
 read <- factory({ called <<- TRUE; 3L })
 stopifnot(identical(wait(background(read)), read()), !called)
-cat("Direct call frames, vector assembly and visibility passed\n")
+
+# Dynamic calls and namespace-qualified primitives use the same worker
+# evaluator and the same restrictions as calls written in the function.
+length.item <- function(x) 3L
+item <- structure(5L, class = "item")
+dynamic <- function(i) {
+    x <- i + 1L
+    list(seq_along(list(i)), seq_along(item), base::sum(i, x),
+         do.call("+", list(quote(x), 1L)),
+         do.call(identity, list(quote(x)), quote = TRUE))
+}
+for (fn in list(dynamic, compiler::cmpfun(dynamic)))
+    stopifnot(identical(mtlapply(1:18, fn), lapply(1:18, fn)))
+med <- stats::median
+stopifnot(identical(wait(background(stats::median)), med),
+          identical(wait(background(as.call, quote(f(x)))), quote(f(x))))
+old <- getOption("digits")
+failure <- tryCatch(wait(background(do.call(base::options, list(digits = 4L)))),
+                    error = conditionMessage)
+absent <- tryCatch(wait(background(unloadedThreadPackage::run())), error = conditionMessage)
+stopifnot(grepl("options", failure, fixed = TRUE), identical(getOption("digits"), old),
+          grepl("namespace", absent, fixed = TRUE),
+          !"unloadedThreadPackage" %in% loadedNamespaces())
+cat("Direct call frames, dynamic calls, namespace lookup and visibility passed\n")

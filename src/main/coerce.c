@@ -1761,6 +1761,12 @@ attribute_hidden SEXP do_ascall(SEXP call, SEXP op, SEXP args, SEXP rho)
     args = CAR(args);
     switch (TYPEOF(args)) {
     case LANGSXP:
+#ifdef R_LIVE_HEAP
+        if (R_LIVE_FOREIGN(args)) {
+            if (TAG(args) == R_NilValue) return args;
+            args = shallow_duplicate(args);
+        }
+#endif
 	ans = args;
 	break;
     case VECSXP:

@@ -1060,7 +1060,7 @@ attribute_hidden SEXP do_seq_along(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     SEXP ans;
     R_xlen_t len;
-    static SEXP length_op = NULL;
+    static R_THREAD_LOCAL SEXP length_op = NULL;
 
     /* Store the .Primitive for 'length' for DispatchOrEval to use. */
     if (length_op == NULL) {
@@ -1070,7 +1070,11 @@ attribute_hidden SEXP do_seq_along(SEXP call, SEXP op, SEXP args, SEXP rho)
 	    length_op = NULL;
 	    error("'length' is not a BUILTIN");
 	}
+        /* Workers borrow a builtin from the session's permanent primitive
+           cache. No worker allocation can outlive this invocation. */
+#ifndef R_LIVE_HEAP
 	R_PreserveObject(length_op);
+#endif
     }
 
     checkArity(op, args);

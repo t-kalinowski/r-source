@@ -330,7 +330,14 @@ when loading the snapshot evaluator in the same process.
 checks `parent.frame()`, `withVisible()`, vector assembly with `c()`
 and the identities of the empty, base and global environments.
 The caller of a nested function is another worker frame. Returning
-a session environment confers no write access. Both detectors pass.
+a session environment confers no write access. Dynamic calls through
+`do.call` use the same primitive gate. `::` can read an available
+export of an already loaded namespace. Loading a namespace and
+forcing a user or package promise remain prohibited. Both S3 lookup
+through a local session frame and `stats::median` exposed an
+uninitialized second copy of the namespace marker. Use the existing
+session symbol. `seq_along` borrows the permanent length primitive.
+Both detectors pass on the expanded call and S3 tests.
 In direct mode all six function cases in `thread-core.R` now pass.
 Its subsequent assertion about a snapshot of a rebound variable
 intentionally belongs to the snapshot evaluator.

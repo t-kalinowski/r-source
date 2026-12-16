@@ -747,8 +747,11 @@ static SEXP R_HashProfile(SEXP table)
 
 static SEXP R_GlobalCache, R_GlobalCachePreserve;
 #endif
-static SEXP R_BaseNamespaceName;
-static SEXP R_NamespaceSymbol;
+#ifdef R_LIVE_HEAP
+extern attribute_hidden SEXP R_BaseNamespaceName;
+#else
+attribute_hidden SEXP R_BaseNamespaceName;
+#endif
 
 attribute_hidden void InitBaseEnv(void)
 {
@@ -758,8 +761,6 @@ attribute_hidden void InitBaseEnv(void)
 
 attribute_hidden void InitGlobalEnv(void)
 {
-    R_NamespaceSymbol = install(".__NAMESPACE__.");
-
     R_GlobalEnv = R_NewHashedEnv(R_BaseEnv, 0);
     R_MethodsNamespace = R_GlobalEnv; // so it is initialized.
 #ifdef NEW_CODE /* Not used */
@@ -4488,7 +4489,7 @@ Rboolean R_IsNamespaceEnv(SEXP rho)
     if (rho == R_BaseNamespace)
 	return TRUE;
     else if (TYPEOF(rho) == ENVSXP) {
-	SEXP info = R_findVarInFrame(rho, R_NamespaceSymbol);
+	SEXP info = R_findVarInFrame(rho, R_NamespaceEnvSymbol);
 	if (info != R_UnboundValue && TYPEOF(info) == ENVSXP) {
 	    PROTECT(info);
 	    SEXP spec = R_findVarInFrame(info, install("spec"));
@@ -4519,7 +4520,7 @@ SEXP R_NamespaceEnvSpec(SEXP rho)
     if (rho == R_BaseNamespace)
 	return R_BaseNamespaceName;
     else if (TYPEOF(rho) == ENVSXP) {
-	SEXP info = R_findVarInFrame(rho, R_NamespaceSymbol);
+	SEXP info = R_findVarInFrame(rho, R_NamespaceEnvSymbol);
 	if (info != R_UnboundValue && TYPEOF(info) == ENVSXP) {
 	    PROTECT(info);
 	    SEXP spec = R_findVarInFrame(info, install("spec"));
@@ -4665,7 +4666,7 @@ static SEXP checkVarName(SEXP call, SEXP name)
 
 static SEXP callR1(SEXP fun, SEXP arg)
 {
-    static SEXP R_xSymbol = NULL;
+    static R_THREAD_LOCAL SEXP R_xSymbol = NULL;
     if (R_xSymbol == NULL)
 	R_xSymbol = install("x");
 
@@ -4680,15 +4681,15 @@ static SEXP callR1(SEXP fun, SEXP arg)
 
 attribute_hidden SEXP R_getNSValue(SEXP call, SEXP ns, SEXP name, int exported)
 {
-    static SEXP R_loadNamespaceSymbol = NULL;
-    static SEXP R_exportsSymbol = NULL;
-    static SEXP R_lazydataSymbol = NULL;
-    static SEXP R_getNamespaceNameSymbol = NULL;
+    static R_THREAD_LOCAL SEXP R_loadNamespaceSymbol = NULL;
+    static R_THREAD_LOCAL SEXP R_exportsSymbol = NULL;
+    static R_THREAD_LOCAL SEXP R_lazydataSymbol = NULL;
+    static R_THREAD_LOCAL SEXP R_getNamespaceNameSymbol = NULL;
     if (R_loadNamespaceSymbol == NULL) {
-	R_loadNamespaceSymbol = install("loadNamespace");
 	R_exportsSymbol = install("exports");
 	R_lazydataSymbol = install("lazydata");
 	R_getNamespaceNameSymbol = install("getNamespaceName");
+	R_loadNamespaceSymbol = install("loadNamespace");
     }
 
     if (R_IsNamespaceEnv(ns))
@@ -4696,6 +4697,11 @@ attribute_hidden SEXP R_getNSValue(SEXP call, SEXP ns, SEXP name, int exported)
     else {
 	SEXP pkg = checkNSname(call, ns);
 	ns = R_findVarInFrame(R_NamespaceRegistry, pkg);
+#ifdef R_LIVE_HEAP
+        if (ns == R_UnboundValue)
+            R_live_fail("cannot load namespace '%s' in a shared-heap worker",
+                        CHAR(PRINTNAME(pkg)));
+#else
 	if (R_thread_worker) {
 	    SEXP value = exported ?
 		R_thread_export(pkg, checkVarName(call, name)) : R_UnboundValue;
@@ -4706,6 +4712,7 @@ attribute_hidden SEXP R_getNSValue(SEXP call, SEXP ns, SEXP name, int exported)
 	}
 	if (ns == R_UnboundValue)
 	    ns = callR1(R_loadNamespaceSymbol, pkg);
+#endif
 	PROTECT(ns);
 	if (! R_IsNamespaceEnv(ns))
 	    errorcall(call, _("bad namespace"));
@@ -4723,7 +4730,7 @@ attribute_hidden SEXP R_getNSValue(SEXP call, SEXP ns, SEXP name, int exported)
     }
 
     /* exported variables */
-    SEXP info = PROTECT(getVarValInFrame(ns, R_NamespaceSymbol, FALSE));
+    SEXP info = PROTECT(getVarValInFrame(ns, R_NamespaceEnvSymbol, FALSE));
     SEXP exports = PROTECT(getVarValInFrame(info, R_exportsSymbol, FALSE));
     SEXP exportName = PROTECT(getVarValInFrame(exports, name, TRUE));
     if (exportName != R_UnboundValue) {

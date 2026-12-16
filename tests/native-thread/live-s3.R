@@ -16,6 +16,15 @@ private <- function(x) {
 stopifnot(identical(wait(background(private, item)), 8L),
           identical(wait(background(label, item)), label(item)))
 
+# A session frame between the generic and the global environment is
+# neither a namespace nor an attached package.
+describe <- local({
+    describe <- function(x) UseMethod("describe")
+    function(x) describe(x)
+})
+describe.item <- label.item
+stopifnot(identical(wait(background(describe, item)), describe(item)))
+
 # The generic and its caller have different lexical parents.
 message <- function(c) list(class(c), conditionMessage(c), conditionCall(c))
 condition <- errorCondition("missing", index = 3L, class = "missing_value",
