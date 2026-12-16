@@ -48,6 +48,7 @@ struct RLiveJob {
     int expressions, map; /* a map keeps the caller's dots in roots[[3]] */
     Rboolean partial_args, partial_dollar, partial_attr;
     MATPROD_TYPE matprod;
+    int pcre_limit;
     char outdec[11];
     const void *collator;
     int collation;
@@ -79,11 +80,12 @@ struct RLiveContext {
     int bccount;
     int depth, limit, keep, bcactive, gc_enabled, in_gc, jit;
     RLiveBinding values[32], functions[32];
-    void *latin1, *utf8, *ucsmb, *ucsutf8;
+    void *latin1, *utf8, *ucsmb, *ucsutf8, *latin1_wide, *utf8_wide;
     struct R_PrintData *printing;
     struct RLiveEncoder *encoder;
     struct RLiveBuffers *buffers;
     struct RLiveRNG *rng;
+    struct RLiveResource *resources;
     char *decimal;
     int browse, warn;
     uintptr_t start, cstack, oldlimit;
@@ -92,6 +94,9 @@ struct RLiveContext {
 };
 
 #ifdef R_LIVE_HEAP
+attribute_hidden void *R_live_track(void *, void (*)(void *));
+attribute_hidden void R_live_untrack(const void *);
+attribute_hidden void R_live_unwind(struct RCNTXT *);
 #define R_PPStackSize R_LIVE_VAR(R_PPStackSize, stack_size)
 #define R_PPStackTop R_LIVE_VAR(R_PPStackTop, stack_top)
 #define R_PPStack R_LIVE_VAR(R_PPStack, stack)

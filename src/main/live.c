@@ -35,6 +35,9 @@ static const CCODE worker_primitives[] =
     do_format, do_formatinfo, do_nchar, do_diag, do_isnan, do_isinfinite, do_lapack,
     do_substr, do_substrgets, do_startsWith, do_tolower, do_chartr,
     do_strtoi, do_strtrim, do_strrep,
+#ifdef HAVE_PCRE2
+    do_strsplit, do_grep, do_gsub, do_regexpr, do_regexec, do_abbrev,
+#endif
     do_parentframe, do_emptyenv, do_baseenv, do_globalenv, do_withVisible, do_c,
     do_missing, do_addCondHands, do_onexit, do_warning, do_getRestart, do_invokeRestart,
     do_match, do_logic3, do_attributes, do_attributesgets, do_nargs, do_parentenv,
@@ -155,10 +158,58 @@ attribute_hidden SEXP R_live_translate(SEXP key, SEXP (*translate)(SEXP))
     return value;
 }
 
+/* Short-lived C allocations and compiled patterns cannot be reached by
+   either R collector. An R handler may recover inside the same job.
+   Release only objects whose allocating context is being abandoned.
+   Destructors must neither allocate in R nor signal a condition. */
+typedef struct RLiveResource {
+    void *ptr;
+    void (*release)(void *);
+    RCNTXT *owner;
+    struct RLiveResource *next;
+} RLiveResource;
+
+attribute_hidden void *R_live_track(void *ptr, void (*release)(void *))
+{
+    if (!ptr) return NULL;
+    RLiveResource *r = malloc(sizeof(*r));
+    if (!r) {
+        release(ptr);
+        R_live_fail("cannot record a worker allocation");
+    }
+    RLiveResource **head = &R_live->context->resources;
+    *r = (RLiveResource) {ptr, release, R_GlobalContext, *head};
+    *head = r;
+    return ptr;
+}
+
+attribute_hidden void R_live_untrack(const void *ptr)
+{
+    if (!ptr) return;
+    RLiveResource **link = &R_live->context->resources;
+    while (*link && (*link)->ptr != ptr) link = &(*link)->next;
+    if (!*link) R_live_fail("unknown worker allocation");
+    RLiveResource *r = *link;
+    *link = r->next;
+    free(r);
+}
+
+attribute_hidden void R_live_unwind(RCNTXT *owner)
+{
+    RLiveResource **head = &R_live->context->resources;
+    while (*head && (!owner || (*head)->owner == owner)) {
+        RLiveResource *r = *head;
+        *head = r->next;
+        r->release(r->ptr);
+        free(r);
+    }
+}
+
 attribute_hidden void R_live_vfail(const char *fmt, va_list ap)
 {
     RLiveJob *job = R_live->job;
     vsnprintf(job->message, job->capacity, fmt, ap);
+    R_live_unwind(NULL);
     longjmp(R_live->escape, 1);
 }
 

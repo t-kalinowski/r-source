@@ -1992,13 +1992,13 @@ next_char:
 	} else
 	    strcpy(err_buff, native_buf);
 
+	R_FreeStringBuffer(cbuff);
 	if (mustWork == 2) {
 	    warning(_("unable to translate '%s' to UTF-8"),
 		    err_buff);
 	    vmaxset(vmax);
 	    return 1;
 	} else {
-	    R_FreeStringBuffer(cbuff);
 	    error(_("unable to translate '%s' to UTF-8"), err_buff);
 	}
 	vmaxset(vmax);
@@ -2045,11 +2045,8 @@ const char *trCharUTF82(SEXP x)
     if (t == NT_NONE) return ans;
 
     R_StringBuffer cbuff = {NULL, 0, MAXELTSIZE};
-    if (translateToUTF8(ans, &cbuff, t, 2)) {
-	R_FreeStringBuffer(&cbuff);
-	return NULL;
-    }  else
-	return copyAndFreeStringBuffer(&cbuff);
+    if (translateToUTF8(ans, &cbuff, t, 2)) return NULL;
+    return copyAndFreeStringBuffer(&cbuff);
 }
 
 /* Decides type of translation needed to get wchar_t*. */
@@ -2093,7 +2090,12 @@ static const char TO_WCHAR[] = "UCS-4LE";
 # endif
 #endif
 
+#ifdef R_LIVE_HEAP
+# define latin1_wobj (R_live->context->latin1_wide)
+# define utf8_wobj (R_live->context->utf8_wide)
+#else
 static void *latin1_wobj = NULL, *utf8_wobj=NULL;
+#endif
 
 /* Translate from current encoding to wchar_t = UTF-16LE/UCS-4
    NB: that wchar_t is UCS-4 is an assumption, but not easy to avoid.
@@ -2185,13 +2187,14 @@ next_char:
 	} else
 	    strcpy(err_buff, native_buf);
 
+	/* A condition handler can leave this call without returning. */
+	R_FreeStringBuffer(cbuff);
 	if (mustWork == 2) {
 	    warning(_("unable to translate '%s' to a wide string"),
 	              err_buff);
 	    vmaxset(vmax);
 	    return 1;
 	} else {
-	    R_FreeStringBuffer(cbuff);
 	    error(_("unable to translate '%s' to a wide string"),
 	          err_buff);
 	}
@@ -2224,11 +2227,8 @@ const wchar_t *wtransChar2(SEXP x)
 	return wfromASCII(CHAR(x), LENGTH(x));
 
     R_StringBuffer cbuff = {NULL, 0, MAXELTSIZE};
-    if (translateToWchar(CHAR(x), &cbuff, t, 2)) {
-	R_FreeStringBuffer(&cbuff);
-	return NULL;
-    } else
-	return wcopyAndFreeStringBuffer(&cbuff);
+    if (translateToWchar(CHAR(x), &cbuff, t, 2)) return NULL;
+    return wcopyAndFreeStringBuffer(&cbuff);
 }
 
 static int reEncodeIconv(const char *x, R_StringBuffer *cbuff,
@@ -2428,7 +2428,7 @@ invalidate_cached_recodings(void)
         ucsutf8_obj = NULL;
     }
 #endif
-#ifdef Win32
+#if defined(Win32) || defined(R_LIVE_HEAP)
     if (latin1_wobj) {
 	Riconv_close(latin1_wobj);
 	latin1_wobj = NULL;

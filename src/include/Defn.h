@@ -1870,6 +1870,7 @@ struct RPrimitiveFormals {
 };
 extern attribute_hidden struct RPrimitiveFormals R_primitive_formals;
 attribute_hidden int R_check_matrix_data(void);
+attribute_hidden int R_regex_mark_bytes(int);
 SEXP Rf_applyClosure(SEXP, SEXP, SEXP, SEXP, SEXP, Rboolean);
 void Rf_addMissingVarsToNewEnv(SEXP, SEXP);
 SEXP Rf_allocFormalsList2(SEXP sym1, SEXP sym2);

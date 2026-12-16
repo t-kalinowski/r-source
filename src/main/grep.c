@@ -68,6 +68,12 @@ As from R 4.1.0 we translate latin1 strings in a non-latin1-locale to UTF-8.
 #include <wchar.h>
 #include <wctype.h>    /* for wctrans_t */
 
+#ifdef R_LIVE_HEAP
+/* Keep PCRE's optional process-wide JIT stack on the session thread. */
+# define R_PCRE_use_JIT FALSE
+# define R_PCRE_limit_recursion (R_live->job->pcre_limit)
+#endif
+
 /* As from TRE 0.8.0, tre.h replaces regex.h */
 #include <tre/tre.h>
 
@@ -83,6 +89,22 @@ As from R 4.1.0 we translate latin1 strings in a non-latin1-locale to UTF-8.
 # else
 #  include <pcre.h>
 # endif
+#endif
+
+/* Worker errors and cancellation can leave a pattern before its normal
+   release. Register each resource where ownership begins. */
+#ifdef R_LIVE_HEAP
+static void release_tre(void *p) { tre_regfree(p); }
+# ifdef HAVE_PCRE2
+static void release_code(void *p) { pcre2_code_free(p); }
+static void release_match(void *p) { pcre2_match_data_free(p); }
+static void release_context(void *p) { pcre2_match_context_free(p); }
+# endif
+# define RX_KEEP(p, release) R_live_track((void *) (p), release)
+# define RX_FREE(p, release) (R_live_untrack(p), release(p))
+#else
+# define RX_KEEP(p, release) ((void) 0)
+# define RX_FREE(p, release) release(p)
 #endif
 
 /*
@@ -197,6 +219,20 @@ static SEXP mkCharWLenASCII(const wchar_t *wc, int nc, bool maybe_ascii)
     return ans;
 }
 
+#ifndef R_LIVE_HEAP
+/* Resolve each flag at first use or before starting the worker pool. */
+attribute_hidden int R_regex_mark_bytes(int fresh)
+{
+    static int flags[2] = { -1, -1 };
+    if (flags[fresh] == -1) {
+	const char *p = getenv(fresh ? "_R_REGEX_MARK_NEW_RESULT_AS_BYTES_" :
+			      "_R_REGEX_MARK_OLD_RESULT_AS_BYTES_");
+	flags[fresh] = p && StringTrue(p);
+    }
+    return flags[fresh];
+}
+#endif
+
 static SEXP markBytesOld(SEXP x, bool useBytes, bool haveBytesInput)
 {
     /* If 1, mark results of gsub, sub, strsplit as "bytes" when using bytes
@@ -210,13 +246,7 @@ static SEXP markBytesOld(SEXP x, bool useBytes, bool haveBytesInput)
 
        Currently the default is the old behavior.
     */
-    static int markBytesResultIfOld = -1; /* -1 to allow setting */
-
-    if (markBytesResultIfOld == -1) {
-	char *p = getenv("_R_REGEX_MARK_OLD_RESULT_AS_BYTES_");
-	markBytesResultIfOld = (p && StringTrue(p)) ? 1 : 0;
-    }
-    if (!markBytesResultIfOld || !haveBytesInput ||
+    if (!R_regex_mark_bytes(0) || !haveBytesInput ||
         !useBytes || IS_ASCII(x) || IS_BYTES(x) || x == NA_STRING)
 
 	return x;
@@ -236,13 +266,7 @@ static SEXP mkBytesNew(const char *name, bool haveBytesInput)
        "bytes". However, the new behavior applies when the input includes
        a string marked as "bytes".
     */
-    static int markBytesResultIfNew = -1; 
-
-    if (markBytesResultIfNew == -1) {
-	char *p = getenv("_R_REGEX_MARK_NEW_RESULT_AS_BYTES_");
-	markBytesResultIfNew = (p && StringTrue(p)) ? 1 : 0;
-    }
-    if (haveBytesInput || markBytesResultIfNew)
+    if (R_regex_mark_bytes(1) || haveBytesInput)
 	return mkCharCE(name, CE_BYTES);
     else
 	return mkCharCE(name, CE_NATIVE);
@@ -425,8 +449,10 @@ R_pcre2_prepare(const char *pattern, SEXP subject, bool use_UTF8,
 	/* PCRE2 internal tables by default are only for ASCII characters.
 	   They are needed for lower/upper case distinction and character
 	   classes in non-UTF mode. */
-	if (!*tables)
+	if (!*tables) {
 	    *tables = pcre2_maketables(NULL);
+	    RX_KEEP(*tables, free);
+	}
 	pcre2_set_character_tables(ccontext, *tables);
     }
     if (caseless)
@@ -445,7 +471,9 @@ R_pcre2_prepare(const char *pattern, SEXP subject, bool use_UTF8,
 	      to_native(pattern, use_UTF8));
     }
     pcre2_compile_context_free(ccontext);
+    RX_KEEP(*re, release_code);
     *mcontext = pcre2_match_context_create(NULL);
+    RX_KEEP(*mcontext, release_context);
     if (R_PCRE_use_JIT) {
 	int rc = pcre2_jit_compile(*re, 0);
 	if (rc && rc != PCRE2_ERROR_JIT_BADOPTION) {
@@ -814,6 +842,7 @@ attribute_hidden SEXP do_strsplit(SEXP call, SEXP op, SEXP args, SEXP env)
 	    uint32_t ovecsize = 10;
 	    R_pcre2_prepare(split, x, use_UTF8, false, &tables, &re, &mcontext);
 	    pcre2_match_data *mdata = pcre2_match_data_create(ovecsize, NULL);
+	    RX_KEEP(mdata, release_match);
 	    uint32_t eflag = 0;
 	    if (use_UTF8) eflag |= PCRE2_NO_UTF_CHECK;
 #else
@@ -930,9 +959,9 @@ attribute_hidden SEXP do_strsplit(SEXP call, SEXP op, SEXP args, SEXP env)
 		vmaxset(vmax2);
 	    }
 #ifdef HAVE_PCRE2
-	    pcre2_match_data_free(mdata);
-	    pcre2_code_free(re);
-	    pcre2_match_context_free(mcontext);
+	    RX_FREE(mdata, pcre2_match_data_free);
+	    RX_FREE(re, pcre2_code_free);
+	    RX_FREE(mcontext, pcre2_match_context_free);
 #else
 	    if(re_pe) pcre_free_study(re_pe);
 	    pcre_free(re_pcre);
@@ -956,6 +985,7 @@ attribute_hidden SEXP do_strsplit(SEXP call, SEXP op, SEXP args, SEXP env)
 		error(_("'split' string %lld is invalid"), (long long)itok+1);
 	    if ((rc = tre_regwcomp(&reg, wsplit, cflags)))
 		reg_report(rc, &reg, translateChar(STRING_ELT(tok, itok)));
+	    RX_KEEP(&reg, release_tre);
 	    bool ascii_split = IS_ASCII(STRING_ELT(tok, itok));
 
 	    vmax2 = vmaxget();
@@ -1015,7 +1045,7 @@ attribute_hidden SEXP do_strsplit(SEXP call, SEXP op, SEXP args, SEXP env)
 				                   ascii_split && ascii_xi));
 		vmaxset(vmax2);
 	    }
-	    tre_regfree(&reg);
+	    RX_FREE(&reg, tre_regfree);
 	} else { /* ERE in normal chars -- single byte */
 	         /* previously used also with MBCS */
 	    regex_t reg;
@@ -1044,6 +1074,7 @@ attribute_hidden SEXP do_strsplit(SEXP call, SEXP op, SEXP args, SEXP env)
 		rc = tre_regcomp(&reg, split, cflags);
 
 	    if(rc) reg_report(rc, &reg, split);
+	    RX_KEEP(&reg, release_tre);
 
 	    vmax2 = vmaxget();
 	    for (i = itok; i < len; i += tlen) {
@@ -1133,7 +1164,7 @@ attribute_hidden SEXP do_strsplit(SEXP call, SEXP op, SEXP args, SEXP env)
 		}
 		vmaxset(vmax2);
 	    }
-	    tre_regfree(&reg);
+	    RX_FREE(&reg, tre_regfree);
 	}
 	vmaxset(vmax);
     }
@@ -1143,7 +1174,7 @@ attribute_hidden SEXP do_strsplit(SEXP call, SEXP op, SEXP args, SEXP env)
     UNPROTECT(1);
     R_Free(pt); R_Free(wpt);
 #ifdef HAVE_PCRE2
-    if (tables) free((void *)tables);
+    if (tables) RX_FREE((void *) tables, free);
     /* new PCRE2 will have pcre2_maketables_free() */
 #else
     if (tables) pcre_free((void *)tables);
@@ -1359,6 +1390,7 @@ attribute_hidden SEXP do_grep(SEXP call, SEXP op, SEXP args, SEXP env)
 	R_pcre2_prepare(spat, text, use_UTF8, igcase_opt, &tables, &re,
 	                &mcontext);
 	mdata = pcre2_match_data_create(ovecsize, NULL);
+	RX_KEEP(mdata, release_match);
 #else
 	R_pcre_prepare(spat, text, use_UTF8, igcase_opt, false, &tables,
                      &re_pcre, &re_pe);
@@ -1371,6 +1403,7 @@ attribute_hidden SEXP do_grep(SEXP call, SEXP op, SEXP args, SEXP env)
 	else
 	    rc = tre_regwcomp(&reg, wpat, cflags);
 	if (rc) reg_report(rc, &reg, spat);
+	RX_KEEP(&reg, release_tre);
     }
 
     PROTECT(ind = allocVector(LGLSXP, n));
@@ -1446,19 +1479,19 @@ attribute_hidden SEXP do_grep(SEXP call, SEXP op, SEXP args, SEXP env)
     if (fixed_opt);
     else if (perl_opt) {
 #ifdef HAVE_PCRE2
-	pcre2_match_data_free(mdata);
-	pcre2_code_free(re);
-	pcre2_match_context_free(mcontext);
+	RX_FREE(mdata, pcre2_match_data_free);
+	RX_FREE(re, pcre2_code_free);
+	RX_FREE(mcontext, pcre2_match_context_free);
 	if (tables)
 	    /* new PCRE2 will have pcre2_maketables_free() */
-	    free((void *)tables);
+	    RX_FREE((void *) tables, free);
 #else
 	if (re_pe) pcre_free_study(re_pe);
 	pcre_free(re_pcre);
 	pcre_free((void *)tables);
 #endif
     } else
-	tre_regfree(&reg);
+	RX_FREE(&reg, tre_regfree);
 
     if (PRIMVAL(op)) {/* grepl case */
 	UNPROTECT(1); /* ind */
@@ -1741,11 +1774,12 @@ attribute_hidden SEXP do_grepraw(SEXP call, SEXP op, SEXP args, SEXP env)
 
     rc = tre_regncompb(&reg, (const char*) RAW(pat), LENGTH(pat), cflags);
     if (rc) reg_report(rc, &reg, NULL /* pat is not necessarily a C string */ );
+    RX_KEEP(&reg, release_tre);
 
     if (!all) { /* match only once */
 	regmatch_t ptag;
 	rc = tre_regnexecb(&reg, (const char*) RAW(text) + offset, LENGTH(text) - offset, 1, &ptag, 0);
-	tre_regfree(&reg);
+	RX_FREE(&reg, tre_regfree);
 	if (value) {
 	    if (rc != REG_OK || ptag.rm_eo == ptag.rm_so) /* TODO: is this good enough? it is the same as matching an empty string ... */
 		return invert ? text : allocVector(RAWSXP, 0);
@@ -1862,7 +1896,7 @@ attribute_hidden SEXP do_grepraw(SEXP call, SEXP op, SEXP args, SEXP env)
     }
     UNPROTECT(1);
 
-    tre_regfree(&reg);
+    RX_FREE(&reg, tre_regfree);
 
     return ans;
 }
@@ -2217,6 +2251,7 @@ attribute_hidden SEXP do_gsub(SEXP call, SEXP op, SEXP args, SEXP env)
 	R_pcre2_prepare(spat, text, use_UTF8, igcase_opt, &tables, &re,
 	                &mcontext);
 	mdata = pcre2_match_data_create(ovecsize, NULL);
+	RX_KEEP(mdata, release_match);
 #else
 	R_pcre_prepare(spat, text, use_UTF8, igcase_opt, false, &tables,
 	             &re_pcre, &re_pe);
@@ -2234,6 +2269,7 @@ attribute_hidden SEXP do_gsub(SEXP call, SEXP op, SEXP args, SEXP env)
 	    if (rc) reg_report(rc, &reg, translateChar(STRING_ELT(pat, 0)));
 	    replen = wcslen(wrep);
 	}
+	RX_KEEP(&reg, release_tre);
     }
 
     PROTECT(ans = allocVector(STRSXP, n));
@@ -2495,18 +2531,18 @@ attribute_hidden SEXP do_gsub(SEXP call, SEXP op, SEXP args, SEXP env)
     if (fixed_opt) ;
     else if (perl_opt) {
 #ifdef HAVE_PCRE2
-	pcre2_match_data_free(mdata);
-	pcre2_code_free(re);
-	pcre2_match_context_free(mcontext);
+	RX_FREE(mdata, pcre2_match_data_free);
+	RX_FREE(re, pcre2_code_free);
+	RX_FREE(mcontext, pcre2_match_context_free);
 	if (tables)
 	    /* new PCRE2 will have pcre2_maketables_free() */
-	    free((void *)tables);
+	    RX_FREE((void *) tables, free);
 #else
 	if (re_pe) pcre_free_study(re_pe);
 	pcre_free(re_pcre);
 	pcre_free((void *)tables);
 #endif
-    } else tre_regfree(&reg);
+    } else RX_FREE(&reg, tre_regfree);
 
   exit_gsub: 
     SHALLOW_DUPLICATE_ATTRIB(ans, text);
@@ -3057,6 +3093,7 @@ attribute_hidden SEXP do_regexpr(SEXP call, SEXP op, SEXP args, SEXP env)
 	ovector_size = (int) capture_count + 1;
 	/* PCRE2 also has pcre2_match_data_create_from_pattern() */
 	mdata = pcre2_match_data_create(ovector_size, NULL);
+	RX_KEEP(mdata, release_match);
 	/* ovector_size not used below */
 #else
 	R_pcre_prepare(spat, text, use_UTF8, igcase_opt, false, &tables,
@@ -3092,6 +3129,7 @@ attribute_hidden SEXP do_regexpr(SEXP call, SEXP op, SEXP args, SEXP env)
 	else
 	    rc = tre_regwcomp(&reg, wpat, cflags);
 	if (rc) reg_report(rc, &reg, spat);
+	RX_KEEP(&reg, release_tre);
     }
 
     if (PRIMVAL(op) == 0) { /* regexpr */
@@ -3282,12 +3320,12 @@ attribute_hidden SEXP do_regexpr(SEXP call, SEXP op, SEXP args, SEXP env)
     if (fixed_opt) ;
     else if (perl_opt) {
 #ifdef HAVE_PCRE2
-	pcre2_match_data_free(mdata);
-	pcre2_code_free(re);
-	pcre2_match_context_free(mcontext);
+	RX_FREE(mdata, pcre2_match_data_free);
+	RX_FREE(re, pcre2_code_free);
+	RX_FREE(mcontext, pcre2_match_context_free);
 	if (tables)
 	    /* new PCRE2 will have pcre2_maketables_free() */
-	    free((void *)tables);
+	    RX_FREE((void *) tables, free);
 #else
 	if (re_pe) pcre_free_study(re_pe);
 	pcre_free(re_pcre);
@@ -3296,7 +3334,7 @@ attribute_hidden SEXP do_regexpr(SEXP call, SEXP op, SEXP args, SEXP env)
 #endif
 	UNPROTECT(1);
     } else
-	tre_regfree(&reg);
+	RX_FREE(&reg, tre_regfree);
 
     UNPROTECT(2);
     return ans;
@@ -3385,9 +3423,10 @@ attribute_hidden SEXP do_regexec(SEXP call, SEXP op, SEXP args, SEXP env)
 	error(_("regcomp error: '%s'"), errbuf);
     }
 
+    RX_KEEP(&reg, release_tre);
     nmatch = reg.re_nsub + 1;
 
-    pmatch = (regmatch_t *) malloc(nmatch * sizeof(regmatch_t));
+    pmatch = R_Calloc(nmatch, regmatch_t);
 
     PROTECT(ans = allocVector(VECSXP, n));
 
@@ -3457,9 +3496,9 @@ attribute_hidden SEXP do_regexec(SEXP call, SEXP op, SEXP args, SEXP env)
 	}
     }
 
-    free(pmatch);
+    R_Free(pmatch);
 
-    tre_regfree(&reg);
+    RX_FREE(&reg, tre_regfree);
 
     UNPROTECT(2);
 

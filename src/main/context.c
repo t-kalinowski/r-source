@@ -262,11 +262,15 @@ NORET attribute_hidden void R_jumpctxt(RCNTXT * targetcptr, int mask, SEXP val)
     if (R_thread_native_parent || R_thread_pointer_owner
 #ifdef R_LIVE_OWNER
         || R_live_writer
+#elif defined(R_LIVE_HEAP)
+        || R_live->context->resources
 #endif
         ) {
         for (RCNTXT *c = R_GlobalContext; c; c = c->nextcontext) {
 #ifdef R_LIVE_OWNER
             if (c == R_live_writer) R_live_writer = NULL;
+#elif defined(R_LIVE_HEAP)
+            R_live_unwind(c);
 #endif
             if (c == R_thread_pointer_owner) R_thread_pointer_owner = NULL;
             while (R_thread_native_parent && c == R_thread_native_parent->context)

@@ -532,6 +532,22 @@ and 16,200 indirectly lost. Translation specifications now use one
 with zero definite leaks and Helgrind reports no errors. In the session,
 800 seeded cases in UTF-8 and C locales matched stock byte for byte.
 
+[live-regex.R](tests/native-thread/live-regex.R) covers fixed strings,
+TRE and PCRE2, captures, bytes and nested handlers. Direct matches use
+the PCRE2 interpreter to avoid the session JIT stack. The session
+resolves byte-marking flags before launching workers. A real concurrent
+run aborted in glibc although Helgrind passed. Two more iconv handles
+for wide characters now live and close with the job.
+
+Worker checked C allocations and compiled patterns register a destructor
+and their current R context. Normal release removes the entry. A jump
+releases resources in the abandoned contexts before leaving the C stack.
+Cancellation drops the whole list. A nested handler can therefore catch
+a pattern error and resume an outer match. Cancelling it in a suspended
+warning handler exposed a further 8 KiB translation buffer leak. Release
+the buffer before signalling. The expanded test passed 80 consecutive
+runs, Helgrind and Memcheck with full definite leak checking.
+
 [live-messages.R](tests/native-thread/live-messages.R) also caught
 an indirect call into the session allocator. `inherits()` used the parser's
 `mkFalse` to allocate a logical scalar. Helgrind showed conflicts on

@@ -1419,6 +1419,8 @@ static void initialize_pool(int count, int snapshot)
         R_thread_prepare_exit = shutdown_pool;
         R_live_init_evaluator();
         R_check_matrix_data();
+        R_regex_mark_bytes(0);
+        R_regex_mark_bytes(1);
         pool_pid = getpid();
         pool_started = 1;
     }
@@ -1578,6 +1580,7 @@ static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, SEXP dots)
     job->partial_dollar = R_warn_partial_match_dollar;
     job->partial_attr = R_warn_partial_match_attr;
     job->matprod = R_Matprod;
+    job->pcre_limit = R_PCRE_limit_recursion;
     strcpy(job->outdec, OutDec);
     job->map = dots != NULL;
     task->shared = task->handle = 1;

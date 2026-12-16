@@ -4134,6 +4134,9 @@ void *R_chk_calloc(size_t nelem, size_t elsize)
     if(!p)
 	error(_("'R_Calloc' could not allocate memory (%llu of %llu bytes)"),
 	      (unsigned long long)nelem, (unsigned long long)elsize);
+#ifdef R_LIVE_HEAP
+    R_live_track(p, free);
+#endif
     return(p);
 }
 
@@ -4141,7 +4144,14 @@ void *R_chk_realloc(void *ptr, size_t size)
 {
     void *p;
     /* Protect against broken realloc */
+#ifdef R_LIVE_HEAP
+    R_live_untrack(ptr);
+#endif
     if(ptr) p = realloc(ptr, size); else p = malloc(size);
+#ifdef R_LIVE_HEAP
+    if (p) R_live_track(p, free);
+    else if (size) free(ptr);
+#endif
     if(!p)
 	error(_("'R_Realloc' could not re-allocate memory (%llu bytes)"),
 	      (unsigned long long)size);
@@ -4150,6 +4160,9 @@ void *R_chk_realloc(void *ptr, size_t size)
 
 void R_chk_free(void *ptr)
 {
+#ifdef R_LIVE_HEAP
+    R_live_untrack(ptr);
+#endif
     /* S-PLUS warns here, but there seems no reason to do so */
     /* if(!ptr) warning("attempt to free NULL pointer by Free"); */
     if(ptr) free(ptr); /* ANSI C says free has no effect on NULL, but
