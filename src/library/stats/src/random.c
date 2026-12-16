@@ -348,7 +348,7 @@ static void FixupProb(double *p, int n)
 SEXP do_rmultinom(SEXP sn, SEXP ssize, SEXP prob)
 {
     SEXP ans, nms;
-    int n, size, k, i, ik;
+    int n, size, k;
 
     n	 = asInteger(sn);/* n= #{samples} */
     size = asInteger(ssize);/* X ~ Multi(size, prob) */
@@ -356,18 +356,19 @@ SEXP do_rmultinom(SEXP sn, SEXP ssize, SEXP prob)
 	error(_("invalid first argument 'n'"));
     if (size == NA_INTEGER || size < 0)
 	error(_("invalid second argument 'size'"));
-    prob = coerceVector(prob, REALSXP);
+    /* Normalization writes in place. Never inspect a borrowed vector's
+       reference count in the session DLL to decide whether to copy. */
+    prob = TYPEOF(prob) == REALSXP ? duplicate(prob) : coerceVector(prob, REALSXP);
     k = length(prob);/* k = #{components or classes} = X-vector length */
-    if (MAYBE_REFERENCED(prob)) prob = duplicate(prob);/*as `do_sample' -- need this line? */
     PROTECT(prob);
     /* check and make sum = 1: */
     FixupProb(REAL(prob), k);
     GetRNGstate();
     PROTECT(ans = allocMatrix(INTSXP, k, n));/* k x n : natural for columnwise store */
-    for(i=ik = 0; i < n; i++, ik += k) {
-//	if ((i+1) % NINTERRUPT) R_CheckUserInterrupt();
-	rmultinom(size, REAL(prob), k, &INTEGER(ans)[ik]);
-    }
+    double *p = REAL(prob);
+    int *out = INTEGER(ans);
+    for (R_xlen_t i = 0; i < n; i++)
+	rmultinom(size, p, k, out + i * k);
     PutRNGstate();
     if(!isNull(nms = getAttrib(prob, R_NamesSymbol))) {
 	SEXP dimnms;

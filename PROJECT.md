@@ -1155,6 +1155,15 @@ comparison of 24 seeds in each of two generators against pristine
 R produced identical serialized draws and final seeds (5.1 MiB).
 The standalone Mathlib build and its test program also passed.
 
+**Same public tests on both paths.** [run.sh](tests/native-thread/run.sh)
+also runs members, conditions, warnings, lapply compatibility, map,
+local scope, time and distribution tests with direct evaluation enabled.
+Each must start workers and leave the isolated pool empty. All eight
+passed. The direct stats table covers the two-, three- and four-argument
+math families except signed ranks and Wilcoxon, which have mutable
+tables. Multinomial draws normalize private probabilities. The stats
+and random tests passed both detectors after this expansion.
+
 Keep the detector results for isolated interpreters separate. On this
 host a single snapshot `background(42L)` reproduces Memcheck reports
 in 150 contexts on both the review build and the current build, starting

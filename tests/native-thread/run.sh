@@ -52,6 +52,17 @@ for test in live-lookup live-ownership live-boundaries live-conditions live-conc
   echo "PASS $test"
 done
 
+# Exercise the same public behavior through the shared heap. Each
+# script starts with a fresh session and may only start direct workers.
+for test in members conditions warnings lapply-compat map local-scope times distributions; do
+  timeout 90 "$thread_rscript" --vanilla -e '
+    options(threads.direct = TRUE)
+    source(commandArgs(TRUE)[[1L]])
+    stopifnot(thread_info()$workers > 0L, thread_info()$snapshot_workers == 0L)
+  ' "$thread_tests/$test.R" > "$thread_results/direct-$test.log" 2>&1
+  echo "PASS direct $test"
+done
+
 python3 "$thread_tests/lifecycle.py" "$thread_rscript" \
   > "$thread_results/lifecycle.log" 2>&1
 echo "PASS lifecycle"

@@ -59,19 +59,35 @@ static const R_CMethodDef CEntries[]  = {
 
 /* Keep routines with shared workspaces out of the direct worker table.
    Rmath draws from the calling interpreter's explicit stream. */
-#define SHARED_DPQ(name) CALLDEF_MATH3_1(d##name), CALLDEF_MATH3_2(p##name), CALLDEF_MATH3_2(q##name)
+#define SHARED_DPQ(n, name) CALLDEF_MATH##n##_1(d##name), \
+    CALLDEF_MATH##n##_2(p##name), CALLDEF_MATH##n##_2(q##name)
 const R_CallMethodDef attribute_visible R_ThreadSharedMethods_v1[] = {
     CALLDEF(cor, 4),
     CALLDEF(cov, 4),
-    SHARED_DPQ(norm),
-    SHARED_DPQ(unif),
-    SHARED_DPQ(cauchy),
-    SHARED_DPQ(logis),
-    SHARED_DPQ(lnorm),
-    SHARED_DPQ(weibull),
-    CALLDEF_MATH2_1(dexp),
-    CALLDEF_MATH2_2(pexp),
-    CALLDEF_MATH2_2(qexp),
+    SHARED_DPQ(2, chisq),
+    SHARED_DPQ(2, exp),
+    SHARED_DPQ(2, geom),
+    SHARED_DPQ(2, pois),
+    SHARED_DPQ(2, t),
+    SHARED_DPQ(3, beta),
+    SHARED_DPQ(3, binom),
+    SHARED_DPQ(3, cauchy),
+    SHARED_DPQ(3, f),
+    SHARED_DPQ(3, gamma),
+    SHARED_DPQ(3, lnorm),
+    SHARED_DPQ(3, logis),
+    SHARED_DPQ(3, nbinom),
+    SHARED_DPQ(3, nbinom_mu),
+    SHARED_DPQ(3, nchisq),
+    SHARED_DPQ(3, norm),
+    SHARED_DPQ(3, nt),
+    SHARED_DPQ(3, unif),
+    SHARED_DPQ(3, weibull),
+    SHARED_DPQ(4, hyper),
+    SHARED_DPQ(4, nbeta),
+    SHARED_DPQ(4, nf),
+    CALLDEF_MATH4_2(ptukey),
+    CALLDEF_MATH4_2(qtukey),
     CALLDEF_RAND1(rexp),
     CALLDEF_RAND1(rchisq),
     CALLDEF_RAND1(rgeom),
@@ -91,6 +107,7 @@ const R_CallMethodDef attribute_visible R_ThreadSharedMethods_v1[] = {
     CALLDEF_RAND2(runif),
     CALLDEF_RAND2(rweibull),
     CALLDEF_RAND3(rhyper),
+    CALLDEF_DO(rmultinom, 3),
     {NULL, NULL, 0}
 };
 #undef SHARED_DPQ

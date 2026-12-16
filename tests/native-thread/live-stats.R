@@ -44,6 +44,15 @@ for (job in list(background(stats::rWishart(1L, 5L, sigma)), background(stats::f
 }
 stopifnot(identical(seed, .Random.seed), thread_info()$snapshot_workers == 0L)
 
+# Exercise all three arities of the density and probability wrappers.
+tails <- function(p) {
+    list(dpois(1:3, 4L), pgeom(1:3, p), qt(p, 5), dgamma(p, 2),
+         qbinom(p, 100L, .2), pbeta(p, 2, 4), dhyper(2, 12, 5, 8),
+         pf(p, 10, 3, ncp = 2), qtukey(p, 5, 30))
+}
+levels <- list(c(.1, .15, .25), c(.75, .8, .9))
+stopifnot(identical(mtlapply(levels, tails), lapply(levels, tails)))
+
 # Both complete and pairwise covariance allocate their scratch storage
 # through the public R API. Retain the dimnames across session GC.
 summarize <- function(x) {

@@ -458,15 +458,14 @@ The supported R API is deliberately small.
   Direct writes to the session's console through `Rprintf` and
   `REprintf` terminate the job. Use a condition or return a value.
 
-The bundled `stats` library opts in the density, distribution and
-quantile functions for normal, uniform, Cauchy, logistic, log-normal,
-Weibull and exponential distributions. Its covariance and correlation
+The bundled `stats` library opts in vectorized density, distribution and
+quantile calls except the signed-rank and Wilcoxon families, which
+maintain mutable global tables. Its covariance and correlation
 code uses the public API to reach the worker's own protection stack.
 This supports `var`, `sd` and Pearson covariance and correlation.
 After `set.seed()` in the job, the registered generators draw from a
-private stream. This includes the seven distributions above, Poisson,
-binomial, negative binomial, gamma, beta, geometric, hypergeometric,
-chi-squared, t and F draws. `GetRNGstate`, `unif_rand`, `norm_rand` and
+private stream. This includes normal, uniform, Poisson, binomial,
+gamma and multinomial draws. `GetRNGstate`, `unif_rand`, `norm_rand` and
 `PutRNGstate` use that stream. See
 [the registration table](../src/library/stats/src/init.c).
 

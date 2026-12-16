@@ -102,3 +102,12 @@ overflow <- function() {
     rpois(4L, c(1, 2^33))
 }
 stopifnot(identical(wait(background(overflow)), overflow()))
+
+# Probability normalization must leave shared inputs and their names intact.
+prob <- c(low = 3, medium = 2, high = 1)
+multinomial <- function(i) {
+    set.seed(i)
+    list(rmultinom(5L, 10L, prob), rmultinom(3L, 10L, 1:3))
+}
+stopifnot(identical(mtlapply(1:8, multinomial), lapply(1:8, multinomial)),
+          identical(prob, c(low = 3, medium = 2, high = 1)))
