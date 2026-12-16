@@ -1,4 +1,16 @@
 options(threads.direct = TRUE, threads = 3L, warn = 2)
+
+# libRmath code calls Rf_warning through the public entry point, even
+# when it was invoked by a primitive inside the direct evaluator.
+precision <- function(x) {
+    tryCatch(lgamma(x), warning = function(w) conditionMessage(w))
+}
+near_pole <- -11 + 1e-12
+expected <- precision(near_pole)
+stopifnot(is.character(expected),
+          identical(wait(background(precision, near_pole)), expected),
+          identical(mtlapply(rep(near_pole, 9L), precision), rep(list(expected), 9L)))
+
 seen <- list()
 observe <- function(expr) {
     withCallingHandlers(expr, warning = function(w) {

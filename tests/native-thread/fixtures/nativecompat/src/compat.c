@@ -50,6 +50,15 @@ static SEXP native_error(void) {
     Rf_error("native expected condition");
     return R_NilValue;
 }
+static SEXP native_condition(SEXP call, SEXP kind) {
+    switch (Rf_asInteger(kind)) {
+    case 1: Rf_warning("numeric argument %d", 1); break;
+    case 2: Rf_warningcall(call, "numeric argument %d\n", 2); break;
+    case 3: Rf_warningcall_immediate(call, "numeric argument %d", 3); break;
+    default: Rf_errorcall(call, "numeric argument %d", 4);
+    }
+    return call;
+}
 static SEXP native_pointer(void) {
     return R_MakeExternalPtr(NULL, R_NilValue, R_NilValue);
 }
@@ -129,6 +138,7 @@ const R_CallMethodDef attribute_visible R_ThreadCallMethods_v1[] = {
 const R_CallMethodDef attribute_visible R_ThreadSharedMethods_v1[] = {
     {"native_identity", (DL_FUNC) &native_identity, 1},
     {"native_worker", (DL_FUNC) &native_worker, 1},
+    {"native_condition", (DL_FUNC) &native_condition, 2},
     {"native_error", (DL_FUNC) &native_error, 0},
     {"native_make", (DL_FUNC) &native_make, 1},
     {"native_writable", (DL_FUNC) &native_writable, 1},
@@ -138,6 +148,7 @@ const R_CallMethodDef attribute_visible R_ThreadSharedMethods_v1[] = {
 };
 static const R_CallMethodDef methods[] = {
     {"native_identity", (DL_FUNC) &native_identity, 1},
+    {"native_condition", (DL_FUNC) &native_condition, 2},
     {"native_writable", (DL_FUNC) &native_writable, 1},
     {"native_replace", (DL_FUNC) &native_replace, 1},
     {"native_spin", (DL_FUNC) &native_spin, 0},

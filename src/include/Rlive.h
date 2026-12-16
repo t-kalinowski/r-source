@@ -31,7 +31,8 @@ typedef struct {
     const double *(*read_real)(SEXP);
     double *(*write_real)(SEXP);
     SEXP (*set_element)(SEXP, R_xlen_t, SEXP);
-    void (*raise_error)(const char *, va_list) __attribute__((noreturn));
+    void (*raise_error)(SEXP, const char *, va_list) __attribute__((noreturn));
+    void (*raise_warning)(SEXP, const char *, va_list);
     void (*interrupt)(void);
 } RLiveAPI;
 extern attribute_hidden const RLiveAPI R_live_api;
@@ -39,7 +40,8 @@ extern attribute_hidden _Thread_local RLiveInterpreter *R_live
     __attribute__((tls_model("initial-exec")));
 
 #ifdef R_LIVE_HEAP
-attribute_hidden void R_live_error(const char *, va_list) __attribute__((noreturn));
+attribute_hidden void R_live_error(SEXP, const char *, va_list) __attribute__((noreturn));
+attribute_hidden void R_live_warning(SEXP, const char *, va_list);
 #define R_LIVE_VAR(name, field) (R_live->field)
 #define R_LIVE_FOREIGN(x) (!R_live_owns(x))
 attribute_hidden int R_live_owns(SEXP);

@@ -411,8 +411,19 @@ static SEXP getCurrentCall(void)
 	return c ? c->call : R_NilValue;
 }
 
-attribute_hidden SEXP R_vmakeWarningCondition(SEXP, const char *, const char *,
-                                              int, const char *, va_list);
+static SEXP R_vmakeWarningCondition(SEXP, const char *, const char *,
+                                   int, const char *, va_list, bool);
+
+#ifdef R_LIVE_HEAP
+attribute_hidden void R_live_warning(SEXP call, const char *format, va_list ap)
+{
+    /* Only Rf_warning strips one trailing newline. */
+    bool trim = call == NULL;
+    if (trim) call = R_CurrentExpression;
+    R_signalWarningCondition(R_vmakeWarningCondition(call, "simpleWarning",
+                                                     NULL, 0, format, ap, trim));
+}
+#endif
 
 void warning(const char *format, ...)
 {
@@ -420,10 +431,9 @@ void warning(const char *format, ...)
 
     va_list(ap);
     va_start(ap, format);
-#ifdef R_LIVE_HEAP
+#if defined(R_LIVE_HEAP) || defined(R_LIVE_OWNER)
     if (R_live) {
-        R_signalWarningCondition(R_vmakeWarningCondition(R_CurrentExpression,
-                                 "simpleWarning", NULL, 0, format, ap));
+        R_live_api.raise_warning(NULL, format, ap);
         va_end(ap);
         return;
     }
@@ -598,8 +608,17 @@ void warningcall_immediate(SEXP call, const char *format, ...)
 {
     va_list(ap);
 
-    immediateWarning = 1;
     va_start(ap, format);
+#if defined(R_LIVE_HEAP) || defined(R_LIVE_OWNER)
+    /* The immediate flag controls session output. Worker warnings are
+       handled locally or delivered with the result. */
+    if (R_live) {
+        R_live_api.raise_warning(call, format, ap);
+        va_end(ap);
+        return;
+    }
+#endif
+    immediateWarning = 1;
     vsignalWarning(call, format, ap);
     va_end(ap);
     immediateWarning = 0;
@@ -948,7 +967,7 @@ NORET static void errorcall_dflt(SEXP call, const char *format,...)
 #ifdef R_LIVE_HEAP
 /* Supply the condition itself to exiting handlers. A worker cannot
    defer its construction to the session's last-error buffer. */
-NORET static void live_error(SEXP call, const char *format, va_list ap)
+attribute_hidden void R_live_error(SEXP call, const char *format, va_list ap)
 {
     if (!R_live->heap || R_in_gc || R_live->job->failed)
         R_live_vfail(format, ap);
@@ -956,20 +975,15 @@ NORET static void live_error(SEXP call, const char *format, va_list ap)
                                              0, format, ap));
     R_signalErrorCondition(cond, VECTOR_ELT(cond, 1));
 }
-
-attribute_hidden void R_live_error(const char *format, va_list ap)
-{
-    live_error(R_CurrentExpression, format, ap);
-}
 #endif
 
 NORET void errorcall(SEXP call, const char *format,...)
 {
     va_list(ap);
-#ifdef R_LIVE_HEAP
+#if defined(R_LIVE_HEAP) || defined(R_LIVE_OWNER)
     if (R_live) {
         va_start(ap, format);
-        live_error(call, format, ap);
+        R_live_api.raise_error(call, format, ap);
     }
 #endif
 
@@ -1017,10 +1031,8 @@ void error(const char *format, ...)
 
     va_list(ap);
     va_start(ap, format);
-#ifdef R_LIVE_HEAP
-    if (R_live) live_error(R_CurrentExpression, format, ap);
-#elif defined(R_LIVE_OWNER)
-    if (R_live) R_live_api.raise_error(format, ap);
+#if defined(R_LIVE_HEAP) || defined(R_LIVE_OWNER)
+    if (R_live) R_live_api.raise_error(R_CurrentExpression, format, ap);
 #endif
     Rvsnprintf_mbcs(buf, min(BUFSIZE, R_WarnLength), format, ap);
     va_end(ap);
@@ -1875,10 +1887,9 @@ static SEXP findSimpleErrorHandler(void)
 
 static void vsignalWarning(SEXP call, const char *format, va_list ap)
 {
-#ifdef R_LIVE_HEAP
+#if defined(R_LIVE_HEAP) || defined(R_LIVE_OWNER)
     if (R_live) {
-        R_signalWarningCondition(R_vmakeWarningCondition(call, "simpleWarning",
-                                                         NULL, 0, format, ap));
+        R_live_api.raise_warning(call, format, ap);
         return;
     }
 #endif
@@ -2888,7 +2899,7 @@ void R_signalWarningCondition(SEXP cond)
 /* Keep large formatting buffers off the C stack. The worker has a
    buffer for this invocation. A large static TLS block here would
    also have to be allocated in every isolated copy of libR. */
-static SEXP condition_message(const char *format, va_list ap)
+static SEXP condition_message(const char *format, va_list ap, bool trim)
 {
 #ifdef R_LIVE_HEAP
     char *buf = R_live->job->message;
@@ -2898,6 +2909,10 @@ static SEXP condition_message(const char *format, va_list ap)
     size_t size = sizeof(buf);
 #endif
     Rvsnprintf_mbcs(buf, size, format, ap);
+    if (trim) {
+        size_t len = strlen(buf);
+        if (len && buf[len - 1] == '\n') buf[len - 1] = '\0';
+    }
     return mkString(buf);
 }
 
@@ -2913,7 +2928,7 @@ SEXP R_vmakeErrorCondition(SEXP call,
     int nelem = nextra + 2;
     SEXP cond = PROTECT(allocVector(VECSXP, nelem));
 
-    SET_VECTOR_ELT(cond, 0, condition_message(format, ap));
+    SET_VECTOR_ELT(cond, 0, condition_message(format, ap, false));
     SET_VECTOR_ELT(cond, 1, call);
 
     SEXP names = allocVector(STRSXP, nelem);
@@ -3092,10 +3107,9 @@ attribute_hidden SEXP R_getNodeStackOverflowError(void)
 }
 #endif
 
-attribute_hidden /* for now */
-SEXP R_vmakeWarningCondition(SEXP call,
-			   const char *classname, const char *subclassname,
-			   int nextra, const char *format, va_list ap)
+static SEXP R_vmakeWarningCondition(SEXP call,
+                                     const char *classname, const char *subclassname,
+                                     int nextra, const char *format, va_list ap, bool trim)
 {
     if (call == R_CurrentExpression)
 	/* behave like warning() */
@@ -3104,7 +3118,7 @@ SEXP R_vmakeWarningCondition(SEXP call,
     int nelem = nextra + 2;
     SEXP cond = PROTECT(allocVector(VECSXP, nelem));
 
-    SET_VECTOR_ELT(cond, 0, condition_message(format, ap));
+    SET_VECTOR_ELT(cond, 0, condition_message(format, ap, trim));
     SET_VECTOR_ELT(cond, 1, call);
 
     SEXP names = allocVector(STRSXP, nelem);
@@ -3139,7 +3153,7 @@ SEXP R_makeWarningCondition(SEXP call,
     va_list(ap);
     va_start(ap, format);
     SEXP cond = R_vmakeWarningCondition(call, classname, subclassname,
-				      nextra, format, ap);
+				      nextra, format, ap, false);
     va_end(ap);
     return cond;
 }

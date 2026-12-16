@@ -13,6 +13,22 @@ for (f in list(invoke, compiled)) {
 }
 stopifnot(thread_info(job)[["bytecode"]] > 0)
 
+# Errors and warnings from a stock DLL use worker handlers. An explicit
+# call in the native API must survive the trip through the handler.
+signal <- calls$native_condition
+source_call <- quote(compute(x))
+handler <- function(i)
+    tryCatch(.Call(signal, source_call, i), warning = identity, error = identity)
+for (i in 1:4) {
+    cond <- wait(background(handler, i))
+    stopifnot(inherits(cond, if (i == 4L) "simpleError" else "simpleWarning"),
+              identical(conditionMessage(cond), paste0("numeric argument ", i,
+                                                       if (i == 2L) "\n" else "")))
+    if (i > 1L) stopifnot(identical(conditionCall(cond), source_call))
+}
+stopifnot(identical(wait(background(suppressWarnings(.Call(signal, source_call, 2L)))),
+                    source_call))
+
 # Only the registered record determines which code can run. An isolated
 # interpreter opt-in does not authorize calls in the session's DLL.
 other <- calls$native_pointer

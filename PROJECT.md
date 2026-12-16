@@ -828,7 +828,12 @@ cancellation and a stale symbol. Both detectors pass.
 The public C functions in the [direct native contract](doc/native-threads.md#package-author-opt-in)
 now route through `R_live_api` when the worker TLS pointer is set.
 The partial link binds this table to the worker implementations. Inline
-calls in the serial evaluator stay direct. The stock-built fixture reads
+calls in the serial evaluator stay direct. This matters even in base R.
+A precision warning from `lgamma` reached the public `Rf_warning` and
+tried to evaluate a handler on the session stack. The public warning and
+error functions now preserve the supplied call, select worker handlers
+and apply the usual newline rule. [live-warnings.R](tests/native-thread/live-warnings.R)
+compares a near-pole warning with serial R. The stock-built fixture reads
 the original DLL's initialized state. Three concurrent native calls
 each created 36,000 vectors, collected privately and transferred
 11,232,048 bytes on x86-64. The test also covers native errors, local

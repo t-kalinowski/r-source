@@ -394,8 +394,11 @@ The supported R API is deliberately small.
   `Rf_ScalarLogical` can construct ordinary vectors and lists.
 * Use `XLENGTH`, `Rf_asInteger` and `REAL_RO` for reads. Use `REAL`
   and `SET_VECTOR_ELT` only on private output vectors.
-* `Rf_error` signals a worker error. `R_CheckUserInterrupt` checks
-  cancellation and allows the session to park this worker.
+* `Rf_error`, `Rf_errorcall`, `Rf_warning`, `Rf_warningcall` and
+  `Rf_warningcall_immediate` run worker condition handlers. The session
+  receives any unhandled warnings on first wait, including immediate
+  warnings. `R_CheckUserInterrupt` checks cancellation and allows the
+  session to park this worker.
 * The constants `R_NilValue` and `NA_INTEGER` have session identity.
 
 Audit the entire call tree. Unlisted functions may still use session
