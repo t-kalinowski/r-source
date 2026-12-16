@@ -756,7 +756,7 @@ static int PackFlags(int type, int levs, int isobj, int hasattr, int hastag)
         default:
             break;
         }
-    val = type | ENCODE_LEVELS(levs);
+    val = type | ENCODE_LEVELS(SAVED_LEVELS(type, levs));
     if (isobj) val |= IS_OBJECT_BIT_MASK;
     if (hasattr) val |= HAS_ATTR_BIT_MASK;
     if (hastag) val |= HAS_TAG_BIT_MASK;
@@ -767,7 +767,7 @@ static void UnpackFlags(int flags, SEXPTYPE *ptype, int *plevs,
 			int *pisobj, int *phasattr, int *phastag)
 {
     *ptype = DECODE_TYPE(flags);
-    *plevs = DECODE_LEVELS(flags);
+    *plevs = SAVED_LEVELS(*ptype, DECODE_LEVELS(flags));
     *pisobj = flags & IS_OBJECT_BIT_MASK ? true : FALSE;
     *phasattr = flags & HAS_ATTR_BIT_MASK ? true : FALSE;
     *phastag = flags & HAS_TAG_BIT_MASK ? true : FALSE;

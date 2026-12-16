@@ -100,6 +100,26 @@ attribute_hidden SEXP do_delayed(SEXP call, SEXP op, SEXP args, SEXP rho)
     return R_NilValue;
 }
 
+#ifdef R_LIVE_OWNER
+/* lazyLoad's local fun(db) installs a namespace's lazy bindings.
+   Check the actual enclosing activation. A matching expression in
+   delayedAssign or a direct call to makeLazy does not suffice. */
+static int namespace_loader(SEXP rho, SEXP target)
+{
+    if (target == R_BaseEnv || target == R_BaseNamespace ||
+        R_GetBindingType(R_NamespaceEnvSymbol, target) != R_BindingTypeValue)
+        return 0;
+    SEXP loader = SYMVALUE(install("lazyLoad"));
+    if (TYPEOF(loader) == PROMSXP) loader = PRVALUE(loader);
+    if (TYPEOF(loader) != CLOSXP) return 0;
+    for (RCNTXT *c = R_GlobalContext; c; c = c->nextcontext)
+        if ((c->callflag & CTXT_FUNCTION) && c->cloenv == ENCLOS(rho) &&
+            c->callfun == loader)
+            return 1;
+    return 0;
+}
+#endif
+
 /* makeLazy(names, values, expr, eenv, aenv) */
 attribute_hidden SEXP do_makelazy(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
@@ -117,12 +137,19 @@ attribute_hidden SEXP do_makelazy(SEXP call, SEXP op, SEXP args, SEXP rho)
     aenv = CAR(args);
     if (!isEnvironment(aenv)) error(_("invalid '%s' argument"), "assign.env");
 
+#ifdef R_LIVE_OWNER
+    int package = namespace_loader(rho, aenv);
+#endif
     for(i = 0; i < XLENGTH(names); i++) {
 	SEXP name = installTrChar(STRING_ELT(names, i));
 	PROTECT(val = eval(VECTOR_ELT(values, i), eenv));
 	PROTECT(expr0 = duplicate(expr));
 	SETCAR(CDR(expr0), val);
-	defineVar(name, mkPROMISE(expr0, eenv), aenv);
+        SEXP promise = mkPROMISE(expr0, eenv);
+#ifdef R_LIVE_OWNER
+        if (package) SETLEVELS(promise, PROMISE_LOADER_MASK);
+#endif
+	defineVar(name, promise, aenv);
 	UNPROTECT(2);
     }
     return R_NilValue;

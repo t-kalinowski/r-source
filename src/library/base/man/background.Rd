@@ -91,7 +91,9 @@ and arbitrary native callbacks. A registered \code{.Call} routine
 may explicitly opt into concurrent use of the loaded DLL through
 \code{R_ThreadSharedMethods_v1}. The session checks the routine and
 its argument count and prevents unloading until publication.
-Shared lookups run at session safe points, so
+The session can fetch lazy exports and their private helpers from
+namespaces that are already loaded. Load a package in the caller
+before referring to it on a worker. Shared lookups run at session safe points, so
 a long native call in the session can delay progress.
 Ordinary errors and warnings run worker-local handlers. An uncaught
 error runs exit actions and retains its message and classes at \code{wait}.

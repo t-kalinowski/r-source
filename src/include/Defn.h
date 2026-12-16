@@ -1291,8 +1291,16 @@ typedef struct {
 /* Promise Access Macros */
 #define PRCODE(x)	((x)->u.promsxp.expr)
 #define PRENV(x)	((x)->u.promsxp.env)
-#define PRSEEN(x)	((x)->sxpinfo.gp)
+/* The session distinguishes a lazy database fetch from a base S3
+   forwarding promise. Forcing consumes the mark. Neither mark can
+   be restored from an RDS file or a saved workspace. */
+#define PROMISE_LOADER_MASK (1 << 5)
+#define PROMISE_METHOD_MASK (1 << 6)
+#define PROMISE_LOCAL_MASK (PROMISE_LOADER_MASK | PROMISE_METHOD_MASK)
+#define PRSEEN(x)	((x)->sxpinfo.gp & ~PROMISE_LOCAL_MASK)
 #define SET_PRSEEN(x,v)	(((x)->sxpinfo.gp)=(v))
+#define SAVED_LEVELS(type, levels) \
+    ((levels) & ((type) == PROMSXP ? ~PROMISE_LOCAL_MASK : -1))
 #ifdef IMMEDIATE_PROMISE_VALUES
 # define PRVALUE0(x) ((x)->u.promsxp.value)
 # define PRVALUE(x) \

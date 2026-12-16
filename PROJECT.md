@@ -348,18 +348,30 @@ and the identities of the empty, base and global environments.
 The caller of a nested function is another worker frame. Returning
 a session environment confers no write access. Dynamic calls through
 `do.call` use the same primitive gate. `::` can read an available
-export of an already loaded namespace. Loading a namespace and
-forcing a user or package promise remain prohibited. Both S3 lookup
+export of an already loaded namespace. Workers cannot load a new
+namespace or force an arbitrary shared promise. Both S3 lookup
 through a local session frame and `stats::median` exposed an
 uninitialized second copy of the namespace marker. Use the existing
 session symbol. `seq_along` borrows the permanent length primitive.
 Both detectors pass on the expanded call and S3 tests.
 `isNamespaceLoaded` and `loadedNamespaces` see the session registry.
 [live-packages.R](tests/native-thread/live-packages.R) compares direct
-calls and maps with preloaded exports from xfun, assertthat, magrittr
+calls and maps with exports from xfun, assertthat, magrittr
 and RColorBrewer. The namespace behind the returned function has the
 same identity as in the session. No isolated interpreter starts. Both
-detectors pass. Cold package exports still encounter the promise gate.
+detectors pass with the worker running before the serial reference.
+
+**Lazy bindings.** At startup the session marks original base promises
+and the S3 table's forwarding promises separately. At package load it
+marks the bindings installed by the namespace loader. The session can
+then fetch the export and its private helpers on first lookup. Follow a
+base S3 forwarding entry to the base binding and check that target too.
+Calling its original `get` unconditionally ran a delayed replacement on
+the caller. Marks belong to the promise, disappear on force and never
+cross serialization. [live-lazy.R](tests/native-thread/live-lazy.R)
+checks concurrent first use and delayed replacements in both kinds of
+namespace. This assumes the session trusts its installed package databases
+and loader code.
 In direct mode all six function cases in `thread-core.R` now pass.
 Its subsequent assertion about a snapshot of a rebound variable
 intentionally belongs to the snapshot evaluator.
@@ -660,7 +672,7 @@ code on the session thread.
 | Operation | First shared-heap implementation |
 | --- | --- |
 | Local promise | Force and memoize locally, including the normal recursion check. |
-| Shared promise | Read an already forced value. Reject unforced user promises. Keep lazy loading of trusted base bindings on the session thread. |
+| Shared promise | Read a forced value. Only the session may fetch an original lazy binding from a loaded namespace. Reject unforced user promises. |
 | Active binding or database-backed frame | Fail on access, before invoking user code. |
 | Shared ALTREP | Identity may pass through. Read compact sequences by descriptor and base attribute wrappers through the owner. Reject dispatch on other classes. |
 | Symbol or string interning | Ask the session to look up or create the canonical object. |

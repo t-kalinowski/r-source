@@ -591,7 +591,7 @@ static void RestoreSEXP(SEXP s, FILE *fp, InputRoutines *m, NodeInfo *node, int 
       error(_("mismatch on types"));
 
     SET_OBJECT(s, m->InInteger(fp, d));
-    SETLEVELS(s, m->InInteger(fp, d));
+    SETLEVELS(s, SAVED_LEVELS(type, m->InInteger(fp, d)));
     SET_ATTRIB(s, OffsetToNode(m->InInteger(fp, d), node));
     switch (TYPEOF(s)) {
     case LISTSXP:
@@ -1041,7 +1041,7 @@ static void NewWriteItem (SEXP s, SEXP sym_list, SEXP env_list, FILE *fp, Output
     }
     else {
 	m->OutInteger(fp, TYPEOF(s), d);
-	m->OutSpace(fp, 1, d); m->OutInteger(fp, LEVELS(s), d);
+	m->OutSpace(fp, 1, d); m->OutInteger(fp, SAVED_LEVELS(TYPEOF(s), LEVELS(s)), d);
 	m->OutSpace(fp, 1, d); m->OutInteger(fp, OBJECT(s), d);
 	m->OutNewline(fp, d);
 	switch (TYPEOF(s)) {
@@ -1300,7 +1300,7 @@ static SEXP NewReadItem (SEXP sym_table, SEXP env_table, FILE *fp,
     default:
 	error(_("NewReadItem: unknown type %i"), type);
     }
-    SETLEVELS(s, (unsigned short) levs);
+    SETLEVELS(s, SAVED_LEVELS(TYPEOF(s), (unsigned short) levs));
     SET_OBJECT(s, objf);
     SET_ATTRIB(s, NewReadItem(sym_table, env_table, fp, m, d));
     UNPROTECT(1); /* s */

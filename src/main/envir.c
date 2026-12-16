@@ -978,31 +978,18 @@ R_BindingType_t R_GetBindingType(SEXP sym, SEXP env) {
    table remains mutable after base is locked. Remember the promises
    installed at startup, so replacing a binding cannot authorize a new
    expression to run on the session thread. */
-static SEXP base_methods;
-
 static void remember_base_methods(void)
 {
     SEXP table = SYMVALUE(install(".__S3MethodsTable__."));
     if (TYPEOF(table) == PROMSXP) table = PRVALUE(table);
     if (TYPEOF(table) != ENVSXP) return;
     SEXP names = PROTECT(R_lsInternal3(table, TRUE, FALSE));
-    SEXP methods = PROTECT(allocVector(VECSXP, XLENGTH(names)));
     for (R_xlen_t i = 0; i < XLENGTH(names); ++i) {
         SEXP sym = installChar(STRING_ELT(names, i));
         if (R_GetBindingType(sym, table) == R_BindingTypeDelayed)
-            SET_VECTOR_ELT(methods, i, R_findVarInFrame(table, sym));
+            SETLEVELS(R_findVarInFrame(table, sym), PROMISE_METHOD_MASK);
     }
-    R_PreserveObject(methods);
-    base_methods = methods;
-    UNPROTECT(2);
-}
-
-static int base_method_promise(SEXP p)
-{
-    if (base_methods)
-        for (R_xlen_t i = 0; i < XLENGTH(base_methods); ++i)
-            if (VECTOR_ELT(base_methods, i) == p) return 1;
-    return 0;
+    UNPROTECT(1);
 }
 
 /* Record each handoff once between session collections. A young pass
@@ -1140,10 +1127,19 @@ attribute_hidden void R_live_resolve(void *data)
                 value = R_UnboundValue;
                 continue;
             }
+            /* The original table entry forwards to the same name in
+               base. Calling get() here would also force a replacement
+               promise. Apply the normal binding checks to its target. */
+            if (TYPEOF(value) == PROMSXP && LEVELS(value) == PROMISE_METHOD_MASK) {
+                if (IS_ACTIVE_BINDING(symbol)) {
+                    job->failure = "cannot read active binding";
+                    return;
+                }
+                value = SYMVALUE(symbol);
+            }
             if (TYPEOF(value) == PROMSXP) {
                 if (PROMISE_IS_EVALUATED(value)) value = PRVALUE(value);
-                else if (env == R_BaseNamespace || env == R_BaseEnv ||
-                         base_method_promise(value))
+                else if (LEVELS(value) == PROMISE_LOADER_MASK)
                     value = eval(value, env);
                 else {
                     job->failure = "cannot force shared promise";
@@ -4037,15 +4033,21 @@ void R_LockEnvironment(SEXP env, Rboolean bindings)
     if (env == R_BaseEnv || env == R_BaseNamespace) {
 	if (bindings) {
 #ifdef R_LIVE_OWNER
-            if (env == R_BaseNamespace && !FRAME_IS_LOCKED(env) && !base_methods)
-                remember_base_methods();
+            int startup = env == R_BaseNamespace && !FRAME_IS_LOCKED(env);
+            if (startup) remember_base_methods();
 #endif
 	    SEXP s;
 	    int j;
 	    for (j = 0; j < HSIZE; j++)
 		for (s = R_SymbolTable[j]; s != R_NilValue; s = CDR(s))
-		    if(SYMVALUE(CAR(s)) != R_UnboundValue)
+		    if(SYMVALUE(CAR(s)) != R_UnboundValue) {
+#ifdef R_LIVE_OWNER
+                        SEXP p = SYMVALUE(CAR(s));
+                        if (startup && TYPEOF(p) == PROMSXP && !PROMISE_IS_EVALUATED(p))
+                            SETLEVELS(p, PROMISE_LOADER_MASK);
+#endif
 			LOCK_BINDING(CAR(s));
+                    }
 	}
 	LOCK_FRAME(env);
 	return;
