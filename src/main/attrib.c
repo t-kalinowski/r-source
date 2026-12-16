@@ -280,6 +280,10 @@ SEXP setAttrib(SEXP vec, SEXP name, SEXP val)
     if (R_live) return R_live_api.set_attribute(vec, name, val);
 #endif
     check_env_attributes(vec);
+#ifdef R_LIVE_HEAP
+    if (vec != R_NilValue && R_LIVE_FOREIGN(vec))
+        R_live_fail("cannot change attributes of a shared object");
+#endif
     PROTECT(vec);
     PROTECT(name);
 

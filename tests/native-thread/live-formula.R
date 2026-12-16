@@ -18,6 +18,32 @@ shared <- y ~ z
 job <- background(function(x) x, shared)
 stopifnot(identical(environment(wait(job)), globalenv()))
 
+# The direct argument is fixed at submission. An explicit replacement
+# call in the session must not retarget the formula while it is borrowed.
+gate <- FALSE
+hold <- function(x) { while (!gate) {} ; environment(x) }
+job <- background(hold, shared)
+scope <- new.env()
+scope$z <- 42L
+changed <- `environment<-`(shared, scope)
+gate <- TRUE
+stopifnot(identical(wait(job), globalenv()), identical(environment(changed), scope),
+          identical(environment(shared), globalenv()))
+
+move <- function(expr, fun) {
+    e <- new.env()
+    e$z <- 17L
+    environment(expr) <- environment(fun) <- e
+    list(expr, fun)
+}
+for (fun in list(function() z, compiler::cmpfun(function() z))) {
+    moved <- wait(background(move, shared, fun))
+    invisible(gc())
+    stopifnot(identical(environment(moved[[1L]]), environment(moved[[2L]])),
+              identical(moved[[2L]](), 17L), identical(fun(), z),
+              identical(environment(shared), globalenv()))
+}
+
 run <- function(n) {
     a <- matrix(seq_len(n), 2L)
     v <- factor(letters[1:2])

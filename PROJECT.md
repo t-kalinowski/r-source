@@ -567,6 +567,14 @@ the worker evaluator, including S3 length dispatch without a shared
 writable primitive cache. Both detectors passed. The next barrier in
 the table and model workloads is the native `.External` boundary.
 
+An explicit `environment<-` call in the session retargeted a formula
+already passed to a job. The replacement now copies a borrowed formula
+on either side and brackets reentrant calls like other attribute setters.
+Check the destination at the worker's `setAttrib` entry too. The formula
+test covers the original counterexample, moving both compiled and
+interpreted closures, and keeping the new environment across full GC.
+It passed Helgrind and Memcheck.
+
 [live-messages.R](tests/native-thread/live-messages.R) also caught
 an indirect call into the session allocator. `inherits()` used the parser's
 `mkFalse` to allocate a logical scalar. Helgrind showed conflicts on

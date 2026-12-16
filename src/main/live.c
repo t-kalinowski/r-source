@@ -43,7 +43,7 @@ static const CCODE worker_primitives[] =
     do_strtoi, do_strtrim, do_strrep,
     do_encoding, do_setencoding, do_enc2, do_encodeString, do_formatC,
     do_basename, do_dirname, do_pathexpand,
-    do_forceAndCall, do_mapply, do_tilde, do_isNSEnv,
+    do_forceAndCall, do_mapply, do_tilde, do_isNSEnv, do_envirgets,
 #ifdef HAVE_PCRE2
     do_strsplit, do_grep, do_gsub, do_regexpr, do_regexec, do_abbrev,
 #endif

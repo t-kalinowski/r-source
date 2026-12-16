@@ -331,6 +331,7 @@ attribute_hidden SEXP do_envirgets(SEXP call, SEXP op, SEXP args, SEXP rho)
     SEXP s  = CAR(args),
 	env = CADR(args);
 
+    bool outer = R_begin_replacement(s);
     if (TYPEOF(s) == CLOSXP
 	&& (isEnvironment(env) ||
 	    isEnvironment(env = simple_as_environment(env)) ||
@@ -351,11 +352,22 @@ attribute_hidden SEXP do_envirgets(SEXP call, SEXP op, SEXP args, SEXP rho)
     {
 	if(!isNull(env) && isPrimitive(s)) // temporary, to become error()
 	    warning(_("setting environment(<primitive function>) is not possible and trying it is deprecated"));
-	else
+	else {
+	    /* An explicit call can bypass the assignment evaluator's
+	       normal copy, including for a formula handed to a reader. */
+#ifdef R_LIVE_HEAP
+	    if (R_LIVE_FOREIGN(s)) s = shallow_duplicate(s);
+#elif defined(R_LIVE_OWNER)
+	    if (R_live_jobs && MAYBE_REFERENCED(s)) s = shallow_duplicate(s);
+#endif
+	    PROTECT(s);
 	    setAttrib(s, R_DotEnvSymbol, env);
+	    UNPROTECT(1);
+	}
     }
     else
 	error(_("replacement object is not an environment"));
+    R_end_replacement(outer);
     return s;
 }
 
