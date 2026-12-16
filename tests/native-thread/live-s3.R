@@ -8,6 +8,10 @@ item <- structure(list(value = 7L), class = c("child", "item"))
 items <- rep(list(item, 17L, TRUE, "hello", matrix(1:4, 2)), 8L)
 stopifnot(identical(mtlapply(items, label), lapply(items, label)))
 
+syntax <- list(quote(if (ok) x), quote(while (ok) x), quote(for (i in x) i),
+               call("=", quote(x), 1), quote(x <- 1), quote((x)), quote({ x }), quote(f(x)))
+stopifnot(identical(mtlapply(syntax, class), lapply(syntax, class)))
+
 # One call site has a private method, another reads the session method.
 private <- function(x) {
     label.item <- function(x) x$value + 1L

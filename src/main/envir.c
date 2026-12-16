@@ -748,10 +748,13 @@ static SEXP R_HashProfile(SEXP table)
 static SEXP R_GlobalCache, R_GlobalCachePreserve;
 #endif
 #ifdef R_LIVE_HEAP
-extern attribute_hidden SEXP R_BaseNamespaceName;
+extern attribute_hidden
 #else
-attribute_hidden SEXP R_BaseNamespaceName;
+attribute_hidden
 #endif
+struct RNamespaceSymbols {
+    SEXP base_name, exports, lazydata, get_name, load, x;
+} R_namespace_symbols;
 
 attribute_hidden void InitBaseEnv(void)
 {
@@ -775,8 +778,13 @@ attribute_hidden void InitGlobalEnv(void)
     R_BaseNamespace = NewEnvironment(R_NilValue, R_NilValue, R_GlobalEnv);
     R_PreserveObject(R_BaseNamespace);
     SET_SYMVALUE(install(".BaseNamespaceEnv"), R_BaseNamespace);
-    R_BaseNamespaceName = ScalarString(mkChar("base"));
-    R_PreserveObject(R_BaseNamespaceName);
+    R_namespace_symbols.base_name = ScalarString(mkChar("base"));
+    R_PreserveObject(R_namespace_symbols.base_name);
+    R_namespace_symbols.exports = install("exports");
+    R_namespace_symbols.lazydata = install("lazydata");
+    R_namespace_symbols.get_name = install("getNamespaceName");
+    R_namespace_symbols.load = install("loadNamespace");
+    R_namespace_symbols.x = install("x");
     R_NamespaceRegistry = R_NewHashedEnv(R_NilValue, 0);
     R_PreserveObject(R_NamespaceRegistry);
     defineVar(R_BaseSymbol, R_BaseNamespace, R_NamespaceRegistry);
@@ -4518,7 +4526,7 @@ SEXP R_NamespaceEnvSpec(SEXP rho)
        second element, if present, is the namespace version.  Further
        elements may be added later. */
     if (rho == R_BaseNamespace)
-	return R_BaseNamespaceName;
+	return R_namespace_symbols.base_name;
     else if (TYPEOF(rho) == ENVSXP) {
 	SEXP info = R_findVarInFrame(rho, R_NamespaceEnvSymbol);
 	if (info != R_UnboundValue && TYPEOF(info) == ENVSXP) {
@@ -4666,10 +4674,7 @@ static SEXP checkVarName(SEXP call, SEXP name)
 
 static SEXP callR1(SEXP fun, SEXP arg)
 {
-    static R_THREAD_LOCAL SEXP R_xSymbol = NULL;
-    if (R_xSymbol == NULL)
-	R_xSymbol = install("x");
-
+    SEXP R_xSymbol = R_namespace_symbols.x;
     SEXP rho = PROTECT(NewEnvironment(R_NilValue, R_NilValue, R_BaseNamespace));
     defineVar(R_xSymbol, arg, rho);
     SEXP expr = PROTECT(lang2(fun, R_xSymbol));
@@ -4681,17 +4686,6 @@ static SEXP callR1(SEXP fun, SEXP arg)
 
 attribute_hidden SEXP R_getNSValue(SEXP call, SEXP ns, SEXP name, int exported)
 {
-    static R_THREAD_LOCAL SEXP R_loadNamespaceSymbol = NULL;
-    static R_THREAD_LOCAL SEXP R_exportsSymbol = NULL;
-    static R_THREAD_LOCAL SEXP R_lazydataSymbol = NULL;
-    static R_THREAD_LOCAL SEXP R_getNamespaceNameSymbol = NULL;
-    if (R_loadNamespaceSymbol == NULL) {
-	R_exportsSymbol = install("exports");
-	R_lazydataSymbol = install("lazydata");
-	R_getNamespaceNameSymbol = install("getNamespaceName");
-	R_loadNamespaceSymbol = install("loadNamespace");
-    }
-
     if (R_IsNamespaceEnv(ns))
 	PROTECT(ns);
     else {
@@ -4711,7 +4705,7 @@ attribute_hidden SEXP R_getNSValue(SEXP call, SEXP ns, SEXP name, int exported)
 			  EncodeChar(PRINTNAME(pkg)));
 	}
 	if (ns == R_UnboundValue)
-	    ns = callR1(R_loadNamespaceSymbol, pkg);
+	    ns = callR1(R_namespace_symbols.load, pkg);
 #endif
 	PROTECT(ns);
 	if (! R_IsNamespaceEnv(ns))
@@ -4731,7 +4725,7 @@ attribute_hidden SEXP R_getNSValue(SEXP call, SEXP ns, SEXP name, int exported)
 
     /* exported variables */
     SEXP info = PROTECT(getVarValInFrame(ns, R_NamespaceEnvSymbol, FALSE));
-    SEXP exports = PROTECT(getVarValInFrame(info, R_exportsSymbol, FALSE));
+    SEXP exports = PROTECT(getVarValInFrame(info, R_namespace_symbols.exports, FALSE));
     SEXP exportName = PROTECT(getVarValInFrame(exports, name, TRUE));
     if (exportName != R_UnboundValue) {
 	val = eval(checkVarName(call, exportName), ns);
@@ -4740,14 +4734,14 @@ attribute_hidden SEXP R_getNSValue(SEXP call, SEXP ns, SEXP name, int exported)
     }
 
     /* lazydata */
-    SEXP ld = PROTECT(getVarValInFrame(info, R_lazydataSymbol, FALSE));
+    SEXP ld = PROTECT(getVarValInFrame(info, R_namespace_symbols.lazydata, FALSE));
     val = getVarValInFrame(ld, name, TRUE);
     if (val != R_UnboundValue) {
 	UNPROTECT(5); /* ns, info, exports, exportName, ld */
 	return val;
     }
 
-    SEXP nsname = PROTECT(callR1(R_getNamespaceNameSymbol, ns));
+    SEXP nsname = PROTECT(callR1(R_namespace_symbols.get_name, ns));
     if (TYPEOF(nsname) != STRSXP || LENGTH(nsname) != 1)
 	errorcall(call, "bad value returned by `getNamespaceName'");
     errorcall_cpy(call,

@@ -318,9 +318,13 @@ Worker restart targets must be private environments. The expanded
 constructor test covers signalling, local handlers, named restarts
 and repeated waits on a borrowed condition. Both detectors pass.
 The existing `conditions.R` and `warnings.R` pass in both modes.
-The full suite exposed a separate startup regression after adding
-thread-local caches. The eighth isolated evaluator exhausted static
-TLS on this host.
+
+**TLS budget.** The eighth isolated evaluator failed to load after the
+new symbol caches raised static TLS per libR to 248 bytes. Grammar and
+namespace symbols are immutable. Initializing them once during session
+startup reduced the TLS segment to 144 bytes. Both launchers now run
+eight isolated workers with the same loader settings. The class test
+also checks quoted syntax. Keep immutable tables out of worker TLS.
 
 The expression, node and protection stack overflow conditions are the
 immutable objects preserved by the session at startup. Worker copies of
@@ -851,7 +855,8 @@ Both Helgrind and Memcheck reported zero errors on `live-dependencies`.
 Both Helgrind and Memcheck reported zero errors on `live-generations`.
 Memcheck reported zero errors on the expanded `live-boundaries` test.
 The full [native-thread suite](tests/native-thread/run.sh) passed all
-88 checks at `79fdaf4aa3`, including the optional CRAN binary and export tests.
+93 checks with typed signalling and shared symbol caches, including
+the optional CRAN binary and export tests.
 
 Keep the detector results for isolated interpreters separate. On this
 host a single snapshot `background(42L)` reproduces Memcheck reports

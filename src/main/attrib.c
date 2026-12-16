@@ -654,31 +654,25 @@ attribute_hidden SEXP do_class(SEXP call, SEXP op, SEXP args, SEXP env)
     return getAttrib(x, R_ClassSymbol);
 }
 
-/* character elements corresponding to the syntactic types in the
-   grammar */
+/* These symbols, like the implicit classes, are fixed for the session. */
+#ifdef R_LIVE_HEAP
+extern attribute_hidden
+#else
+attribute_hidden
+#endif
+struct RLanguageClasses {
+    SEXP if_sym, while_sym, for_sym, eq_sym, gets_sym, lpar_sym, call_sym;
+} R_language_classes;
+
 static SEXP lang2str(SEXP obj)
 {
-  SEXP symb = CAR(obj);
-  static R_THREAD_LOCAL SEXP if_sym = 0, while_sym, for_sym, eq_sym, gets_sym,
-    lpar_sym, lbrace_sym, call_sym;
-  if(!if_sym) {
-    /* initialize:  another place for a hash table */
-    while_sym = install("while");
-    for_sym = install("for");
-    eq_sym = install("=");
-    gets_sym = install("<-");
-    lpar_sym = install("(");
-    lbrace_sym = install("{");
-    call_sym = install("call");
-    if_sym = install("if");
-  }
-  if(isSymbol(symb)) {
-    if(symb == if_sym || symb == for_sym || symb == while_sym ||
-       symb == lpar_sym || symb == lbrace_sym ||
-       symb == eq_sym || symb == gets_sym)
-      return PRINTNAME(symb);
-  }
-  return PRINTNAME(call_sym);
+    SEXP s = CAR(obj);
+    const struct RLanguageClasses *k = &R_language_classes;
+    if (s == k->if_sym || s == k->for_sym || s == k->while_sym ||
+        s == k->lpar_sym || s == R_BraceSymbol ||
+        s == k->eq_sym || s == k->gets_sym)
+        return PRINTNAME(s);
+    return PRINTNAME(k->call_sym);
 }
 
 /* R's class(), for S4 dispatch required to be a single string;
@@ -840,6 +834,10 @@ static SEXP createDefaultClass(SEXP part1, SEXP part2, SEXP part3, SEXP part4)
 attribute_hidden
 void InitS3DefaultTypes(void)
 {
+    R_language_classes = (struct RLanguageClasses) {
+        install("if"), install("while"), install("for"), install("="),
+        install("<-"), install("("), install("call")
+    };
     for(int type = 0; type < MAX_NUM_SEXPTYPE; type++) {
 	SEXP part3 = R_NilValue;
 	SEXP part4 = R_NilValue;
