@@ -21,6 +21,24 @@ for (job in jobs) {
 stopifnot(thread_info(plain)[["bytecode"]] == 0,
           identical(compiled(131072L, 2.5), wait(jobs[[1L]])))
 
+branch <- compile(function(x, flag) {
+    if ((is.null(x) || is.character(x)) && flag)
+        switch(x, a = 1L, b = 2L, 3L)
+    else if (is.integer(x) || is.double(x)) 4L
+    else 5L
+})
+for (x in list("a", "x", 3L, 1.5, TRUE)) {
+    job <- background(branch, x, TRUE)
+    stopifnot(identical(wait(job), branch(x, TRUE)),
+              thread_info(job)[["bytecode"]] == 1L)
+}
+short <- compile(function(x) list(x && FALSE, x || TRUE,
+                                   FALSE && stop("unused"), TRUE || stop("unused")))
+for (x in list(TRUE, FALSE, NA, 1L)) {
+    job <- background(short, x)
+    stopifnot(identical(wait(job), short(x)), thread_info(job)[["bytecode"]] == 1L)
+}
+
 # The translated instructions and live operands must survive private
 # collections. A shared constant vector must stay unchanged.
 grow <- compile(function(x, n = 40L) {

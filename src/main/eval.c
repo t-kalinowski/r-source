@@ -7325,6 +7325,10 @@ static Rboolean live_instruction(int op)
     case DIV_OP: case EXPT_OP: case SQRT_OP: case EXP_OP: case EQ_OP:
     case NE_OP: case LT_OP: case LE_OP: case GE_OP: case GT_OP:
     case AND_OP: case OR_OP: case NOT_OP:
+    case AND1ST_OP: case AND2ND_OP: case OR1ST_OP: case OR2ND_OP:
+    case ISNULL_OP: case ISLOGICAL_OP: case ISINTEGER_OP: case ISDOUBLE_OP:
+    case ISCOMPLEX_OP: case ISCHARACTER_OP: case ISSYMBOL_OP:
+    case ISOBJECT_OP: case ISNUMERIC_OP: case SWITCH_OP:
     /* CALL and CALLBUILTIN use PRIMFUN, which checks the actual target.
        Closure calls enter applyClosure and validate each nested body. */
     case GETFUN_OP: case GETGLOBFUN_OP: case GETBUILTIN_OP:
@@ -8848,7 +8852,7 @@ static SEXP bcEval_loop(struct bcEval_locals *ploc)
 	       if (TYPEOF(ioffsets) != INTSXP)
 		   errorcall(call, _("bad numeric 'switch' offsets"));
 	       if (LENGTH(ioffsets) == 1) {
-		   pc = codebase + INTEGER(ioffsets)[0]; /* returns NULL */
+		   pc = codebase + INTEGER_ELT(ioffsets, 0); /* returns NULL */
 		   warningcall(call, _("'switch' with no alternatives"));
 	       }
 	       else
@@ -8867,7 +8871,7 @@ static SEXP bcEval_loop(struct bcEval_locals *ploc)
 		       which = i;
 		       break;
 		   }
-	       pc = codebase + INTEGER(coffsets)[which];
+	       pc = codebase + INTEGER_ELT(coffsets, which);
 	   }
        }
        else {
@@ -8879,7 +8883,7 @@ static SEXP bcEval_loop(struct bcEval_locals *ploc)
 	       which = LENGTH(ioffsets) - 1;
 	   if (LENGTH(ioffsets) == 1)
 	       warningcall(call, _("'switch' with no alternatives"));
-	   pc = codebase + INTEGER(ioffsets)[which];
+	   pc = codebase + INTEGER_ELT(ioffsets, which);
        }
        BCNPOP_IGNORE_VALUE();
        NEXT();

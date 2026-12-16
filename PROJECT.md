@@ -639,7 +639,7 @@ Helgrind.
 The invocation roots each translation alongside its source body.
 
 The worker checks the whole stream before executing its first instruction.
-Arithmetic, simple control flow, binding reads, ordinary assignments,
+Arithmetic, short-circuit logic, type tests, `switch`, binding reads, ordinary assignments,
 indexing, closure construction, variadic calls and primitive calls through
 `PRIMFUN` are eligible. Other bodies use their R expression on the worker.
 There is no retry after an error. The bytecode binding cache can hold
@@ -658,6 +658,9 @@ forced. One `[[` previously took an allocation loop out of bytecode.
 The test now covers vectors, matrices, arrays, environments, dots as
 indices and S3 indexing. Only the session can examine mutable attributes
 on a shared reference. Both Helgrind and Memcheck reported zero errors.
+The branch test also checks the compiled entry count for short-circuit
+evaluation including `NA` and unreachable errors. Switch offsets come
+from the read-only constant table.
 
 **Fixed-work comparison.** [direct-benchmark.R](tests/native-thread/direct-benchmark.R)
 runs twelve calls of 131,072 additions with an explicit weight. It uses
