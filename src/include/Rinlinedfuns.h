@@ -524,12 +524,18 @@ INLINE_FUN void unprotect(int l)
 
 INLINE_FUN void R_ProtectWithIndex(SEXP s, PROTECT_INDEX *pi)
 {
+#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
+    if (R_live) { R_live_api.push_index(s, pi); return; }
+#endif
     protect(s);
     *pi = R_PPStackTop - 1;
 }
 
 INLINE_FUN void R_Reprotect(SEXP s, PROTECT_INDEX i)
 {
+#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
+    if (R_live) { R_live_api.replace_index(s, i); return; }
+#endif
     R_CHECK_THREAD;
     if (i >= R_PPStackTop || i < 0)
 	R_signal_reprotect_error(i);

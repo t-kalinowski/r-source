@@ -45,3 +45,31 @@ failed <- background({ set.seed(2L); stop("discard") })
 stopifnot(inherits(tryCatch(wait(failed), error = identity), "thread_error"))
 unseeded(background(sample.int(10L)))
 stopifnot(identical(before, .Random.seed), thread_info()$snapshot_workers == 0L)
+
+# The loaded stats DLL must use the same stream as base sampling. Change
+# the session's normal generator and leave a Box-Muller value cached.
+options(threads = 4L)
+continuous <- function(i) {
+    set.seed(i, if (i %% 2L) "Mersenne-Twister" else "L'Ecuyer-CMRG")
+    list(runif(1:7, i:10, 25), rnorm(12L, c(-1, 1)), sample.int(123L, 4L),
+         rexp(15L), rcauchy(20L), rlogis(17L), rlnorm(13L), rweibull(5L, 1.1),
+         rnorm(65536L))
+}
+expected <- lapply(1:8, continuous)
+set.seed(917L, "Mersenne-Twister", "Box-Muller")
+invisible(rnorm(1L))
+next_draws <- rnorm(30L)
+set.seed(917L, "Mersenne-Twister", "Box-Muller")
+invisible(rnorm(1L))
+before <- .Random.seed
+jobs <- lapply(1:8, function(i) background(continuous, i))
+invisible(gc())
+for (i in seq_along(jobs))
+    stopifnot(identical(wait(jobs[[i]]), expected[[i]]),
+              thread_info(jobs[[i]])[["native_calls"]] == 8)
+stopifnot(identical(before, .Random.seed), identical(rnorm(30L), next_draws))
+no_seed <- background(rnorm(10L))
+unseeded(no_seed)
+stopifnot(thread_info(no_seed)[["native_calls"]] == 1)
+set.seed(917L, normal.kind = "Inversion")
+stopifnot(identical(mtlapply(1:8, continuous), expected))

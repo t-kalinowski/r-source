@@ -8,6 +8,7 @@
 #define R_USE_SIGNALS 1
 #include <Defn.h>
 #include <Internal.h>
+#include <R_ext/Random.h>
 
 #if defined(R_LIVE_OWNER) || defined(R_LIVE_HEAP)
 #include "arithmetic.h"
@@ -75,6 +76,8 @@ static SEXP set_private_attribute(SEXP x, SEXP name, SEXP value)
    only selects one of the session's immutable constants. */
 attribute_hidden const RLiveAPI R_live_api = {
     .push = Rf_protect, .pop = Rf_unprotect, .allocate = Rf_allocVector,
+    .push_index = R_ProtectWithIndex, .replace_index = R_Reprotect,
+    .as_real = Rf_asReal, .uniform = unif_rand,
     .matrix = Rf_allocMatrix, .real_scalar = Rf_ScalarReal,
     .as_integer = Rf_asInteger, .as_bool = Rf_asBool,
     .is_numeric = Rf_isNumeric, .is_factor = Rf_isFactor, .is_matrix = Rf_isMatrix,

@@ -97,10 +97,17 @@ struct RLiveRNG {
     Int32 state[628];
 };
 #define RNG_JOB true
+#define STREAM_SEEDED (R_live->context->rng != NULL)
 #define STREAM_KIND (R_live->context->rng ? R_live->context->rng->kind : RNG_DEFAULT)
 #define STREAM_STATE(kind) (R_live->context->rng->state)
 #else
+#ifdef R_LIVE_OWNER
+#define RNG_JOB (R_thread_worker || R_live)
+#define STREAM_SEEDED (R_live ? R_live->context->rng != NULL : worker_seeded)
+#else
 #define RNG_JOB R_thread_worker
+#define STREAM_SEEDED worker_seeded
+#endif
 #define STREAM_KIND RNG_kind
 #define STREAM_STATE(kind) (RNG_Table[kind].i_seed)
 #endif
@@ -144,8 +151,25 @@ static double fixup(double x)
 }
 
 
+/* Calls from Rmath in a loaded DLL enter the session copy of libR.
+   A direct invocation uses inversion even if the session has selected
+   a generator with a mutable cache or a user callback. */
+attribute_hidden N01type R_thread_normal_kind(void)
+{
+#ifdef R_LIVE_OWNER
+    if (R_live) return N01_DEFAULT;
+#endif
+    return N01_kind;
+}
+
 double unif_rand(void)
 {
+#ifdef R_LIVE_OWNER
+    if (R_live) {
+	if (!R_live->context->rng) GetRNGstate();
+	return R_live_api.uniform();
+    }
+#endif
     double value;
 
     switch(STREAM_KIND) {
@@ -460,11 +484,7 @@ static void copy_seeds_in(Int32 *i_seed, SEXP seeds, int len_seed)
 void GetRNGstate(void)
 {
     if (RNG_JOB) {
-#ifdef R_LIVE_HEAP
-	if (!R_live->context->rng)
-#else
-	if (!worker_seeded)
-#endif
+	if (!STREAM_SEEDED)
 	    error("call set.seed() in this background job before drawing random numbers");
 	return;
     }

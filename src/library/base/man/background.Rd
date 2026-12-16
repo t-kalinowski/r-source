@@ -112,8 +112,9 @@ expressions. It leaves messages untranslated by default. Calls to
 \code{Sys.time()} read the wall clock. \code{proc.time()} reports
 process-wide CPU usage and elapsed time since R started. Calendar
 conversions that can change the time zone remain on the caller.
-For \code{sample} and \code{sample.int}, call \code{set.seed} in the
-job first. Mersenne-Twister and L'Ecuyer-CMRG are available with the
+For \code{sample}, \code{sample.int} and supported random draws such
+as \code{runif} and \code{rnorm}, call \code{set.seed} in the job
+first. Mersenne-Twister and L'Ecuyer-CMRG are available with the
 default normal and sample kinds. The stream belongs to the invocation.
 Workers cannot read the session's \code{.Random.seed} binding. For a
 reproducible map, seed each call to \code{FUN} using the input index.

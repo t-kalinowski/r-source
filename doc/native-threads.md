@@ -437,10 +437,11 @@ result or cancellation is published. The package author certifies
 that the routine and its dependencies are reentrant in the same DLL.
 The supported R API is deliberately small.
 
-* Use `PROTECT`, `UNPROTECT`, `Rf_allocVector`, `Rf_allocMatrix`,
+* Use `PROTECT`, `UNPROTECT`, `PROTECT_WITH_INDEX`, `REPROTECT`,
+  `Rf_allocVector`, `Rf_allocMatrix`,
   `Rf_duplicate`, `Rf_ScalarReal` and `Rf_ScalarLogical` to construct
   ordinary vectors and lists.
-* Use `XLENGTH`, `LENGTH`, `Rf_length`, `Rf_asInteger`, `Rf_asBool`,
+* Use `XLENGTH`, `LENGTH`, `Rf_length`, `Rf_asInteger`, `Rf_asReal`, `Rf_asBool`,
   `VECTOR_ELT`, `Rf_getAttrib` and `REAL_RO` for reads. The matrix
   code uses `Rf_isFactor`, `Rf_isNull`, `Rf_isMatrix`, `Rf_nrows`
   and `Rf_ncols`. Use `REAL`, `INTEGER`, `LOGICAL`, `Rf_setAttrib`
@@ -460,8 +461,10 @@ quantile functions for normal, uniform, Cauchy, logistic, log-normal,
 Weibull and exponential distributions. Its covariance and correlation
 code uses the public API to reach the worker's own protection stack.
 This supports `var`, `sd` and Pearson covariance and correlation.
-Random generation remains
-outside this set. See [the registration table](../src/library/stats/src/init.c).
+After `set.seed()` in the job, those seven distributions can also draw
+from a private stream. `GetRNGstate`, `unif_rand`, `norm_rand` and
+`PutRNGstate` use that stream. See
+[the registration table](../src/library/stats/src/init.c).
 
 Audit the entire call tree. Unlisted functions may still use session
 state. Do not retain R pointers beyond the call, hold a borrowed data

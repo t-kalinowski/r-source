@@ -4062,6 +4062,9 @@ attribute_hidden int Rf_isProtected(SEXP s)
 #ifndef INLINE_PROTECT
 void R_ProtectWithIndex(SEXP s, PROTECT_INDEX *pi)
 {
+#ifdef R_LIVE_OWNER
+    if (R_live) { R_live_api.push_index(s, pi); return; }
+#endif
     protect(s);
     *pi = R_PPStackTop - 1;
 }
@@ -4078,6 +4081,9 @@ NORET void R_signal_reprotect_error(PROTECT_INDEX i)
 #ifndef INLINE_PROTECT
 void R_Reprotect(SEXP s, PROTECT_INDEX i)
 {
+#ifdef R_LIVE_OWNER
+    if (R_live) { R_live_api.replace_index(s, i); return; }
+#endif
     R_CHECK_THREAD;
     if (i >= R_PPStackTop || i < 0)
 	R_signal_reprotect_error(i);

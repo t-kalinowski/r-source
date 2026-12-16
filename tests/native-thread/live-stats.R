@@ -29,16 +29,18 @@ bad <- tryCatch(wait(background(dnorm(f))), error = identity)
 stopifnot(inherits(bad, "simpleError"), identical(conditionMessage(bad),
           tryCatch(dnorm(f), error = conditionMessage)))
 
-# Random generation uses the session RNG. An opt-in for a density
-# cannot authorize another routine or a different arity.
+# An approved generator cannot authorize another stats routine or a
+# different arity. Unseeded calls to approved routines are in live-random.
 set.seed(52L)
 seed <- .Random.seed
 normal <- getDLLRegisteredRoutines("stats")$.Call$dnorm
 stopifnot(inherits(normal, "NativeSymbolInfo"))
-for (job in list(background(stats::rnorm(10)), background(stats::fft(1:10)),
+sigma <- diag(2L)
+for (job in list(background(stats::rWishart(1L, 5L, sigma)), background(stats::fft(1:10)),
                  background(.Call(normal, 1L)))) {
     bad <- tryCatch(wait(job), error = identity)
-    stopifnot(inherits(bad, "thread_error"), thread_info(job)[["native_calls"]] == 0)
+    stopifnot(inherits(bad, "thread_error"), grepl(".Call", conditionMessage(bad), fixed = TRUE),
+              thread_info(job)[["native_calls"]] == 0)
 }
 stopifnot(identical(seed, .Random.seed), thread_info()$snapshot_workers == 0L)
 

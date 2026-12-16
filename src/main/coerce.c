@@ -1954,6 +1954,9 @@ R_xlen_t asXLength(SEXP x)
 
 double asReal(SEXP x)
 {
+#ifdef R_LIVE_OWNER
+    if (R_live) return R_live_api.as_real(x);
+#endif
     int warn = 0;
     double res;
 

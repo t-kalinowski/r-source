@@ -57,8 +57,8 @@ static const R_CMethodDef CEntries[]  = {
 #define CALLDEF_RAND2(name) CALLDEF_DO(name, 3)
 #define CALLDEF_RAND3(name) CALLDEF_DO(name, 4)
 
-/* Reentrant functions in cov.c and distn.c. Keep generators and
-   routines with shared workspaces out of the direct worker table. */
+/* Keep routines with shared workspaces out of the direct worker table.
+   Rmath draws from the calling interpreter's explicit stream. */
 #define SHARED_DPQ(name) CALLDEF_MATH3_1(d##name), CALLDEF_MATH3_2(p##name), CALLDEF_MATH3_2(q##name)
 const R_CallMethodDef attribute_visible R_ThreadSharedMethods_v1[] = {
     CALLDEF(cor, 4),
@@ -72,6 +72,13 @@ const R_CallMethodDef attribute_visible R_ThreadSharedMethods_v1[] = {
     CALLDEF_MATH2_1(dexp),
     CALLDEF_MATH2_2(pexp),
     CALLDEF_MATH2_2(qexp),
+    CALLDEF_RAND1(rexp),
+    CALLDEF_RAND2(rcauchy),
+    CALLDEF_RAND2(rlnorm),
+    CALLDEF_RAND2(rlogis),
+    CALLDEF_RAND2(rnorm),
+    CALLDEF_RAND2(runif),
+    CALLDEF_RAND2(rweibull),
     {NULL, NULL, 0}
 };
 #undef SHARED_DPQ

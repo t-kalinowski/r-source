@@ -24,10 +24,14 @@ typedef struct {
 typedef struct {
     SEXP (*push)(SEXP);
     void (*pop)(int);
+    void (*push_index)(SEXP, PROTECT_INDEX *);
+    void (*replace_index)(SEXP, PROTECT_INDEX);
     SEXP (*allocate)(SEXPTYPE, R_xlen_t);
     SEXP (*matrix)(SEXPTYPE, int, int);
     SEXP (*real_scalar)(double);
     int (*as_integer)(SEXP);
+    double (*as_real)(SEXP);
+    double (*uniform)(void);
     bool (*as_bool)(SEXP);
     Rboolean (*is_numeric)(SEXP);
     Rboolean (*is_factor)(SEXP);

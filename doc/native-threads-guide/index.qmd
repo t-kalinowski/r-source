@@ -309,7 +309,7 @@ wait(f)  # 1
 # background(counter <<- 1L) fails when evaluated
 ```
 
-Use a snapshot job with its own `set.seed()` for random draws. Load packages, change session options and set the working directory on the caller.
+For sampling and supported random draws such as `rnorm()`, call `set.seed()` inside the job. Its stream is private. For reproducible maps, seed each call to `FUN` using the input index. Load packages, change session options and set the working directory on the caller.
 
 </details>
 

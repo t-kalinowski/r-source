@@ -47,6 +47,7 @@ N01type N01_kind = INVERSION;
 typedef void * (*DL_FUNC)(void);
 extern DL_FUNC  User_norm_fun; /* declared and set in ../main/RNG.c */
 attribute_hidden double R_thread_user_norm_rand(void);
+attribute_hidden N01type R_thread_normal_kind(void);
 #endif
 
 /*
@@ -129,7 +130,11 @@ double norm_rand(void)
     double s, u1, w, y, u2, u3, aa, tt, theta, R;
     int i;
 
+#ifdef MATHLIB_STANDALONE
     switch(N01_kind) {
+#else
+    switch(R_thread_normal_kind()) {
+#endif
 
     case  AHRENS_DIETER: /* see Reference above */
 

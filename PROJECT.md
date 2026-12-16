@@ -1123,8 +1123,12 @@ an explicit state vector and local cursor. L'Ecuyer-CMRG uses the same
 per-job storage. Error, cancellation and success all release it. The
 session's global `.Random.seed` binding is excluded from shared lookup.
 Both generators matched serial weighted and unweighted draws, including
-large indices. The test passed Helgrind and Memcheck. The remaining
-distribution calls go through stats and need a separate native audit.
+large indices. The test passed Helgrind and Memcheck. Seven continuous
+generators in the original stats DLL use this stream through the public
+RNG API. Indexed protection and scalar numeric coercion also follow the
+active interpreter. With a cached Box-Muller variate in the caller,
+direct jobs produced the expected inversion draws and the next 30
+caller draws were unchanged. Both detectors passed the expanded test.
 
 Keep the detector results for isolated interpreters separate. On this
 host a single snapshot `background(42L)` reproduces Memcheck reports
