@@ -391,6 +391,7 @@ attribute_hidden int R_live_execute(RLiveJob *job, char *message, size_t capacit
     job->message = message;
     job->capacity = capacity;
     evaluate_job(job);
+    invalidate_cached_recodings();
     job->interpreter = NULL;
     free(R_live->stack);
     free(R_live->context->bcbase);

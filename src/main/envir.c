@@ -1049,6 +1049,13 @@ attribute_hidden void R_live_resolve(void *data)
         R_live_authorize_call(job);
         return;
     }
+#ifdef USE_ICU
+    if (job->mode == LIVE_COLLATION) {
+        R_live_collation(job);
+        job->value = R_TrueValue;
+        return;
+    }
+#endif
     if (job->mode == LIVE_INSTALL) {
         job->value = install(job->text);
         return;

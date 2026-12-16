@@ -775,6 +775,16 @@ code on the session thread.
 | Symbol or string interning | Ask the session to look up or create the canonical object. |
 | Package loading, process settings, connections, RNG or finalizers | Keep execution on the session. Reject worker operations that would use or change that state. |
 
+**Collation.** A worker used to give a different answer to `"Z" < "a"`
+after `icuSetCollate(locale = "ASCII")`. On the first comparison the
+session now supplies its initialized ICU collator and comparison mode.
+Subsequent comparisons use them directly. Conversion descriptors are
+mutable, so each invocation owns and closes its own, including on error.
+The session rejects `Sys.setlocale()` and `icuSetCollate()` until direct
+jobs finish. [live-locale.R](tests/native-thread/live-locale.R) checks
+first use, changes between batches and Latin-1 input. It passes Helgrind
+and Memcheck.
+
 Shared `...` is a list of promises. Looking up the list alone does
 not authorize forcing an element. An enclosing `..1` or a forwarded
 `...` used to reach `forcePromise` and set `PRSEEN` before a later

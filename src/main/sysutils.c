@@ -1681,8 +1681,16 @@ static R_INLINE nttype_t needsTranslation(SEXP x)
     return NT_NONE;
 }
 
+#ifdef R_LIVE_HEAP
+/* An iconv descriptor carries mutable conversion state. */
+# define latin1_obj (R_live->context->latin1)
+# define utf8_obj (R_live->context->utf8)
+# define ucsmb_obj (R_live->context->ucsmb)
+# define ucsutf8_obj (R_live->context->ucsutf8)
+#else
 static void *latin1_obj = NULL, *utf8_obj=NULL, *ucsmb_obj=NULL,
     *ucsutf8_obj=NULL;
+#endif
 
 /* Translates string in "ans" to native encoding returning it in string
    buffer "cbuff". */
@@ -2414,6 +2422,12 @@ invalidate_cached_recodings(void)
 	Riconv_close(ucsmb_obj);
 	ucsmb_obj = NULL;
     }
+#ifdef R_LIVE_HEAP
+    if (ucsutf8_obj) {
+        Riconv_close(ucsutf8_obj);
+        ucsutf8_obj = NULL;
+    }
+#endif
 #ifdef Win32
     if (latin1_wobj) {
 	Riconv_close(latin1_wobj);

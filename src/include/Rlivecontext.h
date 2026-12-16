@@ -11,7 +11,7 @@ typedef enum {
     LIVE_STORAGE, LIVE_MISSING, LIVE_PARENT, LIVE_ATTRIBUTE, LIVE_NATIVE,
     LIVE_FRAME_SIZE, LIVE_FRAME_NAMES, LIVE_ATTRIBUTES, LIVE_S4, LIVE_EXISTS,
     LIVE_SUBSTITUTE, LIVE_ENV_LOCKED, LIVE_BINDING_LOCKED, LIVE_BINDING_ACTIVE,
-    LIVE_OPTION, LIVE_ATTRIBUTE_CELLS, LIVE_SAME_POINTER
+    LIVE_OPTION, LIVE_ATTRIBUTE_CELLS, LIVE_SAME_POINTER, LIVE_COLLATION
 } RLiveLookup;
 
 #ifdef R_LIVE_OWNER
@@ -22,6 +22,7 @@ extern attribute_hidden struct RCNTXT *R_live_writer;
 attribute_hidden int R_thread_host_wait(void (*)(void *), void *);
 attribute_hidden int R_live_dll_busy(DllInfo *);
 attribute_hidden void R_live_authorize_call(RLiveJob *);
+attribute_hidden void R_live_collation(RLiveJob *);
 #endif
 
 struct RLiveJob {
@@ -43,6 +44,8 @@ struct RLiveJob {
     int expressions, map; /* a map keeps the caller's dots in roots[[3]] */
     Rboolean partial_args, partial_dollar, partial_attr;
     MATPROD_TYPE matprod;
+    const void *collator;
+    int collation;
 
     /* One outstanding lookup, filled in by the session while the worker
        is asleep. No worker stack or worker-owned node crosses this edge. */
@@ -71,6 +74,7 @@ struct RLiveContext {
     int bccount;
     int depth, limit, keep, bcactive, gc_enabled, in_gc, jit;
     RLiveBinding values[32], functions[32];
+    void *latin1, *utf8, *ucsmb, *ucsutf8;
     uintptr_t start, cstack, oldlimit;
     Rboolean visible, suspended;
 };

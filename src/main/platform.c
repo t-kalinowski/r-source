@@ -2224,6 +2224,9 @@ attribute_hidden SEXP do_getlocale(SEXP call, SEXP op, SEXP args, SEXP rho)
 /* Locale specs are always ASCII */
 attribute_hidden SEXP do_setlocale(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
+#ifdef R_LIVE_OWNER
+    if (R_live_jobs) error("cannot change locale while shared-heap jobs are active");
+#endif
     SEXP locale = CADR(args), ans;
     int cat;
     const char *p;

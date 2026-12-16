@@ -2563,6 +2563,9 @@ static const char *getLocale(void)
 
 attribute_hidden SEXP do_ICUset(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
+#ifdef R_LIVE_OWNER
+    if (R_live_jobs) error("cannot change ICU locale while shared-heap jobs are active");
+#endif
     SEXP x;
     UErrorCode  status = U_ZERO_ERROR;
 
@@ -2652,10 +2655,8 @@ attribute_hidden SEXP do_ICUget(SEXP call, SEXP op, SEXP args, SEXP rho)
     return mkString(ans);
 }
 
-/* Caller has to manage the R_alloc stack */
-/* NB: strings can have equal collation weight without being identical */
-attribute_hidden
-int Scollate(SEXP a, SEXP b)
+#ifndef R_LIVE_HEAP
+static void init_collation(void)
 {
     if (!collationLocaleSet) {
 	int errsv = errno;      /* OSX may set errno in the operations below. */
@@ -2703,6 +2704,36 @@ int Scollate(SEXP a, SEXP b)
 	}
 	errno = errsv;
     }
+}
+
+#ifdef R_LIVE_OWNER
+attribute_hidden void R_live_collation(RLiveJob *job)
+{
+    init_collation();
+    job->collator = collator;
+    job->collation = collationLocaleSet;
+}
+#endif
+#endif
+
+/* Caller has to manage the R_alloc stack */
+/* NB: strings can have equal collation weight without being identical */
+attribute_hidden
+int Scollate(SEXP a, SEXP b)
+{
+#ifdef R_LIVE_HEAP
+    /* The session initializes ICU once. While a job can use the
+       collator it may neither be reconfigured nor closed. */
+    if (!R_live->job->collation) {
+        int saved = errno;
+        R_live_lookup(R_BaseEnv, R_NilValue, LIVE_COLLATION);
+        errno = saved;
+    }
+    const UCollator *collator = R_live->job->collator;
+    int collationLocaleSet = R_live->job->collation;
+#else
+    init_collation();
+#endif
     // translation may use escapes, but that is OK here
     if (collator == NULL)
 	return collationLocaleSet == 2 ?
