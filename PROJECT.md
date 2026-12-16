@@ -452,6 +452,14 @@ named `log` call in [live-calls.R](tests/native-thread/live-calls.R)
 now makes the same two lexical lookups as a warm call, down from four
 requests on a fresh worker.
 
+The pool also builds a dispatch table indexed by primitive offset once
+before starting threads. `attr<-` and `@<-` share a C entry but have
+different permissions. The same holds for `class` and `.cache_class`.
+Unlisted offsets report the actual operation name even through an
+alias. A compiled loop of 250,000 `oldClass(x)` calls on one worker
+fell from 36 to 20 ms median in seven runs here. The previous worker
+searched the full permission list on every call.
+
 **Messages.** Ordinary `stop("item ", 3L, " failed")` now runs the base
 R message builder, including dots, `lapply`, character coercion, `unlist`
 and `paste`. The worker reads the session's initialized type table. String

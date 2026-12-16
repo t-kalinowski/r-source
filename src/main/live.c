@@ -137,17 +137,33 @@ static SEXP live_sleep(SEXP call, SEXP op, SEXP args, SEXP rho)
     return R_NilValue;
 }
 
-/* Check the actual primitive, including .Internal targets. Renaming a
-   function or calling it via an argument does not change this check. */
-attribute_hidden CCODE R_live_primitive(SEXP op)
+static SEXP unsupported(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
-    CCODE f = R_FunTab[PRIMOFFSET(op)].cfun;
-    if (f == do_syssleep) return live_sleep;
-    size_t n = sizeof(worker_primitives) / sizeof(*worker_primitives);
-    for (size_t i = 0; i < n; i++)
-        if (f == R_live_primitives[i] && worker_primitives[i] != f)
-            return worker_primitives[i];
     R_live_fail("'%s' is not supported in a shared-heap worker", PRIMNAME(op));
+}
+
+/* Resolve the primitive policy once. A function supplied as an argument
+   and a compiled .Internal call use the same entry as a named call. */
+static CCODE worker_entry(const FUNTAB *op)
+{
+    if (op->cfun == do_syssleep) return live_sleep;
+    size_t n = sizeof(worker_primitives) / sizeof(*worker_primitives);
+    for (size_t i = 0; i < n; i++) {
+        if (op->cfun != R_live_primitives[i]) continue;
+        CCODE f = worker_primitives[i];
+        if (f == op->cfun) return unsupported; /* no worker implementation */
+        if (f == do_attrgets && op->code != 0) return unsupported; /* @<- */
+        if (f == R_do_data_class && op->code == 1) return unsupported; /* .cache_class */
+        return f;
+    }
+    return unsupported;
+}
+
+attribute_hidden void R_live_init_evaluator(void)
+{
+    for (int i = 0; R_FunTab[i].name; i++)
+        R_live_dispatch[i] = worker_entry(&R_FunTab[i]);
+    R_live_init_bytecode();
 }
 
 /* Private bindings have already been checked. Only cache the session's

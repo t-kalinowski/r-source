@@ -32,6 +32,18 @@ attr(e, "metadata") <- 1L
 read <- function(e) list(attr(e, "meta"), attr(e, "meta", exact = TRUE),
                           attr(which = "metadata", x = e), names(e))
 stopifnot(identical(wait(background(read, e)), read(e)))
+
+# Different primitives can use the same implementation. The gate should
+# identify the exact operation, even through an alias or compiled code.
+cache <- .Primitive(".cache_class")
+mutate_slots <- function(x) { x@foo <- 1L; x }
+denied <- list(.cache_class = background(cache, "item", "item"),
+               `@<-` = background(compiler::cmpfun(mutate_slots), 9L))
+for (op in names(denied)) {
+    err <- tryCatch(wait(denied[[op]]), error = identity)
+    stopifnot(inherits(err, "thread_error"), grepl(op, conditionMessage(err), fixed = TRUE))
+}
+
 mutate <- function(x) { attr(x, "metadata") <- 9L; x }
 change_class <- function(x) { class(x) <- "other"; x }
 for (target in list(e, background(identity, 1L))) {

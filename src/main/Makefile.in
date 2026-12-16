@@ -145,11 +145,11 @@ $(SOURCES_C:.c=.o): $(LIVE_HEADERS)
 	  -ffunction-sections -fdata-sections -c $< -o $@
 
 evaluator.o: $(WORKER_OBJECTS)
-	$(CC) -r -nostdlib -Wl,--gc-sections -u R_live_execute -u R_live_init_bytecode -u R_live_api \
+	$(CC) -r -nostdlib -Wl,--gc-sections -u R_live_execute -u R_live_init_evaluator -u R_live_api \
 	  -o evaluator.tmp.o $^
 	$(OBJCOPY) --keep-global-symbol=R_live_execute \
 	  --keep-global-symbol=R_live --keep-global-symbol=R_live_api \
-	  --keep-global-symbol=R_live_init_bytecode evaluator.tmp.o $@
+	  --keep-global-symbol=R_live_init_evaluator evaluator.tmp.o $@
 	@rm -f evaluator.tmp.o
 endif
 

@@ -947,9 +947,6 @@ attribute_hidden SEXP R_do_data_class(SEXP call, SEXP op, SEXP args, SEXP env)
 {
   checkArity(op, args);
   if(PRIMVAL(op) == 1) { // .cache_class() - typically re-defining existing cache
-#ifdef R_LIVE_HEAP
-      R_live_fail("cannot change the session class cache");
-#endif
       check1arg(args, call, "class");
       SEXP klass = CAR(args);
       if(TYPEOF(klass) != STRSXP || LENGTH(klass) < 1)
@@ -1659,9 +1656,6 @@ attribute_hidden SEXP do_attrgets(SEXP call, SEXP op, SEXP args, SEXP env)
     checkArity(op, args);
 
     if(PRIMVAL(op)) { /* @<- */
-#ifdef R_LIVE_HEAP
-        R_live_fail("cannot assign S4 slots in a shared-heap worker");
-#endif
 	SEXP input, nlist, ans, value;
 	PROTECT(input = allocVector(STRSXP, 1));
 

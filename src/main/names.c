@@ -1047,6 +1047,11 @@ FUNTAB R_FunTab[] =
 
 {NULL,		NULL,		0,	0,	0,	{PP_INVALID, PREC_FN,	0}},
 };
+#ifdef R_LIVE_OWNER
+/* Indexed by the offset in a canonical primitive. Filled once before
+   pool startup. The serial dispatch table stays unchanged. */
+attribute_hidden CCODE R_live_dispatch[sizeof(R_FunTab) / sizeof(*R_FunTab)];
+#endif
 #endif
 
 

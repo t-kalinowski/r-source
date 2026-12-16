@@ -142,7 +142,8 @@ attribute_hidden int R_live_ddval(SEXP);
 #define DDVAL(x) (CHAR(PRINTNAME(x))[0] == '.' && R_live_ddval(PRINTNAME(x)))
 
 #undef PRIMFUN
-#define PRIMFUN(x) R_live_primitive(x)
+extern attribute_hidden CCODE R_live_dispatch[];
+#define PRIMFUN(x) (R_live_dispatch[PRIMOFFSET(x)])
 #endif
 
 attribute_hidden RLiveHeap *R_live_create_heap(void);
@@ -151,6 +152,7 @@ attribute_hidden void R_live_mark_job(RLiveJob *, SEXP *, int);
 attribute_hidden int R_live_prepare_gc(int);
 attribute_hidden void R_live_visit_roots(SEXP *);
 attribute_hidden int R_live_opcode(void *);
+attribute_hidden void R_live_init_evaluator(void);
 attribute_hidden void R_live_init_bytecode(void);
 attribute_hidden void R_live_collect(void);
 attribute_hidden void R_live_finish_heap(SEXP);
@@ -164,7 +166,6 @@ attribute_hidden void R_live_resume(void);
 attribute_hidden void R_live_request(RLiveJob *);
 attribute_hidden void R_live_vfail(const char *, va_list) __attribute__((noreturn));
 attribute_hidden void R_live_fail(const char *, ...) __attribute__((noreturn));
-attribute_hidden CCODE R_live_primitive(SEXP);
 attribute_hidden SEXP R_live_lookup(SEXP, SEXP, RLiveLookup);
 attribute_hidden SEXP R_live_translate(SEXP, SEXP (*)(SEXP));
 attribute_hidden SEXP R_live_intern(const char *, int, cetype_t);
