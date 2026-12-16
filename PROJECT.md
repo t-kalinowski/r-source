@@ -52,6 +52,11 @@ wait(c)
 
 Supplied arguments are eager at this boundary. Default expressions and
 ordinary calls inside the worker still use R's lazy evaluation rules.
+With explicit arguments, `background(sum, x)` and `then(f, sum)` also
+accept builtins. The worker evaluates a call with pre-forced promises
+through the normal primitive gate. It preserves argument names, quoted
+data and result visibility. Special forms require unevaluated syntax
+and stay outside this API.
 The application is responsible for ordering concurrent changes. There is
 no promise of a consistent view across two lookups. A worker may keep using
 a value it already obtained even if the caller removes its last binding and
@@ -138,8 +143,8 @@ consumer needs it. Prior snapshot benchmarks say little about direct calls.
 
 Follow a direct call in the current implementation.
 
-1. [`submit_closure`](src/main/threads.c#L1319) preserves a call and result
-   box. [`run_closure`](src/main/live.c#L175) passes supplied values as
+1. [`submit_call`](src/main/threads.c#L1399) preserves a call and result
+   box. [`run_call`](src/main/live.c#L185) passes supplied values as
    already evaluated promises to `applyClosure`. This also handles a
    symbol passed as data.
 2. Lookup starts in private R frames. At a shared frame,

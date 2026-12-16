@@ -1396,9 +1396,10 @@ static SEXP named_closure(SEXP expr, SEXP env)
     return R_NilValue;
 }
 
-static SEXP submit_closure(SEXP fun, SEXP values, RTTask *parent)
+static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent)
 {
-    if (TYPEOF(fun) != CLOSXP) error("expected a closure for background evaluation");
+    if (TYPEOF(fun) != CLOSXP && TYPEOF(fun) != BUILTINSXP)
+        error("expected a closure or builtin for background evaluation");
     if (R_live_writer)
         error("cannot share values during an in-place replacement");
     if (R_thread_native_parent)
@@ -1549,7 +1550,7 @@ SEXP attribute_hidden do_thread_background(SEXP call, SEXP op, SEXP args, SEXP r
     SEXP fun = PROTECT(length(values) ? eval(expr, env) : named_closure(expr, env));
     if (length(values) || fun != R_NilValue) {
         if (!LOGICAL_ELT(shared, 0)) error("a closure invocation requires shared = TRUE");
-        SEXP result = submit_closure(fun, values, NULL);
+        SEXP result = submit_call(fun, values, NULL);
         UNPROTECT(1);
         return result;
     }
@@ -1563,7 +1564,7 @@ SEXP attribute_hidden do_thread_then(SEXP call, SEXP op, SEXP args, SEXP rho)
     RTTask *dependency = get_future(CAR(args));
     if (dependency->live) {
         SEXP values = PROTECT(eval(CADDDR(CDR(args)), CADDR(args)));
-        SEXP result = submit_closure(CADDDR(args), values, dependency);
+        SEXP result = submit_call(CADDDR(args), values, dependency);
         UNPROTECT(1);
         return result;
     }

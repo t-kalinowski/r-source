@@ -57,7 +57,9 @@ Submission returns a future while the main interpreter can continue.
 
 \strong{Function calls.} In \code{background(f, x)}, the submitting
 interpreter evaluates the supplied arguments once. The worker calls
-the closure using those values. A bare name bound to a closure, as in
+the closure or builtin using those values. Special forms that take
+unevaluated arguments cannot be submitted this way.
+A bare name bound to a closure, as in
 \code{background(g)}, calls it with no arguments. To return the closure
 itself as an expression, use \code{background(\{ g \})}.
 
@@ -94,7 +96,7 @@ exit from the callback releases the pause. The debugger runs only in
 the session. During in-place vector or list replacement, a handler cannot
 submit shared work or block on an unfinished job. The session defers
 requests for new bindings until the replacement ends.
-For a direct predecessor, \code{then} takes a closure and evaluates its
+For a direct predecessor, \code{then} takes a closure or builtin and evaluates its
 extra arguments in the caller at submission. The worker receives the
 original result as its first argument after the session adopts it.
 Only snapshot consumers require a snapshot of that result. Failure to
@@ -269,7 +271,7 @@ newly computed values.
 Per-future totals can count the same buffer
 in more than one job.
 
-For a direct closure invocation, \code{direct} is 1. \code{lookups}
+For a direct invocation, \code{direct} is 1. \code{lookups}
 counts requests to resolve bindings in session environments. Local reads
 and cache hits require no such request. \code{peak_roots} counts the most
 distinct session objects handed to a job as lookup results or cache keys

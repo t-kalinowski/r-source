@@ -182,7 +182,7 @@ attribute_hidden SEXP R_live_intern(const char *text, int n, cetype_t encoding)
     return value;
 }
 
-static void run_closure(RLiveJob *job)
+static void run_call(RLiveJob *job)
 {
     RLiveContext *c = R_live->context;
     RCNTXT top = {0};
@@ -225,8 +225,17 @@ static void run_closure(RLiveJob *job)
         SET_TAG(p, TAG(a));
     }
     R_live_checkpoint();
-    SEXP value = PROTECT(applyClosure(call, CAR(call), args,
-                                     R_GlobalEnv, R_NilValue, TRUE));
+    SEXP value;
+    if (TYPEOF(CAR(call)) == CLOSXP)
+        value = applyClosure(call, CAR(call), args, R_GlobalEnv, R_NilValue, TRUE);
+    else {
+        /* Reuse ordinary builtin dispatch, including the primitive
+           gate and visibility. The promises hold already evaluated data. */
+        SEXP invocation = PROTECT(LCONS(CAR(call), args));
+        value = eval(invocation, R_GlobalEnv);
+        UNPROTECT(1);
+    }
+    PROTECT(value);
     job->visible = R_Visible;
     R_live_finish_heap(value);
     job->result = value;
@@ -235,7 +244,7 @@ static void run_closure(RLiveJob *job)
 
 static void evaluate_job(RLiveJob *job)
 {
-    if (!setjmp(R_live->escape)) run_closure(job);
+    if (!setjmp(R_live->escape)) run_call(job);
 }
 
 attribute_hidden int R_live_execute(RLiveJob *job, char *message, size_t capacity)

@@ -32,6 +32,17 @@ stopifnot(cancel(gate), identical(wait(left), 10L), identical(wait(right), e),
 for (x in list(NULL, quote(unknown), quote(stop("data"))))
     stopifnot(identical(wait(then(background(echo, x), echo)), x))
 
+# An ordinary builtin sees the same evaluated argument list as a closure.
+total <- background(sum, 1:5, NA_integer_, na.rm = TRUE)
+stopifnot(identical(wait(then(total, `+`, 2L)), 17L),
+          identical(wait(then(total, list, label = quote(missing_name))),
+                    list(15L, label = quote(missing_name))),
+          identical(withVisible(wait(then(total, invisible))), withVisible(invisible(15L))))
+unsafe <- then(total, .Call)
+err <- tryCatch(wait(unsafe), error = identity)
+stopifnot(inherits(err, "thread_error"),
+          grepl("'.Call' is not supported", conditionMessage(err), fixed = TRUE))
+
 # Propagate a failure down a chain without launching another evaluator.
 bad <- function() stop("upstream failure")
 failed <- then(then(background(bad), echo), echo)
