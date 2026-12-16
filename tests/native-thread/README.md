@@ -60,6 +60,7 @@ make -j4 check
 | `live-bytecode.R` | Direct opcode execution, compiled arithmetic, stack roots and operator restrictions. |
 | `live-messages.R` | Direct failures through the base message builder, dots, `lapply` and type names. |
 | `live-dependencies.R` | One-worker direct continuations, shared identity, cancellation and error propagation. |
+| `live-expressions.R` | Live reads before and during execution, expression frames and returned closures. |
 | `live-boundaries.R`, `live-native.R`, `live-conditions.R`, `live-pool.R` | Direct task limits, native pauses, errors and pool capacity. |
 | `startup.R`, `capacity.R`, `width.R` | Launchers, eight workers and configured pool width. |
 | `thread-core.R`, `scheduler.R`, `dependencies.R`, `completion.R` | Concurrent R evaluation, dependency graphs, errors and completion ordering. |

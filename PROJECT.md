@@ -17,6 +17,14 @@ The session resolves a shared binding on demand. The worker reads the
 selected object directly, without a lock around evaluation. It collects
 its own pages and gives the session those containing its result.
 
+**Try it.** Use the Linux/glibc shared build and set
+`options(threads = 4L, threads.direct = TRUE)`. Explicit function calls,
+bare closure names and their continuations already use the session heap.
+The migration option brings expressions onto it too. The default for
+expressions remains the snapshot evaluator while the two paths support
+different operations. `shared = FALSE` explicitly requests detached
+expression evaluation. Check `thread_info(job)[["direct"]]`.
+
 | Priority | What drives it |
 | --- | --- |
 | [Protect in-place replacement](#a-counterexample-to-checking-uniqueness-only-once) | Implemented for the three default replacement operators. Other write paths still need auditing. |
@@ -610,11 +618,14 @@ Keep [threads.R](src/library/base/R/threads.R) small. Migrate one
 operation at a time, preserving an explicit detached path for callers
 that want isolation. Never switch execution models on an error.
 
-* **Expressions.** Keep the closure invocation forms above. For
-  `background(g())`, execute the expression in a fresh frame whose
-  parent is the supplied `envir`. `background({ g })` returns
-  the closure as data. No free-variable scan. In particular
-  `background(add(x))` can look up `x` later than `background(add, x)`.
+* **Expressions.** With `threads.direct = TRUE` the session wraps the
+  expression in a closure with no formals and `envir` as its enclosing
+  environment. Existing call machinery creates the private frame.
+  `background({ g })` returns the closure as data. There is no free-variable
+  scan. [live-expressions.R](tests/native-thread/live-expressions.R)
+  demonstrates that `background(add(x))` can look up `x` later than
+  `background(add, x)` and checks a first lookup after execution begins.
+  It passes under both Helgrind and Memcheck.
 * **Maps.** At width one keep `do_lapply`. Otherwise share `X` and `FUN`
   once and assign index ranges to jobs. Reuse the index and argument
   machinery in [apply.c](src/main/apply.c). Unlike explicit arguments to

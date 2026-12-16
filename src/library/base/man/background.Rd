@@ -36,7 +36,8 @@ thread_poll()
 \arguments{
   \item{expr}{A name bound to an R closure, a function supplied with
     arguments, or an unevaluated expression.}
-  \item{envir}{The environment from which lexical dependencies are captured.}
+  \item{envir}{The lexical parent for a direct expression, or the environment
+    from which a snapshot captures dependencies.}
   \item{shared}{May the worker borrow storage from the main interpreter?
     Use \code{FALSE} to copy inputs before they reach an event loop.
     Snapshot expressions submitted inside a native callback copy
@@ -63,6 +64,14 @@ unevaluated arguments cannot be submitted this way.
 A bare name bound to a closure, as in
 \code{background(g)}, calls it with no arguments. To return the closure
 itself as an expression, use \code{background(\{ g \})}.
+
+\strong{Direct expressions.} Set \code{options(threads.direct = TRUE)}
+to evaluate expressions such as \code{background(f(x))} on the session
+heap too. Each expression gets a fresh local frame with \code{envir} as
+its parent. Both names are looked up when the worker runs. By default
+expressions still use snapshots. Explicit \code{shared = FALSE} requests
+a detached snapshot even with this option set. An error never causes the
+expression to run again in another interpreter.
 
 These calls use the session heap. Free variables are resolved through the
 actual enclosing environments when execution reaches them. A worker can
@@ -116,7 +125,7 @@ one snapshot of \code{X}, \code{FUN} and \code{...} and divides the indices
 into batches. Calls should be independent. A worker may evaluate a delayed
 argument once per batch.
 
-\strong{Expressions and maps.} In \code{background(f(x))} and parallel
+\strong{Snapshots.} By default, in \code{background(f(x))} and parallel
 \code{mtlapply}, captured bindings are immutable snapshots. Worker-local environments and
 ordinary local mutation are supported. Large materialized atomic vector payloads
 are shared through local headers. Large ordinary character vectors share an

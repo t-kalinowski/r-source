@@ -1545,6 +1545,18 @@ static SEXP submit(SEXP expr, SEXP env, int shared, SEXP values, R_xlen_t size)
     return futures;
 }
 
+/* During migration the caller chooses the evaluator before submission.
+   A direct error must never re-execute the expression as a snapshot. */
+static int direct_evaluation(void)
+{
+    SEXP mode = GetOption1(install("threads.direct"));
+    if (mode == R_NilValue) return 0;
+    if (TYPEOF(mode) != LGLSXP || XLENGTH(mode) != 1 ||
+        LOGICAL_ELT(mode, 0) == NA_LOGICAL)
+        error("options(threads.direct=) must be TRUE or FALSE");
+    return LOGICAL_ELT(mode, 0);
+}
+
 SEXP attribute_hidden do_thread_background(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
@@ -1568,7 +1580,15 @@ SEXP attribute_hidden do_thread_background(SEXP call, SEXP op, SEXP args, SEXP r
         return result;
     }
     UNPROTECT(1);
-    return submit(CAR(args), CADR(args), LOGICAL_ELT(shared, 0), R_NilValue, 0);
+    if (LOGICAL_ELT(shared, 0) && direct_evaluation()) {
+        /* applyClosure creates a private frame with this lexical parent.
+           No names in the body have to be collected or resolved here. */
+        SEXP closure = PROTECT(mkCLOSXP(R_NilValue, expr, env));
+        SEXP result = submit_call(closure, values, NULL);
+        UNPROTECT(1);
+        return result;
+    }
+    return submit(expr, env, LOGICAL_ELT(shared, 0), R_NilValue, 0);
 }
 
 SEXP attribute_hidden do_thread_then(SEXP call, SEXP op, SEXP args, SEXP rho)
