@@ -47,7 +47,8 @@ static const CCODE worker_primitives[] =
     do_matprod, do_colsum, do_pmatch, do_anyNA, do_identical, do_switch,
     do_formals, do_body, do_deparse, do_rep, do_rep_int, do_rep_len, do_seq, do_sequence,
     do_qsort, do_psort, do_sort, do_sorted_fpass, do_isunsorted,
-    do_order, do_rank, do_xtfrm, do_wrap_meta, do_radixsort
+    do_order, do_rank, do_xtfrm, do_wrap_meta, do_radixsort,
+    do_gc, do_gctorture, do_gctorture2
 };
 #endif
 

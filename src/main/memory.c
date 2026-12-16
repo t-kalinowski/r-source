@@ -231,15 +231,16 @@ static int gc_pending = 0;
 /* **** if the user specified a wait before starting to force
    **** collections it might make sense to also wait before starting
    **** to inhibit releases */
+#ifdef R_LIVE_HEAP
+# define gc_force_wait (R_live->heap->force_wait)
+# define gc_force_gap (R_live->heap->force_gap)
+# define gc_inhibit_release (R_live->heap->inhibit_release)
+#else
 static int gc_force_wait = 0;
 static int gc_force_gap = 0;
 static Rboolean gc_inhibit_release = FALSE;
-#define FORCE_SESSION_GC (gc_pending || (gc_force_wait > 0 ? (--gc_force_wait > 0 ? 0 : (gc_force_wait = gc_force_gap, 1)) : 0))
-#ifdef R_LIVE_HEAP
-# define FORCE_GC (!R_live && FORCE_SESSION_GC)
-#else
-# define FORCE_GC FORCE_SESSION_GC
 #endif
+#define FORCE_GC (gc_pending || (gc_force_wait > 0 ? (--gc_force_wait > 0 ? 0 : (gc_force_wait = gc_force_gap, 1)) : 0))
 #else
 # define FORCE_GC gc_pending
 #endif
@@ -249,8 +250,7 @@ static void R_ReportAllocation(R_size_t);
 static void R_ReportNewPage(void);
 #endif
 
-#if defined(R_LIVE_HEAP) || !defined(GC_TORTURE)
-/* Private collections never consume or restore session torture counters. */
+#ifndef GC_TORTURE
 #define GC_PROT(X) do { X; } while (0)
 #else
 #define GC_PROT(X) do { \
@@ -524,8 +524,10 @@ static R_size_t R_SmallVallocSize = 0;
 static R_size_t orig_R_NSize;
 static R_size_t orig_R_VSize;
 
+#ifndef R_LIVE_HEAP
 static R_size_t R_N_maxused=0;
 static R_size_t R_V_maxused=0;
+#endif
 
 /* Node Classes.  Non-vector nodes are of class zero. Small vector
    nodes are in classes 1, ..., NUM_SMALL_NODE_CLASSES, and large
@@ -649,6 +651,9 @@ static R_size_t R_NodesInUse = 0;
 struct RLiveHeap {
     RHeapClass classes[NUM_NODE_CLASSES];
     R_size_t nodes, small, large, nsize, vsize;
+    R_size_t peak_nodes, peak_vectors;
+    int force_wait, force_gap;
+    Rboolean inhibit_release;
     SEXP vstack;
     uintptr_t *index;
     size_t capacity, entries;
@@ -662,6 +667,8 @@ struct RLiveHeap {
 #define R_SmallVallocSize R_LIVE_VAR(R_SmallVallocSize, heap->small)
 #define R_NSize R_LIVE_VAR(R_NSize, heap->nsize)
 #define R_VSize R_LIVE_VAR(R_VSize, heap->vsize)
+#define R_N_maxused (R_live->heap->peak_nodes)
+#define R_V_maxused (R_live->heap->peak_vectors)
 #define R_VStack R_LIVE_VAR(R_VStack, heap->vstack)
 #endif
 
@@ -2582,28 +2589,35 @@ attribute_hidden void get_current_mem(size_t *smallvsize,
 attribute_hidden SEXP do_gc(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     SEXP value;
-    int ogc, reset_max, full;
-    R_size_t onsize = R_NSize /* can change during collection */;
-
     checkArity(op, args);
-    ogc = gc_reporting;
+    int reset_max = asLogical(CADR(args));
+#ifdef R_LIVE_HEAP
+    /* Private heaps have one generation and no session finalizers. */
+    if (asLogical(CAR(args)) == TRUE)
+        R_live_fail("verbose gc is not supported in a shared-heap worker");
+    R_gc_internal(0);
+    R_size_t used = R_NodesInUse;
+#else
+    R_size_t onsize = R_NSize /* can change during collection */;
+    int ogc = gc_reporting;
     gc_reporting = asLogical(CAR(args));
-    reset_max = asLogical(CADR(args));
-    full = asLogical(CADDR(args));
+    int full = asLogical(CADDR(args));
     if (full)
 	R_gc();
     else
 	R_gc_lite();
 
     gc_reporting = ogc;
+    R_size_t used = onsize - R_Collected;
+#endif
     /*- now return the [used , gc trigger size] for cells and heap */
     PROTECT(value = allocVector(REALSXP, 14));
-    REAL(value)[0] = onsize - R_Collected;
+    REAL(value)[0] = used;
     REAL(value)[1] = R_VSize - VHEAP_FREE();
     REAL(value)[4] = R_NSize;
     REAL(value)[5] = R_VSize;
     /* next four are in 0.1Mb, rounded up */
-    REAL(value)[2] = 0.1*ceil(10. * (onsize - R_Collected)/Mega * sizeof(SEXPREC));
+    REAL(value)[2] = 0.1*ceil(10. * used/Mega * sizeof(SEXPREC));
     REAL(value)[3] = 0.1*ceil(10. * (R_VSize - VHEAP_FREE())/Mega * vsfac);
     REAL(value)[6] = 0.1*ceil(10. * R_NSize/Mega * sizeof(SEXPREC));
     REAL(value)[7] = 0.1*ceil(10. * R_VSize/Mega * vsfac);
@@ -2612,7 +2626,7 @@ attribute_hidden SEXP do_gc(SEXP call, SEXP op, SEXP args, SEXP rho)
     REAL(value)[9] = (R_MaxVSize < R_SIZE_T_MAX) ?
 	0.1*ceil(10. * R_MaxVSize/Mega * vsfac) : NA_REAL;
     if (reset_max){
-	    R_N_maxused = onsize - R_Collected;
+	    R_N_maxused = used;
 	    R_V_maxused = R_VSize - VHEAP_FREE();
     }
     REAL(value)[10] = R_N_maxused;
@@ -3593,9 +3607,11 @@ SEXP allocFormalsList6(SEXP sym1, SEXP sym2, SEXP sym3, SEXP sym4,
 
 void R_gc(void)
 {
+#ifndef R_LIVE_HEAP
     num_old_gens_to_collect = NUM_OLD_GENERATIONS;
+#endif
     R_gc_internal(0);
-#ifndef IMMEDIATE_FINALIZERS
+#if !defined(IMMEDIATE_FINALIZERS) && !defined(R_LIVE_HEAP)
     R_RunPendingFinalizers();
 #endif
 }
@@ -3603,14 +3619,16 @@ void R_gc(void)
 void R_gc_lite(void)
 {
     R_gc_internal(0);
-#ifndef IMMEDIATE_FINALIZERS
+#if !defined(IMMEDIATE_FINALIZERS) && !defined(R_LIVE_HEAP)
     R_RunPendingFinalizers();
 #endif
 }
 
 static void R_gc_no_finalizers(R_size_t size_needed)
 {
+#ifndef R_LIVE_HEAP
     num_old_gens_to_collect = NUM_OLD_GENERATIONS;
+#endif
     R_gc_internal(size_needed);
 }
 
@@ -3706,6 +3724,8 @@ static void R_gc_internal(R_size_t size_needed)
     R_CHECK_THREAD;
 #ifdef R_LIVE_HEAP
     if (R_live) {
+        R_N_maxused = R_MAX(R_N_maxused, R_NodesInUse);
+        R_V_maxused = R_MAX(R_V_maxused, R_VSize - VHEAP_FREE());
         R_live_collect();
         if (NO_FREE_NODES() || R_NSize / 2 < R_NodesInUse)
             R_NSize = 2 * R_NodesInUse + 1;

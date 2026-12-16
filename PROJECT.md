@@ -359,8 +359,8 @@ Helgrind found 64 conflicts in that test. Two workers could match the
 same unevaluated `on.exit` call by writing temporary marks into the
 argument cells. [match.c](src/main/match.c) now keeps a byte per
 supplied argument in the invocation, like the existing formal marks.
-Empty-vector allocation also saved and restored unused GC torture
-counters on workers. The worker skips that step. Helgrind and Memcheck
+Empty-vector allocation also saved and restored shared GC torture
+counters on workers. Each invocation now owns them. Helgrind and Memcheck
 now report zero errors. Use the existing worker message buffer for
 formatting conditions. An 8 KiB TLS array exhausted static TLS space
 when loading the snapshot evaluator in the same process.
@@ -654,6 +654,17 @@ from the worker's roots, follow only private edges, reclaim dead large
 objects and reuse freed cells. No session traversal, shared mark writes
 or pool lock is needed. The index belongs to the worker, so no owner
 field is needed in every `SEXPREC`.
+
+Worker `gc()` reports private usage and peaks in R's usual units. Both
+values of `full` collect the worker's single generation. Session
+finalizers and verbose console output stay outside the worker.
+[live-gc.R](tests/native-thread/live-gc.R) verifies peak reset, that
+borrowed data is excluded, and that a returned closure still works
+after collection on every allocation. Three different torture intervals
+run concurrently. Neither the next job on the same thread nor the
+session inherits the interval. Both detectors passed. A broader probe
+combined methods, deparsing, mixed native and R statistics, conditions
+and evaluation under six intervals. All six results matched serial R.
 
 **Joint collection.** The pause around
 [`RunGenCollect`](src/main/memory.c#L2077) now exposes live references.
@@ -1043,26 +1054,18 @@ was no rebuild or full suite in this review.
 Linux/glibc shared-library configuration. The two fixture packages were
 built by stock R. Upstream `make check` passed on both builds at
 `a9a11e278a` with the same `tools` example note about `grid.Rnw`.
-At `553215c3da`, [the serial comparison](tests/native-thread/run-serial-comparison.py)
+At `3c776bc365`, [the serial comparison](tests/native-thread/run-serial-comparison.py)
 ran stock, candidate, candidate, stock in fresh processes. Candidate
 median elapsed time divided by stock across 14 warm repetitions was
-1.015 for arithmetic, 1.002 for closures, 0.983 for allocation, 1.018
-for vector arithmetic and 0.777 for environment lookup. Repeat before
+1.008 for arithmetic, 1.009 for closures, 1.005 for allocation, 0.985
+for vector arithmetic and 0.747 for environment lookup. Repeat before
 attributing the lookup difference to the runtime.
-The first eleven `live-*.R` scripts pass after the joint
-collector change. The new `live-roots` test passed three consecutive
-runs. Memcheck and Helgrind each reported zero errors on it.
-The publication test, scheduler, dependency, completion, event and
-shutdown tests pass. A three-worker probe with `gctorture2(10)` in the
-session retained nested lists and closures across requests and waits.
-All sixteen direct worker scripts pass with direct continuations.
-Both Helgrind and Memcheck reported zero errors on `live-dependencies`.
-Both Helgrind and Memcheck reported zero errors on `live-generations`.
-Memcheck reported zero errors on the expanded `live-boundaries` test.
 The full [native-thread suite](tests/native-thread/run.sh) passed all
-101 checks at `eabfc09218`, including the optional CRAN binary and export
-tests. Both detectors reported zero errors on concurrent cold package
-lookups and on the expanded S3 test.
+108 checks at `650a3e2511`, including the optional CRAN binary and export
+tests. Memcheck and Helgrind reported zero errors for direct roots,
+dependencies, generations, concurrent cold package lookups and S3
+dispatch. A three-worker probe with `gctorture2(10)` in the session
+retained nested lists and closures across requests and waits.
 
 Keep the detector results for isolated interpreters separate. On this
 host a single snapshot `background(42L)` reproduces Memcheck reports
