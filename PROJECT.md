@@ -1408,10 +1408,15 @@ The standalone Mathlib build and its test program also passed.
 **Same public tests on both paths.** [run.sh](tests/native-thread/run.sh)
 also runs members, conditions, warnings, lapply compatibility, map,
 local scope, time, distributions, inline bindings, width, visibility,
-completion, scheduler, text, table, LAPACK and linear model tests with
+completion, scheduler, text, table, LAPACK, linear and generalized
+linear model tests with
 direct evaluation enabled. Each must start workers and leave the isolated
-pool empty. All 17
-passed. The direct stats table covers the two-, three- and four-argument
+pool empty. All 18 passed. The [GLM test](tests/native-thread/glm.R)
+compares coefficients, predictions and family callbacks, passing a
+fitted model both to the session and on to another worker. The shared
+stats table includes the three logistic link routines and binomial
+deviance. They read through `REAL_RO` and write private results.
+The direct stats table covers the two-, three- and four-argument
 math families except signed ranks and Wilcoxon, which have mutable
 tables. Multinomial draws normalize private probabilities. The stats
 and random tests passed both detectors after this expansion.

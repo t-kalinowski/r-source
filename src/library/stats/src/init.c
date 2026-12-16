@@ -63,6 +63,10 @@ static const R_CMethodDef CEntries[]  = {
     CALLDEF_MATH##n##_2(p##name), CALLDEF_MATH##n##_2(q##name)
 const R_CallMethodDef attribute_visible R_ThreadSharedMethods_v1[] = {
     CALLDEF(Cdqrls, 4),
+    CALLDEF(logit_link, 1),
+    CALLDEF(logit_linkinv, 1),
+    CALLDEF(logit_mu_eta, 1),
+    CALLDEF(binomial_dev_resids, 3),
     CALLDEF(cor, 4),
     CALLDEF(cov, 4),
     SHARED_DPQ(2, chisq),
