@@ -581,6 +581,13 @@ environment and checks an individual shared promise only on demand.
 [live-ownership.R](tests/native-thread/live-ownership.R) verifies that
 the session can still force it and a later worker can use the value.
 
+For `missing()`, follow local promises up to the first foreign promise.
+The owner checks its expression and environment without evaluating it.
+The session skips the usual shortcut of rewriting the binding cell
+while a worker could be reading the dots list. The expanded call tests
+cover nested missing arguments, supplied symbols, omitted defaults and
+unused expressions forwarded across the map boundary. Both detectors pass.
+
 **Compact sequences.** The session can expand an integer or double
 range while a worker is reading it. The direct evaluator checks the
 class by identity, uses its own [methods](src/main/altrep.c) and reads

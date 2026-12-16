@@ -999,6 +999,8 @@ static void borrow_value(RLiveJob *job, SEXP x)
     if (++job->count > job->peak_roots) job->peak_roots = job->count;
 }
 
+static SEXP findRootPromise(SEXP);
+
 /* Only the session follows mutable hash chains. Keep the value itself
    alive after lookup even if its last binding is subsequently removed. */
 attribute_hidden void R_live_resolve(void *data)
@@ -1029,6 +1031,14 @@ attribute_hidden void R_live_resolve(void *data)
         return;
     }
     if (job->mode != LIVE_STRING) ++job->lookups;
+    if (job->mode == LIVE_MISSING) {
+        SEXP p = findRootPromise(job->env);
+        int missing = !PROMISE_IS_EVALUATED(p) && isSymbol(PREXPR(p)) &&
+            R_isMissing(PREXPR(p), PRENV(p));
+        borrow_value(job, job->env);
+        job->value = missing ? R_TrueValue : R_FalseValue;
+        return;
+    }
     if (job->mode == LIVE_STORAGE) {
         /* Only the session can follow the mutable link under a base
            attribute wrapper. A locked wrapper must retain exclusive
@@ -2894,10 +2904,12 @@ SEXP R_getVar(SEXP sym, SEXP rho, Rboolean inherits)
 */
 
 static SEXP findRootPromise(SEXP p) {
-    if (TYPEOF(p) == PROMSXP) {
-	while(TYPEOF(PREXPR(p)) == PROMSXP) {
-	    p = PREXPR(p);
-	}
+    while (TYPEOF(p) == PROMSXP) {
+#ifdef R_LIVE_HEAP
+        if (R_LIVE_FOREIGN(p)) break;
+#endif
+        if (TYPEOF(PREXPR(p)) != PROMSXP) break;
+        p = PREXPR(p);
     }
     return p;
 }
@@ -2941,10 +2953,20 @@ Rboolean R_isMissing(SEXP symbol, SEXP rho)
 	    return FALSE;
 	if (BNDCELL_TAG(vl))
 	    return FALSE;
-	SETCAR(vl, findRootPromise(CAR(vl)));
-	if (TYPEOF(CAR(vl)) == PROMSXP &&
-	    ! PROMISE_IS_EVALUATED(CAR(vl)) &&
-	    TYPEOF(PREXPR(CAR(vl))) == SYMSXP) {
+	SEXP p = findRootPromise(CAR(vl));
+#ifdef R_LIVE_HEAP
+        if (TYPEOF(p) == PROMSXP && R_LIVE_FOREIGN(p))
+            return R_live_lookup(p, R_DotsSymbol, LIVE_MISSING) == R_TrueValue;
+#else
+        /* Do not shorten a promise chain in a dots cell another evaluator
+           can be reading. Only the session owns promise cycle detection. */
+# ifdef R_LIVE_OWNER
+        if (!R_live_jobs)
+# endif
+            SETCAR(vl, p);
+#endif
+	if (TYPEOF(p) == PROMSXP && !PROMISE_IS_EVALUATED(p) &&
+	    TYPEOF(PREXPR(p)) == SYMSXP) {
 	    /* This code uses the PRSEEN value to detect cycles.  If a
 	       cycle occurs then a missing argument was encountered,
 	       so the return value is TRUE.  It would be a little
@@ -2954,17 +2976,17 @@ Rboolean R_isMissing(SEXP symbol, SEXP rho)
 	       checking for missingness.  Because of the test above
 	       for an active binding a longjmp should only happen if
 	       the stack check fails.  LT */
-	    if (PRSEEN(CAR(vl)) == 1)
+	    if (PRSEEN(p) == 1)
 		return TRUE;
 	    else {
-		int oldseen = PRSEEN(CAR(vl));
-		SET_PRSEEN(CAR(vl), 1);
-		PROTECT(vl);
-		Rboolean val = R_isMissing(PREXPR(CAR(vl)), PRENV(CAR(vl)));
-		UNPROTECT(1); /* vl */
+		int oldseen = PRSEEN(p);
+		SET_PRSEEN(p, 1);
+		PROTECT(p);
+		Rboolean val = R_isMissing(PREXPR(p), PRENV(p));
+		UNPROTECT(1); /* p */
 		/* The oldseen value will usually be 0, but might be 2
 		   from an interrupted evaluation. LT */
-		SET_PRSEEN(CAR(vl), oldseen);
+		SET_PRSEEN(p, oldseen);
 		return val;
 	    }
 	}
@@ -3008,6 +3030,11 @@ Rboolean R_missing(SEXP var, SEXP rho)
     }
     // deal with promise :
     t = findRootPromise(t);
+#ifdef R_LIVE_HEAP
+    if (R_LIVE_FOREIGN(t))
+        return R_live_lookup(t, R_DotsSymbol, LIVE_MISSING) == R_TrueValue;
+    if (PROMISE_IS_EVALUATED(t)) return FALSE;
+#endif
     if (!isSymbol(PREXPR(t)))
 	return FALSE;
     else {
