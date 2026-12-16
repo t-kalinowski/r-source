@@ -11,7 +11,7 @@ typedef enum {
     LIVE_STORAGE, LIVE_MISSING, LIVE_PARENT, LIVE_ATTRIBUTE, LIVE_NATIVE,
     LIVE_FRAME_SIZE, LIVE_FRAME_NAMES, LIVE_ATTRIBUTES, LIVE_S4, LIVE_EXISTS,
     LIVE_SUBSTITUTE, LIVE_ENV_LOCKED, LIVE_BINDING_LOCKED, LIVE_BINDING_ACTIVE,
-    LIVE_OPTION, LIVE_ATTRIBUTE_CELLS
+    LIVE_OPTION, LIVE_ATTRIBUTE_CELLS, LIVE_SAME_POINTER
 } RLiveLookup;
 
 #ifdef R_LIVE_OWNER
@@ -47,7 +47,7 @@ struct RLiveJob {
     /* One outstanding lookup, filled in by the session while the worker
        is asleep. No worker stack or worker-owned node crosses this edge. */
     RLiveLookup mode;
-    SEXP env, symbol, value; /* LIVE_PROMISE uses the promise as the key */
+    SEXP env, symbol, value; /* for LIVE_SAME_POINTER both keys are handles */
     const char *text;
     int length;
     cetype_t encoding;

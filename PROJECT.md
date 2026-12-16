@@ -415,6 +415,14 @@ original expression, even when the value is already known. This lookup
 has its own cache key. It bypasses neither the active binding restriction
 nor the write checks when the result is evaluated. Both detectors passed.
 
+[live-matching.R](tests/native-thread/live-matching.R) exercises
+`match.arg`, `switch`, `stopifnot`, `anyNA`, `identical` and returning or
+editing a closure's formals and body. Distinct shared external pointers
+are compared on the owner. No address crosses the boundary. Workers
+reject comparisons involving a private and a shared address, or
+distinct shared promise objects. A duplicate default in `switch` reports
+the error without deparsing the two branches. Both detectors passed.
+
 `isNamespaceLoaded` and `loadedNamespaces` see the session registry.
 [live-packages.R](tests/native-thread/live-packages.R) compares direct
 calls and maps with exports from xfun, assertthat, magrittr

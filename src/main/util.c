@@ -695,9 +695,12 @@ attribute_hidden SEXP R_body_no_src(SEXP x) {
     SEXP b = PROTECT(duplicate(BODY_EXPR(x)));
     /* R's removeSource() works *recursively* on the body()
        in  ../library/utils/R/sourceutils.R  but that seems unneeded (?) */
-    setAttrib(b, R_SrcrefSymbol, R_NilValue);
-    setAttrib(b, R_SrcfileSymbol, R_NilValue);
-    setAttrib(b, R_WholeSrcrefSymbol, R_NilValue);
+    /* A symbol body is interned. There is nothing to remove from it. */
+    if (ATTRIB(b) != R_NilValue) {
+        setAttrib(b, R_SrcrefSymbol, R_NilValue);
+        setAttrib(b, R_SrcfileSymbol, R_NilValue);
+        setAttrib(b, R_WholeSrcrefSymbol, R_NilValue);
+    }
     UNPROTECT(1);
     return b;
 }

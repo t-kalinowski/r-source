@@ -1085,6 +1085,10 @@ attribute_hidden void R_live_resolve(void *data)
         return;
     }
     if (job->mode == LIVE_OPTION) value = GetOption1(symbol);
+    else if (job->mode == LIVE_SAME_POINTER) {
+        borrow_value(job, symbol);
+        value = EXTPTR_PTR(job->env) == EXTPTR_PTR(symbol) ? R_TrueValue : R_FalseValue;
+    }
     else if (job->mode == LIVE_ENV_LOCKED)
         value = R_EnvironmentIsLocked(job->env) ? R_TrueValue : R_FalseValue;
     else if (job->mode == LIVE_EXISTS || job->mode == LIVE_BINDING_LOCKED ||

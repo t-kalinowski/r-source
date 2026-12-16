@@ -109,6 +109,11 @@ R_compute_identical(SEXP x, SEXP y, int flags)
 {
     if(x == y) /* same pointer */
 	return TRUE;
+#ifdef R_LIVE_HEAP
+    /* No attribute traversal is needed for distinct reference identities. */
+    if (TYPEOF(x) == ENVSXP || TYPEOF(x) == SYMSXP || TYPEOF(x) == WEAKREFSXP)
+        return FALSE;
+#endif
     if(TYPEOF(x) != TYPEOF(y) ||
        OBJECT(x) != OBJECT(y) ||
        IS_S4_OBJECT(x) != IS_S4_OBJECT(y))
@@ -340,8 +345,13 @@ R_compute_identical(SEXP x, SEXP y, int flags)
     case EXTPTRSXP:
 	if (EXTPTR_AS_REF)
 	    return x == y ? TRUE : FALSE;
-	else
-	    return (EXTPTR_PTR(x) == EXTPTR_PTR(y) ? TRUE : FALSE);
+#ifdef R_LIVE_HEAP
+        if (R_LIVE_FOREIGN(x) && R_LIVE_FOREIGN(y))
+            return R_live_lookup(x, y, LIVE_SAME_POINTER) == R_TrueValue;
+        if (R_LIVE_FOREIGN(x) || R_LIVE_FOREIGN(y))
+            R_live_fail("cannot compare private and shared pointer addresses");
+#endif
+	return (EXTPTR_PTR(x) == EXTPTR_PTR(y) ? TRUE : FALSE);
     case RAWSXP:
 	if (XLENGTH(x) != XLENGTH(y)) return FALSE;
 	/* Use memcmp (which is ISO C90) to speed up the comparison */
@@ -349,6 +359,10 @@ R_compute_identical(SEXP x, SEXP y, int flags)
 		      XLENGTH(x) * sizeof(Rbyte)) == 0 ? TRUE : FALSE;
     case PROMSXP:
     {
+#ifdef R_LIVE_HEAP
+        if (R_LIVE_FOREIGN(x) || R_LIVE_FOREIGN(y))
+            R_live_fail("cannot compare shared promises");
+#endif
 	// args are evaluated -- but can be seen from DOTSXP dissection
 	/* test for equality of the substituted expression -- or should
 	   we require both expression and environment to be identical? */

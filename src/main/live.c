@@ -44,7 +44,8 @@ static const CCODE worker_primitives[] =
     do_dim, do_dimgets, do_dimnames, do_dimnamesgets, do_attr, do_attrgets,
     do_class, do_classgets, R_do_set_class, do_namesgets,
     do_matrix, do_array, do_aperm, do_drop, do_rowscols, do_transpose,
-    do_matprod, do_colsum
+    do_matprod, do_colsum, do_pmatch, do_anyNA, do_identical, do_switch,
+    do_formals, do_body
 };
 #endif
 
@@ -193,7 +194,7 @@ attribute_hidden SEXP R_live_lookup(SEXP env, SEXP symbol, RLiveLookup mode)
     if (!job->failure && job->value != R_UnboundValue && job->value != R_MissingArg)
         cache[i] = (RLiveBinding){env, symbol, job->value, mode};
     R_live_checkpoint();
-    if (job->failure && symbol == R_NilValue)
+    if (job->failure && !isSymbol(symbol))
         R_live_fail("%s", job->failure);
     if (job->failure)
         R_live_fail("%s '%s' in a shared-heap worker", job->failure,
