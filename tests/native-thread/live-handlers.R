@@ -45,4 +45,34 @@ stopifnot(identical(actual[[1L]], "outer"),
           inherits(actual[[2L]], "subscriptOutOfBoundsError"),
           identical(actual[[2L]]$index, 2L))
 stopifnot(identical(wait(background(tryCatch(42L, error = identity))), 42L))
+
+# An uncaught error is a result graph too. It keeps its original language
+# object and extra fields and remains a failure on every wait.
+bad <- background({ x <- 1L; x[[9L]] })
+child <- then(bad, identity)
+invisible(gc())
+for (i in 1:2) {
+    problem <- tryCatch(wait(bad), error = identity)
+    stopifnot(inherits(problem, "subscriptOutOfBoundsError"),
+              inherits(problem, "thread_error"), identical(problem$object, 1L),
+              identical(problem$index, 9L), identical(conditionCall(problem), quote(x[[9L]])),
+              identical(thread_status(bad), "failed"))
+    invisible(gc())
+}
+problem <- tryCatch(wait(child), error = identity)
+stopifnot(inherits(problem, "thread_dependency_error"),
+          grepl("subscript", conditionMessage(problem), fixed = TRUE))
+
+exit_error <- function() {
+    on.exit(stop("cleanup", call. = FALSE))
+    stop("original")
+}
+problem <- tryCatch(wait(background(exit_error)), error = identity)
+stopifnot(inherits(problem, "simpleError"), inherits(problem, "thread_error"),
+          identical(conditionMessage(problem), "cleanup"), is.null(conditionCall(problem)))
+options(expressions = 120)
+again <- function() again()
+problem <- tryCatch(wait(background(again)), error = identity)
+stopifnot(inherits(problem, "expressionStackOverflowError"),
+          inherits(problem, "thread_error"), identical(wait(background(6L * 7L)), 42L))
 cat("Worker handlers, nonlocal exits and cleanup order passed\n")

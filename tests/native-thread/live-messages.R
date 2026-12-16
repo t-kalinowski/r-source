@@ -6,9 +6,8 @@ jobs <- list(background(fail, "upstream failure"),
 expected <- c("upstream failure", "item 3 failed")
 for (i in seq_along(jobs)) {
     problem <- tryCatch(wait(jobs[[i]]), thread_error = identity)
-    stopifnot(inherits(problem, "thread_error"),
-              identical(conditionMessage(problem),
-                        paste0("background evaluation failed: ", expected[i])))
+    stopifnot(inherits(problem, "thread_error"), inherits(problem, "simpleError"),
+              identical(conditionMessage(problem), expected[i]))
 }
 
 describe <- function(...) list(...length(), ...names(), ...elt(2L),

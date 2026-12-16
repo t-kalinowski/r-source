@@ -275,7 +275,17 @@ Worker-local `tryCatch` and `withCallingHandlers` now receive structured
 errors, including errors from primitives. Nonlocal returns run
 `on.exit` and `finally` in the worker. [live-handlers.R](tests/native-thread/live-handlers.R)
 checks cleanup order and an error raised by a handler. Uncaught errors
-still escape as text. Warnings still terminate the invocation.
+unwind to the invocation's top-level R context. A private shallow copy
+gets the additional class `thread_error` before heap adoption. The
+original message, call and extra fields survive repeated waits. A text
+summary remains for dependent jobs. Runtime restrictions and cancellation
+still escape to C. Warnings still terminate the invocation.
+
+The expression, node and protection stack overflow conditions are the
+immutable objects preserved by the session at startup. Worker copies of
+these C statics were never initialized. The handler test now catches
+an expression overflow on the caller and reuses the worker. Both
+Helgrind and Memcheck reported zero errors.
 
 Helgrind found 64 conflicts in that test. Two workers could match the
 same unevaluated `on.exit` call by writing temporary marks into the
@@ -771,6 +781,12 @@ was no rebuild or full suite in this review.
 Linux/glibc shared-library configuration. The two fixture packages were
 built by stock R. Upstream `make check` passed on both builds at
 `a9a11e278a` with the same `tools` example note about `grid.Rnw`.
+At `553215c3da`, [the serial comparison](tests/native-thread/run-serial-comparison.py)
+ran stock, candidate, candidate, stock in fresh processes. Candidate
+median elapsed time divided by stock across 14 warm repetitions was
+1.015 for arithmetic, 1.002 for closures, 0.983 for allocation, 1.018
+for vector arithmetic and 0.777 for environment lookup. Repeat before
+attributing the lookup difference to the runtime.
 The first eleven `live-*.R` scripts pass after the joint
 collector change. The new `live-roots` test passed three consecutive
 runs. Memcheck and Helgrind each reported zero errors on it.

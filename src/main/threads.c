@@ -561,7 +561,7 @@ static void reap_main(void)
         if (handoffs.head) {
             handoff = handoffs.head;
             dequeue_locked(&handoffs, handoff);
-            if (handoff->outcome != RT_SUCCESS ||
+            if (handoff->outcome == RT_CANCELLED || !handoff->live->result ||
                 (!handoff->handle && !handoff->consumers))
                 handoff->live->box = NULL;
         } else if (main_releases) {
@@ -1750,9 +1750,7 @@ SEXP attribute_hidden do_thread_wait(SEXP call, SEXP op, SEXP args, SEXP rho)
     RTState state = task->state;
     pthread_mutex_unlock(&pool_mutex);
     reap_main();
-    if (task->live && state == RT_SUCCESS)
-        return thread_value(task->live->box);
-    if (state == RT_CANCELLED || !task->result) {
+    if (state == RT_CANCELLED || (task->live ? !task->live->box : !task->result)) {
         SEXP condition;
         if (state == RT_CANCELLED)
             condition = PROTECT(R_makeErrorCondition(call, "thread_error", "thread_cancelled",
@@ -1767,7 +1765,7 @@ SEXP attribute_hidden do_thread_wait(SEXP call, SEXP op, SEXP args, SEXP rho)
         }
         R_signalErrorCondition(condition, call);
     }
-    SEXP box = R_ExternalPtrProtected(future);
+    SEXP box = task->live ? task->live->box : R_ExternalPtrProtected(future);
     if (box == R_NilValue) {
         box = PROTECT(R_thread_restore_value(task->result));
         /* Cache first. A warning handler can wait on this same future or

@@ -22,7 +22,7 @@ attribute_hidden int R_thread_host_wait(void (*)(void *), void *);
 struct RLiveJob {
     void *task;
     SEXP roots, call, box, result, parent_box;
-    Rboolean visible;
+    Rboolean visible, failed;
     RLiveHeap *heap;
     RLiveInterpreter *interpreter; /* inspect only while parked */
     SEXP *borrowed;

@@ -942,7 +942,7 @@ NORET static void errorcall_dflt(SEXP call, const char *format,...)
    defer its construction to the session's last-error buffer. */
 NORET static void live_error(SEXP call, const char *format, va_list ap)
 {
-    if (R_HandlerStack == R_NilValue || !R_live->heap || R_in_gc)
+    if (!R_live->heap || R_in_gc || R_live->job->failed)
         R_live_vfail(format, ap);
     SEXP cond = PROTECT(R_vmakeErrorCondition(call, "simpleError", NULL,
                                              0, format, ap));
@@ -2762,9 +2762,6 @@ static void R_signalCondition(SEXP cond, SEXP call,
 NORET attribute_hidden /* for now */
 void R_signalErrorConditionEx(SEXP cond, SEXP call, int exitOnly)
 {
-#ifdef R_LIVE_HEAP
-    if (R_live && !cond) R_live_fail("worker evaluation stack exhausted");
-#endif
     /* caller must make sure that 'cond' and 'call' are protected. */
     R_signalCondition(cond, call, TRUE, exitOnly);
 
@@ -2777,7 +2774,7 @@ void R_signalErrorConditionEx(SEXP cond, SEXP call, int exitOnly)
 	error(_("first element of condition object must be a scalar string"));
 
 #ifdef R_LIVE_HEAP
-    if (R_live) R_live_fail("%s", CHAR(STRING_ELT(elt, 0)));
+    if (R_live) R_jumpctxt(R_ToplevelContext, 0, cond);
 #endif
     errorcall_dflt(call, "%s", translateChar(STRING_ELT(elt, 0)));
 }
@@ -2993,6 +2990,8 @@ attribute_hidden SEXP R_makeCStackOverflowError(SEXP call, intptr_t usage)
     return cond;
 }
 
+/* Workers share the immutable emergency conditions preserved at startup. */
+#ifndef R_LIVE_HEAP
 static SEXP R_protectStackOverflowError = NULL;
 attribute_hidden SEXP R_getProtectStackOverflowError(void)
 {
@@ -3010,6 +3009,7 @@ attribute_hidden SEXP R_getNodeStackOverflowError(void)
 {
     return R_nodeStackOverflowError;
 }
+#endif
 
 attribute_hidden /* for now */
 SEXP R_vmakeWarningCondition(SEXP call,
@@ -3079,6 +3079,7 @@ SEXP R_makePartialMatchWarningCondition(SEXP call, SEXP argument, SEXP formal)
 }
 
 
+#ifndef R_LIVE_HEAP
 #define PROT_SO_MSG _("protect(): protection stack overflow")
 #define EXPR_SO_MSG _("evaluation nested too deeply: infinite recursion / options(expressions=)?")
 #define NODE_SO_MSG _("node stack overflow")
@@ -3104,3 +3105,4 @@ void R_InitConditions(void)
     MARK_NOT_MUTABLE(R_nodeStackOverflowError);
     R_PreserveObject(R_nodeStackOverflowError);
 }
+#endif

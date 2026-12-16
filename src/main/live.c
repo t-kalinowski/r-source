@@ -208,6 +208,25 @@ attribute_hidden SEXP do_thread_status(SEXP call, SEXP op, SEXP args, SEXP rho)
     return inspect_future(CAR(args), PRIMVAL(op) ? LIVE_STATUS : LIVE_RESOLVED);
 }
 
+static SEXP invoke_call(RLiveJob *);
+
+static SEXP thread_condition(RLiveJob *job, SEXP error)
+{
+    /* A condition can be a session object, including a preallocated
+       stack overflow error. Add the future class to a private copy. */
+    SEXP cond = PROTECT(shallow_duplicate(error));
+    SEXP classes = PROTECT(getAttrib(cond, R_ClassSymbol));
+    int n = LENGTH(classes);
+    SEXP tagged = PROTECT(allocVector(STRSXP, n + 1));
+    SET_STRING_ELT(tagged, 0, mkChar("thread_error"));
+    for (int i = 0; i < n; ++i) SET_STRING_ELT(tagged, i + 1, STRING_ELT(classes, i));
+    setAttrib(cond, R_ClassSymbol, tagged);
+    /* The scheduler only needs a summary for failed dependencies. */
+    snprintf(job->message, job->capacity, "%s", CHAR(STRING_ELT(VECTOR_ELT(cond, 0), 0)));
+    UNPROTECT(3);
+    return cond;
+}
+
 static void run_call(RLiveJob *job)
 {
     RLiveContext *c = R_live->context;
@@ -239,6 +258,29 @@ static void run_call(RLiveJob *job)
     c->bcend = c->bcbase + R_BCNODESTACKSIZE;
     R_live->heap = job->heap = R_live_create_heap();
 
+    /* Ordinary errors unwind R contexts, including intermediate on.exit
+       actions. The outer C escape remains for cancellation and runtime
+       restrictions, where further R evaluation is unsafe. */
+    RCNTXT boundary;
+    begincontext(&boundary, CTXT_TOPLEVEL, R_NilValue, R_GlobalEnv,
+                 R_GlobalEnv, R_NilValue, R_NilValue);
+    c->toplevel = &boundary;
+    SEXP value;
+    if (SETJMP(boundary.cjmpbuf)) {
+        job->failed = TRUE;
+        value = thread_condition(job, R_ReturnedValue);
+    }
+    else value = invoke_call(job);
+    PROTECT(value);
+    job->visible = R_Visible;
+    endcontext(&boundary);
+    R_live_finish_heap(value);
+    job->result = value;
+    UNPROTECT(1);
+}
+
+static SEXP invoke_call(RLiveJob *job)
+{
     /* Values have already been evaluated. In particular a symbol or a
        call supplied as data must not be evaluated a second time. */
     SEXP call = job->call;
@@ -268,11 +310,8 @@ static void run_call(RLiveJob *job)
         value = eval(invocation, R_GlobalEnv);
         UNPROTECT(1);
     }
-    PROTECT(value);
-    job->visible = R_Visible;
-    R_live_finish_heap(value);
-    job->result = value;
-    UNPROTECT(2);
+    UNPROTECT(1);
+    return value;
 }
 
 static void evaluate_job(RLiveJob *job)
@@ -292,6 +331,6 @@ attribute_hidden int R_live_execute(RLiveJob *job, char *message, size_t capacit
     free(R_live->stack);
     free(R_live->context->bcbase);
     R_live = NULL;
-    return job->result != NULL;
+    return job->result != NULL && !job->failed;
 }
 #endif

@@ -90,6 +90,9 @@ and double sequences and base attribute wrappers over supported storage,
 and native callbacks. Warnings
 terminate the invocation. Shared lookups run at session safe points, so
 a long native call in the session can delay progress.
+Ordinary errors run worker-local handlers and exit actions. An uncaught
+error retains its message and classes at \code{wait}. Cancellation and
+unsupported runtime operations terminate evaluation directly.
 The worker can construct error messages from strings, integers and
 logical values. It leaves messages untranslated by default. Formatting
 double or complex numbers and deparsing expressions are unsupported.
