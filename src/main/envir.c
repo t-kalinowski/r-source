@@ -1045,7 +1045,8 @@ attribute_hidden void R_live_resolve(void *data)
 {
     RLiveJob *job = data;
     SEXP symbol = job->symbol, value = R_UnboundValue;
-    if (job->mode == LIVE_NATIVE) {
+    if (job->mode == LIVE_NATIVE || job->mode == LIVE_EXTERNAL ||
+        job->mode == LIVE_EXTERNAL2) {
         R_live_authorize_call(job);
         return;
     }

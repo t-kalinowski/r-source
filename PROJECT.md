@@ -1024,6 +1024,13 @@ table `R_ThreadCallMethods_v1` only covers isolated library copies.
 stock-built routine, both dispatch paths, denied calls, unloading,
 cancellation and a stale symbol. Both detectors pass.
 
+The same authorization now covers `.External` and `.External2`.
+Registration alone does not distinguish their C signatures. Separate
+tables attest to the convention, including explicit variadic entries.
+The stock-built fixture returns the current worker frame and counts
+arguments. It rejects swapped conventions, a different name at the
+same address, wrong arity and stale handles without entering C.
+
 The public C functions in the [direct native contract](doc/native-threads.md#package-author-opt-in)
 now route through `R_live_api` when the worker TLS pointer is set.
 The partial link binds this table to the worker implementations. Inline

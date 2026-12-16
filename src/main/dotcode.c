@@ -176,16 +176,16 @@ checkValidSymbolId(SEXP op, SEXP call, DL_FUNC *fun,
     return; /* not reached */
 }
 
-attribute_hidden
-DL_FUNC R_dotCallFn(SEXP op, SEXP call, int nargs) {
 #ifdef R_LIVE_HEAP
+static DL_FUNC live_native_fn(SEXP op, int nargs, RLiveLookup mode, const char *entry)
+{
     /* Only the owner may dereference an external pointer or inspect
        loader state. The registration record can change on unload. */
     SEXP address = isNativeSymbolInfo(op) ? VECTOR_ELT(op, 1) : op;
     if (TYPEOF(address) != EXTPTRSXP || !R_LIVE_FOREIGN(address))
-        R_live_fail("'.Call' is not supported without a registered shared routine");
+        R_live_fail("'%s' is not supported without a registered shared routine", entry);
     RLiveJob *job = R_live->job;
-    job->mode = LIVE_NATIVE;
+    job->mode = mode;
     job->env = address;
     job->length = nargs;
     job->failure = NULL;
@@ -194,8 +194,15 @@ DL_FUNC R_dotCallFn(SEXP op, SEXP call, int nargs) {
     R_live_checkpoint();
     job->env = NULL;
     if (job->failure || !job->routine)
-        R_live_fail("'.Call' requires a registered shared routine with matching arity");
+        R_live_fail("'%s' requires a registered shared routine with matching arity", entry);
     return job->routine;
+}
+#endif
+
+attribute_hidden
+DL_FUNC R_dotCallFn(SEXP op, SEXP call, int nargs) {
+#ifdef R_LIVE_HEAP
+    return live_native_fn(op, nargs, LIVE_NATIVE, ".Call");
 #else
     R_RegisteredNativeSymbol symbol = {R_CALL_SYM, {NULL}, NULL};
     DL_FUNC fun = NULL;
@@ -585,12 +592,17 @@ attribute_hidden SEXP do_External(SEXP call, SEXP op, SEXP args, SEXP env)
 {
     DL_FUNC ofun = NULL;
     SEXP retval;
-    R_RegisteredNativeSymbol symbol = {R_EXTERNAL_SYM, {NULL}, NULL};
     const void *vmax = vmaxget();
-    char buf[MaxSymbolBytes];
 
     if (length(args) < 1) errorcall(call, _("'.NAME' is missing"));
     check1arg2(args, call, ".NAME");
+#ifdef R_LIVE_HEAP
+    RLiveLookup mode = PRIMVAL(op) ? LIVE_EXTERNAL2 : LIVE_EXTERNAL;
+    ofun = live_native_fn(CAR(args), length(args) - 1, mode, PRIMNAME(op));
+    R_live->job->routine = NULL;
+#else
+    R_RegisteredNativeSymbol symbol = {R_EXTERNAL_SYM, {NULL}, NULL};
+    char buf[MaxSymbolBytes];
     args = resolveNativeRoutine(args, &ofun, &symbol, buf, NULL, NULL,
 				call, env);
 
@@ -610,13 +622,16 @@ attribute_hidden SEXP do_External(SEXP call, SEXP op, SEXP args, SEXP env)
 		      _("Incorrect number of arguments (%d), expecting %d for '%s'"),
 		      nargs, symbol.symbol.external->numArgs, buf);
     }
+#endif
 
     /* args is escaping into user C code and might get captured, so
        make sure it is reference counting. */
     R_args_enable_refcnt(args);
 
+#ifndef R_LIVE_HEAP
     R_thread_native_scope thread_scope;
     R_thread_enter_native(&thread_scope);
+#endif
     if (PRIMVAL(op) == 1) {
 	R_ExternalRoutine2 fun = (R_ExternalRoutine2) ofun;
 	retval = fun(call, op, args, env);
@@ -624,12 +639,19 @@ attribute_hidden SEXP do_External(SEXP call, SEXP op, SEXP args, SEXP env)
 	R_ExternalRoutine fun = (R_ExternalRoutine) ofun;
 	retval = fun(args);
     }
+#ifndef R_LIVE_HEAP
     R_thread_leave_native(&thread_scope);
+#endif
 
     R_try_clear_args_refcnt(args);
 
     vmaxset(vmax);
+#ifdef R_LIVE_HEAP
+    if (!retval) R_live_fail("worker '%s' returned a null pointer", PRIMNAME(op));
+    return retval;
+#else
     return check_retval(call, retval);
+#endif
 }
 
 #define R_FUNTYPES(R, N, A)                                                   \
@@ -878,12 +900,20 @@ attribute_hidden void R_live_authorize_call(RLiveJob *job)
     SEXP address = job->env;
     if (R_ExternalPtrTag(address) != install("registered native symbol")) return;
     R_RegisteredNativeSymbol *record = R_ExternalPtrAddr(address);
-    if (!record || record->type != R_CALL_SYM || !record->dll) return;
+    bool external = job->mode != LIVE_NATIVE;
+    if (!record || !record->dll ||
+        record->type != (external ? R_EXTERNAL_SYM : R_CALL_SYM)) return;
     DllInfo *dll = record->dll;
-    Rf_DotCallSymbol *call = record->symbol.call;
-    if (!dll->handle || !call || !call->fun || call->numArgs != job->length)
+    Rf_DotCallSymbol *call = external ? record->symbol.external : record->symbol.call;
+    if (!dll->handle || !call || !call->fun ||
+        (call->numArgs != job->length && !(external && call->numArgs == -1)))
         return;
-    const R_CallMethodDef *methods = thread_methods(dll->handle, "R_ThreadSharedMethods_v1");
+    /* The two .External ABIs share the same registration type in R.
+       The opt-in table must explicitly name the calling convention. */
+    const char *table = job->mode == LIVE_EXTERNAL2 ? "R_ThreadSharedExternal2Methods_v1" :
+        job->mode == LIVE_EXTERNAL ? "R_ThreadSharedExternalMethods_v1" :
+        "R_ThreadSharedMethods_v1";
+    const R_CallMethodDef *methods = thread_methods(dll->handle, table);
     if (thread_method(methods, call->name, call->numArgs) != call->fun) return;
 
     R_live_retain_dll(job, dll);

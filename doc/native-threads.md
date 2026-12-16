@@ -427,16 +427,23 @@ It uses private storage for tie groups and a worker-local table of
 string pointers for character keys.
 The worker checks routine identity and arity.
 The `.External` and `.External2` interfaces share a registration type, so
-the worker also checks the calling convention. A package can opt in
-individual registered `.Call` routines as described below.
+the worker also checks the calling convention.
 
 ### Package author opt-in
 
-**Direct workers.** The session's initialized DLL can export a
-`const R_CallMethodDef R_ThreadSharedMethods_v1[]` with default visibility.
-Each entry must match a normal registration by name, address and fixed
-arity. End the table with `{NULL, NULL, 0}`. Pass the registered symbol
-to `.Call`. The session pins the DLL from authorization until the job's
+**Direct workers.** The session's initialized DLL can export the
+following constant arrays with default visibility.
+
+| Entry point | Registration type | Opt-in table |
+| --- | --- | --- |
+| `.Call` | `R_CallMethodDef` | `R_ThreadSharedMethods_v1` |
+| `.External` | `R_ExternalMethodDef` | `R_ThreadSharedExternalMethods_v1` |
+| `.External2` | `R_ExternalMethodDef` | `R_ThreadSharedExternal2Methods_v1` |
+
+Each entry must match the normal registration by name, address and
+arity. Only the external conventions allow variadic registration
+with `-1`. End each table with `{NULL, NULL, 0}` and pass the registered
+symbol. The session pins the DLL from authorization until the job's
 result or cancellation is published. The package author certifies
 that the routine and its dependencies are reentrant in the same DLL.
 The supported R API is deliberately small.
@@ -462,6 +469,8 @@ The supported R API is deliberately small.
   session to park this worker. `R_CheckStack` and `R_CheckStack2`
   use the current worker's stack bounds.
 * The constants `R_NilValue` and `NA_INTEGER` have session identity.
+  External routines can traverse the evaluated argument list with
+  `CAR` and `CDR`. The first element identifies the routine.
   Direct writes to the session's console through `Rprintf` and
   `REprintf` terminate the job. Use a condition or return a value.
 

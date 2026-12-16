@@ -104,6 +104,12 @@ static SEXP native_calling_handler(void) {
 }
 static int initialized = 0;
 static SEXP native_identity(SEXP x) { return x; }
+static SEXP native_nargs(SEXP args) {
+    return Rf_ScalarInteger(Rf_length(CDR(args)));
+}
+static SEXP native_frame(SEXP call, SEXP op, SEXP args, SEXP env) {
+    return env;
+}
 static SEXP native_writable(SEXP x) {
     return Rf_ScalarReal(REAL(x)[0]);
 }
@@ -194,9 +200,23 @@ static const R_CallMethodDef methods[] = {
     {"native_calling_handler", (DL_FUNC) &native_calling_handler, 0},
     {NULL, NULL, 0}
 };
+const R_ExternalMethodDef attribute_visible R_ThreadSharedExternalMethods_v1[] = {
+    {"native_nargs", (DL_FUNC) &native_nargs, -1},
+    {NULL, NULL, 0}
+};
+const R_ExternalMethodDef attribute_visible R_ThreadSharedExternal2Methods_v1[] = {
+    {"native_frame", (DL_FUNC) &native_frame, 0},
+    {NULL, NULL, 0}
+};
+static const R_ExternalMethodDef external[] = {
+    {"native_nargs", (DL_FUNC) &native_nargs, -1},
+    {"native_frame", (DL_FUNC) &native_frame, 0},
+    {"native_unlisted", (DL_FUNC) &native_nargs, -1},
+    {NULL, NULL, 0}
+};
 void attribute_visible R_init_nativecompat(DllInfo *dll) {
     initialized = 1;
-    R_registerRoutines(dll, NULL, methods, NULL, NULL);
+    R_registerRoutines(dll, NULL, methods, NULL, external);
     R_useDynamicSymbols(dll, FALSE);
     R_forceSymbols(dll, TRUE);
 }

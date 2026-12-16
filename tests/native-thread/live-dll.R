@@ -49,6 +49,27 @@ for (job in list(background(.Call(entry)), background(.Call(entry, 1L, 2L)),
               thread_info(job)[["native_calls"]] == 0)
 }
 
+# R registers both .External conventions in one table. The opt-in must
+# distinguish their signatures, including a variadic registration.
+external <- getDLLRegisteredRoutines("nativecompat")$.External
+count <- external$native_nargs
+frame <- external$native_frame
+inspect <- function(x) {
+    list(.External(count), .External(count, x, 1:3, a = "foo"),
+         identical(.External2(frame), environment()))
+}
+for (fn in list(inspect, compiler::cmpfun(inspect))) {
+    job <- background(fn, e)
+    stopifnot(identical(wait(job), list(0L, 3L, TRUE)),
+              thread_info(job)[["native_calls"]] == 3)
+}
+for (job in list(background(.External(frame)), background(.External2(count)),
+                 background(.External2(frame, 1L)), background(.External(entry)),
+                 background(.Call(count)), background(.External(external$native_unlisted)))) {
+    err <- tryCatch(wait(job), error = identity)
+    stopifnot(inherits(err, "thread_error"), thread_info(job)[["native_calls"]] == 0)
+}
+
 # Use the original initialized DLL with an ordinary stock C API.
 invisible(native_worker)
 invisible(native_error)
@@ -129,6 +150,9 @@ stopifnot(inherits(problem, "error"), grepl("worker", conditionMessage(problem))
           cancel(job), inherits(tryCatch(wait(job), error = identity), "thread_cancelled"),
           identical(wait(background(invoke, e)), e))
 dyn.unload(path)
-stale <- tryCatch(wait(background(invoke, e)), error = identity)
-stopifnot(inherits(stale, "thread_error"))
+for (job in list(background(invoke, e), background(.External(count)),
+                 background(.External2(frame)))) {
+    stale <- tryCatch(wait(job), error = identity)
+    stopifnot(inherits(stale, "thread_error"), thread_info(job)[["native_calls"]] == 0)
+}
 cat("Direct native calls, private GC, errors, cancellation and DLL lifetime passed\n")
