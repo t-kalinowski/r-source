@@ -3957,6 +3957,9 @@ NORET void R_signal_unprotect_error(void)
 #ifndef INLINE_PROTECT
 SEXP protect(SEXP s)
 {
+#ifdef R_LIVE_OWNER
+    if (R_live) return R_live_api.push(s);
+#endif
     R_CHECK_THREAD;
     if (R_PPStackTop >= R_PPStackSize)
 	R_signal_protect_error();
@@ -3969,6 +3972,9 @@ SEXP protect(SEXP s)
 
 void unprotect(int l)
 {
+#ifdef R_LIVE_OWNER
+    if (R_live) { R_live_api.pop(l); return; }
+#endif
     R_CHECK_THREAD;
     if (R_PPStackTop >=  l)
 	R_PPStackTop -= l;
@@ -4616,7 +4622,12 @@ static R_INLINE SEXP CHK2(SEXP x)
 
 /* Vector Accessors */
 int (LENGTH)(SEXP x) { return x == R_NilValue ? 0 : LENGTH(CHK2(x)); }
-R_xlen_t (XLENGTH)(SEXP x) { return XLENGTH(CHK2(x)); }
+R_xlen_t (XLENGTH)(SEXP x) {
+#ifdef R_LIVE_OWNER
+    if (R_live) return R_live_api.size(x);
+#endif
+    return XLENGTH(CHK2(x));
+}
 attribute_hidden
 R_xlen_t (TRUELENGTH)(SEXP x) { return TRUELENGTH(CHK2(x)); }
 
@@ -4769,6 +4780,11 @@ const Rbyte *(RAW_RO)(SEXP x) {
 }
 
 double *(REAL)(SEXP x) {
+#ifdef R_LIVE_OWNER
+    if (R_live) return R_live_api.write_real(x);
+#elif defined(R_LIVE_HEAP)
+    if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify a shared object");
+#endif
     if(TYPEOF(x) != REALSXP)
 	error("%s() can only be applied to a '%s', not a '%s'",
 	      "REAL", "numeric", R_typeToChar(x));
@@ -4777,6 +4793,9 @@ double *(REAL)(SEXP x) {
 }
 
 const double *(REAL_RO)(SEXP x) {
+#ifdef R_LIVE_OWNER
+    if (R_live) return R_live_api.read_real(x);
+#endif
     if(TYPEOF(x) != REALSXP)
 	error("%s() can only be applied to a '%s', not a '%s'",
 	      "REAL", "numeric", R_typeToChar(x));
@@ -4845,6 +4864,11 @@ void (SET_STRING_ELT)(SEXP x, R_xlen_t i, SEXP v) {
 }
 
 SEXP (SET_VECTOR_ELT)(SEXP x, R_xlen_t i, SEXP v) {
+#ifdef R_LIVE_OWNER
+    if (R_live) return R_live_api.set_element(x, i, v);
+#elif defined(R_LIVE_HEAP)
+    if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify a shared object");
+#endif
     /*  we need to allow vector-like types here */
     if(TYPEOF(x) != VECSXP &&
        TYPEOF(x) != EXPRSXP &&

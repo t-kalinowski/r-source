@@ -140,6 +140,9 @@ void attribute_no_sanitizer_instrumentation R_CheckStack2(size_t extra)
 
 void R_CheckUserInterrupt(void)
 {
+#ifdef R_LIVE_OWNER
+    if (R_live) { R_live_api.interrupt(); return; }
+#endif
     R_CheckStack();
 #ifdef R_LIVE_HEAP
     if (R_live) {
@@ -953,6 +956,11 @@ NORET static void live_error(SEXP call, const char *format, va_list ap)
                                              0, format, ap));
     R_signalErrorCondition(cond, VECTOR_ELT(cond, 1));
 }
+
+attribute_hidden void R_live_error(const char *format, va_list ap)
+{
+    live_error(R_CurrentExpression, format, ap);
+}
 #endif
 
 NORET void errorcall(SEXP call, const char *format,...)
@@ -1011,6 +1019,8 @@ void error(const char *format, ...)
     va_start(ap, format);
 #ifdef R_LIVE_HEAP
     if (R_live) live_error(R_CurrentExpression, format, ap);
+#elif defined(R_LIVE_OWNER)
+    if (R_live) R_live_api.raise_error(format, ap);
 #endif
     Rvsnprintf_mbcs(buf, min(BUFSIZE, R_WarnLength), format, ap);
     va_end(ap);

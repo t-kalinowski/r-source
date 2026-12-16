@@ -47,6 +47,15 @@ static const CCODE worker_primitives[] =
 attribute_hidden _Thread_local RLiveInterpreter *R_live;
 attribute_hidden R_THREAD_LOCAL struct RCNTXT *R_thread_pointer_owner;
 
+/* The partial link binds each entry to the worker copy. ScalarLogical
+   only selects one of the session's immutable constants. */
+attribute_hidden const RLiveAPI R_live_api = {
+    .push = Rf_protect, .pop = Rf_unprotect, .allocate = Rf_allocVector,
+    .real_scalar = Rf_ScalarReal, .as_integer = Rf_asInteger, .size = XLENGTH,
+    .read_real = REAL_RO, .write_real = REAL, .set_element = SET_VECTOR_ELT,
+    .raise_error = R_live_error, .interrupt = R_CheckUserInterrupt
+};
+
 /* The parser's constructors allocate on the session heap. The worker
    evaluator only needs logical values and can use the shared constants. */
 SEXP mkTrue(void) { return R_TrueValue; }

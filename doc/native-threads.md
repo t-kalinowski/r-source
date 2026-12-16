@@ -388,9 +388,22 @@ arity. End the table with `{NULL, NULL, 0}`. Pass the registered symbol
 to `.Call`. The session pins the DLL from authorization until the job's
 result or cancellation is published. The package author certifies
 that the routine and its dependencies are reentrant in the same DLL.
-Currently only routines requiring no R API calls qualify. Do not retain
-R pointers, write to inputs or use mutable globals or callbacks.
-See `native_identity` in the stock-built `nativecompat` fixture.
+The supported R API is deliberately small.
+
+* `PROTECT`, `UNPROTECT`, `Rf_allocVector`, `Rf_ScalarReal` and
+  `Rf_ScalarLogical` can construct ordinary vectors and lists.
+* Use `XLENGTH`, `Rf_asInteger` and `REAL_RO` for reads. Use `REAL`
+  and `SET_VECTOR_ELT` only on private output vectors.
+* `Rf_error` signals a worker error. `R_CheckUserInterrupt` checks
+  cancellation and allows the session to park this worker.
+* The constants `R_NilValue` and `NA_INTEGER` have session identity.
+
+Audit the entire call tree. Unlisted functions may still use session
+state. Do not retain R pointers beyond the call, hold a borrowed data
+pointer across a checkpoint, write to inputs, use mutable exported
+globals or call back into R. Cancellation can exit a routine directly.
+See `native_worker` and `native_make` in the stock-built `nativecompat`
+fixture. Registration requires trusting the package's native code.
 
 **Snapshot workers.** The following contract covers a private DLL copy.
 

@@ -497,6 +497,9 @@ LibExtern SEXP* R_PPStack;
 
 INLINE_FUN SEXP protect(SEXP s)
 {
+#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
+    if (R_live) return R_live_api.push(s);
+#endif
     R_CHECK_THREAD;
     if (R_PPStackTop < R_PPStackSize)
 	R_PPStack[R_PPStackTop++] = s;
@@ -506,6 +509,9 @@ INLINE_FUN SEXP protect(SEXP s)
 
 INLINE_FUN void unprotect(int l)
 {
+#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
+    if (R_live) { R_live_api.pop(l); return; }
+#endif
     R_CHECK_THREAD;
 #ifdef PROTECT_PARANOID
     if (R_PPStackTop >=  l)
@@ -617,6 +623,9 @@ INLINE_FUN R_xlen_t xlength(SEXP s)
 /* regular allocVector() as a special case of allocVector3() with no custom allocator */
 INLINE_FUN SEXP allocVector(SEXPTYPE type, R_xlen_t length)
 {
+#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
+    if (R_live) return R_live_api.allocate(type, length);
+#endif
     return allocVector3(type, length, NULL);
 }
 
@@ -1040,6 +1049,9 @@ INLINE_FUN SEXP ScalarInteger(int x)
 
 INLINE_FUN SEXP ScalarReal(double x)
 {
+#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
+    if (R_live) return R_live_api.real_scalar(x);
+#endif
     SEXP ans = allocVector(REALSXP, 1);
     SET_SCALAR_DVAL(ans, x);
     return ans;

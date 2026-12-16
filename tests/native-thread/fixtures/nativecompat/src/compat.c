@@ -2,6 +2,7 @@
 #include <R.h>
 #include <Rinternals.h>
 #include <R_ext/Rdynload.h>
+#include <R_ext/Utils.h>
 #include <R_ext/Visibility.h>
 #include <poll.h>
 #include <unistd.h>
@@ -91,6 +92,16 @@ static SEXP native_calling_handler(void) {
 }
 static int initialized = 0;
 static SEXP native_identity(SEXP x) { return x; }
+static SEXP native_writable(SEXP x) {
+    return Rf_ScalarReal(REAL(x)[0]);
+}
+static SEXP native_replace(SEXP x) {
+    SET_VECTOR_ELT(x, 0, R_NilValue);
+    return x;
+}
+static SEXP native_spin(void) {
+    for (;;) R_CheckUserInterrupt();
+}
 static SEXP native_worker(SEXP x) {
     const double *data = REAL_RO(x);
     double sum = 0;
@@ -117,10 +128,19 @@ const R_CallMethodDef attribute_visible R_ThreadCallMethods_v1[] = {
 /* Reentrant calls in the initialized session DLL. Stock R ignores this. */
 const R_CallMethodDef attribute_visible R_ThreadSharedMethods_v1[] = {
     {"native_identity", (DL_FUNC) &native_identity, 1},
+    {"native_worker", (DL_FUNC) &native_worker, 1},
+    {"native_error", (DL_FUNC) &native_error, 0},
+    {"native_make", (DL_FUNC) &native_make, 1},
+    {"native_writable", (DL_FUNC) &native_writable, 1},
+    {"native_replace", (DL_FUNC) &native_replace, 1},
+    {"native_spin", (DL_FUNC) &native_spin, 0},
     {NULL, NULL, 0}
 };
 static const R_CallMethodDef methods[] = {
     {"native_identity", (DL_FUNC) &native_identity, 1},
+    {"native_writable", (DL_FUNC) &native_writable, 1},
+    {"native_replace", (DL_FUNC) &native_replace, 1},
+    {"native_spin", (DL_FUNC) &native_spin, 0},
     {"native_ready", (DL_FUNC) &native_ready, 1},
     {"native_hold", (DL_FUNC) &native_hold, 2},
     {"native_make", (DL_FUNC) &native_make, 1},

@@ -1876,6 +1876,9 @@ bool asBool(SEXP x)
 
 int asInteger(SEXP x)
 {
+#ifdef R_LIVE_OWNER
+    if (R_live) return R_live_api.as_integer(x);
+#endif
     int warn = 0, res;
 
     if (isVectorAtomic(x) && XLENGTH(x) >= 1) {

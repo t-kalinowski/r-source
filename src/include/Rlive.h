@@ -4,6 +4,7 @@
 
 #include <stdint.h>
 #include <setjmp.h>
+#include <stdarg.h>
 
 typedef struct RLiveHeap RLiveHeap;
 typedef struct RLiveContext RLiveContext;
@@ -17,11 +18,28 @@ typedef struct {
     jmp_buf escape;
 } RLiveInterpreter;
 
-#ifdef R_LIVE_HEAP
-/* Only the worker evaluator uses these indirections. The session and
-   existing extensions continue using the ordinary exported data. */
+/* Exported R API functions use the current worker's implementations
+   when a registered extension calls back into libR. Ordinary evaluator
+   calls to inline functions remain local to their own build. */
+typedef struct {
+    SEXP (*push)(SEXP);
+    void (*pop)(int);
+    SEXP (*allocate)(SEXPTYPE, R_xlen_t);
+    SEXP (*real_scalar)(double);
+    int (*as_integer)(SEXP);
+    R_xlen_t (*size)(SEXP);
+    const double *(*read_real)(SEXP);
+    double *(*write_real)(SEXP);
+    SEXP (*set_element)(SEXP, R_xlen_t, SEXP);
+    void (*raise_error)(const char *, va_list) __attribute__((noreturn));
+    void (*interrupt)(void);
+} RLiveAPI;
+extern attribute_hidden const RLiveAPI R_live_api;
 extern attribute_hidden _Thread_local RLiveInterpreter *R_live
     __attribute__((tls_model("initial-exec")));
+
+#ifdef R_LIVE_HEAP
+attribute_hidden void R_live_error(const char *, va_list) __attribute__((noreturn));
 #define R_LIVE_VAR(name, field) (R_live->field)
 #define R_LIVE_FOREIGN(x) (!R_live_owns(x))
 attribute_hidden int R_live_owns(SEXP);

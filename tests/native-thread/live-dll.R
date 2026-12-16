@@ -26,6 +26,57 @@ for (job in list(background(.Call(entry)), background(.Call(entry, 1L, 2L)),
               thread_info(job)[["native_calls"]] == 0)
 }
 
+# Use the original initialized DLL with an ordinary stock C API.
+invisible(native_worker)
+invisible(native_error)
+invisible(native_make)
+x <- rep(2.5, 32768L)
+for (fun in list(native_worker, compiler::cmpfun(native_worker))) {
+    jobs <- lapply(1:12, function(i) background(fun, x))
+    invisible(gc())
+    for (job in jobs)
+        stopifnot(identical(wait(job), list(TRUE, sum(x))),
+                  thread_info(job)[["native_calls"]] == 1,
+                  thread_info(job)[["worker_copy_bytes"]] == 0)
+}
+
+# The original DLL's protection and allocation calls must use the worker
+# stack and collector, including the write barrier on each list element.
+n <- 36000L
+jobs <- lapply(1:3, function(i) background(native_make, n))
+invisible(gc())
+for (job in jobs) {
+    out <- wait(job)
+    stopifnot(thread_info(job)[["collections"]] > 0,
+              thread_info(job)[["adopted_bytes"]] >= n * 32 * 8,
+              identical(out[[1L]], as.double(0:31)),
+              identical(out[[n]], as.double(n - 1L + 0:31)))
+}
+failure <- tryCatch(wait(background(native_error)), error = identity)
+stopifnot(inherits(failure, "simpleError"), inherits(failure, "thread_error"),
+          identical(conditionMessage(failure), "native expected condition"),
+          identical(wait(background(tryCatch(native_error(), error = function(e) 42L))), 42L))
+
+# Native writes to a session object must fail before returning a pointer
+# or storing an element. Native code can write its own fresh vectors.
+writable <- calls$native_writable
+replace <- calls$native_replace
+input <- list(e)
+for (job in list(background(.Call(writable, x)), background(.Call(replace, input)))) {
+    err <- tryCatch(wait(job), error = identity)
+    stopifnot(inherits(err, "thread_error"), grepl("shared", conditionMessage(err)))
+}
+stopifnot(identical(x, rep(2.5, 32768L)), identical(input, list(e)))
+
+# Cancellation at a public C API checkpoint and a joint GC inside native
+# work must use the worker's interpreter state.
+spin <- calls$native_spin
+job <- background(.Call(spin))
+while (!resolved(job) && !thread_info(job)[["native_calls"]]) thread_poll()
+stopifnot(!resolved(job))
+invisible(gc())
+stopifnot(cancel(job), inherits(tryCatch(wait(job), error = identity), "thread_cancelled"))
+
 # The main thread cannot unload code a worker has been authorized to
 # enter. Publication releases the pin, including after cancellation.
 hold <- function(x) { .Call(entry, x); repeat {} }
@@ -39,4 +90,4 @@ stopifnot(inherits(problem, "error"), grepl("worker", conditionMessage(problem))
 dyn.unload(path)
 stale <- tryCatch(wait(background(invoke, e)), error = identity)
 stopifnot(inherits(stale, "thread_error"))
-cat("Registered direct native calls, identity, arity, cancellation and DLL lifetime passed\n")
+cat("Direct native calls, private GC, errors, cancellation and DLL lifetime passed\n")

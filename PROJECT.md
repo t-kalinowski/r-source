@@ -717,12 +717,21 @@ table `R_ThreadCallMethods_v1` only covers isolated library copies.
 stock-built routine, both dispatch paths, denied calls, unloading,
 cancellation and a stale symbol. Both detectors pass.
 
-For now only routines needing no R API calls qualify. An old binary
-calling `Rf_allocVector` would enter the session allocator. Next route
-the permitted R API entries through exported wrappers, keeping internal
-serial calls direct. Exclude access to mutable exported globals, retained
-pointers, callbacks and writes to borrowed inputs. No runtime check can
-make an arbitrary C pointer store safe.
+The public C functions in the [direct native contract](doc/native-threads.md#package-author-opt-in)
+now route through `R_live_api` when the worker TLS pointer is set.
+The partial link binds this table to the worker implementations. Inline
+calls in the serial evaluator stay direct. The stock-built fixture reads
+the original DLL's initialized state. Three concurrent native calls
+each created 36,000 vectors, collected privately and transferred
+11,232,048 bytes on x86-64. The test also covers native errors, local
+handlers, cooperative cancellation and rejected writes through `REAL`
+and `SET_VECTOR_ELT`. Memcheck and Helgrind reported zero errors.
+All 1,256 stock exports keep their symbol types. Both routing symbols
+are hidden. Package authors must audit every transitive R API call.
+Unlisted functions may still enter session code. Mutable exported
+globals, retained pointers, arbitrary callbacks and writes to borrowed
+inputs are excluded. No runtime check can make an arbitrary C pointer
+store safe.
 
 ## One scheduler for the R API
 
