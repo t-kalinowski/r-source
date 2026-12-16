@@ -19,7 +19,7 @@ extern attribute_hidden struct RCNTXT *R_live_writer;
 
 struct RLiveJob {
     void *task;
-    SEXP roots, call, box, result;
+    SEXP roots, call, box, result, parent_box;
     Rboolean visible;
     RLiveHeap *heap;
     RLiveInterpreter *interpreter; /* inspect only while parked */

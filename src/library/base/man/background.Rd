@@ -94,9 +94,11 @@ exit from the callback releases the pause. The debugger runs only in
 the session. During in-place vector or list replacement, a handler cannot
 submit shared work or block on an unfinished job. The session defers
 requests for new bindings until the replacement ends.
-When a snapshot expression or a \code{then} continuation depends on a
-function call, the session prepares a snapshot of its result for those
-consumers. Direct calls to \code{wait} still return the original object.
+For a direct predecessor, \code{then} takes a closure and evaluates its
+extra arguments in the caller at submission. The worker receives the
+original result as its first argument after the session adopts it.
+Only snapshot consumers require a snapshot of that result. Failure to
+create the snapshot leaves direct consumers and \code{wait} unaffected.
 
 At one thread, \code{mtlapply} uses the ordinary \code{lapply} evaluator on
 the calling thread, including its side effects. At higher settings it takes
@@ -175,7 +177,7 @@ promises, arbitrary native symbols and private package lookups are
 unsupported. Calling a function once on representative input often
 resolves its lazy dependencies.
 
-Every future captured by \code{background} is a dependency, including
+Every future captured by a snapshot expression is a dependency, including
 futures inside lists and closures. The expression runs once they all
 succeed, without occupying a worker while it waits. This applies even
 to references inside branches that may never run. Use \code{wait} to

@@ -219,7 +219,9 @@ static void run_closure(RLiveJob *job)
     SEXP args = PROTECT(allocList(length(CDR(call))));
     SEXP p = args;
     for (SEXP a = CDR(call); a != R_NilValue; a = CDR(a), p = CDR(p)) {
-        SETCAR(p, R_mkEVPROMISE(CAR(a), CAR(a)));
+        SEXP x = a == CDR(call) && job->parent_box ?
+            VECTOR_ELT(job->parent_box, 0) : CAR(a);
+        SETCAR(p, R_mkEVPROMISE(x, x));
         SET_TAG(p, TAG(a));
     }
     R_live_checkpoint();

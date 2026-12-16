@@ -665,7 +665,7 @@ FUNTAB R_FunTab[] =
 {"threadMap", do_thread_background, 1, 11, 4, {PP_FUNCALL, PREC_FN, 0}},
 {"threadCombine", do_thread_combine, 0, 11, 2, {PP_FUNCALL, PREC_FN, 0}},
 {"threadLapply", do_lapply, 1, 10, 5, {PP_FUNCALL, PREC_FN, 0}},
-{"threadThen", do_thread_then, 0, 11, 3, {PP_FUNCALL, PREC_FN, 0}},
+{"threadThen", do_thread_then, 0, 11, 5, {PP_FUNCALL, PREC_FN, 0}},
 {"threadWait", do_thread_wait, 0, 211, 1, {PP_FUNCALL, PREC_FN, 0}},
 {"threadResolved", do_thread_status, 0, 11, 1, {PP_FUNCALL, PREC_FN, 0}},
 {"threadStatus", do_thread_status, 1, 11, 1, {PP_FUNCALL, PREC_FN, 0}},

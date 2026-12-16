@@ -615,9 +615,16 @@ that want isolation. Never switch execution models on an error.
   batches. Keep this separate from arbitrary promise forcing in a
   lookup callback. Assemble names, order and `NULL` elements on the
   session thread. On failure cancel only siblings in that map.
-* **Dependencies.** Keep `then(f, fun)` as a scheduler edge. Pass the
-  adopted value as an argument when ready. One thread must suffice for
-  a chain. Ordinary `wait(f)` reached dynamically cannot disclose an
+* **Dependencies.** A direct `then(f, fun, ...)` now evaluates its
+  extra arguments in the caller and waits in the scheduler. The parent
+  keeps its adopted result rooted until the last consumer finishes.
+  A child uses that exact value as its first argument, including `NULL`,
+  a symbol, an environment or a closure. [live-dependencies.R](tests/native-thread/live-dependencies.R)
+  checks a chain at width one with the intermediate handles collected.
+  Only snapshot consumers request conversion. A failed conversion signals
+  an error at the affected wait and leaves direct readers alone, as
+  [live-conditions.R](tests/native-thread/live-conditions.R) checks with
+  an external pointer. Ordinary `wait(f)` reached dynamically cannot disclose an
   untaken dependency in advance. A worker can read a published result.
   Fail explicitly on an unresolved worker wait until the scheduler can
   suspend the calling job without occupying the last execution slot.
@@ -669,7 +676,8 @@ runs. Memcheck and Helgrind each reported zero errors on it.
 The publication test, scheduler, dependency, completion, event and
 shutdown tests pass. A three-worker probe with `gctorture2(10)` in the
 session retained nested lists and closures across requests and waits.
-All fourteen direct worker scripts pass with independent young collections.
+All sixteen direct worker scripts pass with direct continuations.
+Both Helgrind and Memcheck reported zero errors on `live-dependencies`.
 Both Helgrind and Memcheck reported zero errors on `live-generations`.
 Memcheck reported zero errors on the expanded `live-boundaries` test.
 The full [native-thread suite](tests/native-thread/run.sh) passed all

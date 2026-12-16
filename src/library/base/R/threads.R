@@ -70,7 +70,7 @@ then <- function(future, FUN, ...) {
     .Internal(threadThen(future, quote({
         .thread_dependency_value <- wait(future)
         .thread_dependency_fun(.thread_dependency_value, ...)
-    }), environment()))
+    }), environment(), .thread_dependency_fun, quote(list(...))))
 }
 
 mtlapply <- function(X, FUN, ...) {

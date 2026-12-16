@@ -119,12 +119,15 @@ typedef struct {
 struct RTTask {
     RTGraph *input, *result;
     RLiveJob *live;
-    RTSlice slice;
+    union {
+        RTSlice slice;              /* snapshot map */
+        RTDependency predecessor;   /* direct continuation */
+    };
     RTTask *next, **previous, *reap_next;
     RTTask *queue_next, *queue_previous;
     RTLink *consumers, *last_consumer;
     RTWatch *watches;
-    size_t remaining;
+    size_t remaining, snapshot_consumers;
     atomic_int cancel;
     RTState state, outcome;
     int handle, reap_queued, event_fd;
@@ -135,7 +138,7 @@ struct RTTask {
     size_t worker_copy_bytes;
     RTWorker *worker;
     char *error;
-    RTLink links[]; /* one per dependency, in snapshot order */
+    RTLink links[]; /* one per dependency, in input order */
 };
 struct RTWorker {
     pthread_t thread;
@@ -287,13 +290,23 @@ static void dequeue_locked(RTQueue *queue, RTTask *task)
     task->queue_next = task->queue_previous = NULL;
 }
 
+static RTDependency *dependencies(RTTask *task)
+{
+    if (task->live)
+        return task->predecessor.parent ? &task->predecessor : NULL;
+    return R_thread_dependencies(task->input);
+}
+
+static int needs_snapshot(RTTask *task)
+{
+    return task->live && task->state == RT_SUCCESS &&
+        !task->result && task->snapshot_consumers;
+}
+
 static void schedule_reap_locked(RTTask *task)
 {
-    if (!terminal(task->state)) return;
-    int publish = task->live && task->state == RT_SUCCESS &&
-        !task->result && task->consumers;
-    if (task->reap_queued) return;
-    if (!publish && !task->input && (task->handle || task->consumers)) return;
+    if (!terminal(task->state) || task->reap_queued) return;
+    if (!needs_snapshot(task) && !task->input && (task->handle || task->consumers)) return;
     /* The main evaluator may be the only consumer of the wakeup. This
        includes cancellation after the last R handle was collected. */
     if (task->live) publication_pending = 1;
@@ -353,10 +366,10 @@ static void finish_task_locked(RTTask *first, RTState state)
         if (!task->live) --pending_snapshots;
         for (RTLink *e = task->consumers; e; e = e->following) {
             RTTask *child = e->child;
-            if (terminal(child->state)) continue;
+            if (child->state >= RT_PUBLISHING) continue;
             if (task->state == RT_SUCCESS) {
-                if (task->live) continue; /* session publishes after adoption */
-                if (!e->input->result) e->input->result = task->result;
+                if (task->live && !child->live) continue; /* needs a snapshot */
+                if (!child->live && !e->input->result) e->input->result = task->result;
                 if (--child->remaining == 0) enqueue_locked(&ready, child);
             } else {
                 fail_dependency(child, task);
@@ -364,8 +377,9 @@ static void finish_task_locked(RTTask *first, RTState state)
             }
         }
         RTLink *e = task->links;
-        for (RTDependency *d = R_thread_dependencies(task->input); d; d = d->next, e++) {
+        for (RTDependency *d = dependencies(task); d; d = d->next, e++) {
             RTTask *parent = d->parent;
+            if (!task->live) --parent->snapshot_consumers;
             if (e->previous) e->previous->following = e->following;
             else parent->consumers = e->following;
             if (e->following) e->following->previous = e->previous;
@@ -395,8 +409,9 @@ static void cancel_task_locked(RTTask *task)
 static void schedule_task_locked(RTTask *task)
 {
     RTLink *e = task->links;
-    for (RTDependency *d = R_thread_dependencies(task->input); d; d = d->next, e++) {
+    for (RTDependency *d = dependencies(task); d; d = d->next, e++) {
         RTTask *parent = d->parent;
+        if (!task->live) ++parent->snapshot_consumers;
         e->input = d;
         e->child = task;
         e->previous = parent->last_consumer;
@@ -404,6 +419,7 @@ static void schedule_task_locked(RTTask *task)
         else parent->consumers = e;
         parent->last_consumer = e;
         if (parent->state == RT_SUCCESS) {
+            if (task->live) continue; /* box already published */
             if (parent->result) d->result = parent->result;
             else {
                 ++task->remaining;
@@ -454,10 +470,17 @@ static void queue_release(RTRelease *item)
    always receive the adopted SEXP, even if this conversion fails. */
 typedef struct { SEXP box; RTGraph *result; } RTBox;
 
-static void snapshot_box(void *data)
+static SEXP capture_box(void *data)
 {
     RTBox *box = data;
     box->result = R_thread_capture_value(box->box);
+    return R_NilValue;
+}
+
+static void snapshot_box(void *data)
+{
+    /* Only the dependent's wait should report a capture error. */
+    R_tryCatchError(capture_box, data, NULL, NULL);
 }
 
 static void publish_box(RTTask *task)
@@ -466,18 +489,19 @@ static void publish_box(RTTask *task)
     int ok = R_ToplevelExec(snapshot_box, &box);
     pthread_mutex_lock(&pool_mutex);
     task->result = box.result;
-    if (ok) {
+    if (ok && box.result) {
         for (RTLink *e = task->consumers; e; e = e->following) {
             RTTask *child = e->child;
-            if (terminal(child->state)) continue;
+            if (child->live || terminal(child->state)) continue;
             e->input->result = task->result;
             if (!--child->remaining) enqueue_locked(&ready, child);
         }
         dispatch_locked();
     } else {
         RTTask failed = { .error = "cannot capture shared-heap dependency" };
-        while (task->consumers) {
-            RTTask *child = task->consumers->child;
+        for (RTLink *e = task->consumers; e; e = e->following) {
+            RTTask *child = e->child;
+            if (child->live || terminal(child->state)) continue;
             fail_dependency(child, &failed);
             finish_task_locked(child, RT_FAILED);
         }
@@ -491,6 +515,7 @@ static void publish_live(RTTask *task)
     R_live_adopt(job->heap, job->box ? job->result : NULL);
     job->heap = NULL;
     if (job->box) {
+        MARK_NOT_MUTABLE(job->result);
         SET_VECTOR_ELT(job->box, 0, job->result);
         SET_VECTOR_ELT(job->box, 2, ScalarLogical(job->visible));
     }
@@ -537,8 +562,7 @@ static void reap_main(void)
             task->reap_queued = 0;
             input = task->input;
             task->input = NULL;
-            if (task->live && !task->result && task->state == RT_SUCCESS &&
-                task->consumers) publish = task;
+            if (needs_snapshot(task)) publish = task;
             if (!task->handle && !task->consumers) {
                 *task->previous = task->next;
                 if (task->next) task->next->previous = task->previous;
@@ -1372,7 +1396,7 @@ static SEXP named_closure(SEXP expr, SEXP env)
     return R_NilValue;
 }
 
-static SEXP submit_closure(SEXP fun, SEXP values)
+static SEXP submit_closure(SEXP fun, SEXP values, RTTask *parent)
 {
     if (TYPEOF(fun) != CLOSXP) error("expected a closure for background evaluation");
     if (R_live_writer)
@@ -1384,8 +1408,8 @@ static SEXP submit_closure(SEXP fun, SEXP values)
     SEXP klass = PROTECT(mkString("thread_future"));
     SEXP future = PROTECT(new_future(klass));
     SEXP names = PROTECT(getAttrib(values, R_NamesSymbol));
-    SEXP call = PROTECT(LCONS(fun, allocList(length(values))));
-    SEXP p = CDR(call);
+    SEXP call = PROTECT(LCONS(fun, allocList(length(values) + (parent != NULL))));
+    SEXP p = parent ? CDDR(call) : CDR(call);
     for (int i = 0; i < length(values); i++, p = CDR(p)) {
         SEXP value = VECTOR_ELT(values, i);
         MARK_NOT_MUTABLE(value);
@@ -1400,7 +1424,7 @@ static SEXP submit_closure(SEXP fun, SEXP values)
     SET_VECTOR_ELT(roots, 0, call);
     SET_VECTOR_ELT(roots, 1, box);
     R_PreserveObject(roots);
-    RTTask *task = calloc(1, sizeof(*task));
+    RTTask *task = calloc(1, sizeof(*task) + (parent ? sizeof(RTLink) : 0));
     RLiveJob *job = calloc(1, sizeof(*job));
     if (!task || !job) {
         free(task);
@@ -1409,6 +1433,12 @@ static SEXP submit_closure(SEXP fun, SEXP values)
         error("cannot allocate shared-heap task");
     }
     task->live = job;
+    if (parent) {
+        /* The scheduler keeps the parent's roots until the child finishes.
+           Its first argument is available only after successful adoption. */
+        task->predecessor.parent = parent;
+        job->parent_box = parent->live->box;
+    }
     job->task = task;
     job->roots = roots;
     job->call = call;
@@ -1519,7 +1549,7 @@ SEXP attribute_hidden do_thread_background(SEXP call, SEXP op, SEXP args, SEXP r
     SEXP fun = PROTECT(length(values) ? eval(expr, env) : named_closure(expr, env));
     if (length(values) || fun != R_NilValue) {
         if (!LOGICAL_ELT(shared, 0)) error("a closure invocation requires shared = TRUE");
-        SEXP result = submit_closure(fun, values);
+        SEXP result = submit_closure(fun, values, NULL);
         UNPROTECT(1);
         return result;
     }
@@ -1531,6 +1561,12 @@ SEXP attribute_hidden do_thread_then(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
     RTTask *dependency = get_future(CAR(args));
+    if (dependency->live) {
+        SEXP values = PROTECT(eval(CADDDR(CDR(args)), CADDR(args)));
+        SEXP result = submit_closure(CADDDR(args), values, dependency);
+        UNPROTECT(1);
+        return result;
+    }
     return submit(CADR(args), CADDR(args), dependency->shared, R_NilValue, 0);
 }
 

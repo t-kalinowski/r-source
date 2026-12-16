@@ -50,4 +50,19 @@ task <- background(bad)
 dependent <- then(task, add)
 stopifnot(inherits(tryCatch(wait(dependent), error = identity),
                    "thread_dependency_error"))
+
+# If a snapshot cannot represent a value, its failure is local to those
+# consumers. An external pointer can pass through a direct call as data.
+gate <- background(spin)
+while (thread_status(gate) == "queued") {}
+ptr <- new("externalptr")
+parent <- background(identity, ptr)
+direct <- then(parent, identity)
+snapshot <- background(wait(parent))
+reported <- capture.output({
+    stopifnot(cancel(gate))
+    err <- tryCatch(wait(snapshot), error = identity)
+}, type = "message")
+stopifnot(!length(reported), inherits(err, "thread_dependency_error"),
+          identical(wait(direct), ptr), identical(wait(parent), ptr))
 cat("Worker failures, cancellation, reuse and composition passed\n")
