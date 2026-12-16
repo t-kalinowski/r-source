@@ -230,6 +230,9 @@ attribute_hidden SEXP do_matrix(SEXP call, SEXP op, SEXP args, SEXP rho)
 
 SEXP allocMatrix(SEXPTYPE mode, int nrow, int ncol)
 {
+#ifdef R_LIVE_OWNER
+    if (R_live) return R_live_api.matrix(mode, nrow, ncol);
+#endif
     SEXP s, t;
     R_xlen_t n;
 

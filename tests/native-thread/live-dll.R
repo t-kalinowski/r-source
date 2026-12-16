@@ -83,6 +83,13 @@ for (job in list(background(.Call(writable, x)), background(.Call(replace, input
     stopifnot(inherits(err, "thread_error"), grepl("shared", conditionMessage(err)))
 }
 stopifnot(identical(x, rep(2.5, 32768L)), identical(input, list(e)))
+modify <- calls$native_modify
+xs <- list(42L, TRUE, c(a = 1L), c(b = 2L))
+for (i in 1:4) {
+    err <- tryCatch(wait(background(.Call(modify, xs[[i]], i))), error = identity)
+    stopifnot(inherits(err, "thread_error"), grepl("shared", conditionMessage(err)))
+}
+stopifnot(identical(xs, list(42L, TRUE, c(a = 1L), c(b = 2L))))
 
 # Cancellation at a public C API checkpoint and a joint GC inside native
 # work must use the worker's interpreter state.

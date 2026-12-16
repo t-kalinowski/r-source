@@ -390,9 +390,13 @@ result or cancellation is published. The package author certifies
 that the routine and its dependencies are reentrant in the same DLL.
 The supported R API is deliberately small.
 
-* `PROTECT`, `UNPROTECT`, `Rf_allocVector`, `Rf_ScalarReal` and
-  `Rf_ScalarLogical` can construct ordinary vectors and lists.
-* Use `XLENGTH`, `Rf_asInteger` and `REAL_RO` for reads. Use `REAL`
+* Use `PROTECT`, `UNPROTECT`, `Rf_allocVector`, `Rf_allocMatrix`,
+  `Rf_duplicate`, `Rf_ScalarReal` and `Rf_ScalarLogical` to construct
+  ordinary vectors and lists.
+* Use `XLENGTH`, `LENGTH`, `Rf_length`, `Rf_asInteger`, `Rf_asBool`,
+  `VECTOR_ELT`, `Rf_getAttrib` and `REAL_RO` for reads. The matrix
+  code uses `Rf_isFactor`, `Rf_isNull`, `Rf_isMatrix`, `Rf_nrows`
+  and `Rf_ncols`. Use `REAL`, `INTEGER`, `LOGICAL`, `Rf_setAttrib`
   and `SET_VECTOR_ELT` only on private output vectors.
 * `Rf_isNumeric`, `Rf_coerceVector` to double on numeric vectors and
   `SHALLOW_DUPLICATE_ATTRIB` from one vector to a private vector support
@@ -406,7 +410,10 @@ The supported R API is deliberately small.
 
 The bundled `stats` library opts in the density, distribution and
 quantile functions for normal, uniform, Cauchy, logistic, log-normal,
-Weibull and exponential distributions. Random generation remains
+Weibull and exponential distributions. Its covariance and correlation
+code uses the public API to reach the worker's own protection stack.
+This supports `var`, `sd` and Pearson covariance and correlation.
+Random generation remains
 outside this set. See [the registration table](../src/library/stats/src/init.c).
 
 Audit the entire call tree. Unlisted functions may still use session

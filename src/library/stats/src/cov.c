@@ -24,11 +24,15 @@
 
 #ifdef HAVE_LONG_DOUBLE
 # define SQRTL sqrtl
+# define LDOUBLE long double
 #else
 # define SQRTL sqrt
+# define LDOUBLE double
 #endif
 
-#include <Defn.h> // for LDOUBLE
+/* Use the public entry points. Internal inlines would bypass the
+   current interpreter's protection stack and vector accessors. */
+#include <Rinternals.h>
 #include <Rmath.h>
 
 #include "statsR.h"

@@ -41,4 +41,32 @@ for (job in list(background(stats::rnorm(10)), background(stats::fft(1:10)),
     stopifnot(inherits(bad, "thread_error"), thread_info(job)[["native_calls"]] == 0)
 }
 stopifnot(identical(seed, .Random.seed), thread_info()$snapshot_workers == 0L)
-cat("Shared stats distributions, coercion and native dispatch passed\n")
+
+# Both complete and pairwise covariance allocate their scratch storage
+# through the public R API. Retain the dimnames across session GC.
+summarize <- function(x) {
+    list(stats::sd(x, na.rm = TRUE), stats::var(x), stats::var(x, na.rm = TRUE),
+         stats::cov(x, x + 1), stats::cor(x, x + 1),
+         stats::cov(x, x, use = "pairwise"), stats::cor(x, x, use = "complete"))
+}
+x <- matrix(1:120, ncol = 4L, dimnames = list(NULL, letters[1:4]))
+missing <- x
+missing[2, 3] <- NA_integer_
+inputs <- list(x, missing, 1:100, c(1, 2, NA, 4), as.double(x))
+for (fn in list(summarize, compiler::cmpfun(summarize))) {
+    jobs <- lapply(inputs, function(x) background(fn, x))
+    invisible(gc())
+    for (i in seq_along(inputs)) {
+        stopifnot(identical(wait(jobs[[i]]), fn(inputs[[i]])),
+                  thread_info(jobs[[i]])[["native_calls"]] == 7)
+    }
+}
+stopifnot(identical(wait(background(cov(x))), cov(x)),
+          identical(wait(background(cor(missing))), cor(missing)),
+          identical(mtlapply(inputs, sd, na.rm = TRUE), lapply(inputs, sd, na.rm = TRUE)))
+warn <- function() tryCatch(cor(1:4, c(1, 1, 1, 1)), warning = conditionMessage)
+stopifnot(identical(wait(background(warn)), warn()))
+problem <- tryCatch(wait(background(cov(1:4, 1:3))), error = identity)
+stopifnot(inherits(problem, "simpleError"),
+          identical(conditionMessage(problem), tryCatch(cov(1:4, 1:3), error = conditionMessage)))
+cat("Shared stats distributions, covariance and native dispatch passed\n")

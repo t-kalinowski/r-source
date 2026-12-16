@@ -180,7 +180,9 @@ attribute_hidden SEXP getAttrib0(SEXP vec, SEXP name)
 
 SEXP getAttrib(SEXP vec, SEXP name)
 {
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_OWNER
+    if (R_live) return R_live_api.get_attribute(vec, name);
+#elif defined(R_LIVE_HEAP)
     /* Reference objects can change attributes without being copied. */
     if (live_reference(vec) && R_LIVE_FOREIGN(vec)) {
         if (isScalarString(name)) name = installTrChar(STRING_ELT(name, 0));
@@ -270,6 +272,9 @@ static R_INLINE void check_env_attributes(SEXP x)
 
 SEXP setAttrib(SEXP vec, SEXP name, SEXP val)
 {
+#ifdef R_LIVE_OWNER
+    if (R_live) return R_live_api.set_attribute(vec, name, val);
+#endif
     check_env_attributes(vec);
     PROTECT(vec);
     PROTECT(name);

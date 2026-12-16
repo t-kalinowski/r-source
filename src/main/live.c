@@ -58,14 +58,25 @@ static const CCODE worker_primitives[] =
 attribute_hidden _Thread_local RLiveInterpreter *R_live;
 attribute_hidden R_THREAD_LOCAL struct RCNTXT *R_thread_pointer_owner;
 
+static SEXP set_private_attribute(SEXP x, SEXP name, SEXP value)
+{
+    if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify a shared object");
+    return setAttrib(x, name, value);
+}
+
 /* The partial link binds each entry to the worker copy. ScalarLogical
    only selects one of the session's immutable constants. */
 attribute_hidden const RLiveAPI R_live_api = {
     .push = Rf_protect, .pop = Rf_unprotect, .allocate = Rf_allocVector,
-    .real_scalar = Rf_ScalarReal, .as_integer = Rf_asInteger, .size = XLENGTH,
-    .is_numeric = Rf_isNumeric, .coerce = Rf_coerceVector,
-    .copy_attributes = SHALLOW_DUPLICATE_ATTRIB,
-    .read_real = REAL_RO, .write_real = REAL, .set_element = SET_VECTOR_ELT,
+    .matrix = Rf_allocMatrix, .real_scalar = Rf_ScalarReal,
+    .as_integer = Rf_asInteger, .as_bool = Rf_asBool,
+    .is_numeric = Rf_isNumeric, .is_factor = Rf_isFactor, .is_matrix = Rf_isMatrix,
+    .coerce = Rf_coerceVector, .copy_object = Rf_duplicate,
+    .copy_attributes = SHALLOW_DUPLICATE_ATTRIB, .get_attribute = Rf_getAttrib,
+    .set_attribute = set_private_attribute, .rows = Rf_nrows, .cols = Rf_ncols,
+    .object_length = Rf_length, .vector_length = LENGTH, .size = XLENGTH,
+    .read_real = REAL_RO, .write_real = REAL, .write_integer = INTEGER,
+    .write_logical = LOGICAL, .element = VECTOR_ELT, .set_element = SET_VECTOR_ELT,
     .raise_error = R_live_error, .raise_warning = R_live_warning,
     .interrupt = R_CheckUserInterrupt
 };

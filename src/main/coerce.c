@@ -1877,6 +1877,9 @@ Rboolean asRboolean(SEXP x)
 
 bool asBool(SEXP x)
 {
+#ifdef R_LIVE_OWNER
+    if (R_live) return R_live_api.as_bool(x);
+#endif
     int ans = asLogical2(x, 1, R_NilValue);
     if (ans == NA_LOGICAL)
 	error(_("NA in coercion to boolean"));

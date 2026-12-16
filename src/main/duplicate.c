@@ -133,6 +133,9 @@ attribute_hidden void reset_duplicate_counter(void)
 
 // In Rinternals.h
 SEXP duplicate(SEXP s){
+#ifdef R_LIVE_OWNER
+    if (R_live) return R_live_api.copy_object(s);
+#endif
     SEXP t;
 
 #ifdef R_PROFILING

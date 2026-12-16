@@ -863,6 +863,15 @@ and compiled callers with compact, empty, logical, missing and named
 matrix inputs, and checks errors, warnings, arity and unchanged RNG
 state after denied draws. Both detectors passed.
 
+The [covariance code](src/library/stats/src/cov.c) used `Defn.h` for a
+floating-point type. That also inlined direct reads and writes to
+the session protection stack. It now uses the public R headers.
+`nm -u cov.o` confirms the references to `R_PPStack*` are gone.
+`var`, `sd`, `cov` and `cor` use the current interpreter for scratch
+storage, dimensions and attribute access. Both detectors passed the
+expanded statistics test and the stock package's rejected writes
+through `INTEGER`, `LOGICAL`, `Rf_setAttrib` and `SHALLOW_DUPLICATE_ATTRIB`.
+
 All 1,256 stock exports keep their symbol types. Both routing symbols
 are hidden. Package authors must audit every transitive R API call.
 Unlisted functions may still enter session code. Mutable exported

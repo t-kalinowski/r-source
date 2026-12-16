@@ -80,10 +80,13 @@ void F77_SUB(rexitc)(char *msg, int *nchar);
 
 int nrows(SEXP s) // ~== NROW(.)  in R (except data frames)
 {
+#ifdef R_LIVE_OWNER
+    if (R_live) return R_live_api.rows(s);
+#endif
     if (isVector(s) || isList(s)) {
 	SEXP t = getAttrib(s, R_DimSymbol);
 	if (t == R_NilValue) return LENGTH(s);
-	return INTEGER(t)[0];
+	return INTEGER_ELT(t, 0);
     } else
 	error(_("object is not a matrix"));
     return -1;
@@ -92,10 +95,13 @@ int nrows(SEXP s) // ~== NROW(.)  in R (except data frames)
 
 int ncols(SEXP s) // ~== NCOL(.)  in R
 {
+#ifdef R_LIVE_OWNER
+    if (R_live) return R_live_api.cols(s);
+#endif
     if (isVector(s) || isList(s)) {
 	SEXP t = getAttrib(s, R_DimSymbol);
 	if (t == R_NilValue) return 1;
-	if (LENGTH(t) >= 2) return INTEGER(t)[1];
+	if (LENGTH(t) >= 2) return INTEGER_ELT(t, 1);
 	/* This is a 1D (or possibly 0D array) */
 	return 1;
     } else

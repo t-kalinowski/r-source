@@ -104,6 +104,14 @@ static SEXP native_identity(SEXP x) { return x; }
 static SEXP native_writable(SEXP x) {
     return Rf_ScalarReal(REAL(x)[0]);
 }
+static SEXP native_modify(SEXP x, SEXP kind) {
+    switch (Rf_asInteger(kind)) {
+    case 1: return Rf_ScalarReal(INTEGER(x)[0]);
+    case 2: return Rf_ScalarLogical(LOGICAL(x)[0]);
+    case 3: return Rf_setAttrib(x, R_NamesSymbol, R_NilValue);
+    default: SHALLOW_DUPLICATE_ATTRIB(x, x); return x;
+    }
+}
 static SEXP native_replace(SEXP x) {
     SET_VECTOR_ELT(x, 0, R_NilValue);
     return x;
@@ -139,6 +147,7 @@ const R_CallMethodDef attribute_visible R_ThreadSharedMethods_v1[] = {
     {"native_identity", (DL_FUNC) &native_identity, 1},
     {"native_worker", (DL_FUNC) &native_worker, 1},
     {"native_condition", (DL_FUNC) &native_condition, 2},
+    {"native_modify", (DL_FUNC) &native_modify, 2},
     {"native_error", (DL_FUNC) &native_error, 0},
     {"native_make", (DL_FUNC) &native_make, 1},
     {"native_writable", (DL_FUNC) &native_writable, 1},
@@ -149,6 +158,7 @@ const R_CallMethodDef attribute_visible R_ThreadSharedMethods_v1[] = {
 static const R_CallMethodDef methods[] = {
     {"native_identity", (DL_FUNC) &native_identity, 1},
     {"native_condition", (DL_FUNC) &native_condition, 2},
+    {"native_modify", (DL_FUNC) &native_modify, 2},
     {"native_writable", (DL_FUNC) &native_writable, 1},
     {"native_replace", (DL_FUNC) &native_replace, 1},
     {"native_spin", (DL_FUNC) &native_spin, 0},

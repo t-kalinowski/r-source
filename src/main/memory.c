@@ -4626,7 +4626,12 @@ static R_INLINE SEXP CHK2(SEXP x)
 }
 
 /* Vector Accessors */
-int (LENGTH)(SEXP x) { return x == R_NilValue ? 0 : LENGTH(CHK2(x)); }
+int (LENGTH)(SEXP x) {
+#ifdef R_LIVE_OWNER
+    if (R_live) return R_live_api.vector_length(x);
+#endif
+    return x == R_NilValue ? 0 : LENGTH(CHK2(x));
+}
 R_xlen_t (XLENGTH)(SEXP x) {
 #ifdef R_LIVE_OWNER
     if (R_live) return R_live_api.size(x);
@@ -4684,6 +4689,12 @@ SEXP (STRING_ELT)(SEXP x, R_xlen_t i) {
 }
 
 SEXP (VECTOR_ELT)(SEXP x, R_xlen_t i) {
+#ifdef R_LIVE_OWNER
+    if (R_live) return R_live_api.element(x, i);
+#elif defined(R_LIVE_HEAP)
+    if (TYPEOF(x) == WEAKREFSXP && R_LIVE_FOREIGN(x))
+        R_live_fail("cannot inspect a shared weak reference");
+#endif
     /* We need to allow vector-like types here */
     if(TYPEOF(x) != VECSXP &&
        TYPEOF(x) != EXPRSXP &&
@@ -4736,6 +4747,11 @@ void *(STDVEC_DATAPTR)(SEXP x)
 void *DATAPTR_RW(SEXP x) { return DATAPTR(x); }
 
 int *(LOGICAL)(SEXP x) {
+#ifdef R_LIVE_OWNER
+    if (R_live) return R_live_api.write_logical(x);
+#elif defined(R_LIVE_HEAP)
+    if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify a shared object");
+#endif
     if(TYPEOF(x) != LGLSXP)
 	error("%s() can only be applied to a '%s', not a '%s'",
 	      "LOGICAL",  "logical", R_typeToChar(x));
@@ -4753,6 +4769,11 @@ const int *(LOGICAL_RO)(SEXP x) {
 
 /* Maybe this should exclude logicals, but it is widely used */
 int *(INTEGER)(SEXP x) {
+#ifdef R_LIVE_OWNER
+    if (R_live) return R_live_api.write_integer(x);
+#elif defined(R_LIVE_HEAP)
+    if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify a shared object");
+#endif
     if(TYPEOF(x) != INTSXP && TYPEOF(x) != LGLSXP)
 	error("%s() can only be applied to a '%s', not a '%s'",
 	      "INTEGER", "integer", R_typeToChar(x));

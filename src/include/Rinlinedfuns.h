@@ -553,6 +553,9 @@ int Rf_envlength(SEXP rho);
 */
 INLINE_FUN R_len_t length(SEXP s)
 {
+#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
+    if (R_live) return R_live_api.object_length(s);
+#endif
     switch (TYPEOF(s)) {
     case NILSXP:
 	return 0;
@@ -951,6 +954,9 @@ INLINE_FUN Rboolean isLanguage(SEXP s)
 
 INLINE_FUN Rboolean isMatrix(SEXP s)
 {
+#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
+    if (R_live) return R_live_api.is_matrix(s);
+#endif
     SEXP t;
     if (isVector(s)) {
 	t = getAttrib(s, R_DimSymbol);
@@ -988,6 +994,9 @@ INLINE_FUN Rboolean isInteger(SEXP s)
 
 INLINE_FUN Rboolean isFactor(SEXP s)
 {
+#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
+    if (R_live) return R_live_api.is_factor(s);
+#endif
     return (TYPEOF(s) == INTSXP  && inherits(s, "factor"));
 }
 
