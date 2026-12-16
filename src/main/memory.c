@@ -663,6 +663,7 @@ struct RLiveHeap {
 /* Only the worker that owns a page consults this index. A small node
    matches its aligned page, a large node only its exact address. */
 #define LIVE_PAGE_SIZE 8192
+_Static_assert(sizeof(struct sxpinfo_struct) == 8, "R node header layout");
 _Static_assert(R_PAGE_SIZE <= LIVE_PAGE_SIZE, "R page size");
 
 static size_t live_slot(uintptr_t key, size_t capacity)

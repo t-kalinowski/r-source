@@ -1306,8 +1306,7 @@ SEXP install(const char *name)
     if (strlen(name) > MAXIDSIZE)
 	error(_("variable names are limited to %d bytes"), MAXIDSIZE);
     sym = mkSYMSXP(mkChar(name), R_UnboundValue);
-    SET_HASHVALUE(PRINTNAME(sym), hashcode);
-    SET_HASHASH(PRINTNAME(sym), 1);
+    R_cacheSymbolHash(PRINTNAME(sym), hashcode);
 
     R_SymbolTable[i] = CONS(sym, R_SymbolTable[i]);
     return (sym);
@@ -1325,13 +1324,7 @@ SEXP installNoTrChar(SEXP charSXP)
     SEXP sym;
     int i, hashcode;
 
-    if( !HASHASH(charSXP) ) {
-	hashcode = R_Newhashpjw(CHAR(charSXP));
-	SET_HASHVALUE(charSXP, hashcode);
-	SET_HASHASH(charSXP, 1);
-    } else {
-	hashcode = HASHVALUE(charSXP);
-    }
+    hashcode = R_symbolHash(charSXP);
     i = hashcode % HSIZE;
     /* Check to see if the symbol is already present;  if it is, return it. */
     for (sym = R_SymbolTable[i]; sym != R_NilValue; sym = CDR(sym))
@@ -1351,8 +1344,7 @@ SEXP installNoTrChar(SEXP charSXP)
 	   in the native locale, even when they are not in the native locale */
 	PROTECT(charSXP);
 	sym = mkSYMSXP(mkChar(CHAR(charSXP)), R_UnboundValue);
-	SET_HASHVALUE(PRINTNAME(sym), hashcode);
-	SET_HASHASH(PRINTNAME(sym), 1);
+	R_cacheSymbolHash(PRINTNAME(sym), hashcode);
 	UNPROTECT(1);
     }
 

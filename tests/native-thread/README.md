@@ -51,6 +51,9 @@ make -j4 check
 
 | File | Purpose |
 | --- | --- |
+| `live-lookup.R`, `live-access.R`, `live-strings.R` | Direct lexical lookup, replacement callbacks, interning and concurrent string reads. |
+| `live-ownership.R`, `live-publication.R`, `live-concurrent.R` | Private allocation, transfer, JIT and worker reuse. |
+| `live-boundaries.R`, `live-native.R`, `live-conditions.R`, `live-pool.R` | Direct task limits, native pauses, errors and pool capacity. |
 | `startup.R`, `capacity.R`, `width.R` | Launchers, eight workers and configured pool width. |
 | `thread-core.R`, `scheduler.R`, `dependencies.R`, `completion.R` | Concurrent R evaluation, dependency graphs, errors and completion ordering. |
 | `visibility.R`, `warnings.R`, `conditions.R` | Result visibility, reentrant warning delivery and typed errors. |
@@ -70,6 +73,15 @@ make -j4 check
 | `events.R`, `event-sets.R`, `lifecycle.py`, `lifecycle.R` | Individual and grouped notifications, cancellation, shutdown, SIGINT and fork rejection. |
 | `gc-torture.R`, `custom-resource-gates.R`, `retained-snapshot.R` | GC, custom native resources and input/result lifetime. |
 | `packages.R`, `package-exports.R`, `library.R` | Existing package binaries and a loaded package library during work. |
+
+Exercise the string test under Helgrind too. Concurrent writes to the
+encoding flags need not change the answer in R. Use short scheduling
+quanta so both threads run during the interning loop.
+
+```sh
+R -d "valgrind --tool=helgrind --fair-sched=yes --scheduling-quantum=1000 --error-exitcode=42" \
+  --vanilla --slave -f tests/native-thread/live-strings.R
+```
 
 ## Measurement
 

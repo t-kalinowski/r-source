@@ -128,6 +128,9 @@ bool Rf_asBool2(SEXP x,SEXP call);
 /* Flags */
 
 
+/* Adjacent nonzero-width bit-fields are a single C memory location.
+   Separate the type byte, gp, collector flags and reference count so
+   a read of TYPEOF does not race with an update of REFCNT. */
 struct sxpinfo_struct {
     SEXPTYPE type      :  TYPE_BITS;
                             /* ==> (FUNSXP == 99) %% 2^5 == 3 == CLOSXP
@@ -137,13 +140,16 @@ struct sxpinfo_struct {
     unsigned int scalar:  1;
     unsigned int obj   :  1;
     unsigned int alt   :  1;
+    unsigned char      :  0;
     unsigned int gp    : 16;
+    unsigned char      :  0;
     unsigned int mark  :  1;
     unsigned int debug :  1;
     unsigned int trace :  1;  /* functions and memory tracing */
     unsigned int spare :  1;  /* used on closures and when REFCNT is defined */
     unsigned int gcgen :  1;  /* old generation number */
     unsigned int gccls :  3;  /* node class */
+    unsigned char      :  0;
     unsigned int named : NAMED_BITS;
     unsigned int extra : 32 - NAMED_BITS; /* used for immediate bindings */
 }; /*		    Tot: 64 */
@@ -2294,6 +2300,28 @@ int R_nchar(SEXP string, nchar_type type_,
 	    Rboolean allowNA, Rboolean keepNA, const char* msg_name);
 SEXP R_NewHashedEnv(SEXP, int);
 extern int R_Newhashpjw(const char *);
+#ifdef USE_RINTERNALS
+/* A newly installed symbol can use a CHARSXP already being compared
+   by a worker. HASHASH and the encoding flags share the gp field. */
+static R_INLINE void R_cacheSymbolHash(SEXP s, int hash)
+{
+#ifndef R_LIVE_HEAP
+# ifdef R_LIVE_OWNER
+    if (R_live_jobs) return;
+# endif
+    SET_HASHVALUE(s, hash);
+    SET_HASHASH(s, 1);
+#endif
+}
+
+static R_INLINE int R_symbolHash(SEXP s)
+{
+    if (HASHASH(s)) return HASHVALUE(s);
+    int hash = R_Newhashpjw(CHAR(s));
+    R_cacheSymbolHash(s, hash);
+    return hash;
+}
+#endif
 FILE* R_OpenLibraryFile(const char *);
 SEXP R_Primitive(const char *);
 void R_RestoreGlobalEnv(void);
