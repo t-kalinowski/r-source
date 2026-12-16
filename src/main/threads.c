@@ -1450,6 +1450,9 @@ static void future_finalizer(SEXP future)
 static SEXP new_future(SEXP klass)
 {
     SEXP future = PROTECT(R_MakeExternalPtr(NULL, future_tag, R_NilValue));
+    /* This pointer has never escaped. Initialize the class bit before
+       classgets so creating a handle need not park existing readers. */
+    future->sxpinfo.obj = 1;
     classgets(future, klass);
     R_RegisterCFinalizerEx(future, future_finalizer, TRUE);
     UNPROTECT(1);

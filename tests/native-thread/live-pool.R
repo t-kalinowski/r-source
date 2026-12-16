@@ -11,6 +11,13 @@ stopifnot(thread_info()$workers == 8L, thread_info()$snapshot_workers == 0L,
 # Reducing the width and submitting snapshot work while every thread is
 # busy must not block the caller. The same pool can serve both paths.
 options(threads = 1L)
+invisible(gc())
+before <- thread_info()
+queued <- background(spin)
+after_submit <- thread_info()
+stopifnot(thread_status(queued) == "queued",
+          identical(after_submit$park_seconds, before$park_seconds),
+          inherits(queued, "thread_future"), cancel(queued))
 after <- background(40L + 2L, shared = FALSE)
 stopifnot(!resolved(after), thread_info()$snapshot_workers == 1L,
           all(vapply(jobs, cancel, FALSE)))

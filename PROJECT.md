@@ -965,6 +965,15 @@ was 30 microseconds. The 32 MB identity result retained no worker
 pages. A deliberate full GC held readers for about 13 ms.
 Tiny jobs and lookup-heavy loops need attention.
 
+The new counters showed a pause even during pure R submissions.
+`classgets` treated the new future's external pointer as potentially
+shared. Initialize its object bit before registration, while it cannot
+have a reader. [live-pool.R](tests/native-thread/live-pool.R) now
+checks that queuing a ninth call leaves `park_seconds` unchanged. It
+passed 12 times. At four workers, the 24-job argument batch went from
+0.35 ms spent parking to zero and the 1,000 submissions from 9 to 6 ms.
+Ordinary changes to reference objects still go through the pause.
+
 Measure end-to-end time, cold lookup latency, peak memory, adopted
 bytes and time paused for GC or native calls. Compare the same total
 work against stock R and one direct worker. Measure serial performance
