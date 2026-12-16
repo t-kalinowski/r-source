@@ -73,3 +73,32 @@ unseeded(no_seed)
 stopifnot(thread_info(no_seed)[["native_calls"]] == 1)
 set.seed(917L, normal.kind = "Inversion")
 stopifnot(identical(mtlapply(1:8, continuous), expected))
+
+# Vary parameters both between and within calls. Mathlib caches setup
+# values for a fixed shape, even across unrelated R calls.
+discrete <- function(i) {
+    set.seed(i)
+    p <- i/10
+    n <- 400L
+    list(rpois(n, c(i, 20 * i)), rbinom(n, c(12L, 1000L), p),
+         rgamma(n, c(i / 10, i + 2)), rbeta(n, i, c(p, 3)),
+         rchisq(n, i), rchisq(n, i, 10), rt(n, i), rf(n, 2, i),
+         rgeom(n, p), rnbinom(n, 7, p), rnbinom(n, 2, mu = i),
+         rhyper(n, 200L, i * 50L, c(3L, 60L)))
+}
+expected <- lapply(1:8, discrete)
+jobs <- lapply(1:8, function(i) background(discrete, i))
+for (i in rev(seq_along(jobs))) {
+    reference <- discrete(i)
+    stopifnot(identical(reference, expected[[i]]),
+              identical(wait(jobs[[i]]), reference))
+}
+stopifnot(identical(mtlapply(1:8, discrete), expected))
+
+# The stats entry point promotes an integer output through REPROTECT
+# when a draw exceeds INT_MAX. A protected input must survive the GC.
+overflow <- function() {
+    set.seed(987L)
+    rpois(4L, c(1, 2^33))
+}
+stopifnot(identical(wait(background(overflow)), overflow()))

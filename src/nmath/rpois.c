@@ -35,6 +35,7 @@
  */
 
 #include "nmath.h"
+#include "rngcache.h"
 
 #define a0	-0.5
 #define a1	 0.3333333
@@ -59,13 +60,7 @@ double rpois(double mu)
 	1., 1., 2., 6., 24., 120., 720., 5040., 40320., 362880.
     };
 
-    /* These are static --- persistent between calls for same mu : */
-    static int l, m;
-
-    static double b1, b2, c, c0, c1, c2, c3;
-    static double pp[36], p0, p, q, s, d, omega;
-    static double big_l;/* integer "w/o overflow" */
-    static double muprev = 0., muprev2 = 0.;/*, muold	 = 0.*/
+    RPoisParams *par = &R_random_cache()->pois;
 
     /* Local Vars  [initialize some for -Wall]: */
     double del, difmuk= 0., E= 0., fk= 0., fx, fy, g, px, py, t, u= 0., v, x;
@@ -82,7 +77,7 @@ double rpois(double mu)
     if(big_mu)
 	new_big_mu = FALSE;
 
-    if (!(big_mu && mu == muprev)) {/* maybe compute new persistent par.s */
+    if (!(big_mu && mu == par->muprev)) {/* maybe compute new persistent par.s */
 
 	if (big_mu) {
 	    new_big_mu = TRUE;
@@ -90,10 +85,10 @@ double rpois(double mu)
 	     * The poisson probabilities pk exceed the discrete normal
 	     * probabilities fk whenever k >= m(mu).
 	     */
-	    muprev = mu;
-	    s = sqrt(mu);
-	    d = 6. * mu * mu;
-	    big_l = floor(mu - 1.1484);
+	    par->muprev = mu;
+	    par->s = sqrt(mu);
+	    par->d = 6. * mu * mu;
+	    par->big_l = floor(mu - 1.1484);
 	    /* = an upper bound to m(mu) for all mu >= 10.*/
 	}
 	else { /* Small mu ( < 10) -- not using normal approx. */
@@ -101,42 +96,42 @@ double rpois(double mu)
 	    /* Case B. (start new table and calculate p0 if necessary) */
 
 	    /*muprev = 0.;-* such that next time, mu != muprev ..*/
-	    if (mu != muprev) {
-		muprev = mu;
-		m = imax2(1, (int) mu);
-		l = 0; /* pp[] is already ok up to pp[l] */
-		q = p0 = p = exp(-mu);
+	    if (mu != par->muprev) {
+		par->muprev = mu;
+		par->m = imax2(1, (int) mu);
+		par->l = 0; /* pp[] is already ok up to pp[l] */
+		par->q = par->p0 = par->p = exp(-mu);
 	    }
 
 	    repeat {
 		/* Step U. uniform sample for inversion method */
 		u = unif_rand();
-		if (u <= p0)
+		if (u <= par->p0)
 		    return 0.;
 
 		/* Step T. table comparison until the end pp[l] of the
 		   pp-table of cumulative poisson probabilities
 		   (0.458 > ~= pp[9](= 0.45792971447) for mu=10 ) */
-		if (l != 0) {
-		    for (k = (u <= 0.458) ? 1 : imin2(l, m);  k <= l; k++)
-			if (u <= pp[k])
+		if (par->l != 0) {
+		    for (k = (u <= 0.458) ? 1 : imin2(par->l, par->m);  k <= par->l; k++)
+			if (u <= par->pp[k])
 			    return (double)k;
-		    if (l == 35) /* u > pp[35] */
+		    if (par->l == 35) /* u > pp[35] */
 			continue;
 		}
 		/* Step C. creation of new poisson
 		   probabilities p[l..] and their cumulatives q =: pp[k] */
-		l++;
-		for (k = l; k <= 35; k++) {
-		    p *= mu / k;
-		    q += p;
-		    pp[k] = q;
-		    if (u <= q) {
-			l = k;
+		par->l++;
+		for (k = par->l; k <= 35; k++) {
+		    par->p *= mu / k;
+		    par->q += par->p;
+		    par->pp[k] = par->q;
+		    if (u <= par->q) {
+			par->l = k;
 			return (double)k;
 		    }
 		}
-		l = 35;
+		par->l = 35;
 	    } /* end(repeat) */
 	}/* mu < 10 */
 
@@ -145,40 +140,40 @@ double rpois(double mu)
 /* Only if mu >= 10 : ----------------------- */
 
     /* Step N. normal sample */
-    g = mu + s * norm_rand();/* norm_rand() ~ N(0,1), standard normal */
+    g = mu + par->s * norm_rand();/* norm_rand() ~ N(0,1), standard normal */
 
     if (g >= 0.) {
 	pois = floor(g);
 	/* Step I. immediate acceptance if pois is large enough */
-	if (pois >= big_l)
+	if (pois >= par->big_l)
 	    return pois;
 	/* Step S. squeeze acceptance */
 	fk = pois;
 	difmuk = mu - fk;
 	u = unif_rand(); /* ~ U(0,1) - sample */
-	if (d * u >= difmuk * difmuk * difmuk)
+	if (par->d * u >= difmuk * difmuk * difmuk)
 	    return pois;
     }
 
     /* Step P. preparations for steps Q and H.
        (recalculations of parameters if necessary) */
 
-    if (new_big_mu || mu != muprev2) {
+    if (new_big_mu || mu != par->muprev2) {
         /* Careful! muprev2 is not always == muprev
 	   because one might have exited in step I or S
 	   */
-        muprev2 = mu;
-	omega = M_1_SQRT_2PI / s;
+        par->muprev2 = mu;
+	par->omega = M_1_SQRT_2PI / par->s;
 	/* The quantities b1, b2, c3, c2, c1, c0 are for the Hermite
 	 * approximations to the discrete normal probabilities fk. */
 
-	b1 = one_24 / mu;
-	b2 = 0.3 * b1 * b1;
-	c3 = one_7 * b1 * b2;
-	c2 = b2 - 15. * c3;
-	c1 = b1 - 6. * b2 + 45. * c3;
-	c0 = 1. - b1 + 3. * b2 - 15. * c3;
-	c = 0.1069 / mu; /* guarantees majorization by the 'hat'-function. */
+	par->b1 = one_24 / mu;
+	par->b2 = 0.3 * par->b1 * par->b1;
+	par->c3 = one_7 * par->b1 * par->b2;
+	par->c2 = par->b2 - 15. * par->c3;
+	par->c1 = par->b1 - 6. * par->b2 + 45. * par->c3;
+	par->c0 = 1. - par->b1 + 3. * par->b2 - 15. * par->c3;
+	par->c = 0.1069 / mu; /* guarantees majorization by the 'hat'-function. */
     }
 
     if (g >= 0.) {
@@ -198,7 +193,7 @@ double rpois(double mu)
 	u = 2 * unif_rand() - 1.;
 	t = 1.8 + fsign(E, u);
 	if (t > -0.6744) {
-	    pois = floor(mu + s * t);
+	    pois = floor(mu + par->s * t);
 	    fk = pois;
 	    difmuk = mu - fk;
 
@@ -225,13 +220,13 @@ double rpois(double mu)
 		    px = fk * log(1. + v) - difmuk - del;
 		py = M_1_SQRT_2PI / sqrt(fk);
 	    }
-	    x = (0.5 - difmuk) / s;
+	    x = (0.5 - difmuk) / par->s;
 	    x *= x;/* x^2 */
 	    fx = -0.5 * x;
-	    fy = omega * (((c3 * x + c2) * x + c1) * x + c0);
+	    fy = par->omega * (((par->c3 * x + par->c2) * x + par->c1) * x + par->c0);
 	    if (kflag > 0) {
 		/* Step H. Hat acceptance (E is repeated on rejection) */
-		if (c * fabs(u) <= py * exp(px + E) - fy * exp(fx + E))
+		if (par->c * fabs(u) <= py * exp(px + E) - fy * exp(fx + E))
 		    break;
 	    } else
 		/* Step Q. Quotient acceptance (rare case) */

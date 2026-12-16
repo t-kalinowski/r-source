@@ -463,8 +463,10 @@ quantile functions for normal, uniform, Cauchy, logistic, log-normal,
 Weibull and exponential distributions. Its covariance and correlation
 code uses the public API to reach the worker's own protection stack.
 This supports `var`, `sd` and Pearson covariance and correlation.
-After `set.seed()` in the job, those seven distributions can also draw
-from a private stream. `GetRNGstate`, `unif_rand`, `norm_rand` and
+After `set.seed()` in the job, the registered generators draw from a
+private stream. This includes the seven distributions above, Poisson,
+binomial, negative binomial, gamma, beta, geometric, hypergeometric,
+chi-squared, t and F draws. `GetRNGstate`, `unif_rand`, `norm_rand` and
 `PutRNGstate` use that stream. See
 [the registration table](../src/library/stats/src/init.c).
 

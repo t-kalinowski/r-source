@@ -144,6 +144,7 @@ LIVE_HEADERS = $(top_srcdir)/src/include/Defn.h \
 $(SOURCES_C:.c=.o): $(LIVE_HEADERS)
 qsort.o qsort.worker.o: $(srcdir)/qsort-body.c
 split.o split.worker.o: $(srcdir)/split-incl.c
+RNG.o RNG.worker.o: $(top_srcdir)/src/nmath/rngcache.h
 %.worker.o: %.c $(LIVE_HEADERS)
 	$(CC) $(ALL_CPPFLAGS) -DR_SUBINTERPRETER $(ALL_CFLAGS) \
 	  -ffunction-sections -fdata-sections -c $< -o $@

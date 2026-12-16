@@ -53,6 +53,7 @@ attribute_hidden double R_thread_user_norm_rand(void)
 }
 
 #include "nmath2.h"
+#include "rngcache.h"
 static RNGtype RNG_kind = RNG_DEFAULT;
 //extern N01type N01_kind; /* from ../nmath/snorm.c */
 //extern double BM_norm_keep; /* ../nmath/snorm.c */
@@ -91,11 +92,29 @@ static Int32 dummy[628]; // allow for optimizing compilers to read over bound
 
 /* A direct call gets a stream only on explicit seeding. The table below
    still supplies the generator lengths. Only MT and CMRG are admitted. */
-#ifdef R_LIVE_HEAP
+#if defined(R_LIVE_HEAP) || defined(R_LIVE_OWNER)
 struct RLiveRNG {
     RNGtype kind;
     Int32 state[628];
+    RRandomCache params;
 };
+#endif
+
+#ifndef R_LIVE_HEAP
+attribute_hidden RRandomCache *R_random_cache(void)
+{
+    static RRandomCache cache = R_RANDOM_CACHE_INIT;
+#ifdef R_LIVE_OWNER
+    if (R_live) {
+	if (!R_live->context->rng) GetRNGstate();
+	return &R_live->context->rng->params;
+    }
+#endif
+    return &cache;
+}
+#endif
+
+#ifdef R_LIVE_HEAP
 #define RNG_JOB true
 #define STREAM_SEEDED (R_live->context->rng != NULL)
 #define STREAM_KIND (R_live->context->rng ? R_live->context->rng->kind : RNG_DEFAULT)
@@ -681,6 +700,7 @@ attribute_hidden SEXP do_setseed (SEXP call, SEXP op, SEXP args, SEXP env)
 	if (!R_live->context->rng) {
 	    R_live->context->rng = malloc(sizeof(struct RLiveRNG));
 	    if (!R_live->context->rng) R_live_fail("cannot allocate random stream");
+	    R_live->context->rng->params = (RRandomCache) R_RANDOM_CACHE_INIT;
 	}
 	R_live->context->rng->kind = (RNGtype)kind;
 #else

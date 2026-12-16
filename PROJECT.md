@@ -1145,6 +1145,16 @@ the session's ordinary output connection. Both variadic entry points
 now terminate direct jobs before accessing a connection, static output
 buffer or host callback. The session still owns console output.
 
+**Distribution parameters.** Binomial, beta, gamma, hypergeometric
+and Poisson generators reused mutable setup variables across draws.
+[rngcache.h](src/nmath/rngcache.h) groups them per generator stream.
+Serial R retains one cache and each seeded direct invocation owns
+another. This also covers distributions that call those generators.
+The expanded random and DLL tests passed both detectors. A separate
+comparison of 24 seeds in each of two generators against pristine
+R produced identical serialized draws and final seeds (5.1 MiB).
+The standalone Mathlib build and its test program also passed.
+
 Keep the detector results for isolated interpreters separate. On this
 host a single snapshot `background(42L)` reproduces Memcheck reports
 in 150 contexts on both the review build and the current build, starting
