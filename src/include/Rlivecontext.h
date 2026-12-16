@@ -10,7 +10,8 @@ typedef enum {
     LIVE_INSTALL, LIVE_STRING, LIVE_FORMALS, LIVE_RESOLVED, LIVE_STATUS, LIVE_WAIT,
     LIVE_STORAGE, LIVE_MISSING, LIVE_PARENT, LIVE_ATTRIBUTE, LIVE_NATIVE,
     LIVE_FRAME_SIZE, LIVE_FRAME_NAMES, LIVE_ATTRIBUTES, LIVE_S4, LIVE_EXISTS,
-    LIVE_SUBSTITUTE, LIVE_ENV_LOCKED, LIVE_BINDING_LOCKED, LIVE_BINDING_ACTIVE
+    LIVE_SUBSTITUTE, LIVE_ENV_LOCKED, LIVE_BINDING_LOCKED, LIVE_BINDING_ACTIVE,
+    LIVE_OPTION
 } RLiveLookup;
 
 #ifdef R_LIVE_OWNER
@@ -40,6 +41,7 @@ struct RLiveJob {
     char *message;
     size_t capacity;
     int expressions, map; /* a map keeps the caller's dots in roots[[3]] */
+    Rboolean partial_args, partial_dollar, partial_attr;
 
     /* One outstanding lookup, filled in by the session while the worker
        is asleep. No worker stack or worker-owned node crosses this edge. */
@@ -108,6 +110,12 @@ struct RLiveContext {
 #define R_BCbody R_LIVE_CTX(R_BCbody, bcbody)
 #define R_BCpc R_LIVE_CTX(R_BCpc, bcpc)
 #define R_jit_enabled R_LIVE_CTX(R_jit_enabled, jit)
+
+/* As with the expression limit, evaluator switches belong to a call.
+   Explicit getOption() requests still consult the session. */
+#define R_warn_partial_match_args (R_live->job->partial_args)
+#define R_warn_partial_match_dollar (R_live->job->partial_dollar)
+#define R_warn_partial_match_attr (R_live->job->partial_attr)
 
 /* The debugger belongs to the session. In particular, the session writes
    the debug flag on its calling frame at the end of every loop. */

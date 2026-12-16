@@ -1096,7 +1096,8 @@ attribute_hidden void R_live_resolve(void *data)
         job->value = value;
         return;
     }
-    if (job->mode == LIVE_ENV_LOCKED)
+    if (job->mode == LIVE_OPTION) value = GetOption1(symbol);
+    else if (job->mode == LIVE_ENV_LOCKED)
         value = R_EnvironmentIsLocked(job->env) ? R_TrueValue : R_FalseValue;
     else if (job->mode == LIVE_EXISTS || job->mode == LIVE_BINDING_LOCKED ||
              job->mode == LIVE_BINDING_ACTIVE) {

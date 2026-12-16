@@ -371,6 +371,15 @@ binding. The test also returns a locked environment with an active
 counter and a delayed value, then uses both after collection in the
 session. Helgrind and Memcheck passed.
 
+[live-options.R](tests/native-thread/live-options.R) caught a separate
+in-place writer. Passing `.Options` to a queued call exposed later edits
+to its cells. While direct jobs exist, option updates now copy the
+pairlist spine and retain the values. `getOption` consults the owner
+through the value cache. A one-million-element option returns with zero
+adopted bytes. Partial-match warning switches, like the expression
+limit, are evaluator settings captured at submission. Workers cannot
+change session options. Both detectors passed.
+
 [live-frames.R](tests/native-thread/live-frames.R) checks the worker's
 own `sys.*` stack, `match.call`, `rm` with dots and named `vapply`
 results. A compiled nested call lost its source reference. Saved

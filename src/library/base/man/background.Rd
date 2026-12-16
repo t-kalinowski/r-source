@@ -82,6 +82,9 @@ Pass a value as an argument if its binding may change. A worker can modify
 its own frames, install active and delayed bindings, lock them and
 return a closure over them. It cannot change a shared frame. A shared
 environment passed as an argument keeps its identity.
+\code{getOption} reads the session's values with the same caching rules
+as a free variable. Workers cannot change session options. The expression
+limit and partial matching warning settings are copied at submission.
 
 This experimental path supports a subset of base operations and requires
 \code{shared = TRUE}. It rejects reads of shared active bindings and

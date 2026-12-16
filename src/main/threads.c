@@ -1525,6 +1525,9 @@ static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, SEXP dots)
     job->call = call;
     job->box = box;
     job->expressions = R_Expressions;
+    job->partial_args = R_warn_partial_match_args;
+    job->partial_dollar = R_warn_partial_match_dollar;
+    job->partial_attr = R_warn_partial_match_attr;
     job->map = dots != NULL;
     task->shared = task->handle = 1;
     task->event_fd = -1;

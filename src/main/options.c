@@ -127,10 +127,14 @@ static SEXP makeErrorCall(SEXP fun)
 
 SEXP GetOption1(SEXP tag)
 {
+#ifdef R_LIVE_HEAP
+    return R_live_lookup(R_BaseEnv, tag, LIVE_OPTION);
+#else
     SEXP opt = SYMVALUE(Options());
     if (!isList(opt)) error(_("corrupted options list"));
     opt = FindTaggedItem(opt, tag);
     return CAR(opt);
+#endif
 }
 
 attribute_hidden int FixupWidth(SEXP width, warn_type warn)
@@ -233,6 +237,15 @@ static SEXP SetOption(SEXP tag, SEXP value)
     t = opt = SYMVALUE(Options());
     if (!isList(opt))
 	error(_("corrupted options list"));
+#ifdef R_LIVE_OWNER
+    /* .Options itself can be a borrowed argument. Keep all of its
+       cells intact, including links to added or removed options. */
+    if (R_live_jobs) {
+        t = opt = PROTECT(shallow_duplicate(t));
+        SET_SYMVALUE(Options(), t);
+        UNPROTECT(1);
+    }
+#endif
     opt = FindTaggedItem(opt, tag);
 
     /* The option is being removed. */
@@ -467,7 +480,12 @@ attribute_hidden SEXP do_getOption(SEXP call, SEXP op, SEXP args, SEXP rho)
     SEXP x = CAR(args);
     if (!isString(x) || LENGTH(x) != 1)
 	error(_("'%s' must be a character string"), "x");
-    return duplicate(GetOption1(installTrChar(STRING_ELT(x, 0))));
+    SEXP value = GetOption1(installTrChar(STRING_ELT(x, 0)));
+#ifdef R_LIVE_HEAP
+    return value; /* borrowed and already immutable */
+#else
+    return duplicate(value);
+#endif
 }
 
 
@@ -925,7 +943,7 @@ attribute_hidden SEXP do_options(SEXP call, SEXP op, SEXP args, SEXP rho)
 		error(_("\"par.ask.default\" has been replaced by \"device.ask.default\""));
 	    }
 
-	    SET_VECTOR_ELT(value, i, duplicate(CAR(FindTaggedItem(options, install(tag)))));
+	    SET_VECTOR_ELT(value, i, duplicate(GetOption1(install(tag))));
 	    SET_STRING_ELT(names, i, STRING_ELT(argi, 0));
 	    visible = TRUE;
 	}
