@@ -207,9 +207,14 @@ attribute_hidden SEXP matchArgs_NR(SEXP formals, SEXP supplied, SEXP call)
     int fargused[arg_i ? arg_i : 1]; // avoid undefined behaviour
     memset(fargused, 0, sizeof(fargused));
 
-    for(b = supplied; b != R_NilValue; b = CDR(b)) SET_ARGUSED(b, 0);
-
     PROTECT(actuals);
+    /* The supplied pairlist of a special form can be part of a shared
+       function body. Two invocations may be matching the same cells.
+       Keep the marks here, just as for the formals above. */
+    int nsupplied = length(supplied);
+    char local[64];
+    char *used = nsupplied <= (int) sizeof(local) ? local : R_alloc(nsupplied, 1);
+    memset(used, 0, nsupplied);
 
     /* First pass: exact matches by tag */
     /* Grab matched arguments and check */
@@ -231,13 +236,13 @@ attribute_hidden SEXP matchArgs_NR(SEXP formals, SEXP supplied, SEXP call)
 			  errorcall(call,
 	                      _("formal argument \"%s\" matched by multiple actual arguments"),
 	                      CHAR(PRINTNAME(TAG(f))));
-		      if (ARGUSED(b) == 2)
+		      if (used[i - 1] == 2)
 			  errorcall(call,
 	                      _("argument %d matches multiple formal arguments"),
                               i);
 		      SETCAR(a, CAR(b));
 		      if(CAR(b) != R_MissingArg) SET_MISSING(a, 0);
-		      SET_ARGUSED(b, 2);
+		      used[i - 1] = 2;
 		      fargused[arg_i] = 2;
 		  }
 	      }
@@ -265,9 +270,9 @@ attribute_hidden SEXP matchArgs_NR(SEXP formals, SEXP supplied, SEXP call)
 		seendots = TRUE;
 	    } else {
 		for (b = supplied, i = 1; b != R_NilValue; b = CDR(b), i++) {
-		    if (ARGUSED(b) != 2 && TAG(b) != R_NilValue &&
+		    if (used[i - 1] != 2 && TAG(b) != R_NilValue &&
 			pmatch(TAG(f), TAG(b), seendots)) {
-			if (ARGUSED(b))
+			if (used[i - 1])
 			    errorcall(call,
 				_("argument %d matches multiple formal arguments"), i);
 			if (fargused[arg_i] == 1)
@@ -285,7 +290,7 @@ attribute_hidden SEXP matchArgs_NR(SEXP formals, SEXP supplied, SEXP call)
 			}
 			SETCAR(a, CAR(b));
 			if (CAR(b) != R_MissingArg) SET_MISSING(a, 0);
-			SET_ARGUSED(b, 1);
+			used[i - 1] = 1;
 			fargused[arg_i] = 1;
 		    }
 		}
@@ -306,6 +311,7 @@ attribute_hidden SEXP matchArgs_NR(SEXP formals, SEXP supplied, SEXP call)
     f = formals;
     a = actuals;
     b = supplied;
+    i = 0;
     seendots = FALSE;
 
     while (f != R_NilValue && b != R_NilValue && !seendots) {
@@ -319,18 +325,19 @@ attribute_hidden SEXP matchArgs_NR(SEXP formals, SEXP supplied, SEXP call)
 	    /* skip to next formal */
 	    f = CDR(f);
 	    a = CDR(a);
-	} else if (ARGUSED(b) || TAG(b) != R_NilValue) {
+	} else if (used[i] || TAG(b) != R_NilValue) {
 	    /* This value used or tagged , skip to next value */
 	    /* The second test above is needed because we */
 	    /* shouldn't consider tagged values for positional */
 	    /* matches. */
 	    /* The formal being considered remains the same */
 	    b = CDR(b);
+	    i++;
 	} else {
 	    /* We have a positional match */
 	    SETCAR(a, CAR(b));
 	    if(CAR(b) != R_MissingArg) SET_MISSING(a, 0);
-	    SET_ARGUSED(b, 1);
+	    used[i++] = 1;
 	    b = CDR(b);
 	    f = CDR(f);
 	    a = CDR(a);
@@ -341,14 +348,14 @@ attribute_hidden SEXP matchArgs_NR(SEXP formals, SEXP supplied, SEXP call)
 	/* Gobble up all unused actuals */
 	SET_MISSING(dots, 0);
 	i = 0;
-	for(a = supplied; a != R_NilValue ; a = CDR(a)) if(!ARGUSED(a)) i++;
+	for (int j = 0; j < nsupplied; j++) if (!used[j]) i++;
 
 	if (i) {
 	    a = allocList(i);
 	    SET_TYPEOF(a, DOTSXP);
 	    f = a;
-	    for(b = supplied; b != R_NilValue; b = CDR(b))
-		if(!ARGUSED(b)) {
+	    for (b = supplied, i = 0; b != R_NilValue; b = CDR(b), i++)
+		if (!used[i]) {
 		    SETCAR(f, CAR(b));
 		    SET_TAG(f, TAG(b));
 		    f = CDR(f);
@@ -357,7 +364,7 @@ attribute_hidden SEXP matchArgs_NR(SEXP formals, SEXP supplied, SEXP call)
 	}
     } else {
 	/* Check that all arguments are used */
-	for (b = supplied; b != R_NilValue && ARGUSED(b); b = CDR(b));
+	for (b = supplied, i = 0; b != R_NilValue && used[i]; b = CDR(b), i++);
 
 	if (b != R_NilValue) {
 #ifdef R_LIVE_HEAP
@@ -373,8 +380,8 @@ attribute_hidden SEXP matchArgs_NR(SEXP formals, SEXP supplied, SEXP call)
 	    SET_TAG(unused, TAG(b));
 	    SEXP last = unused;
 
-            for(b = CDR(b) ; b != R_NilValue ; b = CDR(b))
-		if (!ARGUSED(b)) {
+            for (b = CDR(b), i++; b != R_NilValue; b = CDR(b), i++)
+		if (!used[i]) {
 		    SEXP carB = CAR(b);
 		    if (TYPEOF(carB) == PROMSXP) carB = PREXPR(carB);
 		    SETCDR(last, CONS(carB, R_NilValue));

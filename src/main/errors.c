@@ -937,13 +937,26 @@ NORET static void errorcall_dflt(SEXP call, const char *format,...)
     va_end(ap);
 }
 
+#ifdef R_LIVE_HEAP
+/* Supply the condition itself to exiting handlers. A worker cannot
+   defer its construction to the session's last-error buffer. */
+NORET static void live_error(SEXP call, const char *format, va_list ap)
+{
+    if (R_HandlerStack == R_NilValue || !R_live->heap || R_in_gc)
+        R_live_vfail(format, ap);
+    SEXP cond = PROTECT(R_vmakeErrorCondition(call, "simpleError", NULL,
+                                             0, format, ap));
+    R_signalErrorCondition(cond, VECTOR_ELT(cond, 1));
+}
+#endif
+
 NORET void errorcall(SEXP call, const char *format,...)
 {
     va_list(ap);
 #ifdef R_LIVE_HEAP
     if (R_live) {
         va_start(ap, format);
-        R_live_vfail(format, ap);
+        live_error(call, format, ap);
     }
 #endif
 
@@ -992,7 +1005,7 @@ void error(const char *format, ...)
     va_list(ap);
     va_start(ap, format);
 #ifdef R_LIVE_HEAP
-    if (R_live) R_live_vfail(format, ap);
+    if (R_live) live_error(R_CurrentExpression, format, ap);
 #endif
     Rvsnprintf_mbcs(buf, min(BUFSIZE, R_WarnLength), format, ap);
     va_end(ap);
@@ -1747,10 +1760,13 @@ attribute_hidden SEXP R_UnwindHandlerStack(SEXP target)
 
 #define RESULT_SIZE 4
 
+#ifndef R_LIVE_HEAP
 static SEXP R_HandlerResultToken = NULL;
+#endif
 
 attribute_hidden void R_FixupExitingHandlerResult(SEXP result)
 {
+#ifndef R_LIVE_HEAP
     /* The internal error handling mechanism stores the error message
        in 'errbuf'.  If an on.exit() action is processed while jumping
        to an exiting handler for such an error, then endcontext()
@@ -1768,6 +1784,7 @@ attribute_hidden void R_FixupExitingHandlerResult(SEXP result)
 	VECTOR_ELT(result, RESULT_SIZE - 1) == R_HandlerResultToken) {
 	SET_VECTOR_ELT(result, 0, mkString(errbuf));
     }
+#endif
 }
 
 attribute_hidden SEXP do_addCondHands(SEXP call, SEXP op, SEXP args, SEXP rho)
@@ -1776,10 +1793,12 @@ attribute_hidden SEXP do_addCondHands(SEXP call, SEXP op, SEXP args, SEXP rho)
     int calling, i, n;
     PROTECT_INDEX osi;
 
+#ifndef R_LIVE_HEAP
     if (R_HandlerResultToken == NULL) {
 	R_HandlerResultToken = allocVector(VECSXP, 1);
 	R_PreserveObject(R_HandlerResultToken);
     }
+#endif
 
     checkArity(op, args);
 
@@ -1800,7 +1819,9 @@ attribute_hidden SEXP do_addCondHands(SEXP call, SEXP op, SEXP args, SEXP rho)
     oldstack = R_HandlerStack;
 
     PROTECT(result = allocVector(VECSXP, RESULT_SIZE));
+#ifndef R_LIVE_HEAP
     SET_VECTOR_ELT(result, RESULT_SIZE - 1, R_HandlerResultToken);
+#endif
     PROTECT_WITH_INDEX(newstack = oldstack, &osi);
 
     for (i = n - 1; i >= 0; i--) {
@@ -2742,7 +2763,7 @@ NORET attribute_hidden /* for now */
 void R_signalErrorConditionEx(SEXP cond, SEXP call, int exitOnly)
 {
 #ifdef R_LIVE_HEAP
-    if (R_live) R_live_fail("%s", CHAR(STRING_ELT(VECTOR_ELT(cond, 0), 0)));
+    if (R_live && !cond) R_live_fail("worker evaluation stack exhausted");
 #endif
     /* caller must make sure that 'cond' and 'call' are protected. */
     R_signalCondition(cond, call, TRUE, exitOnly);
@@ -2755,6 +2776,9 @@ void R_signalErrorConditionEx(SEXP cond, SEXP call, int exitOnly)
     if (TYPEOF(elt) != STRSXP || LENGTH(elt) != 1)
 	error(_("first element of condition object must be a scalar string"));
 
+#ifdef R_LIVE_HEAP
+    if (R_live) R_live_fail("%s", CHAR(STRING_ELT(elt, 0)));
+#endif
     errorcall_dflt(call, "%s", translateChar(STRING_ELT(elt, 0)));
 }
 
@@ -2783,9 +2807,21 @@ void R_signalWarningCondition(SEXP cond)
 
 /* creating internal error conditions */
 
-/* use a static global buffer to create messages for the error
-   condition objects to save stack space */
-static char emsg_buf[BUFSIZE];
+/* Keep large formatting buffers off the C stack. The worker has a
+   buffer for this invocation. A large static TLS block here would
+   also have to be allocated in every isolated copy of libR. */
+static SEXP condition_message(const char *format, va_list ap)
+{
+#ifdef R_LIVE_HEAP
+    char *buf = R_live->job->message;
+    size_t size = R_live->job->capacity;
+#else
+    static char buf[BUFSIZE];
+    size_t size = sizeof(buf);
+#endif
+    Rvsnprintf_mbcs(buf, size, format, ap);
+    return mkString(buf);
+}
 
 attribute_hidden /* for now */
 SEXP R_vmakeErrorCondition(SEXP call,
@@ -2799,8 +2835,7 @@ SEXP R_vmakeErrorCondition(SEXP call,
     int nelem = nextra + 2;
     SEXP cond = PROTECT(allocVector(VECSXP, nelem));
 
-    Rvsnprintf_mbcs(emsg_buf, BUFSIZE, format, ap);
-    SET_VECTOR_ELT(cond, 0, mkString(emsg_buf));
+    SET_VECTOR_ELT(cond, 0, condition_message(format, ap));
     SET_VECTOR_ELT(cond, 1, call);
 
     SEXP names = allocVector(STRSXP, nelem);
@@ -2988,8 +3023,7 @@ SEXP R_vmakeWarningCondition(SEXP call,
     int nelem = nextra + 2;
     SEXP cond = PROTECT(allocVector(VECSXP, nelem));
 
-    Rvsnprintf_mbcs(emsg_buf, BUFSIZE, format, ap);
-    SET_VECTOR_ELT(cond, 0, mkString(emsg_buf));
+    SET_VECTOR_ELT(cond, 0, condition_message(format, ap));
     SET_VECTOR_ELT(cond, 1, call);
 
     SEXP names = allocVector(STRSXP, nelem);

@@ -271,8 +271,21 @@ context. Return through one teardown path on success, R error or
 cancellation. Retain only empty storage across calls. A nonlocal jump
 must never cross threads. Run condition handlers and `on.exit` on the
 worker. Deliver uncaught errors and unhandled warnings to the future.
-Today even a warning can go straight to `R_live_fail` and end the job.
-Full R unwinding is still work.
+Worker-local `tryCatch` and `withCallingHandlers` now receive structured
+errors, including errors from primitives. Nonlocal returns run
+`on.exit` and `finally` in the worker. [live-handlers.R](tests/native-thread/live-handlers.R)
+checks cleanup order and an error raised by a handler. Uncaught errors
+still escape as text. Warnings still terminate the invocation.
+
+Helgrind found 64 conflicts in that test. Two workers could match the
+same unevaluated `on.exit` call by writing temporary marks into the
+argument cells. [match.c](src/main/match.c) now keeps a byte per
+supplied argument in the invocation, like the existing formal marks.
+Empty-vector allocation also saved and restored unused GC torture
+counters on workers. The worker skips that step. Helgrind and Memcheck
+now report zero errors. Use the existing worker message buffer for
+formatting conditions. An 8 KiB TLS array exhausted static TLS space
+when loading the snapshot evaluator in the same process.
 
 **Call frames.** [live-calls.R](tests/native-thread/live-calls.R)
 checks `parent.frame()`, `withVisible()`, vector assembly with `c()`

@@ -135,7 +135,7 @@ attribute_hidden SEXP do_onexit(SEXP call, SEXP op, SEXP args, SEXP rho)
     SEXP code, oldcode, argList;
     int addit = FALSE;
     int after = TRUE;
-    static SEXP do_onexit_formals = NULL;
+    static R_THREAD_LOCAL SEXP do_onexit_formals = NULL;
 
     checkArity(op, args);
     if (do_onexit_formals == NULL)

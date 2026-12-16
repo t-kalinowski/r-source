@@ -249,6 +249,10 @@ static void R_ReportAllocation(R_size_t);
 static void R_ReportNewPage(void);
 #endif
 
+#if defined(R_LIVE_HEAP) || !defined(GC_TORTURE)
+/* Private collections never consume or restore session torture counters. */
+#define GC_PROT(X) do { X; } while (0)
+#else
 #define GC_PROT(X) do { \
     int __wait__ = gc_force_wait; \
     int __gap__ = gc_force_gap;			   \
@@ -258,6 +262,7 @@ static void R_ReportNewPage(void);
     gc_force_gap = __gap__;			   \
     gc_inhibit_release = __release__;		   \
 }  while(0)
+#endif
 
 static void R_gc_internal(R_size_t size_needed);
 static void R_gc_no_finalizers(R_size_t size_needed);
