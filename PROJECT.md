@@ -588,6 +588,12 @@ built by stock R. All nine `live-*.R` scripts pass after the replacement
 and lookup changes. `live-lookup` and `live-ownership` passed three
 consecutive runs with the same library.
 
+The tighter Helgrind schedule (`--fair-sched=yes --scheduling-quantum=1000`)
+now reports zero errors on `live-strings` and `live-concurrent`. The latter
+reported accesses to the pool's cancellation flag with relaxed C atomics.
+These were already atomic. The flag now uses sequential consistency for
+both worker paths. Cancellation, completion and scheduler tests pass.
+
 Start each change with a failing public R example. Check the execution
 path, including compiled code.
 

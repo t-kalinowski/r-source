@@ -320,7 +320,7 @@ static void retire_locked(RTTask **todo, RTTask *task, RTState state)
 static void request_cancel_locked(RTTask **todo, RTTask *task)
 {
     if (terminal(task->state)) return;
-    atomic_store_explicit(&task->cancel, 1, memory_order_relaxed);
+    atomic_store(&task->cancel, 1);
     if (task->state == RT_QUEUED) retire_locked(todo, task, RT_CANCELLED);
 }
 
@@ -373,7 +373,7 @@ static void cancel_task_locked(RTTask *task)
 {
     if (task->state == RT_QUEUED) finish_task_locked(task, RT_CANCELLED);
     else if (task->state == RT_RUNNING)
-        atomic_store_explicit(&task->cancel, 1, memory_order_relaxed);
+        atomic_store(&task->cancel, 1);
 }
 
 static void schedule_task_locked(RTTask *task)
@@ -619,7 +619,7 @@ attribute_hidden int R_live_cancelled(RLiveJob *job)
         if (live_paused) park_locked(job);
         pthread_mutex_unlock(&pool_mutex);
     }
-    return atomic_load_explicit(&task->cancel, memory_order_relaxed);
+    return atomic_load(&task->cancel);
 }
 
 attribute_hidden void R_live_pause(void)
@@ -743,7 +743,7 @@ static void shutdown_pool(void)
     pthread_cond_broadcast(&live_wake);
     for (RTTask *task = all_tasks; task; task = task->next)
         if (!terminal(task->state))
-            atomic_store_explicit(&task->cancel, 1, memory_order_relaxed);
+            atomic_store(&task->cancel, 1);
     dispatch_locked();
     pthread_mutex_unlock(&pool_mutex);
     quiesce(1);
@@ -752,7 +752,7 @@ static void shutdown_pool(void)
 static int cancellation_requested(void *data)
 {
     RTTask *task = data;
-    return atomic_load_explicit(&task->cancel, memory_order_relaxed);
+    return atomic_load(&task->cancel);
 }
 
 /* Both loading the isolated libc and initializing its thread-local state
