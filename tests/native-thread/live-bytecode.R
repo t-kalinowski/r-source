@@ -134,6 +134,16 @@ for (fun in list(access, write, native)) {
 }
 stopifnot(!called, identical(weight, 2.5))
 
+# Do not look up the same missing name twice for one GETVAR. The caller
+# could have created a binding by the time the second request arrives.
+absent <- function() absent_worker_value
+for (fn in list(absent, compile(absent))) {
+    job <- background(fn)
+    err <- tryCatch(wait(job), thread_error = identity)
+    stopifnot(inherits(err, "thread_error"), grepl("absent_worker_value", err$message),
+              thread_info(job)[["lookups"]] == 1)
+}
+
 # A compiled back edge must still service cancellation and refresh reads.
 gate <- FALSE
 spin <- compile(function() { while (!gate) {} })

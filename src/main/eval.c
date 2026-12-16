@@ -6021,7 +6021,9 @@ static R_INLINE SEXP getvar(SEXP symbol, SEXP rho,
 	}								\
     }									\
     SEXP symbol = GETCONST(constants, sidx);				\
-    SEXP value = findVarEX(symbol, rho, dd, vcache, sidx);		\
+    /* Only an inline promise frame needs a preliminary lookup. */	\
+    SEXP value = INLINE_BC_FRAME ?					\
+        findVarEX(symbol, rho, dd, vcache, sidx) : R_NilValue;		\
     if (INLINE_BC_FRAME && ! keepmiss && TYPEOF(value) == PROMSXP &&	\
 	! PRSEEN(value) && ! PROMISE_IS_EVALUATED(value) &&		\
 	TYPEOF(PRCODE(value)) == BCODESXP) {				\

@@ -974,6 +974,13 @@ passed 12 times. At four workers, the 24-job argument batch went from
 0.35 ms spent parking to zero and the 1,000 submissions from 9 to 6 ms.
 Ordinary changes to reference objects still go through the pause.
 
+Compiled `GETVAR` did a preliminary lookup even with inline frames off.
+If a binding was absent the session received two requests, with an
+opportunity to change the result in between. The expanded bytecode
+test now checks that an absent free name is looked up once in both
+evaluators. Removing this extra search reduced the four-worker lexical
+map from 85 to 63 ms and its one-worker future batch from 322 to 227 ms.
+
 Measure end-to-end time, cold lookup latency, peak memory, adopted
 bytes and time paused for GC or native calls. Compare the same total
 work against stock R and one direct worker. Measure serial performance
