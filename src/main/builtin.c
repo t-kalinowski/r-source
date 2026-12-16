@@ -378,7 +378,7 @@ attribute_hidden SEXP do_parentenv(SEXP call, SEXP op, SEXP args, SEXP rho)
 	error( _("argument is not an environment"));
     if( arg == R_EmptyEnv )
 	error(_("the empty environment has no parent"));
-    return( ENCLOS(arg) );
+    return R_ParentEnv(arg);
 }
 
 static bool R_IsImportsEnv(SEXP env)

@@ -55,7 +55,7 @@ OBJECTS = $(SOURCES_C:.c=.o) $(SOURCES_F:.f=.o) @LIBOBJS@ @ALLOCA@
 ## locally. Unresolved references (symbols, constants, session services)
 ## still resolve in the same libR. No data symbols in the public ABI change.
 ifneq (,$(findstring linux,$(R_PLATFORM)))
-WORKER_SOURCES = altrep apply arithmetic array attrib bind builtin coerce complex \
+WORKER_SOURCES = altrep apply arithmetic array attrib bind builtin character coerce complex \
   context dstruct duplicate envir errors eval identical inlined list live logic \
   match memory names objects paste print printutils relop seq subassign subscript subset summary \
   sysutils unique util

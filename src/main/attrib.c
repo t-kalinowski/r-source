@@ -180,6 +180,15 @@ attribute_hidden SEXP getAttrib0(SEXP vec, SEXP name)
 
 SEXP getAttrib(SEXP vec, SEXP name)
 {
+#ifdef R_LIVE_HEAP
+    /* Reference objects can change attributes without being copied. */
+    if ((TYPEOF(vec) == ENVSXP || TYPEOF(vec) == EXTPTRSXP || TYPEOF(vec) == WEAKREFSXP)
+        && R_LIVE_FOREIGN(vec)) {
+        if (isScalarString(name)) name = installTrChar(STRING_ELT(name, 0));
+        if (!isSymbol(name)) error(_("'name' is not a symbol or a scalar string"));
+        return R_live_lookup(vec, name, LIVE_ATTRIBUTE);
+    }
+#endif
     if(TYPEOF(vec) == CHARSXP)
 	error("cannot have attributes on a CHARSXP");
     /* pre-test to avoid expensive operations if clearly not needed -- LT */
@@ -650,11 +659,10 @@ attribute_hidden SEXP do_class(SEXP call, SEXP op, SEXP args, SEXP env)
 static SEXP lang2str(SEXP obj)
 {
   SEXP symb = CAR(obj);
-  static SEXP if_sym = 0, while_sym, for_sym, eq_sym, gets_sym,
+  static R_THREAD_LOCAL SEXP if_sym = 0, while_sym, for_sym, eq_sym, gets_sym,
     lpar_sym, lbrace_sym, call_sym;
   if(!if_sym) {
     /* initialize:  another place for a hash table */
-    if_sym = install("if");
     while_sym = install("while");
     for_sym = install("for");
     eq_sym = install("=");
@@ -662,6 +670,7 @@ static SEXP lang2str(SEXP obj)
     lpar_sym = install("(");
     lbrace_sym = install("{");
     call_sym = install("call");
+    if_sym = install("if");
   }
   if(isSymbol(symb)) {
     if(symb == if_sym || symb == for_sym || symb == while_sym ||
@@ -788,8 +797,15 @@ attribute_hidden SEXP R_S4_extends(SEXP klass, SEXP useTable)
 }
 
 
-/* pre-allocated default class attributes */
-static struct {
+/* The immutable default classes are preserved by session startup. */
+#ifdef R_LIVE_HEAP
+extern attribute_hidden
+#elif defined(R_LIVE_OWNER)
+attribute_hidden
+#else
+static
+#endif
+struct RDefaultClasses {
     SEXP vector;
     SEXP matrix;
     SEXP array;
@@ -872,6 +888,10 @@ void InitS3DefaultTypes(void)
 /* Version for S3- and S4-dispatch -- workhorse for R's  .class2() */
 attribute_hidden SEXP R_data_class2 (SEXP obj)
 {
+#ifdef R_LIVE_HEAP
+    if (IS_S4_OBJECT(obj))
+        R_live_fail("cannot use class definitions in a shared-heap worker");
+#endif
     SEXP klass = getAttrib(obj, R_ClassSymbol);
     if(length(klass) > 0) {
 	if(IS_S4_OBJECT(obj))
@@ -926,6 +946,9 @@ attribute_hidden SEXP R_do_data_class(SEXP call, SEXP op, SEXP args, SEXP env)
 {
   checkArity(op, args);
   if(PRIMVAL(op) == 1) { // .cache_class() - typically re-defining existing cache
+#ifdef R_LIVE_HEAP
+      R_live_fail("cannot change the session class cache");
+#endif
       check1arg(args, call, "class");
       SEXP klass = CAR(args);
       if(TYPEOF(klass) != STRSXP || LENGTH(klass) < 1)

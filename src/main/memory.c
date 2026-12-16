@@ -5225,7 +5225,14 @@ SEXP (ENCLOS)(SEXP x) { CHKENVSXP(x); return CHK(ENCLOS(CHK(x))); }
 SEXP (HASHTAB)(SEXP x) { CHKENVSXP(x); return CHK(HASHTAB(CHK(x))); }
 //attribute_hidden
 int (ENVFLAGS)(SEXP x) { CHKENVSXP(x); return ENVFLAGS(CHK(x)); }
-SEXP R_ParentEnv(SEXP x) { return (ENCLOS)(x); }
+SEXP R_ParentEnv(SEXP x)
+{
+#ifdef R_LIVE_HEAP
+    if (TYPEOF(x) == ENVSXP && R_LIVE_FOREIGN(x))
+        return R_live_lookup(x, R_NilValue, LIVE_PARENT);
+#endif
+    return (ENCLOS)(x);
+}
 
 attribute_hidden
 void (SET_FRAME)(SEXP x, SEXP v) { FIX_REFCNT(x, FRAME(x), v); CHECK_OLD_TO_NEW(x, v); FRAME(x) = v; }

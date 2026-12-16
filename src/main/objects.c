@@ -187,7 +187,7 @@ static SEXP findFunInEnvRange(SEXP symbol, SEXP rho, SEXP target)
 	if(rho == target)
 	    return (R_UnboundValue);
 	else
-	    rho = ENCLOS(rho);
+	    rho = R_ParentEnv(rho);
     }
     return (R_UnboundValue);
 }
@@ -213,7 +213,7 @@ static SEXP findFunWithBaseEnvAfterGlobalEnv(SEXP symbol, SEXP rho)
 	if(rho == R_GlobalEnv)
 	    rho = R_BaseEnv;
 	else
-	    rho = ENCLOS(rho);
+	    rho = R_ParentEnv(rho);
     }
     return (R_UnboundValue);
 }
@@ -237,7 +237,7 @@ attribute_hidden
 SEXP R_LookupMethod(SEXP method, SEXP rho, SEXP callrho, SEXP defrho)
 {
     SEXP val, top = R_NilValue;	/* -Wall */
-    static SEXP s_S3MethodsTable = NULL;
+    static R_THREAD_LOCAL SEXP s_S3MethodsTable = NULL;
     PROTECT_INDEX validx;
 
     if (TYPEOF(callrho) != ENVSXP) {
@@ -288,7 +288,7 @@ SEXP R_LookupMethod(SEXP method, SEXP rho, SEXP callrho, SEXP defrho)
     if (top == R_GlobalEnv)
 	top = R_BaseEnv;
     else
-	top = ENCLOS(top);
+	top = R_ParentEnv(top);
     REPROTECT(val = findFunWithBaseEnvAfterGlobalEnv(method, top),
 	      validx);
 
@@ -384,7 +384,11 @@ SEXP dispatchMethod(SEXP op, SEXP sxp, SEXP dotClass, RCNTXT *cptr, SEXP method,
 		    break;
 		}
 	    if (!matched) {
-#ifdef USEMETHOD_FORWARD_LOCALS
+#ifdef R_LIVE_HEAP
+                /* Use the default. The session alone reads environment
+                   variables or parses compatibility-mode expressions. */
+                continue;
+#elif defined(USEMETHOD_FORWARD_LOCALS)
 		UNPROTECT(1); /* newvars */
 		newvars = PROTECT(CONS(CAR(s), newvars));
 		SET_TAG(newvars, TAG(s));
@@ -542,7 +546,7 @@ int usemethod(const char *generic, SEXP obj, SEXP call, SEXP args,
 NORET attribute_hidden 
 SEXP do_usemethod(SEXP call, SEXP op, SEXP args, SEXP env)
 {
-    static SEXP do_usemethod_formals = NULL;
+    static R_THREAD_LOCAL SEXP do_usemethod_formals = NULL;
     if (do_usemethod_formals == NULL)
 	do_usemethod_formals = allocFormalsList2(install("generic"),
 						 install("object"));

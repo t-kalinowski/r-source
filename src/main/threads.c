@@ -1526,7 +1526,7 @@ static SEXP submit_map(SEXP expr, SEXP env, SEXP x, R_xlen_t size)
         SET_TAG(p, install(names[i]));
         SETCAR(p, R_MissingArg);
     }
-    SEXP batch = PROTECT(mkCLOSXP(formals, expr, R_BaseEnv));
+    SEXP batch = PROTECT(mkCLOSXP(formals, expr, R_BaseNamespace));
     SEXP dots = PROTECT(R_findVarInFrame(env, R_DotsSymbol));
     SEXP values = PROTECT(allocVector(VECSXP, 4));
     SET_VECTOR_ELT(values, 0, x);

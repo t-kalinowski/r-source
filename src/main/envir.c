@@ -965,6 +965,37 @@ R_BindingType_t R_GetBindingType(SEXP sym, SEXP env) {
 }
 
 #ifdef R_LIVE_OWNER
+/* baseloader.R registers methods via delayedAssign(get(...)). The
+   table remains mutable after base is locked. Remember the promises
+   installed at startup, so replacing a binding cannot authorize a new
+   expression to run on the session thread. */
+static SEXP base_methods;
+
+static void remember_base_methods(void)
+{
+    SEXP table = SYMVALUE(install(".__S3MethodsTable__."));
+    if (TYPEOF(table) == PROMSXP) table = PRVALUE(table);
+    if (TYPEOF(table) != ENVSXP) return;
+    SEXP names = PROTECT(R_lsInternal3(table, TRUE, FALSE));
+    SEXP methods = PROTECT(allocVector(VECSXP, XLENGTH(names)));
+    for (R_xlen_t i = 0; i < XLENGTH(names); ++i) {
+        SEXP sym = installChar(STRING_ELT(names, i));
+        if (R_GetBindingType(sym, table) == R_BindingTypeDelayed)
+            SET_VECTOR_ELT(methods, i, R_findVarInFrame(table, sym));
+    }
+    R_PreserveObject(methods);
+    base_methods = methods;
+    UNPROTECT(2);
+}
+
+static int base_method_promise(SEXP p)
+{
+    if (base_methods)
+        for (R_xlen_t i = 0; i < XLENGTH(base_methods); ++i)
+            if (VECTOR_ELT(base_methods, i) == p) return 1;
+    return 0;
+}
+
 /* Record each handoff once between session collections. A young pass
    promotes these roots. A joint pass can trace live references instead. */
 static size_t borrow_slot(SEXP *table, size_t n, SEXP x)
@@ -1054,7 +1085,9 @@ attribute_hidden void R_live_resolve(void *data)
         job->value = value;
         return;
     }
-    if (job->mode == LIVE_PROMISE) {
+    if (job->mode == LIVE_PARENT) value = ENCLOS(job->env);
+    else if (job->mode == LIVE_ATTRIBUTE) value = getAttrib(job->env, symbol);
+    else if (job->mode == LIVE_PROMISE) {
         if (!PROMISE_IS_EVALUATED(job->env)) {
             job->failure = "cannot force shared promise";
             return;
@@ -1085,7 +1118,8 @@ attribute_hidden void R_live_resolve(void *data)
             }
             if (TYPEOF(value) == PROMSXP) {
                 if (PROMISE_IS_EVALUATED(value)) value = PRVALUE(value);
-                else if (env == R_BaseNamespace || env == R_BaseEnv)
+                else if (env == R_BaseNamespace || env == R_BaseEnv ||
+                         base_method_promise(value))
                     value = eval(value, env);
                 else {
                     job->failure = "cannot force shared promise";
@@ -3963,6 +3997,10 @@ void R_LockEnvironment(SEXP env, Rboolean bindings)
 	env = R_getS4DataSlot(env, ANYSXP); /* better be an ENVSXP */
     if (env == R_BaseEnv || env == R_BaseNamespace) {
 	if (bindings) {
+#ifdef R_LIVE_OWNER
+            if (env == R_BaseNamespace && !FRAME_IS_LOCKED(env) && !base_methods)
+                remember_base_methods();
+#endif
 	    SEXP s;
 	    int j;
 	    for (j = 0; j < HSIZE; j++)
@@ -5266,7 +5304,7 @@ SEXP topenv(SEXP target, SEXP envir) {
 	    R_existsVarInFrame(env, R_dot_packageName)) {
 	    return env;
 	} else {
-	    env = ENCLOS(env);
+	    env = R_ParentEnv(env);
 	}
     }
     return R_GlobalEnv;

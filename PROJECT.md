@@ -293,8 +293,22 @@ The [constructor tests](tests/native-thread/live-classes.R) exercise
 `errorCondition`, `warningCondition`, `structure`, `match` and
 attribute replacement. Both detectors pass. The worker can change
 attributes on a private environment. Ordinary shared vectors undergo
-copy-on-modify. Shared reference objects cannot be retagged. Signalling
-a user-defined condition still needs S3 dispatch.
+copy-on-modify. Shared reference objects cannot be retagged.
+
+**S3 dispatch.** `UseMethod` searches private caller frames, registered
+methods and the remaining search path in R's usual order. Direct map
+batches have the same lexical parent as `lapply` (the base namespace).
+The worker uses the session's preserved implicit classes. It creates
+the suffix of `.Class` on its own heap. The session follows mutable
+parent links and retrieves individual attributes of shared reference
+objects on request. At base startup it records the identities of the
+delayed methods installed by `baseloader.R`. Replacing a table entry
+with another promise never authorizes the new expression.
+[live-s3.R](tests/native-thread/live-s3.R) covers method precedence,
+implicit classes, cold base methods, delayed replacements and changing
+parents. Helgrind and Memcheck reported zero errors. `NextMethod`,
+nondefault `R_USEMETHOD_FORWARD_LOCALS` and S4 dispatch remain outside
+this path. Typed signalling still needs the default condition handlers.
 
 The expression, node and protection stack overflow conditions are the
 immutable objects preserved by the session at startup. Worker copies of

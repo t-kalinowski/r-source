@@ -1,0 +1,46 @@
+options(threads.direct = TRUE, threads = 3L, warn = 2)
+
+label <- function(x) UseMethod("label")
+label.item <- function(x) list(.Generic, .Method, .Class, x$value)
+label.numeric <- function(x) "number"
+label.default <- function(x) "other"
+item <- structure(list(value = 7L), class = c("child", "item"))
+items <- rep(list(item, 17L, TRUE, "hello", matrix(1:4, 2)), 8L)
+stopifnot(identical(mtlapply(items, label), lapply(items, label)))
+
+# One call site has a private method, another reads the session method.
+private <- function(x) {
+    label.item <- function(x) x$value + 1L
+    label(x)
+}
+stopifnot(identical(wait(background(private, item)), 8L),
+          identical(wait(background(label, item)), label(item)))
+
+# The generic and its caller have different lexical parents.
+message <- function(c) list(class(c), conditionMessage(c), conditionCall(c))
+condition <- errorCondition("missing", index = 3L, class = "missing_value",
+                            call = quote(check(x)))
+stopifnot(identical(wait(background(message, condition)), message(condition)))
+
+# Being in the base method table does not authorize forcing a new promise.
+table <- baseenv()$.__S3MethodsTable__.
+called <- FALSE
+delayedAssign("conditionMessage.custom", {
+    called <<- TRUE
+    function(c) "unexpected"
+}, assign.env = table)
+custom <- errorCondition("test", class = "custom")
+failure <- tryCatch(wait(background(conditionMessage, custom)), error = conditionMessage)
+stopifnot(grepl("cannot force shared promise", failure, fixed = TRUE), !called)
+rm(conditionMessage.custom, envir = table)
+
+# The parent link of a shared environment is mutable. Never cache a frame
+# address while following the chain into session method lookup.
+original <- new.env(parent = baseenv())
+replacement <- new.env(parent = baseenv())
+env <- new.env(parent = original)
+parent <- function(e) parent.env(e)
+stopifnot(identical(wait(background(parent, env)), original))
+parent.env(env) <- replacement
+stopifnot(identical(wait(background(parent, env)), replacement))
+cat("Private and shared S3 methods, implicit classes and enclosing frames passed\n")
