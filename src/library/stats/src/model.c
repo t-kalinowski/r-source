@@ -23,6 +23,9 @@
 #endif
 
 #include <string.h> // for memset, strcat, strlen, strncmp
+/* Use the C entry points for the calling interpreter. */
+#define TESTING_WRITE_BARRIER
+#define NO_RINLINEDFUNS
 #include <Defn.h>
 
 #include "statsR.h"
@@ -777,6 +780,21 @@ static SEXP dotSymbol   = NULL;
 static SEXP parenSymbol = NULL;
 static SEXP inSymbol    = NULL;
 
+/* Interned symbols live for the lifetime of this R session. */
+void attribute_hidden InitModelSymbols(void)
+{
+    tildeSymbol = install("~");
+    plusSymbol = install("+");
+    minusSymbol = install("-");
+    timesSymbol = install("*");
+    slashSymbol = install("/");
+    colonSymbol = install(":");
+    powerSymbol = install("^");
+    dotSymbol = install(".");
+    parenSymbol = install("(");
+    inSymbol = install("%in%");
+}
+
 static SEXP ExpandDots(SEXP object, SEXP value)
 {
     SEXP op;
@@ -898,22 +916,6 @@ SEXP updateform(SEXP old, SEXP new)
 {
     SEXP _new;
 
-    /* Always fetch these values rather than trying */
-    /* to remember them between calls.  The overhead */
-    /* is minimal and we don't have to worry about */
-    /* intervening dump/restore problems. */
-
-    tildeSymbol = install("~");
-    plusSymbol  = install("+");
-    minusSymbol = install("-");
-    timesSymbol = install("*");
-    slashSymbol = install("/");
-    colonSymbol = install(":");
-    powerSymbol = install("^");
-    dotSymbol   = install(".");
-    parenSymbol = install("(");
-    inSymbol = install("%in%");
-
     /* We must duplicate here because the */
     /* formulae may be part of the parse tree */
     /* and we don't want to modify it. */
@@ -990,24 +992,21 @@ static void printPList(SEXP form)
 }
 static bool trace_GetBit = true;
 static bool trace_InstallVar = true;
-static int n_xVars; // nesting level: use for indentation
 #endif
 
 // word size in *bits* :
 #define WORDSIZE (8*sizeof(int))
 
-//  Global "State" Variables for terms() computation :
-//  -------------------------------------------------
-
-static bool
-    intercept,		//  have intercept term in the model
-    parity,		//  true if "positive parity"
-    response;		//  response term in the model
-static int nwords;		/* # of words (ints) to code a term */
-static SEXP varlist;		/* variables in the model */
-static PROTECT_INDEX vpi;
-static SEXP framenames;		/* variables names for specified frame */
-static bool haveDot;	/* does RHS of formula contain `.'? */
+/* One expansion can interrupt another via an R condition handler. */
+typedef struct {
+    bool intercept, parity, response, haveDot;
+    int nwords;             /* words per term */
+    SEXP varlist, framenames;
+    PROTECT_INDEX vpi;      /* protection index for framenames */
+#ifdef DEBUG_terms
+    int n_xVars;
+#endif
+} TermsState;
 
 static int isZeroOne(SEXP x)
 {
@@ -1080,7 +1079,7 @@ static int MatchVar(SEXP var1, SEXP var2)
 
 
 /* InstallVar locates a ''variable'' in the model variable list
-   adding it to the global varlist if not found. */
+   adding it to varlist if not found. */
 
 /* FIXME?  This is used in two "almost orthogonal" situations:
  * 1) Install variable in varlist -- index is *not* used by caller:
@@ -1089,7 +1088,7 @@ static int MatchVar(SEXP var1, SEXP var2)
  *    as now *all* variables should have been assigned by ExtractVars());
  *    called as  'whichBit = InstallVar(.)' *only* by AllocTermSetBit1()
  */
-static int InstallVar(SEXP var)
+static int InstallVar(TermsState *state, SEXP var)
 {
     SEXP v;
     /* Check that variable is legitimate */
@@ -1097,7 +1096,7 @@ static int InstallVar(SEXP var)
 	error(_("invalid term in model formula"));
     /* Lookup/Install it */
     int indx = 0;
-    for (v = varlist; CDR(v) != R_NilValue; v = CDR(v)) {
+    for (v = state->varlist; CDR(v) != R_NilValue; v = CDR(v)) {
 	indx++;
 	if (MatchVar(var, CADR(v)))
 	    return indx;
@@ -1117,24 +1116,24 @@ static int InstallVar(SEXP var)
    the variable on the lhs. If so they shouldn't be included
    in the factors */
 
-static void CheckRHS(SEXP v)
+static void CheckRHS(TermsState *state, SEXP v)
 {
     while ((isList(v) || isLanguage(v)) && v != R_NilValue) {
-	CheckRHS(CAR(v));
+	CheckRHS(state, CAR(v));
 	v = CDR(v);
     }
     if (isSymbol(v)) {
-	for (int i = 0; i < length(framenames); i++) {
-	    SEXP s = installTrChar(STRING_ELT(framenames, i));
+	for (int i = 0; i < length(state->framenames); i++) {
+	    SEXP s = installTrChar(STRING_ELT(state->framenames, i));
 	    if (v == s) {
-		SEXP t = allocVector(STRSXP, length(framenames) - 1);
+		SEXP t = allocVector(STRSXP, length(state->framenames) - 1);
 		for (int j = 0; j < length(t); j++) {
 		    if (j < i)
-			SET_STRING_ELT(t, j, STRING_ELT(framenames, j));
+			SET_STRING_ELT(t, j, STRING_ELT(state->framenames, j));
 		    else
-			SET_STRING_ELT(t, j, STRING_ELT(framenames, j+1));
+			SET_STRING_ELT(t, j, STRING_ELT(state->framenames, j+1));
 		}
-		REPROTECT(framenames = t, vpi);
+		REPROTECT(state->framenames = t, state->vpi);
 	    }
 	}
     }
@@ -1148,18 +1147,18 @@ static void CheckRHS(SEXP v)
 
  * NB: logic here is partly "repeated" in   EncodeVars()  --->> keep in sync !!
 */
-static void ExtractVars(SEXP formula)
+static void ExtractVars(TermsState *state, SEXP formula)
 {
 #ifdef DEBUG_terms
     // for(int j=0; j < n_xVars; j++) Rprintf("  ");
     // indentation by (2 * n_xVars)
-    Rprintf("%*d ExtractVars(%s): ", 2*n_xVars, n_xVars,
+    Rprintf("%*d ExtractVars(%s): ", 2*state->n_xVars, state->n_xVars,
 	    CHAR(STRING_ELT(deparse1line(formula, 0), 0)));
-    n_xVars++; // nesting level: use for indentation (by 2):
-    int my_n_x = n_xVars; // so we can restore n_xVars before leaving
+    state->n_xVars++; // nesting level: use for indentation (by 2):
+    int my_n_x = state->n_xVars; // so we can restore n_xVars before leaving
 
 #  define Prt_xtrVars(_S_) Rprintf(" case '%s'\n", _S_)
-#  define Return  n_xVars = my_n_x; return
+#  define Return  state->n_xVars = my_n_x; return
 #else
 #  define Prt_xtrVars(_S_)
 #  define Return  return
@@ -1170,32 +1169,32 @@ static void ExtractVars(SEXP formula)
 	Return;
     }
     if (isSymbol(formula)) {
-	if (formula == dotSymbol) haveDot = true;
-	Prt_xtrVars(haveDot ? "isSym(<Dot>)" : "isSymbol()");
-	    if (haveDot && framenames != R_NilValue) {
+	if (formula == dotSymbol) state->haveDot = true;
+	Prt_xtrVars(state->haveDot ? "isSym(<Dot>)" : "isSymbol()");
+	    if (state->haveDot && state->framenames != R_NilValue) {
 		// install variables of the data frame:
-		for (int i = 0; i < length(framenames); i++) {
-		    SEXP v = installTrChar(STRING_ELT(framenames, i));
-		    if (!MatchVar(v, CADR(varlist))) InstallVar(v);
+		for (int i = 0; i < length(state->framenames); i++) {
+		    SEXP v = installTrChar(STRING_ELT(state->framenames, i));
+		    if (!MatchVar(v, CADR(state->varlist))) InstallVar(state, v);
 		}
 	    } else
-		InstallVar(formula);
+		InstallVar(state, formula);
 	Return;
     }
     if (isLanguage(formula)) {
 	if (CAR(formula) == tildeSymbol) {
-	    if (response)
+	    if (state->response)
 		error(_("invalid model formula")); // more than one '~'
 	    if (isNull(CDDR(formula))) {
 		Prt_xtrVars("isLanguage, tilde, *not* response");
-		response = false;
-		ExtractVars(CADR(formula));
+		state->response = false;
+		ExtractVars(state, CADR(formula));
 	    }
 	    else {
 		Prt_xtrVars("isLanguage, tilde, *response*");
-		response = true;
-		InstallVar(CADR(formula));
-		ExtractVars(CADDR(formula));
+		state->response = true;
+		InstallVar(state, CADR(formula));
+		ExtractVars(state, CADDR(formula));
 	    }
 	    Return;
 	}
@@ -1203,67 +1202,67 @@ static void ExtractVars(SEXP formula)
 	    int len = length(formula);
 	    Prt_xtrVars("isLanguage, '+'");
 	    if (len > 1)
-		ExtractVars(CADR(formula));
+		ExtractVars(state, CADR(formula));
 	    if (len > 2) // binary
-		ExtractVars(CADDR(formula));
+		ExtractVars(state, CADDR(formula));
 	    Return;
 	}
 	if (CAR(formula) == colonSymbol) {
 	    Prt_xtrVars("isLanguage, ':'");
-	    ExtractVars(CADR(formula));
-	    ExtractVars(CADDR(formula));
+	    ExtractVars(state, CADR(formula));
+	    ExtractVars(state, CADDR(formula));
 	    Return;
 	}
 	if (CAR(formula) == powerSymbol) {
 	    Prt_xtrVars("isLanguage, '^'");
 	    if (!isNumeric(CADDR(formula)))
 		error(_("invalid power in formula"));
-	    ExtractVars(CADR(formula));
+	    ExtractVars(state, CADR(formula));
 	    Return;
 	}
 	if (CAR(formula) == timesSymbol) {
 	    Prt_xtrVars("isLanguage, '*'");
-	    ExtractVars(CADR(formula));
-	    ExtractVars(CADDR(formula));
+	    ExtractVars(state, CADR(formula));
+	    ExtractVars(state, CADDR(formula));
 	    Return;
 	}
 	if (CAR(formula) == inSymbol) {
 	    Prt_xtrVars("isLanguage, '%in%'");
-	    ExtractVars(CADR(formula));
-	    ExtractVars(CADDR(formula));
+	    ExtractVars(state, CADR(formula));
+	    ExtractVars(state, CADDR(formula));
 	    Return;
 	}
 	if (CAR(formula) == slashSymbol) {
 	    Prt_xtrVars("isLanguage, '/'");
-	    ExtractVars(CADR(formula));
-	    ExtractVars(CADDR(formula));
+	    ExtractVars(state, CADR(formula));
+	    ExtractVars(state, CADDR(formula));
 	    Return;
 	}
 	if (CAR(formula) == minusSymbol) { // '-'
 	    Prt_xtrVars("isLanguage, '-'");
 	    int len = length(formula);
 	    if (len == 2) { // unary
-		ExtractVars(CADR(formula));
+		ExtractVars(state, CADR(formula));
 	    }
 	    else {
-		ExtractVars(CADR(formula));
-		ExtractVars(CADDR(formula));
+		ExtractVars(state, CADR(formula));
+		ExtractVars(state, CADDR(formula));
 	    }
 	    Return;
 	}
 	if (CAR(formula) == parenSymbol) {
 	    Prt_xtrVars("isLanguage, '('");
-	    ExtractVars(CADR(formula));
+	    ExtractVars(state, CADR(formula));
 	    Return;
 	}
 	// all other calls:
 	Prt_xtrVars("_otherwise_");
 #ifdef DEBUG_terms
 	Rprintf(" .. {%d} ExtractVars(f): installing formula f='%s'\n",
-		n_xVars,
+		state->n_xVars,
 		CHAR(STRING_ELT(deparse1line(formula, 0), 0)));
 #endif
-	InstallVar(formula);
+	InstallVar(state, formula);
 	Return;
     }
     error(_("invalid model formula in ExtractVars"));
@@ -1273,11 +1272,11 @@ static void ExtractVars(SEXP formula)
 /* AllocTerm allocates an integer array for bit string representation
  * of a model term and initializes to __no bit set__ */
 
-static SEXP AllocTerm(void) // (<global> nwords)
+static SEXP AllocTerm(TermsState *state)
 {
-    SEXP term = allocVector(INTSXP, nwords); // caller must PROTECT
-    if (nwords)
-	memset(INTEGER(term), 0, nwords * sizeof(int));
+    SEXP term = allocVector(INTSXP, state->nwords); // caller must PROTECT
+    if (state->nwords)
+	memset(INTEGER(term), 0, state->nwords * sizeof(int));
     return term;
 }
 
@@ -1306,13 +1305,13 @@ static void SetBit(SEXP term, int whichBit, int value)
  * 2.  term = AllocTerm();
  * 3.  SetBit(term, whichBit, 1);
  */
-static SEXP AllocTermSetBit1(SEXP var) { // NB: caller must PROTECT
-    int whichBit = InstallVar(var);
-    if (nwords < (whichBit - 1)/WORDSIZE + 1)
+static SEXP AllocTermSetBit1(TermsState *state, SEXP var) { // NB: caller must PROTECT
+    int whichBit = InstallVar(state, var);
+    if (state->nwords < (whichBit - 1)/WORDSIZE + 1)
 	error("AllocT..Bit1(%s): Need to increment nwords to %d. Should not happen!\n",
 		CHAR(STRING_ELT(deparse1line(var, 0), 0)),
-		nwords+1);
-    SEXP term = AllocTerm();
+		state->nwords+1);
+    SEXP term = AllocTerm(state);
     SetBit(term, whichBit, 1);
     return term;
 }
@@ -1342,10 +1341,10 @@ static int GetBit(SEXP term, int whichBit)
 /* which contains the logical OR of the bits */
 /* in ``term1'' and ``term2''. */
 
-static SEXP OrBits(SEXP term1, SEXP term2)
+static SEXP OrBits(TermsState *state, SEXP term1, SEXP term2)
 {
-    SEXP term = AllocTerm();
-    for (int i = 0; i < nwords; i++)
+    SEXP term = AllocTerm(state);
+    for (int i = 0; i < state->nwords; i++)
 	INTEGER(term)[i] = INTEGER(term1)[i] | INTEGER(term2)[i];
     return term;
 }
@@ -1369,9 +1368,9 @@ static int BitCount(SEXP term, int nvar)
 
 /* TermZero tests whether a (bit string) term is zero */
 
-static int TermZero(SEXP term)
+static int TermZero(TermsState *state, SEXP term)
 {
-    for (int i = 0; i < nwords; i++)
+    for (int i = 0; i < state->nwords; i++)
         if (INTEGER(term)[i] != 0)
 	    return 0;
     return 1;
@@ -1380,9 +1379,9 @@ static int TermZero(SEXP term)
 
 /* TermEqual tests two (bit string) terms for equality. */
 
-static int TermEqual(SEXP term1, SEXP term2)
+static int TermEqual(TermsState *state, SEXP term1, SEXP term2)
 {
-    for (int i = 0; i < nwords; i++)
+    for (int i = 0; i < state->nwords; i++)
         if (INTEGER(term1)[i] != INTEGER(term2)[i])
             return 0;
     return 1;
@@ -1394,13 +1393,13 @@ static int TermEqual(SEXP term1, SEXP term2)
    Only called from  DeleteTerms() i.e.,  " left - right "
 */
 
-static SEXP StripTerm(SEXP term, SEXP list)
+static SEXP StripTerm(TermsState *state, SEXP term, SEXP list)
 {
     SEXP root = R_NilValue, prev = R_NilValue;
-    if (TermZero(term))
-	intercept = false;
+    if (TermZero(state, term))
+	state->intercept = false;
     while (list != R_NilValue) {
-	if (TermEqual(term, CAR(list))) {
+	if (TermEqual(state, term, CAR(list))) {
 	    if (prev != R_NilValue)
 		SETCDR(prev, CDR(list));
 	} else {
@@ -1417,10 +1416,10 @@ static SEXP StripTerm(SEXP term, SEXP list)
 /* TrimRepeats removes duplicates of (bit string) terms in a model formula.
    Also drops zero terms. */
 
-static SEXP TrimRepeats(SEXP list)
+static SEXP TrimRepeats(TermsState *state, SEXP list)
 {
     // Drop zero terms at the start of the list.
-    while (list != R_NilValue && TermZero(CAR(list))) {
+    while (list != R_NilValue && TermZero(state, CAR(list))) {
 	list = CDR(list);
     }
     if (list == R_NilValue || CDR(list) == R_NilValue)
@@ -1435,7 +1434,7 @@ static SEXP TrimRepeats(SEXP list)
     // Remove the zero terms and duplicates from the list.
     for (SEXP current = list; CDR(current) != R_NilValue; i_p1++) {
 	SEXP next = CDR(current);
-	if (is_duplicate[i_p1] || TermZero(CAR(next))) {
+	if (is_duplicate[i_p1] || TermZero(state, CAR(next))) {
 	    // Remove the node from the list.
 	    SETCDR(current, CDR(next));
 	} else {
@@ -1455,18 +1454,18 @@ static SEXP TrimRepeats(SEXP list)
 /* These functions take a numerically coded */
 /* formula and fully expand it. */
 
-static SEXP EncodeVars(SEXP);/* defined below */
+static SEXP EncodeVars(TermsState *, SEXP);/* defined below */
 
 
 /* PlusTerms expands ``left'' and ``right'' and */
 /* concatenates their terms (removing duplicates). */
 
-static SEXP PlusTerms(SEXP left, SEXP right)
+static SEXP PlusTerms(TermsState *state, SEXP left, SEXP right)
 {
-    PROTECT(left = EncodeVars(left));
-    right = EncodeVars(right);
+    PROTECT(left = EncodeVars(state, left));
+    right = EncodeVars(state, right);
     UNPROTECT(1);
-    return TrimRepeats(listAppend(left, right));
+    return TrimRepeats(state, listAppend(left, right));
 }
 
 
@@ -1474,20 +1473,20 @@ static SEXP PlusTerms(SEXP left, SEXP right)
 /* and forms a new list of terms containing the bitwise */
 /* OR of each term in ``left'' with each term in ``right''. */
 
-static SEXP InteractTerms(SEXP left, SEXP right)
+static SEXP InteractTerms(TermsState *state, SEXP left, SEXP right)
 {
     SEXP term, l, r, t;
-    PROTECT(left = EncodeVars(left));
-    PROTECT(right = EncodeVars(right));
+    PROTECT(left = EncodeVars(state, left));
+    PROTECT(right = EncodeVars(state, right));
     PROTECT(term = allocList(length(left) * length(right)));
     t = term;
     for (l = left; l != R_NilValue; l = CDR(l))
 	for (r = right; r != R_NilValue; r = CDR(r)) {
-	    SETCAR(t, OrBits(CAR(l), CAR(r)));
+	    SETCAR(t, OrBits(state, CAR(l), CAR(r)));
 	    t = CDR(t);
 	}
     UNPROTECT(3);
-    return TrimRepeats(term);
+    return TrimRepeats(state, term);
 }
 
 
@@ -1495,22 +1494,22 @@ static SEXP InteractTerms(SEXP left, SEXP right)
 /* and forms the ``cross'' of the list of terms.  */
 /* Duplicates are removed. */
 
-static SEXP CrossTerms(SEXP left, SEXP right)
+static SEXP CrossTerms(TermsState *state, SEXP left, SEXP right)
 {
     SEXP term, l, r, t;
-    PROTECT(left = EncodeVars(left));
-    PROTECT(right = EncodeVars(right));
+    PROTECT(left = EncodeVars(state, left));
+    PROTECT(right = EncodeVars(state, right));
     PROTECT(term = allocList(length(left) * length(right)));
     t = term;
     for (l = left; l != R_NilValue; l = CDR(l))
 	for (r = right; r != R_NilValue; r = CDR(r)) {
-	    SETCAR(t, OrBits(CAR(l), CAR(r)));
+	    SETCAR(t, OrBits(state, CAR(l), CAR(r)));
 	    t = CDR(t);
 	}
     UNPROTECT(3);
     listAppend(right, term);
     listAppend(left, right);
-    return TrimRepeats(left);
+    return TrimRepeats(state, left);
 }
 
 
@@ -1518,7 +1517,7 @@ static SEXP CrossTerms(SEXP left, SEXP right)
 /* raises it to the power specified by the right term. */
 /* Allocation here is wasteful, but so what ... */
 
-static SEXP PowerTerms(SEXP left, SEXP right)
+static SEXP PowerTerms(TermsState *state, SEXP left, SEXP right)
 {
     SEXP term, l, r, t;
     int i, ip;
@@ -1526,7 +1525,7 @@ static SEXP PowerTerms(SEXP left, SEXP right)
     if (ip==NA_INTEGER || ip <= 1)
 	error(_("invalid power in formula"));
     term = R_NilValue;		/* -Wall */
-    PROTECT(left = EncodeVars(left));
+    PROTECT(left = EncodeVars(state, left));
     right = left;
     for (i=1; i < ip; i++)  {
 	PROTECT(right);
@@ -1534,11 +1533,11 @@ static SEXP PowerTerms(SEXP left, SEXP right)
 	t = term;
 	for (l = left; l != R_NilValue; l = CDR(l))
 	    for (r = right; r != R_NilValue; r = CDR(r)) {
-		SETCAR(t, OrBits(CAR(l), CAR(r)));
+		SETCAR(t, OrBits(state, CAR(l), CAR(r)));
 		t = CDR(t);
 	    }
 	UNPROTECT(2);
-	right = TrimRepeats(term);
+	right = TrimRepeats(state, term);
     }
     UNPROTECT(1);
     return term;
@@ -1549,47 +1548,47 @@ static SEXP PowerTerms(SEXP left, SEXP right)
 /* forms the ``nest'' of the the left in the */
 /* interaction of the right */
 
-static SEXP InTerms(SEXP left, SEXP right)
+static SEXP InTerms(TermsState *state, SEXP left, SEXP right)
 {
-    PROTECT(left = EncodeVars(left));
-    PROTECT(right = EncodeVars(right));
-    SEXP t, term = PROTECT(AllocTerm());
+    PROTECT(left = EncodeVars(state, left));
+    PROTECT(right = EncodeVars(state, right));
+    SEXP t, term = PROTECT(AllocTerm(state));
     int *term_ = INTEGER(term);
     /* Bitwise or of all terms on right */
     for (t = right; t != R_NilValue; t = CDR(t)) {
-	for (int i = 0; i < nwords; i++)
+	for (int i = 0; i < state->nwords; i++)
 	    term_[i] = term_[i] | INTEGER(CAR(t))[i];
     }
     /* Now bitwise or with each term on the left */
     for (t = left; t != R_NilValue; t = CDR(t))
-	for (int i = 0; i < nwords; i++)
+	for (int i = 0; i < state->nwords; i++)
 	    INTEGER(CAR(t))[i] = term_[i] | INTEGER(CAR(t))[i];
     UNPROTECT(3);
-    return TrimRepeats(left);
+    return TrimRepeats(state, left);
 }
 
 /* NestTerms expands ``left'' and ``right'' */
 /* and forms the ``nest'' of the list of terms.  */
 /* Duplicates are removed. */
 
-static SEXP NestTerms(SEXP left, SEXP right)
+static SEXP NestTerms(TermsState *state, SEXP left, SEXP right)
 {
-    PROTECT(left  = EncodeVars(left));
-    PROTECT(right = EncodeVars(right));
-    SEXP t, term = PROTECT(AllocTerm());
+    PROTECT(left  = EncodeVars(state, left));
+    PROTECT(right = EncodeVars(state, right));
+    SEXP t, term = PROTECT(AllocTerm(state));
     int *term_ = INTEGER(term);
     /* Bitwise or of all terms on left */
     for (t = left; t != R_NilValue; t = CDR(t)) {
-	for (int i = 0; i < nwords; i++)
+	for (int i = 0; i < state->nwords; i++)
 	    term_[i] = term_[i] | INTEGER(CAR(t))[i];
     }
     /* Now bitwise or with each term on the right */
     for (t = right; t != R_NilValue; t = CDR(t))
-	for (int i = 0; i < nwords; i++)
+	for (int i = 0; i < state->nwords; i++)
 	    INTEGER(CAR(t))[i] = term_[i] | INTEGER(CAR(t))[i];
     UNPROTECT(3);
     listAppend(left, right);
-    return TrimRepeats(left);
+    return TrimRepeats(state, left);
 }
 
 
@@ -1597,12 +1596,12 @@ static SEXP NestTerms(SEXP left, SEXP right)
 /* and then removes any terms which appear in */
 /* ``right'' from ``left''. */
 
-static SEXP DeleteTerms(SEXP left, SEXP right)
+static SEXP DeleteTerms(TermsState *state, SEXP left, SEXP right)
 {
-    PROTECT(left  = EncodeVars(left));	parity = !parity;
-    PROTECT(right = EncodeVars(right)); parity = !parity;
+    PROTECT(left  = EncodeVars(state, left));	state->parity = !state->parity;
+    PROTECT(right = EncodeVars(state, right)); state->parity = !state->parity;
     for (SEXP t = right; t != R_NilValue; t = CDR(t))
-	left = StripTerm(CAR(t), left);
+	left = StripTerm(state, CAR(t), left);
     UNPROTECT(2);
     return left;
 }
@@ -1613,31 +1612,31 @@ static SEXP DeleteTerms(SEXP left, SEXP right)
  *
  * Returns a (pair)list of length 'nterm' containing integer vectors [1:nwords],
  */
-static SEXP EncodeVars(SEXP formula)
+static SEXP EncodeVars(TermsState *state, SEXP formula)
 {
     if (isNull(formula))	return R_NilValue;
     else if (isOne(formula)) {
-	intercept = parity;	return R_NilValue;
+	state->intercept = state->parity;	return R_NilValue;
     }
     else if (isZero(formula)) {
-	intercept = !parity;	return R_NilValue;
+	state->intercept = !state->parity;	return R_NilValue;
     }
     // else :
     SEXP term;
     if (isSymbol(formula)) {
-	if (formula == dotSymbol && framenames != R_NilValue) {
+	if (formula == dotSymbol && state->framenames != R_NilValue) {
 	    /* prior to 1.7.0 this made term.labels in reverse order. */
 	    SEXP r = R_NilValue, v = R_NilValue; /* -Wall */
-	    if (!LENGTH(framenames)) return r;
+	    if (!LENGTH(state->framenames)) return r;
 	    const void *vmax = vmaxget();
-	    for (int i = 0; i < LENGTH(framenames); i++) {
+	    for (int i = 0; i < LENGTH(state->framenames); i++) {
 		/* change in 1.6.0 do not use duplicated names */
-		const char *c = translateChar(STRING_ELT(framenames, i));
+		const char *c = translateChar(STRING_ELT(state->framenames, i));
 		for(int j = 0; j < i; j++)
-		    if(!strcmp(c, translateChar(STRING_ELT(framenames, j))))
+		    if(!strcmp(c, translateChar(STRING_ELT(state->framenames, j))))
 			error(_("duplicated name '%s' in data frame using '.'"),
 			      c);
-		term = AllocTermSetBit1(install(c));
+		term = AllocTermSetBit1(state, install(c));
 #ifdef DEBUG_terms
 		Rprintf(".. in 'isSymbol(<dotSymbol>), after AllocT...1()\n");
 #endif
@@ -1649,7 +1648,7 @@ static SEXP EncodeVars(SEXP formula)
 	    return r;
 	}
 	else {
-	    term = AllocTermSetBit1(formula);
+	    term = AllocTermSetBit1(state, formula);
 #ifdef DEBUG_terms
 	    Rprintf(".. in 'isSymbol(%s) [regular], after AllocT...1()\n",
 		    CHAR(STRING_ELT(deparse1line(formula, 0), 0)));
@@ -1660,42 +1659,42 @@ static SEXP EncodeVars(SEXP formula)
     if (isLanguage(formula)) {
 	if (CAR(formula) == tildeSymbol) {
 	    if (isNull(CDDR(formula)))
-		return EncodeVars(CADR(formula));
+		return EncodeVars(state, CADR(formula));
 	    else
-		return EncodeVars(CADDR(formula));
+		return EncodeVars(state, CADDR(formula));
 	}
 	if (CAR(formula) == plusSymbol) {
 	    int len = length(formula);
 	    if (len == 2) // unary '+'
-		return EncodeVars(CADR(formula));
+		return EncodeVars(state, CADR(formula));
 	    else
-		return PlusTerms(CADR(formula), CADDR(formula));
+		return PlusTerms(state, CADR(formula), CADDR(formula));
 	}
 	if (CAR(formula) == colonSymbol) {
-	    return InteractTerms(CADR(formula), CADDR(formula));
+	    return InteractTerms(state, CADR(formula), CADDR(formula));
 	}
 	if (CAR(formula) == timesSymbol) {
-	    return CrossTerms(CADR(formula), CADDR(formula));
+	    return CrossTerms(state, CADR(formula), CADDR(formula));
 	}
 	if (CAR(formula) == inSymbol) {
-	    return InTerms(CADR(formula), CADDR(formula));
+	    return InTerms(state, CADR(formula), CADDR(formula));
 	}
 	if (CAR(formula) == slashSymbol) {
-	    return NestTerms(CADR(formula), CADDR(formula));
+	    return NestTerms(state, CADR(formula), CADDR(formula));
 	}
 	if (CAR(formula) == powerSymbol) {
-	    return PowerTerms(CADR(formula), CADDR(formula));
+	    return PowerTerms(state, CADR(formula), CADDR(formula));
 	}
 	if (CAR(formula) == minusSymbol) {
 	    int len = length(formula);
 	    if (len == 2) // unary '-'
-		return DeleteTerms(R_NilValue, CADR(formula));
-	    return DeleteTerms(CADR(formula), CADDR(formula));
+		return DeleteTerms(state, R_NilValue, CADR(formula));
+	    return DeleteTerms(state, CADR(formula), CADDR(formula));
 	}
 	if (CAR(formula) == parenSymbol) {
-	    return EncodeVars(CADR(formula));
+	    return EncodeVars(state, CADR(formula));
 	}
-	term = AllocTermSetBit1(formula);
+	term = AllocTermSetBit1(state, formula);
 #ifdef DEBUG_terms
 	Rprintf(".. before returning from EncodeVars(%s), after AllocT...1()\n",
 		CHAR(STRING_ELT(deparse1line(formula, 0), 0)));
@@ -1714,11 +1713,11 @@ static SEXP EncodeVars(SEXP formula)
 /* the heuristic described in Statistical Models in S, page 38. */
 
 // called only in one place, in "step 4"
-static int TermCode(SEXP termlist, SEXP thisterm, int whichbit, SEXP term)
+static int TermCode(TermsState *state, SEXP termlist, SEXP thisterm, int whichbit, SEXP term)
 {
     int *term_ = INTEGER(term),
 	*th_t  = INTEGER(CAR(thisterm));
-    for (int i = 0; i < nwords; i++)
+    for (int i = 0; i < state->nwords; i++)
 	term_[i] = th_t[i];
 
     /* Eliminate factor ``whichbit'' */
@@ -1728,7 +1727,7 @@ static int TermCode(SEXP termlist, SEXP thisterm, int whichbit, SEXP term)
     /* Zero is a possibility - it is a special case */
 
     bool allzero = true;
-    for (int i = 0; i < nwords; i++) {
+    for (int i = 0; i < state->nwords; i++) {
 	if (term_[i]) {
 	    allzero = false; break;
 	}
@@ -1739,7 +1738,7 @@ static int TermCode(SEXP termlist, SEXP thisterm, int whichbit, SEXP term)
     for (SEXP t = termlist; t != thisterm; t = CDR(t)) {
 	allzero = true;
 	int *ct = INTEGER(CAR(t));
-	for (int i = 0; i < nwords; i++)
+	for (int i = 0; i < state->nwords; i++)
 	    if (term_[i] & ~ct[i]) {
 		allzero = false; break;
 	    }
@@ -1759,19 +1758,7 @@ SEXP termsform(SEXP args)
 {
     args = CDR(args); // (called via .External)
 
-    /* Always fetch these values rather than trying to remember them
-       between calls.  The overhead is minimal. */
-
-    tildeSymbol = install("~");
-    plusSymbol  = install("+");
-    minusSymbol = install("-");
-    timesSymbol = install("*");
-    slashSymbol = install("/");
-    colonSymbol = install(":");
-    powerSymbol = install("^");
-    dotSymbol   = install(".");
-    parenSymbol = install("(");
-    inSymbol = install("%in%");
+    TermsState local = { 0 }, *state = &local;
 
     /* Do we have a model formula? <==> Check for unary or binary ~ */
 
@@ -1780,7 +1767,7 @@ SEXP termsform(SEXP args)
 	(length(CAR(args)) != 2 && length(CAR(args)) != 3))
 	error(_("argument is not a valid model"));
 
-    haveDot = false;
+    state->haveDot = false;
 
     SEXP ans = PROTECT(duplicate(CAR(args)));
 
@@ -1795,18 +1782,18 @@ SEXP termsform(SEXP args)
 	data = CAR(a);
     a = CDR(a);
     if (isNull(data) || isEnvironment(data))
-	framenames = R_NilValue;
+	state->framenames = R_NilValue;
     else if (isDataFrame(data))
-	framenames = getAttrib(data, R_NamesSymbol);
+	state->framenames = getAttrib(data, R_NamesSymbol);
     else
 	error(_("'data' argument is of the wrong type"));
-    PROTECT_WITH_INDEX(framenames, &vpi);
+    PROTECT_WITH_INDEX(state->framenames, &state->vpi);
 
     bool hadFrameNames = false;
-    if (framenames != R_NilValue) {
-	if(length(framenames)) hadFrameNames = true;
+    if (state->framenames != R_NilValue) {
+	if(length(state->framenames)) hadFrameNames = true;
 	if (length(CAR(args)) == 3)
-	    CheckRHS(CADR(CAR(args)));
+	    CheckRHS(state, CADR(CAR(args)));
     }
 
     /* Preserve term order? */
@@ -1826,29 +1813,29 @@ SEXP termsform(SEXP args)
      * You can evaluate it to get the model variables or use substitute
      * and then pull the result apart to get the variable names. */
 
-    intercept = true;
-    parity = true;
-    response = false;
-    PROTECT(varlist = LCONS(install("list"), R_NilValue));
+    state->intercept = true;
+    state->parity = true;
+    state->response = false;
+    PROTECT(state->varlist = LCONS(install("list"), R_NilValue));
 #ifdef DEBUG_terms
-    n_xVars = 0; // the nesting level of ExtractVars()
+    state->n_xVars = 0; // the nesting level of ExtractVars()
     Rprintf("termsform(): calling ExtractVars(CAR(args), 1), where\n CAR(args)='%s'\n",
 	    CHAR(STRING_ELT(deparse1line(CAR(args), 0), 0)));
 #endif
-    ExtractVars(CAR(args));
+    ExtractVars(state, CAR(args));
     //^^^^^^^^^ fills the 'varlist' = attr(<terms>, "variables")
     UNPROTECT(1);
-    SETCAR(a, varlist);
+    SETCAR(a, state->varlist);
     SET_TAG(a, install("variables"));
     a = CDR(a);
 
-    int nvar = length(varlist) - 1; /* Number of variables in the formula */
+    int nvar = length(state->varlist) - 1; /* Number of variables in the formula */
 
     /* in allocating words need to allow for intercept term (PR#15735) */
-    nwords = nvar/WORDSIZE + 1; // global; used & incremented in EncodeVars()
+    state->nwords = nvar/WORDSIZE + 1;
 #ifdef DEBUG_terms
     Rprintf(" .. after ExtractVars(): ini. nvar = %d, nwords = %d;%sCalling EncodeVars():%s",
-	    nvar, nwords,
+	    nvar, state->nwords,
 	    "\n------------------\n",
 	    "\n------------------\n");
 #endif
@@ -1867,15 +1854,15 @@ SEXP termsform(SEXP args)
 
     /* FIXME: this is also the point where nesting needs to be taken care of. */
 
-    SEXP formula = PROTECT(EncodeVars(CAR(args)));
+    SEXP formula = PROTECT(EncodeVars(state, CAR(args)));
     //                     ^^^^^^^^^^
-    if(length(varlist) != nvar + 1) {
+    if(length(state->varlist) != nvar + 1) {
 	warning(_("'varlist' has changed (from nvar=%d) to new %d after EncodeVars() -- should no longer happen!"),
-		nvar, length(varlist) - 1);
-	nvar = length(varlist) - 1;
+		nvar, length(state->varlist) - 1);
+	nvar = length(state->varlist) - 1;
     }
 #ifdef DEBUG_terms
-    Rprintf("after EncodeVars(): final (nvar,nwords) = (%d,%d); formula 'L' =\n", nvar, nwords);
+    Rprintf("after EncodeVars(): final (nvar,nwords) = (%d,%d); formula 'L' =\n", nvar, state->nwords);
     // Show the content of formula  [[ Do we have integer(nwords) or just int.(1) ? ]]
     printPList(formula);
 #endif
@@ -1885,7 +1872,7 @@ SEXP termsform(SEXP args)
     SEXP v, call, varnames = PROTECT(allocVector(STRSXP, nvar));
     {
 	R_xlen_t i;
-	for (v = CDR(varlist), i = 0; v != R_NilValue; v = CDR(v))
+	for (v = CDR(state->varlist), i = 0; v != R_NilValue; v = CDR(v))
 	    SET_STRING_ELT(varnames, i++,
 			   STRING_ELT(deparse1line(CAR(v), 0), 0));
     }
@@ -1897,7 +1884,7 @@ SEXP termsform(SEXP args)
 
     /* first see if any of the variables are offsets */
     R_xlen_t k = 0;
-    for (R_xlen_t l = (R_xlen_t)response; l < nvar; l++)
+    for (R_xlen_t l = (R_xlen_t)state->response; l < nvar; l++)
 	if (!strncmp(CHAR(STRING_ELT(varnames, l)), "offset(", 7)) k++;
     if (k > 0) {
 #ifdef DEBUG_terms
@@ -1907,7 +1894,7 @@ SEXP termsform(SEXP args)
 	/* allocate the "offsets" attribute */
 	SETCAR(a, v = allocVector(INTSXP, k));
 	// FIXME: using R_xlen_t above but int here, as we assign to INTEGER(v)
-	for (int l = response, k = 0; l < nvar; l++)
+	for (int l = state->response, k = 0; l < nvar; l++)
 	    if (!strncmp(CHAR(STRING_ELT(varnames, l)), "offset(", 7))
 		INTEGER(v)[k++] = l + 1;
 	SET_TAG(a, install("offset"));
@@ -2007,7 +1994,7 @@ SEXP termsform(SEXP args)
 	int *pattn = INTEGER(pattern);
 	for (R_xlen_t i = 0; i < ((R_xlen_t) nterm) * nvar; i++)
 	    pattn[i] = 0;
-	SEXP term = PROTECT(AllocTerm());
+	SEXP term = PROTECT(AllocTerm(state));
 	R_xlen_t n_n = -1; // n = 0;  ==>  n_n = -1 + n*nvar = -1
 	for (call = formula; call != R_NilValue; call = CDR(call)) {
 #ifdef DEBUG_terms
@@ -2018,7 +2005,7 @@ SEXP termsform(SEXP args)
 #ifdef DEBUG_terms
 		    Rprintf(" var i=%d --> TermCode(., c., i, t.) {bit[i] := 0}\n", i);
 #endif
-		    pattn[i+n_n] = TermCode(formula, call, i, term);
+		    pattn[i+n_n] = TermCode(state, formula, call, i, term);
 #ifdef DEBUG_terms
 		    Rprintf(" => pattn[%d,%d] = %d\n", (n_n+1)/nvar, i, pattn[i+n_n]);
 #endif
@@ -2108,7 +2095,7 @@ SEXP termsform(SEXP args)
 	    SET_TAG(t, install(ss));
 	    SETCAR(t, allocVector(INTSXP, 0));
 	    R_xlen_t k = 0;
-	    for (v = CDR(varlist); v != R_NilValue; v = CDR(v)) {
+	    for (v = CDR(state->varlist); v != R_NilValue; v = CDR(v)) {
 		call = CAR(v);
 		if (TYPEOF(call) == LANGSXP && TYPEOF(CAR(call)) == SYMSXP &&
 		    !strcmp(CHAR(PRINTNAME(CAR(call))), ss))
@@ -2118,7 +2105,7 @@ SEXP termsform(SEXP args)
 		SETCAR(t, allocVector(INTSXP, k));
 		k = 0;
 		int l = 1;
-		for (v = CDR(varlist); v != R_NilValue; v = CDR(v)) {
+		for (v = CDR(state->varlist); v != R_NilValue; v = CDR(v)) {
 			call = CAR(v);
 			if (TYPEOF(call) == LANGSXP && TYPEOF(CAR(call)) == SYMSXP &&
 			    !strcmp(CHAR(PRINTNAME(CAR(call))), ss))
@@ -2139,15 +2126,15 @@ SEXP termsform(SEXP args)
     /* Step 6: Fix up the formula by substituting for dot, which should be
        the framenames joined by + */
 
-    if (haveDot) {
-	if(length(framenames)) {
+    if (state->haveDot) {
+	if(length(state->framenames)) {
 	    SEXP rhs;
 	    PROTECT_INDEX ind;
-	    PROTECT_WITH_INDEX(rhs = installTrChar(STRING_ELT(framenames, 0)),
+	    PROTECT_WITH_INDEX(rhs = installTrChar(STRING_ELT(state->framenames, 0)),
 			       &ind);
-	    for (R_xlen_t i = 1; i < LENGTH(framenames); i++) {
+	    for (R_xlen_t i = 1; i < LENGTH(state->framenames); i++) {
 		REPROTECT(rhs = lang3(plusSymbol, rhs,
-				      installTrChar(STRING_ELT(framenames, i))),
+				      installTrChar(STRING_ELT(state->framenames, i))),
 			  ind);
 	    }
 	    if (!isNull(CADDR(ans)))
@@ -2171,11 +2158,11 @@ SEXP termsform(SEXP args)
     SET_TAG(a, install("order"));
     a = CDR(a);
 
-    SETCAR(a, ScalarInteger((int)intercept));
+    SETCAR(a, ScalarInteger((int)state->intercept));
     SET_TAG(a, install("intercept"));
     a = CDR(a);
 
-    SETCAR(a, ScalarInteger((int)response));
+    SETCAR(a, ScalarInteger((int)state->response));
     SET_TAG(a, install("response"));
     a = CDR(a);
 

@@ -2803,11 +2803,17 @@ attribute_hidden void InitMemory(void)
    is traced by the collector. */
 void *vmaxget(void)
 {
+#ifdef R_LIVE_OWNER
+    if (R_live) return R_live_api.scratch_top();
+#endif
     return (void *) R_VStack;
 }
 
 void vmaxset(const void *ovmax)
 {
+#ifdef R_LIVE_OWNER
+    if (R_live) { R_live_api.scratch_reset(ovmax); return; }
+#endif
     R_VStack = (SEXP) ovmax;
 }
 
@@ -4543,6 +4549,11 @@ attribute_hidden
 void (MARK_ASSIGNMENT_CALL)(SEXP x) { MARK_ASSIGNMENT_CALL(CHK(x)); }
 
 void (SET_ATTRIB)(SEXP x, SEXP v) {
+#ifdef R_LIVE_OWNER
+    if (R_live) { R_live_api.set_attributes(x, v); return; }
+#elif defined(R_LIVE_HEAP)
+    if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify shared attributes");
+#endif
     if(TYPEOF(v) != LISTSXP && TYPEOF(v) != NILSXP)
 	error("value of 'SET_ATTRIB' must be a pairlist or NULL, not a '%s'",
 	      R_typeToChar(v));
@@ -4550,7 +4561,14 @@ void (SET_ATTRIB)(SEXP x, SEXP v) {
     CHECK_OLD_TO_NEW(x, v);
     ATTRIB(x) = v;
 }
-void (SET_OBJECT)(SEXP x, int v) { SET_OBJECT(CHK(x), v); }
+void (SET_OBJECT)(SEXP x, int v) {
+#ifdef R_LIVE_OWNER
+    if (R_live) { R_live_api.set_object_bit(x, v); return; }
+#elif defined(R_LIVE_HEAP)
+    if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify a shared object");
+#endif
+    SET_OBJECT(CHK(x), v);
+}
 //attribute_hidden
 void (SET_NAMED)(SEXP x, int v)
 {

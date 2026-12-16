@@ -18,6 +18,7 @@
  */
 
 /* auxiliary */
+void InitModelSymbols(void);
 SEXP getListElement(SEXP list, char *str);
 
 /* Declarations for .Call entry points */

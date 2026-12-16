@@ -365,6 +365,9 @@ SEXP deparse1line_ex(SEXP call, bool abbrev, int opts)
 // used in bind.c builtin.c coerce.c match.c relop.c
 SEXP deparse1line(SEXP call, bool abbrev)
 {
+#ifdef R_LIVE_OWNER
+    if (R_live) return R_live_api.one_line(call, abbrev);
+#endif
     return deparse1line_ex(call, abbrev, SIMPLEDEPARSE);
 }
 

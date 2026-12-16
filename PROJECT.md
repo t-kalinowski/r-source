@@ -564,8 +564,19 @@ returned formula keeps its local frame and sees later changes in its
 enclosing environment. A borrowed formula keeps the original environment.
 Namespace tests, `apply`, `mapply`, `Map` and `forceAndCall` run through
 the worker evaluator, including S3 length dispatch without a shared
-writable primitive cache. Both detectors passed. The next barrier in
-the table and model workloads is the native `.External` boundary.
+writable primitive cache. Both detectors passed.
+
+The stats DLL now computes `terms()` on the direct path. The formula
+operators are session symbols installed at DLL initialization. One C
+stack frame owns each expansion's variables, frame names, protection
+index, bit width and flags, including recursive expansion. The C entry
+points for scratch storage, translation, symbol creation, deparsing,
+attributes and duplicate detection use the caller's interpreter.
+[live-terms.R](tests/native-thread/live-terms.R) passed Helgrind and
+Memcheck, including 70 columns and private GC torture. A separate
+comparison of 303 formulas in both term orders produced identical
+serialized results on stock R, the serial branch and four workers.
+Model frames next require callbacks from `.External2` into worker R.
 
 An explicit `environment<-` call in the session retargeted a formula
 already passed to a job. The replacement now copies a borrowed formula

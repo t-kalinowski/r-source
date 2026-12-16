@@ -100,6 +100,9 @@ static void *private_data(SEXP x)
 attribute_hidden const RLiveAPI R_live_api = {
     .push = Rf_protect, .pop = Rf_unprotect, .allocate = Rf_allocVector,
     .scratch = R_alloc, .named = Rf_mkNamed, .integer_scalar = Rf_ScalarInteger,
+    .scratch_top = vmaxget, .scratch_reset = vmaxset,
+    .intern_string = Rf_installTrChar, .native_string = Rf_translateChar,
+    .utf8_string = Rf_translateCharUTF8, .one_line = Rf_deparse1line,
     .string_scalar = Rf_ScalarString, .string = Rf_mkString, .intern = R_live_intern,
     .as_logical = Rf_asLogical, .as_char = Rf_asChar,
     .push_index = R_ProtectWithIndex, .replace_index = R_Reprotect,
@@ -117,9 +120,11 @@ attribute_hidden const RLiveAPI R_live_api = {
     .read_string = STRING_ELT, .write_string = SET_STRING_ELT,
     .copy_attributes = SHALLOW_DUPLICATE_ATTRIB, .get_attribute = Rf_getAttrib,
     .set_attribute = set_private_attribute, .rows = Rf_nrows, .cols = Rf_ncols,
+    .set_attributes = SET_ATTRIB, .set_object_bit = SET_OBJECT,
     .object_length = Rf_length, .vector_length = LENGTH, .size = XLENGTH,
     .element = VECTOR_ELT, .set_element = SET_VECTOR_ELT,
     .pair = Rf_cons, .set_car = SETCAR, .set_cdr = SETCDR, .set_tag = SET_TAG,
+    .pair_to_vector = Rf_PairToVectorList, .duplicates = Rf_duplicated,
     .raise_error = R_live_error, .raise_warning = R_live_warning,
     .fail = R_live_fail, .interrupt = R_CheckUserInterrupt,
     .check_stack = R_CheckStack2

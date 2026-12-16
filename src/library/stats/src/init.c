@@ -341,6 +341,7 @@ static const R_FortranMethodDef FortEntries[] = {
 #define EXTDEF(name, n)  {#name, (DL_FUNC) &name, n}
 const R_ExternalMethodDef attribute_visible R_ThreadSharedExternalMethods_v1[] = {
     EXTDEF(compcases, -1),
+    EXTDEF(termsform, 5),
     {NULL, NULL, 0}
 };
 
@@ -368,6 +369,7 @@ static const R_ExternalMethodDef ExtEntries[] = {
 
 void attribute_visible R_init_stats(DllInfo *dll)
 {
+    InitModelSymbols();
     R_registerRoutines(dll, CEntries, CallEntries, FortEntries, ExtEntries);
     R_useDynamicSymbols(dll, FALSE);
     R_forceSymbols(dll, TRUE);

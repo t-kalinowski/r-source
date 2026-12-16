@@ -1832,6 +1832,9 @@ static const char *copyAndFreeStringBuffer(R_StringBuffer *cbuff)
    R_alloc stack */
 const char *translateChar(SEXP x)
 {
+#ifdef R_LIVE_OWNER
+    if (R_live) return R_live_api.native_string(x);
+#endif
     CHECK_CHARSXP(x);
     nttype_t t = needsTranslation(x);
     const char *ans = CHAR(x);
@@ -1876,6 +1879,9 @@ const char *translateCharFP2(SEXP x)
 
 SEXP installTrChar(SEXP x)
 {
+#ifdef R_LIVE_OWNER
+    if (R_live) return R_live_api.intern_string(x);
+#endif
     CHECK_CHARSXP(x);
     nttype_t t = needsTranslation(x);
     if (t == NT_NONE) return installNoTrChar(x);
@@ -2010,6 +2016,9 @@ next_char:
    R_alloc stack */
 const char *translateCharUTF8(SEXP x)
 {
+#ifdef R_LIVE_OWNER
+    if (R_live) return R_live_api.utf8_string(x);
+#endif
     CHECK_CHARSXP(x);
     nttype_t t = needsTranslationUTF8(x);
     const char *ans = CHAR(x);

@@ -28,12 +28,18 @@ typedef struct {
     void (*replace_index)(SEXP, PROTECT_INDEX);
     SEXP (*allocate)(SEXPTYPE, R_xlen_t);
     char *(*scratch)(size_t, int);
+    void *(*scratch_top)(void);
+    void (*scratch_reset)(const void *);
     SEXP (*matrix)(SEXPTYPE, int, int);
     SEXP (*named)(SEXPTYPE, const char **);
     SEXP (*integer_scalar)(int);
     SEXP (*string_scalar)(SEXP);
     SEXP (*string)(const char *);
     SEXP (*intern)(const char *, int, cetype_t);
+    SEXP (*intern_string)(SEXP);
+    const char *(*native_string)(SEXP);
+    const char *(*utf8_string)(SEXP);
+    SEXP (*one_line)(SEXP, bool);
     SEXP (*real_scalar)(double);
     int (*as_integer)(SEXP);
     int (*as_logical)(SEXP);
@@ -50,6 +56,8 @@ typedef struct {
     void (*copy_attributes)(SEXP, SEXP);
     SEXP (*get_attribute)(SEXP, SEXP);
     SEXP (*set_attribute)(SEXP, SEXP, SEXP);
+    void (*set_attributes)(SEXP, SEXP);
+    void (*set_object_bit)(SEXP, int);
     int (*rows)(SEXP);
     int (*cols)(SEXP);
     R_len_t (*object_length)(SEXP);
@@ -73,6 +81,8 @@ typedef struct {
     void (*write_string)(SEXP, R_xlen_t, SEXP);
     SEXP (*set_element)(SEXP, R_xlen_t, SEXP);
     SEXP (*pair)(SEXP, SEXP);
+    SEXP (*pair_to_vector)(SEXP);
+    SEXP (*duplicates)(SEXP, Rboolean);
     SEXP (*set_car)(SEXP, SEXP);
     SEXP (*set_cdr)(SEXP, SEXP);
     void (*set_tag)(SEXP, SEXP);

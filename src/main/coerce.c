@@ -373,6 +373,9 @@ static SEXP StringFromRaw(Rbyte x, int *warn)
 
 SEXP PairToVectorList(SEXP x)
 {
+#ifdef R_LIVE_OWNER
+    if (R_live) return R_live_api.pair_to_vector(x);
+#endif
     SEXP xptr, xnew, xnames;
     int i, len = 0, named = 0;
     for (xptr = x ; xptr != R_NilValue ; xptr = CDR(xptr)) {
