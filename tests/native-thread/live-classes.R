@@ -24,4 +24,45 @@ local <- function() {
     attributes(e)
 }
 stopifnot(identical(wait(background(local)), local()))
-cat("Worker condition constructors, attributes and copying passed\n")
+
+# A borrowed condition retains its extra field and is never retagged in place.
+err <- errorCondition("borrowed", origin = e, class = "custom",
+                      call = quote(fetch(x)))
+f <- background(stop, err)
+for (i in 1:2) {
+    got <- tryCatch(wait(f), custom = identity, error = identity)
+    stopifnot(inherits(got, "custom"), inherits(got, "thread_error"),
+              identical(conditionMessage(got), "borrowed"),
+              identical(conditionCall(got), quote(fetch(x))),
+              identical(got$origin, e), !inherits(err, "thread_error"))
+}
+
+# A calling handler sees each condition exactly once. An exiting handler
+# receives the original object, without a future class.
+handle <- function(i) {
+    log <- character()
+    note <- function(c) log <<- c(log, conditionMessage(c))
+    value <- tryCatch(withCallingHandlers({
+        signalCondition(simpleCondition("note"))
+        warning(warningCondition("inexact", class = "precision", index = i))
+        stop(errorCondition("problem", class = "bad_value", index = i))
+    }, condition = function(c) {
+        note(c)
+        if (inherits(c, "precision")) invokeRestart("muffleWarning")
+    }), bad_value = identity)
+    list(log, value)
+}
+for (fn in list(handle, compiler::cmpfun(handle)))
+    stopifnot(identical(mtlapply(1:12, fn), lapply(1:12, fn)))
+
+warn <- warningCondition("borrowed", origin = e, class = "custom_warning")
+f <- background(warning, warn)
+seen <- list()
+withCallingHandlers(wait(f), custom_warning = function(w) {
+    seen[[length(seen) + 1L]] <<- w
+    invokeRestart("muffleWarning")
+})
+stopifnot(identical(seen, list(warn)), identical(wait(f), "borrowed"))
+recover <- function(i) withRestarts(invokeRestart("retry", i), retry = function(x) x + 1L)
+stopifnot(identical(wait(background(recover, 41L)), 42L))
+cat("Worker condition constructors, typed signalling, restarts and copying passed\n")

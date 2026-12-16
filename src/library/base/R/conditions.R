@@ -328,8 +328,9 @@ withRestarts <- function(expr, ...) {
 
 .signalSimpleWarning <- function(msg, call)
     withRestarts({
-           .Internal(.signalCondition(simpleWarning(msg, call), msg, call))
-           .Internal(.dfltWarn(msg, call))
+           cond <- simpleWarning(msg, call)
+           .Internal(.signalCondition(cond, msg, call))
+           .Internal(.dfltWarn(msg, call, cond))
         }, muffleWarning = function() NULL)
 
 .handleSimpleError <- function(h, msg, call)

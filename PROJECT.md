@@ -308,7 +308,19 @@ with another promise never authorizes the new expression.
 implicit classes, cold base methods, delayed replacements and changing
 parents. Helgrind and Memcheck reported zero errors. `NextMethod`,
 nondefault `R_USEMETHOD_FORWARD_LOCALS` and S4 dispatch remain outside
-this path. Typed signalling still needs the default condition handlers.
+this path.
+
+**Typed conditions.** `stop` and `warning` now pass the original
+condition to their internal default handlers after signalling it.
+Workers preserve its fields across unwind and publication. An
+unhandled worker error must be a list with a scalar message first.
+Worker restart targets must be private environments. The expanded
+constructor test covers signalling, local handlers, named restarts
+and repeated waits on a borrowed condition. Both detectors pass.
+The existing `conditions.R` and `warnings.R` pass in both modes.
+The full suite exposed a separate startup regression after adding
+thread-local caches. The eighth isolated evaluator exhausted static
+TLS on this host.
 
 The expression, node and protection stack overflow conditions are the
 immutable objects preserved by the session at startup. Worker copies of

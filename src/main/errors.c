@@ -2108,10 +2108,19 @@ attribute_hidden SEXP do_dfltWarn(SEXP call, SEXP op, SEXP args, SEXP rho)
 
     if (TYPEOF(CAR(args)) != STRSXP || LENGTH(CAR(args)) != 1)
 	error(_("bad error message"));
+#ifdef R_LIVE_HEAP
+    /* The R caller has already signalled the condition and offered
+       muffleWarning. Queue only the unhandled warning. */
+    SEXP cond = CADDR(args);
+    if (!inherits(cond, "condition")) error("invalid warning condition");
+    RLiveContext *ctx = R_live->context;
+    ctx->warnings = CONS(cond, ctx->warnings);
+#else
     const char *msg = translateChar(STRING_ELT(CAR(args), 0));
     SEXP ecall = CADR(args);
 
     warningcall_dflt(ecall, "%s", msg);
+#endif
     return R_NilValue;
 }
 
@@ -2121,10 +2130,20 @@ NORET attribute_hidden SEXP do_dfltStop(SEXP call, SEXP op, SEXP args, SEXP rho)
 
     if (TYPEOF(CAR(args)) != STRSXP || LENGTH(CAR(args)) != 1)
 	error(_("bad error message"));
+#ifdef R_LIVE_HEAP
+    /* Handlers have run. Unwind with the original condition, including
+       any extra fields, just as for an error signalled from C. */
+    SEXP cond = CADDR(args);
+    if (TYPEOF(cond) != VECSXP || !inherits(cond, "condition") ||
+        XLENGTH(cond) < 1 || !isScalarString(VECTOR_ELT(cond, 0)))
+        error("a worker error must be a list with a message as its first field");
+    R_jumpctxt(R_ToplevelContext, 0, cond);
+#else
     const char *msg = translateChar(STRING_ELT(CAR(args), 0));
     SEXP ecall = CADR(args);
 
     errorcall_dflt(ecall, "%s", msg);
+#endif
 }
 
 
@@ -2168,6 +2187,11 @@ attribute_hidden SEXP do_addRestart(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
     CHECK_RESTART(CAR(args));
+#ifdef R_LIVE_HEAP
+    SEXP exit = VECTOR_ELT(CAR(args), 1);
+    if (TYPEOF(exit) != ENVSXP || R_LIVE_FOREIGN(exit))
+        R_live_fail("a worker restart requires a private environment");
+#endif
     R_RestartStack = CONS(CAR(args), R_RestartStack);
     return R_NilValue;
 }

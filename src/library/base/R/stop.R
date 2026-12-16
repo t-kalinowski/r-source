@@ -25,7 +25,7 @@ stop <- function(..., call. = TRUE, domain = NULL)
         message <- conditionMessage(cond)
         call <- conditionCall(cond)
         .Internal(.signalCondition(cond, message, call))
-        .Internal(.dfltStop(message, call))
+        .Internal(.dfltStop(message, call, cond))
     } else
         .Internal(stop(call., .makeMessage(..., domain = domain)))
 }
@@ -102,7 +102,7 @@ warning <- function(..., call. = TRUE, immediate. = FALSE,
         call <- conditionCall(cond)
         withRestarts({
                 .Internal(.signalCondition(cond, message, call))
-                .Internal(.dfltWarn(message, call))
+                .Internal(.dfltWarn(message, call, cond))
             }, muffleWarning = function() NULL) #**** allow simpler form??
         invisible(message)
     } else
