@@ -62,6 +62,7 @@ static const R_CMethodDef CEntries[]  = {
 #define SHARED_DPQ(n, name) CALLDEF_MATH##n##_1(d##name), \
     CALLDEF_MATH##n##_2(p##name), CALLDEF_MATH##n##_2(q##name)
 const R_CallMethodDef attribute_visible R_ThreadSharedMethods_v1[] = {
+    CALLDEF(Cdqrls, 4),
     CALLDEF(cor, 4),
     CALLDEF(cov, 4),
     SHARED_DPQ(2, chisq),

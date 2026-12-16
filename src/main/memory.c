@@ -2813,6 +2813,9 @@ void vmaxset(const void *ovmax)
 
 char *R_alloc(size_t nelem, int eltsize)
 {
+#ifdef R_LIVE_OWNER
+    if (R_live) return R_live_api.scratch(nelem, eltsize);
+#endif
     R_size_t size = nelem * eltsize;
     /* doubles are a precaution against integer overflow on 32-bit */
     double dsize = (double) nelem * eltsize;
@@ -4827,6 +4830,9 @@ int *(INTEGER)(SEXP x) {
 }
 
 const int *(INTEGER_RO)(SEXP x) {
+#ifdef R_LIVE_OWNER
+    if (R_live) return R_live_api.read_integer(x);
+#endif
     if(TYPEOF(x) != INTSXP && TYPEOF(x) != LGLSXP)
 	error("%s() can only be applied to a '%s', not a '%s'",
 	      "INTEGER", "integer", R_typeToChar(x));

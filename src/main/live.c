@@ -77,12 +77,14 @@ static SEXP set_private_attribute(SEXP x, SEXP name, SEXP value)
    only selects one of the session's immutable constants. */
 attribute_hidden const RLiveAPI R_live_api = {
     .push = Rf_protect, .pop = Rf_unprotect, .allocate = Rf_allocVector,
+    .scratch = R_alloc, .named = Rf_mkNamed, .integer_scalar = Rf_ScalarInteger,
     .push_index = R_ProtectWithIndex, .replace_index = R_Reprotect,
     .as_real = Rf_asReal, .uniform = unif_rand,
     .matrix = Rf_allocMatrix, .real_scalar = Rf_ScalarReal,
     .as_integer = Rf_asInteger, .as_bool = Rf_asBool,
     .is_numeric = Rf_isNumeric, .is_factor = Rf_isFactor, .is_matrix = Rf_isMatrix,
     .coerce = Rf_coerceVector, .copy_object = Rf_duplicate,
+    .copy_shallow = Rf_shallow_duplicate, .read_integer = INTEGER_RO,
     .copy_attributes = SHALLOW_DUPLICATE_ATTRIB, .get_attribute = Rf_getAttrib,
     .set_attribute = set_private_attribute, .rows = Rf_nrows, .cols = Rf_ncols,
     .object_length = Rf_length, .vector_length = LENGTH, .size = XLENGTH,

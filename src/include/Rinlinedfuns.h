@@ -1060,6 +1060,9 @@ INLINE_FUN SEXP ScalarLogical(int x)
 
 INLINE_FUN SEXP ScalarInteger(int x)
 {
+#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
+    if (R_live) return R_live_api.integer_scalar(x);
+#endif
     SEXP ans = allocVector(INTSXP, 1);
     SET_SCALAR_IVAL(ans, x);
     return ans;
@@ -1137,6 +1140,9 @@ INLINE_FUN Rboolean isVectorizable(SEXP s)
  */
 INLINE_FUN SEXP mkNamed(SEXPTYPE TYP, const char **names)
 {
+#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
+    if (R_live) return R_live_api.named(TYP, names);
+#endif
     SEXP ans, nms;
     R_xlen_t i, n;
 

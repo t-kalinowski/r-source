@@ -438,11 +438,12 @@ that the routine and its dependencies are reentrant in the same DLL.
 The supported R API is deliberately small.
 
 * Use `PROTECT`, `UNPROTECT`, `PROTECT_WITH_INDEX`, `REPROTECT`,
-  `Rf_allocVector`, `Rf_allocMatrix`,
-  `Rf_duplicate`, `Rf_ScalarReal` and `Rf_ScalarLogical` to construct
-  ordinary vectors and lists.
+  `Rf_allocVector`, `Rf_allocMatrix`, `Rf_mkNamed`, `Rf_duplicate`,
+  `Rf_shallow_duplicate`, `Rf_ScalarReal`, `Rf_ScalarInteger` and
+  `Rf_ScalarLogical` to construct ordinary vectors and lists.
+  `R_alloc` supplies scratch space for the duration of the call.
 * Use `XLENGTH`, `LENGTH`, `Rf_length`, `Rf_asInteger`, `Rf_asReal`, `Rf_asBool`,
-  `VECTOR_ELT`, `Rf_getAttrib` and `REAL_RO` for reads. The matrix
+  `VECTOR_ELT`, `Rf_getAttrib`, `INTEGER_RO` and `REAL_RO` for reads. The matrix
   code uses `Rf_isFactor`, `Rf_isNull`, `Rf_isMatrix`, `Rf_nrows`
   and `Rf_ncols`. Use `REAL`, `INTEGER`, `LOGICAL`, `Rf_setAttrib`
   and `SET_VECTOR_ELT` only on private output vectors.
@@ -464,6 +465,7 @@ quantile calls except the signed-rank and Wilcoxon families, which
 maintain mutable global tables. Its covariance and correlation
 code uses the public API to reach the worker's own protection stack.
 This supports `var`, `sd` and Pearson covariance and correlation.
+The QR solver in `.lm.fit`, `lm.fit` and `lm.wfit` uses private work arrays.
 After `set.seed()` in the job, the registered generators draw from a
 private stream. This includes normal, uniform, Poisson, binomial,
 gamma and multinomial draws. `GetRNGstate`, `unif_rand`, `norm_rand` and

@@ -27,7 +27,10 @@ typedef struct {
     void (*push_index)(SEXP, PROTECT_INDEX *);
     void (*replace_index)(SEXP, PROTECT_INDEX);
     SEXP (*allocate)(SEXPTYPE, R_xlen_t);
+    char *(*scratch)(size_t, int);
     SEXP (*matrix)(SEXPTYPE, int, int);
+    SEXP (*named)(SEXPTYPE, const char **);
+    SEXP (*integer_scalar)(int);
     SEXP (*real_scalar)(double);
     int (*as_integer)(SEXP);
     double (*as_real)(SEXP);
@@ -38,6 +41,7 @@ typedef struct {
     Rboolean (*is_matrix)(SEXP);
     SEXP (*coerce)(SEXP, SEXPTYPE);
     SEXP (*copy_object)(SEXP);
+    SEXP (*copy_shallow)(SEXP);
     void (*copy_attributes)(SEXP, SEXP);
     SEXP (*get_attribute)(SEXP, SEXP);
     SEXP (*set_attribute)(SEXP, SEXP, SEXP);
@@ -47,6 +51,7 @@ typedef struct {
     int (*vector_length)(SEXP);
     R_xlen_t (*size)(SEXP);
     const double *(*read_real)(SEXP);
+    const int *(*read_integer)(SEXP);
     double *(*write_real)(SEXP);
     int *(*write_integer)(SEXP);
     int *(*write_logical)(SEXP);

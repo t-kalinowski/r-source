@@ -968,7 +968,7 @@ each created 36,000 vectors, collected privately and transferred
 handlers, cooperative cancellation and rejected writes through `REAL`
 and `SET_VECTOR_ELT`. Memcheck and Helgrind reported zero errors.
 The first bundled user is [stats](src/library/stats/src/init.c).
-Its 21 registered density, probability and quantile routines use
+Its registered density, probability and quantile routines use
 numeric tests, coercion and attribute copying through the same table.
 [live-stats.R](tests/native-thread/live-stats.R) exercises interpreted
 and compiled callers with compact, empty, logical, missing and named
@@ -983,6 +983,14 @@ the session protection stack. It now uses the public R headers.
 storage, dimensions and attribute access. Both detectors passed the
 expanded statistics test and the stock package's rejected writes
 through `INTEGER`, `LOGICAL`, `Rf_setAttrib` and `SHALLOW_DUPLICATE_ATTRIB`.
+
+The [QR solver](src/library/stats/src/lm.c) reads shared dimensions with
+`INTEGER_RO`, makes private copies for Fortran to overwrite and uses
+the active interpreter's `R_alloc` stack for scratch space. Both
+`.Call` paths restore that stack on return. [live-regression.R](tests/native-thread/live-regression.R)
+compares `.lm.fit`, `lm.fit` and `lm.wfit` for rank-deficient designs,
+multiple responses and zero weights. It also checks a compact response
+under private GC torture. Memcheck and Helgrind reported zero errors.
 
 All 1,256 stock exports keep their symbol types. Both routing symbols
 are hidden. Package authors must audit every transitive R API call.

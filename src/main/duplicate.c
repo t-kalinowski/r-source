@@ -155,6 +155,9 @@ SEXP duplicate(SEXP s){
 
 SEXP shallow_duplicate(SEXP s)
 {
+#ifdef R_LIVE_OWNER
+    if (R_live) return R_live_api.copy_shallow(s);
+#endif
     SEXP t;
 
 #ifdef R_PROFILING
