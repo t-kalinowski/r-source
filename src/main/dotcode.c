@@ -886,6 +886,12 @@ attribute_hidden void R_live_authorize_call(RLiveJob *job)
     const R_CallMethodDef *methods = thread_methods(dll->handle, "R_ThreadSharedMethods_v1");
     if (thread_method(methods, call->name, call->numArgs) != call->fun) return;
 
+    R_live_retain_dll(job, dll);
+    job->routine = call->fun;
+}
+
+attribute_hidden void R_live_retain_dll(RLiveJob *job, DllInfo *dll)
+{
     size_t n = job->library_count;
     size_t i = 0;
     while (i < n && job->libraries[i] != dll) ++i;
@@ -896,7 +902,6 @@ attribute_hidden void R_live_authorize_call(RLiveJob *job)
         libs[job->library_count++] = dll;
     }
     ++job->native_calls;
-    job->routine = call->fun;
 }
 #endif
 #endif

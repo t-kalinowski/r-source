@@ -46,6 +46,8 @@ typedef void *HINSTANCE;
 #include <Defn.h>
 #include <R_ext/Rdynload.h>
 int R_moduleCdynload(const char *module, int local, int now);
+attribute_hidden DllInfo *R_loadModule(const char *module, int local, int now);
+attribute_hidden void R_lapack_unload(DllInfo *dll);
 
   /*
      A name-routine pair.

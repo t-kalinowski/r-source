@@ -1049,6 +1049,10 @@ attribute_hidden void R_live_resolve(void *data)
         R_live_authorize_call(job);
         return;
     }
+    if (job->mode == LIVE_LAPACK) {
+        R_live_lapack(job);
+        return;
+    }
 #ifdef USE_ICU
     if (job->mode == LIVE_COLLATION) {
         R_live_collation(job);
@@ -5170,6 +5174,8 @@ SEXP mkCharLenCE(const char *name, int len, cetype_t enc)
 {
 #ifdef R_LIVE_HEAP
     if (R_live) return R_live_intern(name, len, enc);
+#elif defined(R_LIVE_OWNER)
+    if (R_live) return R_live_api.intern(name, len, enc);
 #endif
     SEXP cval, chain;
     unsigned int hashcode;

@@ -24,6 +24,9 @@
 # include <config.h>
 #endif
 
+/* Use the public entry points for protection, allocation and data access
+   so a registered worker uses its own stack and heap in this module. */
+#define NO_RINLINEDFUNS
 #include <Defn.h>
 #include <ctype.h>  /* for toupper */
 #include <limits.h> /* for PATH_MAX */
@@ -110,8 +113,8 @@ static char La_valid_uplo(const char *uplostr)
 static SEXP La_svd(SEXP jobu, SEXP x, SEXP s, SEXP u, SEXP vt)
 {
     if (!isString(jobu)) error(_("'%s' must be a character string"), "jobu");
-    int *xdims = INTEGER(coerceVector(getAttrib(x, R_DimSymbol), INTSXP)),
-	n = xdims[0], p = xdims[1], nprot = 2;
+    const int *xdims = INTEGER_RO(coerceVector(getAttrib(x, R_DimSymbol), INTSXP));
+    int n = xdims[0], p = xdims[1], nprot = 2;
 
     /* work on a copy of x  */
     double *xvals;
@@ -125,10 +128,10 @@ static SEXP La_svd(SEXP jobu, SEXP x, SEXP s, SEXP u, SEXP vt)
 
     SEXP dims = getAttrib(u, R_DimSymbol);
     if (TYPEOF(dims) != INTSXP) error("non-integer dim(u)");
-    int ldu = INTEGER(dims)[0];
+    int ldu = INTEGER_RO(dims)[0];
     dims = getAttrib(vt, R_DimSymbol);
     if (TYPEOF(dims) != INTSXP) error("non-integer dim(vt)");
-    int ldvt = INTEGER(dims)[0];
+    int ldvt = INTEGER_RO(dims)[0];
     double tmp;
     /* min(n,p) large is implausible, but cast to be sure */
     int *iwork= (int *) R_alloc(8*(size_t)(n < p ? n : p), sizeof(int));
@@ -165,7 +168,8 @@ static SEXP La_svd(SEXP jobu, SEXP x, SEXP s, SEXP u, SEXP vt)
 /* Real, symmetric case of eigen */
 static SEXP La_rs(SEXP x, SEXP only_values)
 {
-    int *xdims, n, lwork, info = 0, ov;
+    const int *xdims;
+    int n, lwork, info = 0, ov;
     char jobv[2] = "U", uplo[2] = "L", range[2] = "A";
     SEXP z = R_NilValue;
     double *work, *rx, *rvalues, tmp, *rz = NULL;
@@ -176,7 +180,7 @@ static SEXP La_rs(SEXP x, SEXP only_values)
     int il = 0, iu = 0, *isuppz;
     /* il and iu are unused if range='a', but clang-21 warns */
 
-    xdims = INTEGER(coerceVector(getAttrib(x, R_DimSymbol), INTSXP));
+    xdims = INTEGER_RO(coerceVector(getAttrib(x, R_DimSymbol), INTSXP));
     n = xdims[0];
     if (n != xdims[1]) error(_("'x' must be a square numeric matrix"));
     ov = asLogical(only_values);
@@ -265,11 +269,12 @@ static SEXP unscramble(const double* imaginary, int n,
 static SEXP La_rg(SEXP x, SEXP only_values)
 {
     bool vectors, complexValues;
-    int i, n, lwork, info, *xdims, ov;
+    const int *xdims;
+    int i, n, lwork, info, ov;
     double *work, *wR, *wI, *left, *right, *xvals, tmp;
     char jobVL[2] = "N", jobVR[2] = "N";
 
-    xdims = INTEGER(coerceVector(getAttrib(x, R_DimSymbol), INTSXP));
+    xdims = INTEGER_RO(coerceVector(getAttrib(x, R_DimSymbol), INTSXP));
     n = xdims[0];
     if (n != xdims[1])
 	error(_("'x' must be a square numeric matrix"));
@@ -345,7 +350,8 @@ static SEXP La_rg(SEXP x, SEXP only_values)
 /* norm() except for 2-norm */
 static SEXP La_dlange(SEXP A, SEXP type)
 {
-    int *xdims, m, n, nprot = 1;
+    const int *xdims;
+    int m, n, nprot = 1;
     double *work = NULL;
     char typNorm[] = {'\0', '\0'};
 
@@ -355,7 +361,7 @@ static SEXP La_dlange(SEXP A, SEXP type)
 	A = PROTECT(coerceVector(A, REALSXP)); nprot++;
     }
 
-    xdims = INTEGER(coerceVector(getAttrib(A, R_DimSymbol), INTSXP));
+    xdims = INTEGER_RO(coerceVector(getAttrib(A, R_DimSymbol), INTSXP));
     m = xdims[0];
     n = xdims[1]; /* m x n  matrix {using Lapack naming convention} */
 
@@ -374,7 +380,8 @@ static SEXP La_dlange(SEXP A, SEXP type)
 /* Real case of rcond, for general matrices */
 static SEXP La_dgecon(SEXP A, SEXP norm)
 {
-    int *xdims, m, n, info, *iwork;
+    const int *xdims;
+    int m, n, info, *iwork;
     double anorm, *work;
     char typNorm[] = {'\0', '\0'};
 
@@ -382,7 +389,7 @@ static SEXP La_dgecon(SEXP A, SEXP norm)
     if (!isString(norm)) error(_("'%s' must be a character string"), "norm");
     A = PROTECT(isReal(A) ? duplicate(A) : coerceVector(A, REALSXP));
 
-    xdims = INTEGER(coerceVector(getAttrib(A, R_DimSymbol), INTSXP));
+    xdims = INTEGER_RO(coerceVector(getAttrib(A, R_DimSymbol), INTSXP));
     m = xdims[0]; n = xdims[1];
 
     typNorm[0] = La_rcond_type(CHAR(asChar(norm)));
@@ -425,7 +432,8 @@ static SEXP La_dgecon(SEXP A, SEXP norm)
  * uplo = "U" or uplo = "L" */
 static SEXP La_dtrcon3(SEXP A, SEXP norm, SEXP uplo)
 {
-    int *xdims, n, nprot = 0, info;
+    const int *xdims;
+    int n, nprot = 0, info;
     char typNorm[] = {'\0', '\0'};
     char uploC[]   = {'\0', '\0'};
 
@@ -436,7 +444,7 @@ static SEXP La_dtrcon3(SEXP A, SEXP norm, SEXP uplo)
 	nprot++;
 	A = PROTECT(coerceVector(A, REALSXP));
     }
-    xdims = INTEGER(coerceVector(getAttrib(A, R_DimSymbol), INTSXP));
+    xdims = INTEGER_RO(coerceVector(getAttrib(A, R_DimSymbol), INTSXP));
     n = xdims[0];
     if(n != xdims[1]) {
 	UNPROTECT(nprot);
@@ -463,7 +471,8 @@ static SEXP La_dtrcon3(SEXP A, SEXP norm, SEXP uplo)
 /* hardcoded  uplo = "U" -- using only upper triangular entries */
 static SEXP La_dtrcon(SEXP A, SEXP norm)
 {
-    int *xdims, n, nprot = 0, info;
+    const int *xdims;
+    int n, nprot = 0, info;
     char typNorm[] = {'\0', '\0'};
 
     if (!isMatrix(A)) error(_("'%s' must be a numeric matrix"), "A");
@@ -472,7 +481,7 @@ static SEXP La_dtrcon(SEXP A, SEXP norm)
 	nprot++;
 	A = PROTECT(coerceVector(A, REALSXP));
     }
-    xdims = INTEGER(coerceVector(getAttrib(A, R_DimSymbol), INTSXP));
+    xdims = INTEGER_RO(coerceVector(getAttrib(A, R_DimSymbol), INTSXP));
     n = xdims[0];
     if(n != xdims[1]) {
 	UNPROTECT(nprot);
@@ -499,7 +508,8 @@ static SEXP La_dtrcon(SEXP A, SEXP norm)
 static SEXP La_zlange(SEXP A, SEXP type)
 {
 #ifdef HAVE_FORTRAN_DOUBLE_COMPLEX
-    int *xdims, m, n;
+    const int *xdims;
+    int m, n;
     double *work = NULL;
     char typNorm[] = {'\0', '\0'};
 
@@ -507,7 +517,7 @@ static SEXP La_zlange(SEXP A, SEXP type)
 	error(_("'%s' must be a complex matrix"), "A");
     if (!isString(type)) error(_("'%s' must be a character string"), "type");
 
-    xdims = INTEGER(coerceVector(getAttrib(A, R_DimSymbol), INTSXP));
+    xdims = INTEGER_RO(coerceVector(getAttrib(A, R_DimSymbol), INTSXP));
     m = xdims[0];
     n = xdims[1]; /* m x n  matrix {using Lapack naming convention} */
 
@@ -532,14 +542,15 @@ static SEXP La_zgecon(SEXP A, SEXP norm)
 {
 #ifdef HAVE_FORTRAN_DOUBLE_COMPLEX
     Rcomplex *avals; /* copy of A, to be modified */
-    int *dims, n, info;
+    const int *dims;
+    int n, info;
     double anorm, *rwork;
     char typNorm[] = {'\0', '\0'};
 
     if (!isString(norm)) error(_("'%s' must be a character string"), "norm");
     if (!(isMatrix(A) && isComplex(A)))
 	error(_("'%s' must be a complex matrix"), "A");
-    dims = INTEGER(coerceVector(getAttrib(A, R_DimSymbol), INTSXP));
+    dims = INTEGER_RO(coerceVector(getAttrib(A, R_DimSymbol), INTSXP));
     n = dims[0];
     if(n != dims[1]) error(_("'A' must be a *square* matrix"));
 
@@ -588,13 +599,14 @@ static SEXP La_ztrcon(SEXP A, SEXP norm)
 {
 #ifdef HAVE_FORTRAN_DOUBLE_COMPLEX
     SEXP val;
-    int *dims, n, info;
+    const int *dims;
+    int n, info;
     char typNorm[] = {'\0', '\0'};
 
     if (!isString(norm)) error(_("'%s' must be a character string"), "norm");
     if (!(isMatrix(A) && isComplex(A)))
 	error(_("'%s' must be a complex matrix"), "A");
-    dims = INTEGER(coerceVector(getAttrib(A, R_DimSymbol), INTSXP));
+    dims = INTEGER_RO(coerceVector(getAttrib(A, R_DimSymbol), INTSXP));
     n = dims[0];
     if(n != dims[1])
 	error(_("'A' must be a *square* matrix"));
@@ -622,7 +634,8 @@ static SEXP La_ztrcon3(SEXP A, SEXP norm, SEXP uplo)
 {
 #ifdef HAVE_FORTRAN_DOUBLE_COMPLEX
     SEXP val;
-    int *dims, n, info;
+    const int *dims;
+    int n, info;
     char typNorm[] = {'\0', '\0'};
     char uploC[]   = {'\0', '\0'};
 
@@ -630,7 +643,7 @@ static SEXP La_ztrcon3(SEXP A, SEXP norm, SEXP uplo)
 	error(_("'%s' must be a complex matrix"), "A");
     if (!isString(norm)) error(_("'%s' must be a character string"), "norm");
     if (!isString(uplo)) error(_("'%s' must be a character string"), "uplo");
-    dims = INTEGER(coerceVector(getAttrib(A, R_DimSymbol), INTSXP));
+    dims = INTEGER_RO(coerceVector(getAttrib(A, R_DimSymbol), INTSXP));
     n = dims[0];
     if(n != dims[1])
 	error(_("'A' must be a *square* matrix"));
@@ -659,12 +672,13 @@ static SEXP La_ztrcon3(SEXP A, SEXP norm, SEXP uplo)
 static SEXP La_solve_cmplx(SEXP A, SEXP Bin, SEXP tolin)
 {
 #ifdef HAVE_FORTRAN_DOUBLE_COMPLEX
-    int n, p, info, *ipiv, *Adims, *Bdims;
+    const int *Adims, *Bdims;
+    int n, p, info, *ipiv;
     Rcomplex *avals;
     SEXP B, Adn, Bdn;
 
     if (!isMatrix(A)) error(_("'%s' must be a complex matrix"), "a");
-    Adims = INTEGER(coerceVector(getAttrib(A, R_DimSymbol), INTSXP));
+    Adims = INTEGER_RO(coerceVector(getAttrib(A, R_DimSymbol), INTSXP));
     n = Adims[0];
     if(n == 0) error(_("'a' is 0-diml"));
     size_t nl = n;
@@ -673,7 +687,7 @@ static SEXP La_solve_cmplx(SEXP A, SEXP Bin, SEXP tolin)
     Adn = getAttrib(A, R_DimNamesSymbol);
 
     if (isMatrix(Bin)) {
-	Bdims = INTEGER(coerceVector(getAttrib(Bin, R_DimSymbol), INTSXP));
+	Bdims = INTEGER_RO(coerceVector(getAttrib(Bin, R_DimSymbol), INTSXP));
 	p = Bdims[1];
 	if(p == 0) error(_("no right-hand side in 'b'"));
 	int p2 = Bdims[0];
@@ -747,14 +761,15 @@ static SEXP La_solve_cmplx(SEXP A, SEXP Bin, SEXP tolin)
 static SEXP La_qr_cmplx(SEXP Ain)
 {
 #ifdef HAVE_FORTRAN_DOUBLE_COMPLEX
-    int i, m, n, *Adims, info, lwork;
+    const int *Adims;
+    int i, m, n, info, lwork;
     Rcomplex *work, tmp;
     double *rwork;
 
     if (!(isMatrix(Ain) && isComplex(Ain)))
 	error(_("'%s' must be a complex matrix"), "a");
     SEXP Adn = getAttrib(Ain, R_DimNamesSymbol);
-    Adims = INTEGER(coerceVector(getAttrib(Ain, R_DimSymbol), INTSXP));
+    Adims = INTEGER_RO(coerceVector(getAttrib(Ain, R_DimSymbol), INTSXP));
     m = Adims[0]; n = Adims[1];
     SEXP A = PROTECT(allocMatrix(CPLXSXP, m, n));
     Memcpy(COMPLEX(A), COMPLEX_RO(Ain), (size_t)m * n);
@@ -807,7 +822,8 @@ static SEXP La_qr_cmplx(SEXP Ain)
 static SEXP qr_coef_cmplx(SEXP Q, SEXP Bin)
 {
 #ifdef HAVE_FORTRAN_DOUBLE_COMPLEX
-    int n, nrhs, lwork, info, k, *Bdims;
+    const int *Bdims;
+    int n, nrhs, lwork, info, k;
     SEXP B, qr = VECTOR_ELT(Q, 0), tau = VECTOR_ELT(Q, 2);
     Rcomplex *work, tmp;
 
@@ -817,8 +833,8 @@ static SEXP qr_coef_cmplx(SEXP Q, SEXP Bin)
     if (!isComplex(Bin)) B = PROTECT(coerceVector(Bin, CPLXSXP));
     else B = PROTECT(duplicate(Bin));
 
-    n = INTEGER(coerceVector(getAttrib(qr, R_DimSymbol), INTSXP))[0];
-    Bdims = INTEGER(coerceVector(getAttrib(Bin, R_DimSymbol), INTSXP));
+    n = INTEGER_RO(coerceVector(getAttrib(qr, R_DimSymbol), INTSXP))[0];
+    Bdims = INTEGER_RO(coerceVector(getAttrib(Bin, R_DimSymbol), INTSXP));
     if(Bdims[0] != n)
 	error(_("right-hand side should have %d not %d rows"), n, Bdims[0]);
     nrhs = Bdims[1];
@@ -852,7 +868,8 @@ static SEXP qr_coef_cmplx(SEXP Q, SEXP Bin)
 static SEXP qr_qy_cmplx(SEXP Q, SEXP Bin, SEXP trans)
 {
 #ifdef HAVE_FORTRAN_DOUBLE_COMPLEX
-    int n, nrhs, lwork, info, k, *Bdims, tr;
+    const int *Bdims;
+    int n, nrhs, lwork, info, k, tr;
     SEXP B, qr = VECTOR_ELT(Q, 0), tau = VECTOR_ELT(Q, 2);
     Rcomplex *work, tmp;
 
@@ -865,8 +882,8 @@ static SEXP qr_qy_cmplx(SEXP Q, SEXP Bin, SEXP trans)
     /* Bin is already complex. Coercing to the same type would give
        zunmqr a writable alias of the caller's matrix. */
     B = PROTECT(duplicate(Bin));
-    n = INTEGER(coerceVector(getAttrib(qr, R_DimSymbol), INTSXP))[0];
-    Bdims = INTEGER(coerceVector(getAttrib(B, R_DimSymbol), INTSXP));
+    n = INTEGER_RO(coerceVector(getAttrib(qr, R_DimSymbol), INTSXP))[0];
+    Bdims = INTEGER_RO(coerceVector(getAttrib(B, R_DimSymbol), INTSXP));
     if(Bdims[0] != n)
 	error(_("right-hand side should have %d not %d rows"), n, Bdims[0]);
     nrhs = Bdims[1];
@@ -895,7 +912,7 @@ static SEXP La_svd_cmplx(SEXP jobu, SEXP x, SEXP s, SEXP u, SEXP v)
 {
 #ifdef HAVE_FORTRAN_DOUBLE_COMPLEX
     if (!isString(jobu)) error(_("'%s' must be a character string"), "jobu");
-    int *xdims = INTEGER(coerceVector(getAttrib(x, R_DimSymbol), INTSXP));
+    const int *xdims = INTEGER_RO(coerceVector(getAttrib(x, R_DimSymbol), INTSXP));
     int n = xdims[0], p = xdims[1];
     const char *jz = CHAR(STRING_ELT(jobu, 0));
 
@@ -922,10 +939,10 @@ static SEXP La_svd_cmplx(SEXP jobu, SEXP x, SEXP s, SEXP u, SEXP v)
     int ldu, ldv;
     SEXP dims = getAttrib(u, R_DimSymbol);
     if (TYPEOF(dims) != INTSXP) error("non-integer dims");
-    ldu = INTEGER(dims)[0];
+    ldu = INTEGER_RO(dims)[0];
     dims = getAttrib(v, R_DimSymbol);
     if (TYPEOF(dims) != INTSXP) error("non-integer dims");
-    ldv = INTEGER(dims)[0];
+    ldv = INTEGER_RO(dims)[0];
     F77_CALL(zgesdd)(jz, &n, &p, xvals, &n, REAL(s),
 		     COMPLEX(u), &ldu, COMPLEX(v), &ldv,
 		     &tmp, &lwork, rwork, iwork, &info FCONE);
@@ -960,12 +977,13 @@ static SEXP La_svd_cmplx(SEXP jobu, SEXP x, SEXP s, SEXP u, SEXP v)
 static SEXP La_rs_cmplx(SEXP xin, SEXP only_values)
 {
 #ifdef HAVE_FORTRAN_DOUBLE_COMPLEX
-    int *xdims, n, lwork, info, ov;
+    const int *xdims;
+    int n, lwork, info, ov;
     char jobv[2] = "N", uplo[2] = "L";
     Rcomplex *work, *rx, tmp;
     double *rwork, *rvalues;
 
-    xdims = INTEGER(coerceVector(getAttrib(xin, R_DimSymbol), INTSXP));
+    xdims = INTEGER_RO(coerceVector(getAttrib(xin, R_DimSymbol), INTSXP));
     n = xdims[0];
     if (n != xdims[1]) error(_("'x' must be a square complex matrix"));
     ov = asLogical(only_values);
@@ -1017,13 +1035,14 @@ static SEXP La_rs_cmplx(SEXP xin, SEXP only_values)
 static SEXP La_rg_cmplx(SEXP x, SEXP only_values)
 {
 #ifdef HAVE_FORTRAN_DOUBLE_COMPLEX
-    int  n, lwork, info, *xdims, ov;
+    const int *xdims;
+    int n, lwork, info, ov;
     Rcomplex *work, *left, *right, *xvals, tmp;
     double *rwork;
     char jobVL[2] = "N", jobVR[2] = "N";
     SEXP ret, nm, values, val = R_NilValue;
 
-    xdims = INTEGER(coerceVector(getAttrib(x, R_DimSymbol), INTSXP));
+    xdims = INTEGER_RO(coerceVector(getAttrib(x, R_DimSymbol), INTSXP));
     n = xdims[0];
     if (n != xdims[1]) error(_("'x' must be a square numeric matrix"));
 
@@ -1084,19 +1103,20 @@ static SEXP La_chol(SEXP A, SEXP pivot, SEXP stol)
     SEXP ans = PROTECT(isReal(A) ? duplicate(A): coerceVector(A, REALSXP));
     SEXP adims = getAttrib(A, R_DimSymbol);
     if (TYPEOF(adims) != INTSXP) error("non-integer dims");
-    int m = INTEGER(adims)[0], n = INTEGER(adims)[1];
+    int m = INTEGER_RO(adims)[0], n = INTEGER_RO(adims)[1];
 
     if (m != n) error(_("'a' must be a square matrix"));
     if (m <= 0) error(_("'a' must have dims > 0"));
     size_t N = n;
+    double *out = REAL(ans);
     for (int j = 0; j < n; j++) 	/* zero the lower triangle */
-	for (int i = j+1; i < n; i++) REAL(ans)[i + N * j] = 0.;
+	for (int i = j+1; i < n; i++) out[i + N * j] = 0.;
 
     int piv = asInteger(pivot);
     if (piv != 0 && piv != 1) error("invalid '%s' value", "pivot");
     if(!piv) {
 	int info;
-	F77_CALL(dpotrf)("U", &m, REAL(ans), &m, &info FCONE);
+	F77_CALL(dpotrf)("U", &m, out, &m, &info FCONE);
 	if (info != 0) {
 	    if (info > 0)
 		error(_("the leading minor of order %d is not positive"),
@@ -1110,7 +1130,7 @@ static SEXP La_chol(SEXP A, SEXP pivot, SEXP stol)
 	int *ip = INTEGER(piv);
 	double *work = (double *) R_alloc(2 * (size_t)m, sizeof(double));
 	int rank, info;
-	F77_CALL(dpstrf)("U", &m, REAL(ans), &m, ip, &rank, &tol, work, &info
+	F77_CALL(dpstrf)("U", &m, out, &m, ip, &rank, &tol, work, &info
 			 FCONE);
 	if (info != 0) {
 	    if (info > 0)
@@ -1122,7 +1142,7 @@ static SEXP La_chol(SEXP A, SEXP pivot, SEXP stol)
  	/* zero remaining upper triangle if rank < m */
 	for (int j = rank ; j < m ; j++)
             for (int i = rank ; i <= j ; i++)
-                REAL(ans) [i + N * j] = 0. ;
+                out[i + N * j] = 0.;
 	setAttrib(ans, install("pivot"), piv);
 	SEXP s_rank = install("rank");
 	setAttrib(ans, s_rank, ScalarInteger(rank));
@@ -1158,7 +1178,7 @@ static SEXP La_chol2inv(SEXP A, SEXP size)
 	    SEXP adims = getAttrib(A, R_DimSymbol);
 	    if (TYPEOF(adims) != INTSXP) error("non-integer dims");
 	    Amat = PROTECT(coerceVector(A, REALSXP)); nprot++;
-	    m = INTEGER(adims)[0]; n = INTEGER(adims)[1];
+	    m = INTEGER_RO(adims)[0]; n = INTEGER_RO(adims)[1];
 	} else error(_("'%s' must be a numeric matrix"), "a");
 
 	if (sz > n) { UNPROTECT(nprot); error(_("'size' cannot exceed ncol(x) = %d"), n); }
@@ -1166,12 +1186,13 @@ static SEXP La_chol2inv(SEXP A, SEXP size)
 	ans = PROTECT(allocMatrix(REALSXP, sz, sz)); nprot++;
 	size_t M = m, SZ = sz;
 	const double *input = REAL_RO(Amat);
+	double *out = REAL(ans);
 	for (int j = 0; j < sz; j++) {
 	    for (int i = 0; i <= j; i++)
-		REAL(ans)[i + j * SZ] = input[i + j * M];
+		out[i + j * SZ] = input[i + j * M];
 	}
 	int info;
-	F77_CALL(dpotri)("U", &sz, REAL(ans), &sz, &info FCONE);
+	F77_CALL(dpotri)("U", &sz, out, &sz, &info FCONE);
 	if (info != 0) {
 	    UNPROTECT(nprot);
 	    if (info > 0)
@@ -1182,7 +1203,7 @@ static SEXP La_chol2inv(SEXP A, SEXP size)
 	}
 	for (int j = 0; j < sz; j++)
 	    for (int i = j+1; i < sz; i++)
-		REAL(ans)[i + j * SZ] = REAL(ans)[j + i * SZ];
+		out[i + j * SZ] = out[j + i * SZ];
 	UNPROTECT(nprot);
 	return ans;
     }
@@ -1200,7 +1221,7 @@ static SEXP La_solve(SEXP A, SEXP Bin, SEXP tolin)
     if (!(isMatrix(A) &&
 	  (TYPEOF(A) == REALSXP || TYPEOF(A) == INTSXP || TYPEOF(A) == LGLSXP)))
 	error(_("'%s' must be a numeric matrix"), "a");
-    int *Adims = INTEGER(coerceVector(getAttrib(A, R_DimSymbol), INTSXP));
+    const int *Adims = INTEGER_RO(coerceVector(getAttrib(A, R_DimSymbol), INTSXP));
     n = Adims[0];
     if(n == 0) error(_("'a' is 0-diml"));
     size_t nl = n;
@@ -1209,7 +1230,7 @@ static SEXP La_solve(SEXP A, SEXP Bin, SEXP tolin)
     Adn = getAttrib(A, R_DimNamesSymbol);
 
     if (isMatrix(Bin)) {
-	int *Bdims = INTEGER(coerceVector(getAttrib(Bin, R_DimSymbol), INTSXP));
+	const int *Bdims = INTEGER_RO(coerceVector(getAttrib(Bin, R_DimSymbol), INTSXP));
 	p = Bdims[1];
 	if(p == 0) error(_("no right-hand side in 'b'"));
 	int p2 = Bdims[0];
@@ -1284,7 +1305,7 @@ static SEXP La_qr(SEXP Ain)
 
     if (!isMatrix(Ain)) error(_("'%s' must be a numeric matrix"), "a");
     SEXP Adn = getAttrib(Ain, R_DimNamesSymbol);
-    int *Adims = INTEGER(coerceVector(getAttrib(Ain, R_DimSymbol), INTSXP));
+    const int *Adims = INTEGER_RO(coerceVector(getAttrib(Ain, R_DimSymbol), INTSXP));
     m = Adims[0]; n = Adims[1];
     SEXP A;
     if (!isReal(Ain)) {
@@ -1343,8 +1364,8 @@ static SEXP qr_coef_real(SEXP Q, SEXP Bin)
 	qr  = VECTOR_ELT(Q, 0), // qr$qr
 	tau = VECTOR_ELT(Q, 2); // qr$qraux
     int k = LENGTH(tau),
-	n =      INTEGER(coerceVector(getAttrib(qr, R_DimSymbol), INTSXP))[0],
-	*Bdims = INTEGER(coerceVector(getAttrib(B,  R_DimSymbol), INTSXP));
+	n = INTEGER_RO(coerceVector(getAttrib(qr, R_DimSymbol), INTSXP))[0];
+    const int *Bdims = INTEGER_RO(coerceVector(getAttrib(B, R_DimSymbol), INTSXP));
     if(Bdims[0] != n)
 	error(_("right-hand side should have %d not %d rows"), n, Bdims[0]);
     int nrhs = Bdims[1],
@@ -1374,7 +1395,8 @@ static SEXP qr_coef_real(SEXP Q, SEXP Bin)
 /* Real case of qr.qy and qr.aty */
 static SEXP qr_qy_real(SEXP Q, SEXP Bin, SEXP trans)
 {
-    int n, nrhs, k, *Bdims, tr;
+    const int *Bdims;
+    int n, nrhs, k, tr;
     SEXP B, qr = VECTOR_ELT(Q, 0), tau = VECTOR_ELT(Q, 2);
     double *work, tmp;
 
@@ -1384,8 +1406,8 @@ static SEXP qr_qy_real(SEXP Q, SEXP Bin, SEXP trans)
     if(tr == NA_LOGICAL) error(_("invalid '%s' argument"), "trans");
 
     B = PROTECT(isReal(Bin) ? duplicate(Bin) : coerceVector(Bin, REALSXP));
-    n = INTEGER(coerceVector(getAttrib(qr, R_DimSymbol), INTSXP))[0];
-    Bdims = INTEGER(coerceVector(getAttrib(B, R_DimSymbol), INTSXP));
+    n = INTEGER_RO(coerceVector(getAttrib(qr, R_DimSymbol), INTSXP))[0];
+    Bdims = INTEGER_RO(coerceVector(getAttrib(B, R_DimSymbol), INTSXP));
     if(Bdims[0] != n)
 	error(_("right-hand side should have %d not %d rows"), n, Bdims[0]);
     nrhs = Bdims[1];
@@ -1415,7 +1437,7 @@ static SEXP det_ge_real(SEXP Ain, SEXP logarithm)
     if (!isMatrix(Ain)) error(_("'%s' must be a numeric matrix"), "a");
     if (useLog == NA_LOGICAL) error(_("argument 'logarithm' must be logical"));
     SEXP A = PROTECT(isReal(Ain) ? duplicate(Ain): coerceVector(Ain, REALSXP));
-    int *Adims = INTEGER(coerceVector(getAttrib(Ain, R_DimSymbol), INTSXP));
+    const int *Adims = INTEGER_RO(coerceVector(getAttrib(Ain, R_DimSymbol), INTSXP));
     int n = Adims[0];
     if (Adims[1] != n) error(_("'a' must be a square matrix"));
     int *jpvt = (int *) R_alloc(n, sizeof(int));
@@ -1577,12 +1599,10 @@ static SEXP mod_do_lapack(SEXP call, SEXP op, SEXP args, SEXP env)
 #include <Rmodules/Rlapack.h>
 #include <R_ext/Rdynload.h>
 
+R_LapackRoutines attribute_visible R_ThreadSharedLapack_v1 = {mod_do_lapack};
+
 void
 R_init_lapack(DllInfo *info)
 {
-    R_LapackRoutines *tmp;
-    tmp = R_Calloc(1, R_LapackRoutines);
-
-    tmp->do_lapack = mod_do_lapack;
-    R_setLapackRoutines(tmp);
+    R_setLapackRoutines(&R_ThreadSharedLapack_v1);
 }

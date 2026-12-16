@@ -4722,6 +4722,9 @@ const char *(R_CHAR)(SEXP x) {
 }
 
 SEXP (STRING_ELT)(SEXP x, R_xlen_t i) {
+#ifdef R_LIVE_OWNER
+    if (R_live) return R_live_api.read_string(x, i);
+#endif
     if(TYPEOF(x) != STRSXP)
 	error("%s() can only be applied to a '%s', not a '%s'",
 	      "STRING_ELT", "character vector", R_typeToChar(x));
@@ -4921,6 +4924,11 @@ const SEXP *(VECTOR_PTR_RO)(SEXP x) {
 }
 
 void (SET_STRING_ELT)(SEXP x, R_xlen_t i, SEXP v) {
+#ifdef R_LIVE_OWNER
+    if (R_live) { R_live_api.write_string(x, i, v); return; }
+#elif defined(R_LIVE_HEAP)
+    if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify a shared object");
+#endif
     if(TYPEOF(CHK(x)) != STRSXP)
 	error("%s() can only be applied to a '%s', not a '%s'",
 	      "SET_STRING_ELT", "character vector", R_typeToChar(x));

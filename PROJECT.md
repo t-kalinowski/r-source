@@ -1023,6 +1023,18 @@ compares `.lm.fit`, `lm.fit` and `lm.wfit` for rank-deficient designs,
 multiple responses and zero weights. It also checks a compact response
 under private GC torture. Memcheck and Helgrind reported zero errors.
 
+The session [loads LAPACK](src/main/lapack.c) on a worker's first
+request. It checks the installed dispatch table against the audited
+module's export and pins the DLL until publication. Applying a shared
+QR factorization uses private reflectors on either thread because some
+implementations overwrite them temporarily. [live-lapack.R](tests/native-thread/live-lapack.R)
+checks real and complex solves, decompositions, concurrent QR reuse,
+error recovery, blocked unload and subsequent unload and reload. Both
+detectors passed with bundled LAPACK. In a serial comparison of 1,500
+80-by-80 factorizations, hoisting output pointer access out of the
+element loops brought Cholesky back to about 120 ms on both builds.
+External BLAS and LAPACK implementations still need separate testing.
+
 All 1,256 stock exports keep their symbol types. Both routing symbols
 are hidden. Package authors must audit every transitive R API call.
 Unlisted functions may still enter session code. Mutable exported

@@ -25,37 +25,91 @@
 #include <Rdynpriv.h>
 #include <Rmodules/Rlapack.h>
 
+#ifndef R_LIVE_HEAP
 static R_LapackRoutines *ptr;
-
+static DllInfo *module;
 
 static int initialized = 0;
 
 static void La_Init(void)
 {
-    int res = R_moduleCdynload("lapack", 1, 1); // -> ../modules/lapack/Lapack.c
+    module = R_loadModule("lapack", 1, 1); // -> ../modules/lapack/Lapack.c
     initialized = -1;
-    if(!res) return;
-    if(!ptr->do_lapack)
+    if(!module) return;
+    if(!ptr || !ptr->do_lapack)
 	error(_("LAPACK routines cannot be accessed in module"));
     initialized = 1;
     return;
 }
+
+attribute_hidden void R_lapack_unload(DllInfo *dll)
+{
+    if (dll == module) {
+        module = NULL;
+        ptr = NULL;
+        initialized = 0;
+    }
+}
+
+#ifdef R_LIVE_OWNER
+#include <dlfcn.h>
+/* A module built by stock R inlines the session's protection stack.
+   Require the installed dispatch table to be the audited one. */
+attribute_hidden void R_live_lapack(RLiveJob *job)
+{
+    if (!initialized) La_Init();
+    if (initialized < 1 || !ptr ||
+        dlsym(module->handle, "R_ThreadSharedLapack_v1") != ptr) {
+        job->failure = "LAPACK module does not support shared-heap workers";
+        return;
+    }
+    R_live_retain_dll(job, module);
+    job->lapack = ptr->do_lapack;
+}
+#endif
+#endif
 
 
 attribute_hidden SEXP
 do_lapack(SEXP call, SEXP op, SEXP args, SEXP env)
 {
     checkArity(op, args);
-    if(!initialized) La_Init();
-    if(initialized > 0)
-	return (*ptr->do_lapack)(call, op, args, env);
-    else {
-	error(_("LAPACK routines cannot be loaded"));
-	return R_NilValue;
+#ifdef R_LIVE_HEAP
+    RLiveJob *job = R_live->job;
+    if (!job->lapack) {
+        job->mode = LIVE_LAPACK;
+        job->failure = NULL;
+        R_live_request(job);
+        R_live_checkpoint();
+        if (job->failure) R_live_fail("%s", job->failure);
     }
+    CCODE routine = job->lapack;
+    bool concurrent = true;
+#else
+    if(!initialized) La_Init();
+    if(initialized < 1)
+	error(_("LAPACK routines cannot be loaded"));
+    CCODE routine = ptr->do_lapack;
+# ifdef R_LIVE_OWNER
+    bool concurrent = R_live_jobs != 0;
+# else
+    bool concurrent = false;
+# endif
+#endif
+    /* Some implementations temporarily overwrite the reflectors when
+       applying Q. A factorization may be in use by another interpreter. */
+    int code = PRIMVAL(op);
+    if (concurrent && (code == 300 || code == 301 || code == 303 || code == 304)) {
+        SEXP q = PROTECT(duplicate(CAR(args)));
+        SEXP local = PROTECT(CONS(q, CDR(args)));
+        SEXP value = routine(call, op, local, env);
+        UNPROTECT(2);
+        return value;
+    }
+    return routine(call, op, args, env);
 }
 
-
+#ifndef R_LIVE_HEAP
 R_LapackRoutines *
 R_setLapackRoutines(R_LapackRoutines *routines)
 {
@@ -64,3 +118,4 @@ R_setLapackRoutines(R_LapackRoutines *routines)
     ptr = routines;
     return(tmp);
 }
+#endif

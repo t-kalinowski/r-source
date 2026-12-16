@@ -1324,6 +1324,8 @@ SEXP install(const char *name)
 {
 #ifdef R_LIVE_HEAP
     if (R_live) return R_live_intern(name, -1, CE_NATIVE);
+#elif defined(R_LIVE_OWNER)
+    if (R_live) return R_live_api.intern(name, -1, CE_NATIVE);
 #endif
     SEXP sym;
     int i, hashcode;

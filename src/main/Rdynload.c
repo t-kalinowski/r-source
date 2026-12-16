@@ -734,6 +734,7 @@ found:
 #endif
     R_reinit_altrep_classes(LoadedDLL[loc]);
     R_callDLLUnload(LoadedDLL[loc]);
+    R_lapack_unload(LoadedDLL[loc]);
     R_osDynSymbol->closeLibrary(LoadedDLL[loc]->handle);
     Rf_freeDllInfo(LoadedDLL[loc]);
 
@@ -1293,10 +1294,15 @@ attribute_hidden SEXP do_dynunload(SEXP call, SEXP op, SEXP args, SEXP env)
 
 int R_moduleCdynload(const char *module, int local, int now)
 {
+    return R_loadModule(module, local, now) != NULL;
+}
+
+attribute_hidden DllInfo *R_loadModule(const char *module, int local, int now)
+{
     char dllpath[R_PATH_MAX], *p = getenv("R_HOME");
     DllInfo *res;
 
-    if(!p) return 0;
+    if(!p) return NULL;
 #ifdef R_ARCH
     snprintf(dllpath, R_PATH_MAX, "%s%smodules%s%s%s%s%s", p, FILESEP, FILESEP,
 	     R_ARCH, FILESEP, module, SHLIB_EXT);
@@ -1308,7 +1314,7 @@ int R_moduleCdynload(const char *module, int local, int now)
     if(!res)
 	warning(_("unable to load shared object '%s':\n  %s"),
 		dllpath, DLLerror);
-    return res != NULL ? 1 : 0;
+    return res;
 }
 
 int R_cairoCdynload(int local, int now)

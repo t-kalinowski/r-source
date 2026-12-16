@@ -32,7 +32,7 @@ static const CCODE worker_primitives[] =
     do_envir, do_stop, do_dotsLength, do_dotsNames, do_dotsElt, do_lapply,
     do_isvector, do_typeof, do_inherits, do_asatomic, do_islistfactor,
     do_unlist, do_paste, do_sprintf, do_gettext, do_thread_wait, do_thread_status, do_names,
-    do_format, do_formatinfo, do_nchar, do_diag, do_isnan, do_isinfinite,
+    do_format, do_formatinfo, do_nchar, do_diag, do_isnan, do_isinfinite, do_lapack,
     do_parentframe, do_emptyenv, do_baseenv, do_globalenv, do_withVisible, do_c,
     do_missing, do_addCondHands, do_onexit, do_warning, do_getRestart, do_invokeRestart,
     do_match, do_logic3, do_attributes, do_attributesgets, do_nargs, do_parentenv,
@@ -75,11 +75,19 @@ static SEXP set_private_attribute(SEXP x, SEXP name, SEXP value)
     return setAttrib(x, name, value);
 }
 
+static void *private_data(SEXP x)
+{
+    if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify a shared object");
+    return DATAPTR(x);
+}
+
 /* The partial link binds each entry to the worker copy. ScalarLogical
    only selects one of the session's immutable constants. */
 attribute_hidden const RLiveAPI R_live_api = {
     .push = Rf_protect, .pop = Rf_unprotect, .allocate = Rf_allocVector,
     .scratch = R_alloc, .named = Rf_mkNamed, .integer_scalar = Rf_ScalarInteger,
+    .string_scalar = Rf_ScalarString, .string = Rf_mkString, .intern = R_live_intern,
+    .as_logical = Rf_asLogical, .as_char = Rf_asChar,
     .push_index = R_ProtectWithIndex, .replace_index = R_Reprotect,
     .as_real = Rf_asReal, .uniform = unif_rand,
     .matrix = Rf_allocMatrix, .real_scalar = Rf_ScalarReal,
@@ -87,6 +95,8 @@ attribute_hidden const RLiveAPI R_live_api = {
     .is_numeric = Rf_isNumeric, .is_factor = Rf_isFactor, .is_matrix = Rf_isMatrix,
     .coerce = Rf_coerceVector, .copy_object = Rf_duplicate,
     .copy_shallow = Rf_shallow_duplicate, .read_integer = INTEGER_RO,
+    .read_data = DATAPTR_RO, .write_data = private_data,
+    .read_string = STRING_ELT, .write_string = SET_STRING_ELT,
     .copy_attributes = SHALLOW_DUPLICATE_ATTRIB, .get_attribute = Rf_getAttrib,
     .set_attribute = set_private_attribute, .rows = Rf_nrows, .cols = Rf_ncols,
     .object_length = Rf_length, .vector_length = LENGTH, .size = XLENGTH,
@@ -197,6 +207,7 @@ static CCODE worker_entry(const FUNTAB *op)
            Bessel functions need the three-argument entry point here. */
         if (f == do_math2 && op->code >= 21 && op->code <= 23) return unsupported;
         if (f == do_math3 && op->code != 43 && op->code != 44) return unsupported;
+        if (f == do_lapack && op->code >= 1000) return unsupported; /* library probes */
         return f;
     }
     return unsupported;

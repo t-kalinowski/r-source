@@ -31,8 +31,13 @@ typedef struct {
     SEXP (*matrix)(SEXPTYPE, int, int);
     SEXP (*named)(SEXPTYPE, const char **);
     SEXP (*integer_scalar)(int);
+    SEXP (*string_scalar)(SEXP);
+    SEXP (*string)(const char *);
+    SEXP (*intern)(const char *, int, cetype_t);
     SEXP (*real_scalar)(double);
     int (*as_integer)(SEXP);
+    int (*as_logical)(SEXP);
+    SEXP (*as_char)(SEXP);
     double (*as_real)(SEXP);
     double (*uniform)(void);
     bool (*as_bool)(SEXP);
@@ -52,10 +57,14 @@ typedef struct {
     R_xlen_t (*size)(SEXP);
     const double *(*read_real)(SEXP);
     const int *(*read_integer)(SEXP);
+    const void *(*read_data)(SEXP);
+    void *(*write_data)(SEXP);
     double *(*write_real)(SEXP);
     int *(*write_integer)(SEXP);
     int *(*write_logical)(SEXP);
     SEXP (*element)(SEXP, R_xlen_t);
+    SEXP (*read_string)(SEXP, R_xlen_t);
+    void (*write_string)(SEXP, R_xlen_t, SEXP);
     SEXP (*set_element)(SEXP, R_xlen_t, SEXP);
     void (*raise_error)(SEXP, const char *, va_list) __attribute__((noreturn));
     void (*raise_warning)(SEXP, const char *, va_list);

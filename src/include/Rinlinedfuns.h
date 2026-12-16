@@ -128,6 +128,9 @@ SEXP CAR(SEXP e);
 #endif
 
 INLINE_FUN void *DATAPTR(SEXP x) {
+#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
+    if (R_live) return R_live_api.write_data(x);
+#endif
     CHKVEC(x);
     if (ALTREP(x))
 	return ALTVEC_DATAPTR(x);
@@ -146,6 +149,9 @@ INLINE_FUN void *DATAPTR(SEXP x) {
 }
 
 INLINE_FUN const void *DATAPTR_RO(SEXP x) {
+#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
+    if (R_live) return R_live_api.read_data(x);
+#endif
     CHKVEC(x);
     if (ALTREP(x))
 	return ALTVEC_DATAPTR_RO(x);
@@ -213,6 +219,9 @@ INLINE_FUN const Rbyte *RAW_OR_NULL(SEXP x) {
 
 INLINE_FUN R_xlen_t XLENGTH_EX(SEXP x)
 {
+#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
+    if (R_live) return R_live_api.size(x);
+#endif
     return ALTREP(x) ? ALTREP_LENGTH(x) : STDVEC_LENGTH(x);
 }
 
@@ -1087,6 +1096,9 @@ INLINE_FUN SEXP ScalarComplex(Rcomplex x)
 
 INLINE_FUN SEXP ScalarString(SEXP x)
 {
+#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
+    if (R_live) return R_live_api.string_scalar(x);
+#endif
     SEXP ans;
     PROTECT(x);
     ans = allocVector(STRSXP, (R_xlen_t)1);
@@ -1161,6 +1173,9 @@ INLINE_FUN SEXP mkNamed(SEXPTYPE TYP, const char **names)
 /* short cut for  ScalarString(mkChar(s)) : */
 INLINE_FUN SEXP mkString(const char *s)
 {
+#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
+    if (R_live) return R_live_api.string(s);
+#endif
     SEXP t;
 
     PROTECT(t = allocVector(STRSXP, (R_xlen_t)1));

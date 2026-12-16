@@ -476,6 +476,14 @@ gamma and multinomial draws. `GetRNGstate`, `unif_rand`, `norm_rand` and
 `PutRNGstate` use that stream. See
 [the registration table](../src/library/stats/src/init.c).
 
+Direct calls to `solve`, `svd`, `eigen`, `chol` and LAPACK QR use the
+session's [bundled module](../src/modules/lapack/Lapack.c). The session
+loads it on demand and verifies the module's worker dispatch table.
+An active job pins the DLL through publication. Applying Q copies the
+factorization during concurrent evaluation to protect shared reflectors.
+These tests used the bundled BLAS and LAPACK. Check reentrancy and
+thread counts separately when linking other implementations.
+
 Audit the entire call tree. Unlisted functions may still use session
 state. Do not retain R pointers beyond the call, hold a borrowed data
 pointer across a checkpoint, write to inputs, use mutable exported

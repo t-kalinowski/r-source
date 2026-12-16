@@ -1841,6 +1841,9 @@ attribute_hidden int asLogical2(SEXP x, int checking, SEXP call)
 
 int asLogical(SEXP x)
 {
+#ifdef R_LIVE_OWNER
+    if (R_live) return R_live_api.as_logical(x);
+#endif
     return asLogical2(x, /* checking = */ 0, R_NilValue);
 }
 

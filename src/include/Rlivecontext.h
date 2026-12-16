@@ -12,7 +12,7 @@ typedef enum {
     LIVE_FRAME_SIZE, LIVE_FRAME_NAMES, LIVE_ATTRIBUTES, LIVE_S4, LIVE_EXISTS,
     LIVE_SUBSTITUTE, LIVE_ENV_LOCKED, LIVE_BINDING_LOCKED, LIVE_BINDING_ACTIVE,
     LIVE_OPTION, LIVE_ATTRIBUTE_CELLS, LIVE_SAME_POINTER, LIVE_COLLATION,
-    LIVE_COMPARE_LANGUAGE, LIVE_DEPARSE_OP, LIVE_CHECK_COLON
+    LIVE_COMPARE_LANGUAGE, LIVE_DEPARSE_OP, LIVE_CHECK_COLON, LIVE_LAPACK
 } RLiveLookup;
 
 #ifdef R_LIVE_OWNER
@@ -23,6 +23,8 @@ extern attribute_hidden struct RCNTXT *R_live_writer;
 attribute_hidden int R_thread_host_wait(void (*)(void *), void *);
 attribute_hidden int R_live_dll_busy(DllInfo *);
 attribute_hidden void R_live_authorize_call(RLiveJob *);
+attribute_hidden void R_live_retain_dll(RLiveJob *, DllInfo *);
+attribute_hidden void R_live_lapack(RLiveJob *);
 attribute_hidden void R_live_collation(RLiveJob *);
 #endif
 
@@ -40,6 +42,7 @@ struct RLiveJob {
     DllInfo **libraries; /* membership and lifetime managed by the session */
     size_t library_count, native_calls;
     DL_FUNC routine;
+    CCODE lapack;
     char *message;
     size_t capacity;
     int expressions, map; /* a map keeps the caller's dots in roots[[3]] */

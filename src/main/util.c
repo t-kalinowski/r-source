@@ -141,6 +141,9 @@ const static char * const falsenames[] = {
 
 SEXP asChar(SEXP x)
 {
+#ifdef R_LIVE_OWNER
+    if (R_live) return R_live_api.as_char(x);
+#endif
 	if (isVectorAtomic(x) && XLENGTH(x) >= 1) {
 	    int w, d, e, wi, di, ei;
 	    char buf[MAXELTSIZE];  /* Probably 100 would suffice */
