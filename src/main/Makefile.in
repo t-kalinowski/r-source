@@ -57,7 +57,7 @@ OBJECTS = $(SOURCES_C:.c=.o) $(SOURCES_F:.f=.o) @LIBOBJS@ @ALLOCA@
 ifneq (,$(findstring linux,$(R_PLATFORM)))
 WORKER_SOURCES = altrep apply arithmetic array attrib bind builtin character coerce complex cum \
   context deparse dotcode dstruct duplicate envir errors eval format grep identical inlined lapack list live logic \
-  match memory names objects options paste platform print printutils qsort random relop RNG seq sort split subassign subscript subset summary \
+  mapply match memory names objects options paste platform print printutils qsort random relop RNG seq sort split subassign subscript subset summary \
   sprintf sysutils times unique util live-radix
 WORKER_OBJECTS = $(WORKER_SOURCES:%=%.worker.o)
 OBJECTS += evaluator.o

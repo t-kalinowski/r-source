@@ -555,6 +555,14 @@ state and a static buffer. The expanded [formatting test](tests/native-thread/li
 passed both detectors. The existing [text workload](tests/native-thread/text.R)
 also passes directly, including named quantiles and `tools::file_ext`.
 
+[live-formula.R](tests/native-thread/live-formula.R) checks that a
+returned formula keeps its local frame and sees later changes in its
+enclosing environment. A borrowed formula keeps the original environment.
+Namespace tests, `apply`, `mapply`, `Map` and `forceAndCall` run through
+the worker evaluator, including S3 length dispatch without a shared
+writable primitive cache. Both detectors passed. The next barrier in
+the table and model workloads is the native `.External` boundary.
+
 [live-messages.R](tests/native-thread/live-messages.R) also caught
 an indirect call into the session allocator. `inherits()` used the parser's
 `mkFalse` to allocate a logical scalar. Helgrind showed conflicts on
