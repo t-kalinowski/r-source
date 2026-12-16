@@ -130,6 +130,7 @@ attribute_hidden void R_live_adopt(RLiveHeap *, SEXP);
 attribute_hidden void R_live_mark_job(RLiveJob *, SEXP *);
 attribute_hidden void R_live_visit_roots(SEXP *);
 attribute_hidden int R_live_opcode(void *);
+attribute_hidden void R_live_init_bytecode(void);
 attribute_hidden void R_live_collect(void);
 attribute_hidden void R_live_finish_heap(SEXP);
 attribute_hidden void R_live_checkpoint(void);

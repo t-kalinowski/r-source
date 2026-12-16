@@ -277,12 +277,16 @@ the session's `bcEval_loop`. The worker's loop has different addresses.
 [`live_code`](src/main/eval.c#L7283) reads the session's initialized opcode
 table and substitutes worker addresses in a private copy of the instruction
 stream. It preserves operands, offsets and the shared constant pool. This
-needs no session request. A once-only initializer sets up the worker table.
+needs no session request. The session initializes the worker opcode
+table before starting any pool threads. This removes a `pthread_once`
+check from translation and makes the initialization order explicit to
+Helgrind.
 The invocation roots each translation alongside its source body.
 
 The worker checks the whole stream before executing its first instruction.
-Arithmetic, simple control flow, binding reads and ordinary assignments
-are eligible. Other bodies still use their R expression on the worker.
+Arithmetic, simple control flow, binding reads, ordinary assignments,
+closure construction, variadic calls and primitive calls through
+`PRIMFUN` are eligible. Other bodies use their R expression on the worker.
 There is no retry after an error. The bytecode binding cache can hold
 only private cells. Misses use the ordinary lexical resolver. The
 interrupt counter belongs to the invocation. Each nested body enters
@@ -292,7 +296,10 @@ frames and complex replacement off this path until audited.
 [live-bytecode.R](tests/native-thread/live-bytecode.R) verifies actual
 entries via `thread_info(job)[["bytecode"]]`, checks local collections
 under vector arithmetic, tests shared writes and cancels a compiled loop.
-Both Helgrind and Memcheck reported zero errors on the arithmetic loop.
+It also runs 12,000 nested compiled calls, forwards named arguments
+and verifies that a forbidden call in an unused argument is never
+forced. Both Helgrind and Memcheck reported zero errors on the
+expanded test.
 
 **Fixed-work comparison.** [direct-benchmark.R](tests/native-thread/direct-benchmark.R)
 runs twelve calls of 131,072 additions with an explicit weight. It uses
@@ -649,8 +656,8 @@ path, including compiled code.
 2. Stress the joint visitor during request handling and before adoption.
    Audit the path to a young session object
    before allowing the session to collect while workers run.
-3. Extend worker bytecode to ordinary closure calls. Keep native calls
-   and writes behind the same gates in both evaluators. Migrate
+3. Support immutable compact sequences without invoking shared ALTREP
+   methods or reading the session's mutable expansion cache. Migrate
    expressions, maps, dependencies and host loops
    with the [existing regression suite](tests/native-thread/README.md).
 

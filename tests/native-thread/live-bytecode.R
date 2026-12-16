@@ -36,6 +36,38 @@ for (job in jobs)
               thread_info(job)[["collections"]] > 0)
 stopifnot(identical(input, rep(1.25, 65536L)))
 
+# Each invocation can call a nested compiled body repeatedly. Named
+# arguments stay lazy, including the rejected primitive in the unused one.
+step <- compile(function(weight, unused) weight + 1)
+outer <- compile(function(n) {
+    total <- 0
+    for (i in seq_len(n))
+        total <- step(unused = .Call("never"), weight = total)
+    total
+})
+job <- background(outer, 12000L)
+invisible(gc())
+stopifnot(identical(wait(job), 12000), thread_info(job)[["bytecode"]] > 12000,
+          thread_info(job)[["collections"]] > 0)
+
+with_dots <- compile(function(x, ...) {
+    inner <- function(y, ...) list(y, ..1, ...)
+    inner(x + 1L, ...)
+})
+job <- background(with_dots, 41L, name = 12L)
+stopifnot(identical(wait(job), list(42L, 12L, name = 12L)),
+          thread_info(job)[["bytecode"]] >= 2)
+
+# An indirect primitive call and a compiled .Internal still go through
+# the worker gate. An error does not trigger re-execution on the session.
+indirect <- compile(function(fun) fun("unsupported"))
+settings <- compile(function() .Internal(options(worker_option = 123L)))
+for (job in list(background(indirect, .Call), background(settings))) {
+    stopifnot(inherits(tryCatch(wait(job), error = identity), "thread_error"),
+              thread_info(job)[["bytecode"]] > 0)
+}
+stopifnot(is.null(getOption("worker_option")))
+
 # Private binding cells can shadow names in the actual enclosing environment.
 weight <- 2.5
 read <- compile(function(n) {

@@ -1249,6 +1249,7 @@ static void initialize_pool(int count, int snapshot)
         addInputHandler(R_InputHandlers, notification_pipe[0], drain_notifications, XActivity);
         R_thread_main_native_barrier = native_barrier;
         R_thread_prepare_exit = shutdown_pool;
+        R_live_init_bytecode();
         pool_pid = getpid();
         pool_started = 1;
     }

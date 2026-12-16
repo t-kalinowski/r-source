@@ -3305,7 +3305,6 @@ EVAL_SYMBOL R_Subset2Sym;
 EVAL_SYMBOL R_Subassign2Sym;
 EVAL_SYMBOL R_DollarGetsSymbol;
 EVAL_SYMBOL R_AssignSym;
-#undef EVAL_SYMBOL
 
 attribute_hidden void R_initEvalSymbols(void)
 {
@@ -4600,21 +4599,13 @@ int DispatchGroup(const char* group, SEXP call, SEXP op, SEXP args, SEXP rho,
 static int R_bcVersion = 12;
 static int R_bcMinVersion = 9;
 
-/* Both opcode loops use the symbols interned once at session startup. */
-#ifdef R_LIVE_HEAP
-# define BC_SYMBOL extern attribute_hidden SEXP
-#elif defined(R_LIVE_OWNER)
-# define BC_SYMBOL attribute_hidden SEXP
-#else
-# define BC_SYMBOL static SEXP
-#endif
-BC_SYMBOL R_AddSym, R_SubSym, R_MulSym, R_DivSym, R_ExptSym, R_SqrtSym, R_ExpSym;
-BC_SYMBOL R_EqSym, R_NeSym, R_LtSym, R_LeSym, R_GeSym, R_GtSym;
-BC_SYMBOL R_AndSym, R_OrSym, R_NotSym, R_CSym, R_LogSym;
-BC_SYMBOL R_DotInternalSym, R_DotExternalSym, R_DotExternal2Sym;
-BC_SYMBOL R_DotExternalgraphicsSym, R_DotCallSym, R_DotCallgraphicsSym;
-BC_SYMBOL R_DotFortranSym, R_DotCSym;
-#undef BC_SYMBOL
+EVAL_SYMBOL R_AddSym, R_SubSym, R_MulSym, R_DivSym, R_ExptSym, R_SqrtSym, R_ExpSym;
+EVAL_SYMBOL R_EqSym, R_NeSym, R_LtSym, R_LeSym, R_GeSym, R_GtSym;
+EVAL_SYMBOL R_AndSym, R_OrSym, R_NotSym, R_CSym, R_LogSym;
+EVAL_SYMBOL R_DotInternalSym, R_DotExternalSym, R_DotExternal2Sym;
+EVAL_SYMBOL R_DotExternalgraphicsSym, R_DotCallSym, R_DotCallgraphicsSym;
+EVAL_SYMBOL R_DotFortranSym, R_DotCSym;
+#undef EVAL_SYMBOL
 
 /* R_ConstantsRegistry allows runtime detection of modification of compiler
    constants. It is a linked list of weak references. Each weak reference
@@ -7266,9 +7257,15 @@ attribute_hidden Rboolean R_BCVersionOK(SEXP s)
     return (version >= R_bcMinVersion && version <= R_bcVersion);
 }
 
-#if defined(R_LIVE_HEAP) && defined(THREADED_CODE)
-#include <pthread.h>
+#ifdef R_LIVE_HEAP
+/* Called by the session exactly once, before the first pthread starts. */
+attribute_hidden void R_live_init_bytecode(void)
+{
+    bcEval_init();
+}
+#endif
 
+#if defined(R_LIVE_HEAP) && defined(THREADED_CODE)
 /* Admit a complete instruction stream before executing any of it. Other
    bodies use their expression through the regular worker evaluator. */
 static Rboolean live_instruction(int op)
@@ -7283,6 +7280,14 @@ static Rboolean live_instruction(int op)
     case DIV_OP: case EXPT_OP: case SQRT_OP: case EXP_OP: case EQ_OP:
     case NE_OP: case LT_OP: case LE_OP: case GE_OP: case GT_OP:
     case AND_OP: case OR_OP: case NOT_OP:
+    /* CALL and CALLBUILTIN use PRIMFUN, which checks the actual target.
+       Closure calls enter applyClosure and validate each nested body. */
+    case GETFUN_OP: case GETGLOBFUN_OP: case GETBUILTIN_OP:
+    case GETINTLBUILTIN_OP: case CHECKFUN_OP: case MAKECLOSURE_OP:
+    case MAKEPROM_OP: case DOMISSING_OP: case SETTAG_OP: case DODOTS_OP:
+    case DDVAL_OP: case PUSHARG_OP: case PUSHCONSTARG_OP: case PUSHNULLARG_OP:
+    case PUSHTRUEARG_OP: case PUSHFALSEARG_OP: case CALL_OP:
+    case CALLBUILTIN_OP: case CALLSPECIAL_OP:
         return TRUE;
     default:
         return FALSE;
@@ -7298,8 +7303,6 @@ static SEXP live_code(SEXP body)
     for (SEXP p = c->codes; p != R_NilValue; p = CDDR(p))
         if (CAR(p) == body) return CADR(p);
 
-    static pthread_once_t once = PTHREAD_ONCE_INIT;
-    pthread_once(&once, bcEval_init);
     SEXP source = BCODE_CODE(body);
     int len = LENGTH(source);
     SEXP code = PROTECT(allocVector(INTSXP, len));
