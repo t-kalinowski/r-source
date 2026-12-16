@@ -137,6 +137,10 @@ python3 tests/native-thread/run-serial-comparison.py \
 
 The runner warms five ordinary R workloads and records two seven-sample
 batches per build in upstream/candidate/candidate/upstream order.
+Add `--idle-workers 4` to include two more candidate processes in the
+middle. Each starts a direct job on every worker, waits for them all
+and checks that the pool is idle before beginning the same serial work.
+The runner checks results against stock R across all modes.
 
 Run the separate snapshot benchmark with fresh processes for each pool size.
 

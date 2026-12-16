@@ -1075,27 +1075,27 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-During the design review I ran both R examples and all nine
-[`live-*.R` scripts](tests/native-thread) on the existing Linux/glibc
-build. All nine passed. Helgrind reported zero errors on
-`live-concurrent.R`, as did Memcheck on `live-publication.R` (leak checks
-off). [compare-symbols.py](tests/native-thread/compare-symbols.py) found
-all 1,256 stock dynamic symbols with unchanged symbol types and three
-additions. This checks neither structure layouts nor behavior. There
-was no rebuild or full suite in this review.
-
 **Current validation.** Fresh branch and stock builds use the same
 Linux/glibc shared-library configuration. The two fixture packages were
 built by stock R. Upstream `make check` passed on both builds at
 `a9a11e278a` with the same `tools` example note about `grid.Rnw`.
-At `3c776bc365`, [the serial comparison](tests/native-thread/run-serial-comparison.py)
-ran stock, candidate, candidate, stock in fresh processes. Candidate
-median elapsed time divided by stock across 14 warm repetitions was
-1.008 for arithmetic, 1.009 for closures, 1.005 for allocation, 0.985
-for vector arithmetic and 0.747 for environment lookup. Repeat before
-attributing the lookup difference to the runtime.
-The full [native-thread suite](tests/native-thread/run.sh) passed all
-108 checks at `650a3e2511`, including the optional CRAN binary and export
+At `c084f8b954`, [the serial comparison](tests/native-thread/run-serial-comparison.py)
+ran stock, candidate, candidate with four idle direct workers, then
+the reverse order. Each batch ran in a fresh process. The idle run
+checks that four distinct workers ran and the queue drained before
+timing. All 14 results per workload matched stock in each mode.
+
+| Median elapsed time divided by stock | No pool | Four idle workers |
+| --- | ---: | ---: |
+| Arithmetic | 1.039 | 1.044 |
+| Closures | 1.000 | 1.006 |
+| Allocation | 1.010 | 1.030 |
+| Vector arithmetic | 0.987 | 0.991 |
+| Environment lookup | 0.748 | 0.750 |
+
+The lookup difference needs investigation before attributing it to
+the runtime. The [native-thread suite](tests/native-thread/run.sh)
+passed all 113 checks at this revision, including the CRAN binary and export
 tests. Memcheck and Helgrind reported zero errors for direct roots,
 dependencies, generations, concurrent cold package lookups and S3
 dispatch. A three-worker probe with `gctorture2(10)` in the session

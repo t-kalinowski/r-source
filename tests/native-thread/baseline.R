@@ -1,5 +1,23 @@
 # Run with the same flags and workload in pristine and modified R.
 options(warn = 2)
+args <- commandArgs(trailingOnly = TRUE)
+if (length(args)) local({
+  width <- as.integer(args)
+  stopifnot(length(width) == 1L, width %in% 1:8)
+  options(threads = width)
+  released <- FALSE
+  hold <- function() {
+    while (!released) {}
+    TRUE
+  }
+  jobs <- lapply(seq_len(width), function(i) background(hold))
+  while (any(vapply(jobs, thread_status, "") == "queued")) {}
+  released <- TRUE
+  stopifnot(all(vapply(jobs, wait, FALSE)),
+            length(unique(vapply(jobs, function(f) thread_info(f)[["worker"]], 0))) == width,
+            thread_info()$workers == width, thread_info()$snapshot_workers == 0L,
+            thread_info()$pending == 0L)
+})
 stopifnot(identical(1L + 1L, 2L))
 stopifnot(identical(lapply(1:5, function(x) x * 2L), as.list((1:5) * 2L)))
 local({
@@ -63,5 +81,9 @@ result <- do.call(rbind, records)
 write.csv(result, stdout(), row.names = FALSE)
 cat("\n# Session\n")
 print(sessionInfo())
+if (length(args)) {
+  stopifnot(thread_info()$pending == 0L, thread_info()$workers == as.integer(args))
+  print(thread_info())
+}
 cat("\n# GC\n")
 print(gc())
