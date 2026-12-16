@@ -564,11 +564,14 @@ that want isolation. Never switch execution models on an error.
   Fail explicitly on an unresolved worker wait until the scheduler can
   suspend the calling job without occupying the last execution slot.
   Keep existing snapshot dependency support during this migration.
-* **Completion.** Distinguish worker exit from publication. Today
-  `finish_task_locked` can notify before `reap_main` adopts the result.
-  Make `resolved`, `wait_any`, completion events and consumers observe the
-  same published outcome. Signal cancellation only after cleanup. Waiting
-  on the session must continue to service lookups and publications.
+* **Completion.** Direct jobs now enter a FIFO in `RT_PUBLISHING` on
+  worker exit or queued cancellation. The session adopts or drops the
+  heap and releases the call before `finish_task_locked` signals readiness,
+  assigns the completion sequence and advances dependents. A per-future
+  descriptor therefore needs the session to run. The pool descriptor
+  wakes it for requests and handoffs. [live-completion.R](tests/native-thread/live-completion.R)
+  holds publication at a replacement callback, waits for the next task
+  to start, then checks readiness before and after a session poll.
 
 ### The event loop has to service requests too
 
@@ -602,9 +605,12 @@ was no rebuild or full suite in this review.
 
 **Current validation.** Fresh branch and stock builds use the same
 Linux/glibc shared-library configuration. The two fixture packages were
-built by stock R. All eleven `live-*.R` scripts pass after the joint
+built by stock R. The first eleven `live-*.R` scripts pass after the joint
 collector change. The new `live-roots` test passed three consecutive
 runs. Memcheck and Helgrind each reported zero errors on it.
+The publication test, scheduler, dependency, completion, event and
+shutdown tests pass. A three-worker probe with `gctorture2(10)` in the
+session retained nested lists and closures across requests and waits.
 
 The tighter Helgrind schedule (`--fair-sched=yes --scheduling-quantum=1000`)
 now reports zero errors on `live-strings` and `live-concurrent`. The latter

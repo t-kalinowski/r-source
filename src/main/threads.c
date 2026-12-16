@@ -88,7 +88,9 @@ attribute_hidden int R_thread_width(void)
 
 #define RT_ERROR_SIZE 4096
 
-typedef enum { RT_QUEUED, RT_RUNNING, RT_SUCCESS, RT_FAILED, RT_CANCELLED } RTState;
+typedef enum {
+    RT_QUEUED, RT_RUNNING, RT_PUBLISHING, RT_SUCCESS, RT_FAILED, RT_CANCELLED
+} RTState;
 typedef struct RTWorker RTWorker;
 typedef struct RTWatch RTWatch;
 typedef struct {
@@ -124,7 +126,7 @@ struct RTTask {
     RTWatch *watches;
     size_t remaining;
     atomic_int cancel;
-    RTState state;
+    RTState state, outcome;
     int handle, reap_queued, event_fd;
     int shared, borrows_main, dependency_failed;
     unsigned long sequence;
@@ -162,7 +164,8 @@ static atomic_int detaching;
 static pthread_cond_t resume_readers = PTHREAD_COND_INITIALIZER;
 static unsigned long completed_sequence;
 static RTTask *all_tasks, *reap_tasks;
-static RTQueue ready;
+static RTQueue ready, handoffs;
+static int publishing;
 static int live_tasks;
 static RTRelease *main_releases;
 static int notification_pipe[2] = {-1, -1};
@@ -264,21 +267,21 @@ static void dispatch_locked(void)
 /* A queued task with no missing inputs is in the FIFO. Otherwise each
    predecessor has a link to it. Keep those links until evaluation and
    result capture have finished, even after the last R handle dies. */
-static void enqueue_locked(RTTask *task)
+static void enqueue_locked(RTQueue *queue, RTTask *task)
 {
-    task->queue_previous = ready.tail;
-    if (ready.tail) ready.tail->queue_next = task;
-    else ready.head = task;
-    ready.tail = task;
+    task->queue_previous = queue->tail;
+    if (queue->tail) queue->tail->queue_next = task;
+    else queue->head = task;
+    queue->tail = task;
 }
 
-static void dequeue_locked(RTTask *task)
+static void dequeue_locked(RTQueue *queue, RTTask *task)
 {
     RTTask *prev = task->queue_previous, *next = task->queue_next;
     if (prev) prev->queue_next = next;
-    else ready.head = next;
+    else queue->head = next;
     if (next) next->queue_previous = prev;
-    else ready.tail = prev;
+    else queue->tail = prev;
     task->queue_next = task->queue_previous = NULL;
 }
 
@@ -288,8 +291,7 @@ static void schedule_reap_locked(RTTask *task)
     int publish = task->live && task->state == RT_SUCCESS &&
         !task->result && task->consumers;
     if (task->reap_queued) return;
-    if (!publish && !task->input && !(task->live && task->live->call) &&
-        (task->handle || task->consumers)) return;
+    if (!publish && !task->input && (task->handle || task->consumers)) return;
     /* The main evaluator may be the only consumer of the wakeup. This
        includes cancellation after the last R handle was collected. */
     if (task->live) publication_pending = 1;
@@ -313,7 +315,17 @@ static void fail_dependency(RTTask *child, const RTTask *parent)
    so a diamond can enqueue its common descendant only once. */
 static void retire_locked(RTTask **todo, RTTask *task, RTState state)
 {
-    if (task->state == RT_QUEUED && !task->remaining) dequeue_locked(task);
+    if (task->state == RT_QUEUED && !task->remaining) dequeue_locked(&ready, task);
+    /* A stopped evaluator has no more work for a worker, but its result
+       and its input roots still need the session. Preserve FIFO order. */
+    if (task->live && task->state != RT_PUBLISHING) {
+        task->state = RT_PUBLISHING;
+        task->outcome = state;
+        enqueue_locked(&handoffs, task);
+        ++publishing;
+        publication_pending = 1;
+        return;
+    }
     task->state = state;
     task->queue_next = *todo;
     *todo = task;
@@ -321,7 +333,7 @@ static void retire_locked(RTTask **todo, RTTask *task, RTState state)
 
 static void request_cancel_locked(RTTask **todo, RTTask *task)
 {
-    if (terminal(task->state)) return;
+    if (task->state >= RT_PUBLISHING) return;
     atomic_store(&task->cancel, 1);
     if (task->state == RT_QUEUED) retire_locked(todo, task, RT_CANCELLED);
 }
@@ -343,7 +355,7 @@ static void finish_task_locked(RTTask *first, RTState state)
             if (task->state == RT_SUCCESS) {
                 if (task->live) continue; /* session publishes after adoption */
                 if (!e->input->result) e->input->result = task->result;
-                if (--child->remaining == 0) enqueue_locked(child);
+                if (--child->remaining == 0) enqueue_locked(&ready, child);
             } else {
                 fail_dependency(child, task);
                 retire_locked(&todo, child, RT_FAILED);
@@ -403,7 +415,7 @@ static void schedule_task_locked(RTTask *task)
     }
     if (task->dependency_failed) finish_task_locked(task, RT_FAILED);
     else if (!task->remaining) {
-        enqueue_locked(task);
+        enqueue_locked(&ready, task);
         dispatch_locked();
     }
 }
@@ -457,7 +469,7 @@ static void publish_box(RTTask *task)
             RTTask *child = e->child;
             if (terminal(child->state)) continue;
             e->input->result = task->result;
-            if (!--child->remaining) enqueue_locked(child);
+            if (!--child->remaining) enqueue_locked(&ready, child);
         }
         dispatch_locked();
     } else {
@@ -471,9 +483,30 @@ static void publish_box(RTTask *task)
     pthread_mutex_unlock(&pool_mutex);
 }
 
+static void publish_live(RTTask *task)
+{
+    RLiveJob *job = task->live;
+    R_live_adopt(job->heap, job->box ? job->result : NULL);
+    job->heap = NULL;
+    if (job->box) {
+        SET_VECTOR_ELT(job->box, 0, job->result);
+        SET_VECTOR_ELT(job->box, 2, ScalarLogical(job->visible));
+    }
+    SET_VECTOR_ELT(job->roots, 0, R_NilValue);
+    job->call = NULL;
+    free(job->borrowed);
+    job->borrowed = NULL;
+    --R_live_jobs;
+    pthread_mutex_lock(&pool_mutex);
+    --publishing;
+    finish_task_locked(task, task->outcome);
+    pthread_mutex_unlock(&pool_mutex);
+}
+
 static void reap_main(void)
 {
     if (pool_started && pool_pid != getpid()) return;
+    if (R_live_writer && !shutting_down) return;
     if (reaping) return;
     reaping = 1;
     R_live_service();
@@ -482,11 +515,17 @@ static void reap_main(void)
         RTGraph *input = NULL, *result = NULL;
         RTTask *dead = NULL;
         RTTask *publish = NULL;
-        RLiveJob *job = NULL;
+        RTTask *handoff = NULL;
         int processed = 0;
         RTRelease *release = NULL;
         pthread_mutex_lock(&pool_mutex);
-        if (main_releases) {
+        if (handoffs.head) {
+            handoff = handoffs.head;
+            dequeue_locked(&handoffs, handoff);
+            if (handoff->outcome != RT_SUCCESS ||
+                (!handoff->handle && !handoff->consumers))
+                handoff->live->box = NULL;
+        } else if (main_releases) {
             release = main_releases;
             main_releases = release->next;
         } else if (reap_tasks) {
@@ -496,12 +535,6 @@ static void reap_main(void)
             task->reap_queued = 0;
             input = task->input;
             task->input = NULL;
-            if (task->live && task->live->call) {
-                job = task->live;
-                if (task->state != RT_SUCCESS || (!task->handle && !task->consumers))
-                    job->box = NULL;
-                job->call = NULL;
-            }
             if (task->live && !task->result && task->state == RT_SUCCESS &&
                 task->consumers) publish = task;
             if (!task->handle && !task->consumers) {
@@ -513,20 +546,9 @@ static void reap_main(void)
             }
         } else publication_pending = 0;
         pthread_mutex_unlock(&pool_mutex);
-        if (release) release->destroy(release);
+        if (handoff) publish_live(handoff);
+        else if (release) release->destroy(release);
         else if (processed) {
-            if (job) {
-                R_live_adopt(job->heap, job->box ? job->result : NULL);
-                job->heap = NULL;
-                if (job->box) {
-                    SET_VECTOR_ELT(job->box, 0, job->result);
-                    SET_VECTOR_ELT(job->box, 2, ScalarLogical(job->visible));
-                }
-                SET_VECTOR_ELT(job->roots, 0, R_NilValue);
-                free(job->borrowed);
-                job->borrowed = NULL;
-                --R_live_jobs;
-            }
             if (publish) publish_box(publish);
             if (input) R_thread_graph_drop(input);
             if (result) R_thread_graph_drop(result);
@@ -703,7 +725,7 @@ static void quiesce(int all)
        dispatch while redirecting its buffers instead of waiting for a
        worker which might itself need the main thread to make progress. */
     detaching = !all;
-    while (all ? outstanding : readers) {
+    while (all ? outstanding > publishing : readers) {
         /* Do not pump R events here: an event may reenter this same native
            barrier. Cancel readers cooperatively on Ctrl-C, then let the
            ordinary main interpreter interrupt path deliver the condition. */
@@ -755,9 +777,9 @@ static void shutdown_pool(void)
     }
     requests_pending = 0;
     pthread_cond_broadcast(&live_wake);
+    /* No queued dependency may wait on a handoff during shutdown. */
     for (RTTask *task = all_tasks; task; task = task->next)
-        if (!terminal(task->state))
-            atomic_store(&task->cancel, 1);
+        cancel_task_locked(task);
     dispatch_locked();
     pthread_mutex_unlock(&pool_mutex);
     quiesce(1);
@@ -856,7 +878,7 @@ static void *worker_main(void *data)
             worker->idle = 0;
             continue;
         }
-        dequeue_locked(task);
+        dequeue_locked(&ready, task);
         dispatch_locked();
         task->worker = worker;
         task->state = RT_RUNNING;
@@ -1508,7 +1530,11 @@ static void wait_for_progress(void)
         pthread_mutex_unlock(&pool_mutex);
         error("cannot block during an in-place replacement");
     }
-    if (live_paused && R_thread_native_parent) {
+    if (reaping && publication_pending) {
+        pthread_mutex_unlock(&pool_mutex);
+        error("cannot block during publication of a background result");
+    }
+    if (live_paused && R_thread_native_parent && !publication_pending) {
         pthread_mutex_unlock(&pool_mutex);
         error("cannot block inside a native callback while shared-heap workers are paused");
     }
@@ -1575,12 +1601,12 @@ SEXP attribute_hidden do_thread_status(SEXP call, SEXP op, SEXP args, SEXP rho)
         return PRIMVAL(op) == 0 ? R_TrueValue : mkString("succeeded");
     }
     RTTask *task = get_future(CAR(args));
+    reap_main();
     pthread_mutex_lock(&pool_mutex);
     RTState state = task->state;
     pthread_mutex_unlock(&pool_mutex);
-    reap_main();
     if (PRIMVAL(op) == 0) return ScalarLogical(terminal(state));
-    static const char *names[] = {"queued", "running", "succeeded", "failed", "cancelled"};
+    static const char *names[] = {"queued", "running", "running", "succeeded", "failed", "cancelled"};
     return mkString(names[state]);
 }
 
@@ -1589,10 +1615,13 @@ SEXP attribute_hidden do_thread_cancel(SEXP call, SEXP op, SEXP args, SEXP rho)
     checkArity(op, args);
     RTTask *task = get_future(CAR(args));
     pthread_mutex_lock(&pool_mutex);
-    int pending = !terminal(task->state);
+    int pending = task->state < RT_PUBLISHING;
     if (pending) cancel_task_locked(task);
     pthread_mutex_unlock(&pool_mutex);
-    if (pending) notify_main();
+    if (pending) {
+        if (publication_pending) reap_main();
+        notify_main();
+    }
     return ScalarLogical(pending);
 }
 
