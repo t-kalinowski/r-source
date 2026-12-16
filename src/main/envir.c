@@ -1096,6 +1096,8 @@ attribute_hidden void R_live_resolve(void *data)
         return;
     }
     if (job->mode == LIVE_OPTION) value = GetOption1(symbol);
+    else if (job->mode == LIVE_EXPAND_PATH)
+        value = mkChar(R_ExpandFileName(CHAR(job->env)));
     else if (job->mode == LIVE_CHECK_COLON) {
         const char *check = getenv("_R_CHECK_LENGTH_COLON_");
         value = check && StringTrue(check) ? R_TrueValue : R_FalseValue;

@@ -35,6 +35,8 @@ static const CCODE worker_primitives[] =
     do_format, do_formatinfo, do_nchar, do_diag, do_isnan, do_isinfinite, do_lapack,
     do_substr, do_substrgets, do_startsWith, do_tolower, do_chartr,
     do_strtoi, do_strtrim, do_strrep,
+    do_encoding, do_setencoding, do_enc2, do_encodeString, do_formatC,
+    do_basename, do_dirname, do_pathexpand,
 #ifdef HAVE_PCRE2
     do_strsplit, do_grep, do_gsub, do_regexpr, do_regexec, do_abbrev,
 #endif
@@ -119,6 +121,17 @@ attribute_hidden const RLiveAPI R_live_api = {
    evaluator only needs logical values and can use the shared constants. */
 SEXP mkTrue(void) { return R_TrueValue; }
 SEXP mkFalse(void) { return R_FalseValue; }
+
+/* The Unix implementation uses a static buffer, environment variables
+   and the account database. Keep the expanded string on the R heap. */
+const char *R_ExpandFileName(const char *path)
+{
+    if (path[0] != '~') return path;
+    SEXP key = PROTECT(mkChar(path));
+    SEXP result = R_live_lookup(key, R_NilValue, LIVE_EXPAND_PATH);
+    UNPROTECT(1);
+    return CHAR(result);
+}
 
 /* Sortedness and absence of NAs are optional hints. Leave a worker's
    result as an ordinary vector instead of constructing a mutable ALTREP

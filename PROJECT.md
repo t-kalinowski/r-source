@@ -548,6 +548,13 @@ warning handler exposed a further 8 KiB translation buffer leak. Release
 the buffer before signalling. The expanded test passed 80 consecutive
 runs, Helgrind and Memcheck with full definite leak checking.
 
+Formatting now includes `formatC`, `encodeString`, encoding changes
+and path components. The worker uses local string operations and asks
+the session to expand a leading tilde because Unix R uses process
+state and a static buffer. The expanded [formatting test](tests/native-thread/live-format.R)
+passed both detectors. The existing [text workload](tests/native-thread/text.R)
+also passes directly, including named quantiles and `tools::file_ext`.
+
 [live-messages.R](tests/native-thread/live-messages.R) also caught
 an indirect call into the session allocator. `inherits()` used the parser's
 `mkFalse` to allocate a logical scalar. Helgrind showed conflicts on
@@ -1272,8 +1279,9 @@ The standalone Mathlib build and its test program also passed.
 
 **Same public tests on both paths.** [run.sh](tests/native-thread/run.sh)
 also runs members, conditions, warnings, lapply compatibility, map,
-local scope, time and distribution tests with direct evaluation enabled.
-Each must start workers and leave the isolated pool empty. All eight
+local scope, time, distributions, inline bindings, width, visibility,
+completion, scheduler and text tests with direct evaluation enabled.
+Each must start workers and leave the isolated pool empty. All 14
 passed. The direct stats table covers the two-, three- and four-argument
 math families except signed ranks and Wilcoxon, which have mutable
 tables. Multinomial draws normalize private probabilities. The stats

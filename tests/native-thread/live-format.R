@@ -1,6 +1,25 @@
 options(threads = 3L, threads.direct = TRUE, warn = 2)
 library(threadpolicy)
 
+strings <- function(x) {
+    y <- x
+    Encoding(y) <- "bytes"
+    list(Encoding(y), Encoding(x), encodeString(x, quote = '"', width = 8L),
+         enc2native(x), enc2utf8(x))
+}
+chars <- c("na\u00efve", NA_character_, "\n", "hi", "")
+text <- rep(list(chars, iconv(chars, to = "latin1")), 4L)
+stopifnot(identical(mtlapply(text, strings), lapply(text, strings)))
+fmt <- function(x) list(formatC(x), formatC(x, format = "fg", digits = 3),
+                        formatC(x, width = 8, format = "f", flag = "+"))
+inputs <- list(1:12, as.double(2:8), c(NA_real_, pi, Inf, -Inf, 0, 1e-15))
+stopifnot(identical(mtlapply(inputs, fmt), lapply(inputs, fmt)))
+paths <- c("file", "x/y.txt", "~", "~/", "~////docs/", "/a/b", "/", "", NA)
+parts <- function(x) list(dirname(x), basename(x), path.expand(x))
+jobs <- lapply(1:6, function(i) background(parts, paths))
+invisible(gc())
+for (job in jobs) stopifnot(identical(wait(job), parts(paths)))
+
 widths <- function(x) {
     list(nchar(x, "width"), nchar(x), nchar(x, "bytes"), format.info(x),
          format(x, width = 8L, justify = "centre"))

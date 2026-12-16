@@ -1329,6 +1329,7 @@ attribute_hidden SEXP do_setencoding(SEXP call, SEXP op, SEXP args, SEXP rho)
     m = LENGTH(enc);
     if(m == 0)
 	error(_("'value' must be of positive length"));
+    bool outer = R_begin_replacement(x);
     if(MAYBE_REFERENCED(x)) x = duplicate(x);
     PROTECT(x);
     n = XLENGTH(x);
@@ -1347,6 +1348,7 @@ attribute_hidden SEXP do_setencoding(SEXP call, SEXP op, SEXP args, SEXP rho)
 	    SET_STRING_ELT(x, i, mkCharLenCE(CHAR(tmp), LENGTH(tmp), ienc));
     }
     UNPROTECT(1);
+    R_end_replacement(outer);
     return x;
 }
 
@@ -3045,7 +3047,7 @@ attribute_hidden SEXP do_formatC(SEXP call, SEXP op, SEXP args, SEXP rho)
     SEXP i_strlen = PROTECT(coerceVector(CAR(args), INTSXP));
     char **cptr = (char **) R_alloc(n, sizeof(char*));
     for (R_xlen_t i = 0; i < n; i++) {
-	int ix = INTEGER(i_strlen)[i] + 2;
+	int ix = INTEGER_ELT(i_strlen, i) + 2;
 	cptr[i] = (char *) R_alloc(ix + 1, sizeof(char));
 	memset(cptr[i], ' ', ix);
 	cptr[i][ix] = 0;
