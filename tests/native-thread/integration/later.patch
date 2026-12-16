@@ -1,0 +1,46 @@
+--- a/src/callback_registry.cpp
++++ b/src/callback_registry.cpp
+@@ -1,2 +1,3 @@
+ #include <atomic>
++#include <exception>
+ #include <functional>
+@@ -219,4 +220,27 @@
+
++namespace {
++using HostWait = int (*)(void (*)(void*), void*);
++
++struct IdleWait {
++  ConditionVariable* cv;
++  double seconds;
++  std::exception_ptr failure;
++
++  // No R API, R pointers or exceptions may cross this interval.
++  static void run(void* data) noexcept {
++    auto& wait = *static_cast<IdleWait*>(data);
++    try {
++      wait.cv->timedwait(wait.seconds);
++    } catch (...) {
++      wait.failure = std::current_exception();
++    }
++  }
++};
++}
++
+ bool CallbackRegistry::wait(double timeoutSecs, bool recursive) const {
+   ASSERT_MAIN_THREAD()
++  static const auto hostWait = R_existsVarInFrame(R_BaseEnv, Rf_install("thread_poll"))
++    ? reinterpret_cast<HostWait>(R_GetCCallable("base", "R_ThreadWait_v1"))
++    : nullptr;
+   if (timeoutSecs == R_PosInf || timeoutSecs < 0) {
+@@ -243,3 +267,10 @@
+     }
+-    condvar->timedwait(waitFor);
++    if (hostWait) {
++      IdleWait idle{condvar, waitFor, nullptr};
++      if (!hostWait(IdleWait::run, &idle))
++        throw std::runtime_error("Cannot release an enclosing native scope");
++      if (idle.failure) std::rethrow_exception(idle.failure);
++    } else {
++      condvar->timedwait(waitFor);
++    }
+     Rcpp::checkUserInterrupt();

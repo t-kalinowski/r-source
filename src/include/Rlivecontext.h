@@ -15,6 +15,7 @@ typedef enum {
 extern attribute_hidden int R_live_jobs;
 /* Outermost operation that may have an in-place write in progress. */
 extern attribute_hidden struct RCNTXT *R_live_writer;
+attribute_hidden int R_thread_host_wait(void (*)(void *), void *);
 #endif
 
 struct RLiveJob {

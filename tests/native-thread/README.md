@@ -55,6 +55,7 @@ make -j4 check
 | `live-ownership.R`, `live-publication.R`, `live-concurrent.R` | Private allocation, transfer, JIT and worker reuse. |
 | `live-roots.R` | Reclamation of expired lookups, closure capture and list elements detached by native code. |
 | `live-generations.R` | Independent young session passes, promotion and joint tracing after native writes. |
+| `live-idle.R` | Stock-built host waiting for a direct lookup, and protection of an enclosing native scope. |
 | `live-completion.R` | FIFO publication, cancelled calls and readiness while the session defers handoffs. |
 | `live-bytecode.R` | Direct opcode execution, compiled arithmetic, stack roots and operator restrictions. |
 | `live-messages.R` | Direct failures through the base message builder, dots, `lapply` and type names. |

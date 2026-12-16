@@ -93,6 +93,9 @@ attribute_hidden void
 R_init_base(DllInfo *dll)
 {
     R_registerRoutines(dll, NULL, callMethods, fortranMethods, NULL);
+#ifdef R_LIVE_OWNER
+    R_RegisterCCallable("base", "R_ThreadWait_v1", (DL_FUNC) R_thread_host_wait);
+#endif
     R_useDynamicSymbols(dll, FALSE);
     R_forceSymbols(dll, TRUE);
 }

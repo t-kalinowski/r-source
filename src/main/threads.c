@@ -707,6 +707,23 @@ attribute_hidden void R_live_resume(Rboolean mutated)
     pthread_mutex_unlock(&pool_mutex);
 }
 
+/* Called by a cooperating event loop on the session thread. The host
+   must hold no writable R pointers and must return normally without
+   calling R. Only the outer native frame can make that guarantee. */
+attribute_hidden int R_thread_host_wait(void (*block)(void *), void *data)
+{
+    if (R_thread_worker || !R_thread_native_parent) return 0;
+    if (pause_depth) {
+        if (pause_depth != 1 || R_thread_native_parent->previous || R_live_writer)
+            return 0;
+        R_live_resume(TRUE);
+        block(data);
+        R_live_pause();
+    }
+    else block(data);
+    return 1;
+}
+
 /* An unaudited native writer can sever a path through a borrowed
    aggregate. A joint trace restores the invariant after promotion. */
 attribute_hidden int R_live_prepare_gc(int old_generations)

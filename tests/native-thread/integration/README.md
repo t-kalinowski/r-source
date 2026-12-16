@@ -10,6 +10,30 @@ callbacks until completion. The main thread resolves or rejects the promises.
 Only pass plain inputs to the computation. Access request, session and
 reactive objects on the main thread.
 
+## Direct calls in a blocking host
+
+For direct work the session must also serve lexical lookups. The
+[blocking loop test](direct-loop.R) arms a single watcher on both
+`thread_event_fd()` and `thread_events()$fd`. The callback runs
+`thread_poll()` before collecting completed futures. The unmodified
+later 1.4.8 loop timed out on this test. It parks direct readers while
+sleeping in native code. Apply [later.patch](later.patch) to the
+1.4.8 source and install it in the same test library.
+
+The patch uses an experimental C callable on the session thread.
+
+```c
+typedef int (*host_wait)(void (*block)(void *), void *);
+host_wait idle = (host_wait) R_GetCCallable("base", "R_ThreadWait_v1");
+```
+
+Use it only for a blocking OS wait, with no writable R pointers held.
+The callback cannot call R, touch R data, jump out or throw across
+the boundary. R restores the pause before `idle` returns 1. A return
+of 0 means the wait was refused, for example when another native frame
+owns the pause. Report that error to the caller. See the stock-built
+[host fixture](../fixtures/threadpolicy/src/policy.c).
+
 ## Reuse a dataset across requests
 
 Submit a detached snapshot once at startup and retain the future. A request

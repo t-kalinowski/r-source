@@ -660,10 +660,19 @@ callback, a collection and a native write. The normal return and nonlocal
 exit paths both release the pause. A blocking wait inside that scope
 still fails. Helgrind reported zero errors on the expanded test.
 
-The [Shiny and Plumber spike](tests/native-thread/integration/README.md)
-uses detached work. A blocking host loop still needs an audited place to relinquish
-writable pointers and let workers run while it sleeps. Watching another
-descriptor alone cannot release a native pause.
+The [host fixture](tests/native-thread/live-idle.R) submits a job in the
+same native frame that waits for its lookup. It uses the new base C
+callable `R_ThreadWait_v1` to release the pause around the blocking
+system call alone. It cannot release a pause held by an enclosing
+native frame. Helgrind reported zero errors. See the
+[host contract](tests/native-thread/integration/README.md) and
+[later 1.4.8 patch](tests/native-thread/integration/later.patch).
+
+The [blocking test](tests/native-thread/integration/direct-loop.R) timed
+out with stock later even with both descriptors watched. It passed
+three times with the patch built by stock R. One instrumented run
+needed 43,440 watcher registrations for 40,960 additions. Inspect
+native cache invalidation before using this in a server.
 
 ## Where to resume
 
