@@ -471,6 +471,10 @@ The supported R API is deliberately small.
 * The constants `R_NilValue` and `NA_INTEGER` have session identity.
   External routines can traverse the evaluated argument list with
   `CAR` and `CDR`. The first element identifies the routine.
+  Construct calls and pairlists with `Rf_cons`, `Rf_lang3` and
+  `Rf_allocList`. Use `SET_TAG`, `SETCAR`, `SETCDR` and `SETCADR`
+  through `SETCAD4R` only on private cells. A private head can still
+  have a shared tail.
   Direct writes to the session's console through `Rprintf` and
   `REprintf` terminate the job. Use a condition or return a value.
 

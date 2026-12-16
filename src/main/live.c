@@ -119,6 +119,7 @@ attribute_hidden const RLiveAPI R_live_api = {
     .set_attribute = set_private_attribute, .rows = Rf_nrows, .cols = Rf_ncols,
     .object_length = Rf_length, .vector_length = LENGTH, .size = XLENGTH,
     .element = VECTOR_ELT, .set_element = SET_VECTOR_ELT,
+    .pair = Rf_cons, .set_car = SETCAR, .set_cdr = SETCDR, .set_tag = SET_TAG,
     .raise_error = R_live_error, .raise_warning = R_live_warning,
     .fail = R_live_fail, .interrupt = R_CheckUserInterrupt,
     .check_stack = R_CheckStack2

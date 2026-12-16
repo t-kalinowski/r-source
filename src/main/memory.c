@@ -2978,6 +2978,9 @@ static SEXP allocSExpNonCons(SEXPTYPE t)
    unless a GC will actually occur. */
 SEXP cons(SEXP car, SEXP cdr)
 {
+#ifdef R_LIVE_OWNER
+    if (R_live) return R_live_api.pair(car, cdr);
+#endif
     SEXP s;
     if (FORCE_GC || NO_FREE_NODES()) {
 	PROTECT(car);
@@ -5157,6 +5160,11 @@ attribute_hidden int (MISSING)(SEXP x) { return MISSING(CHKCONS(x)); }
 
 void (SET_TAG)(SEXP x, SEXP v)
 {
+#ifdef R_LIVE_OWNER
+    if (R_live) { R_live_api.set_tag(x, v); return; }
+#elif defined(R_LIVE_HEAP)
+    if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify a shared pairlist");
+#endif
     if (CHKCONS(x) == NULL || x == R_NilValue)
 	error(_("bad value"));
     FIX_REFCNT(x, TAG(x), v);
@@ -5166,6 +5174,11 @@ void (SET_TAG)(SEXP x, SEXP v)
 
 SEXP (SETCAR)(SEXP x, SEXP y)
 {
+#ifdef R_LIVE_OWNER
+    if (R_live) return R_live_api.set_car(x, y);
+#elif defined(R_LIVE_HEAP)
+    if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify a shared pairlist");
+#endif
     if (CHKCONS(x) == NULL || x == R_NilValue)
 	error(_("bad value"));
     CLEAR_BNDCELL_TAG(x);
@@ -5179,6 +5192,11 @@ SEXP (SETCAR)(SEXP x, SEXP y)
 
 SEXP (SETCDR)(SEXP x, SEXP y)
 {
+#ifdef R_LIVE_OWNER
+    if (R_live) return R_live_api.set_cdr(x, y);
+#elif defined(R_LIVE_HEAP)
+    if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify a shared pairlist");
+#endif
     if (CHKCONS(x) == NULL || x == R_NilValue)
 	error(_("bad value"));
     FIX_REFCNT(x, CDR(x), y);
@@ -5192,68 +5210,59 @@ SEXP (SETCDR)(SEXP x, SEXP y)
     return y;
 }
 
-SEXP (SETCADR)(SEXP x, SEXP y)
+/* Check the actual destination. A private call may share its tail. */
+static R_INLINE SEXP set_argument(SEXP cell, SEXP y)
 {
-    SEXP cell;
-    if (CHKCONS(x) == NULL || x == R_NilValue ||
-	CHKCONS(CDR(x)) == NULL || CDR(x) == R_NilValue)
-	error(_("bad value"));
-    cell = CDR(x);
+#ifdef R_LIVE_OWNER
+    if (R_live) return R_live_api.set_car(cell, y);
+#elif defined(R_LIVE_HEAP)
+    if (R_LIVE_FOREIGN(cell)) R_live_fail("cannot modify a shared pairlist");
+#endif
     CLEAR_BNDCELL_TAG(cell);
     FIX_REFCNT(cell, CAR(cell), y);
     CHECK_OLD_TO_NEW(cell, y);
     CAR0(cell) = y;
     return y;
+}
+
+SEXP (SETCADR)(SEXP x, SEXP y)
+{
+    if (CHKCONS(x) == NULL || x == R_NilValue ||
+	CHKCONS(CDR(x)) == NULL || CDR(x) == R_NilValue)
+	error(_("bad value"));
+    return set_argument(CDR(x), y);
 }
 
 SEXP (SETCADDR)(SEXP x, SEXP y)
 {
-    SEXP cell;
     if (CHKCONS(x) == NULL || x == R_NilValue ||
 	CHKCONS(CDR(x)) == NULL || CDR(x) == R_NilValue ||
 	CHKCONS(CDDR(x)) == NULL || CDDR(x) == R_NilValue)
 	error(_("bad value"));
-    cell = CDDR(x);
-    CLEAR_BNDCELL_TAG(cell);
-    FIX_REFCNT(cell, CAR(cell), y);
-    CHECK_OLD_TO_NEW(cell, y);
-    CAR0(cell) = y;
-    return y;
+    return set_argument(CDDR(x), y);
 }
 
 SEXP (SETCADDDR)(SEXP x, SEXP y)
 {
-    SEXP cell;
     if (CHKCONS(x) == NULL || x == R_NilValue ||
 	CHKCONS(CDR(x)) == NULL || CDR(x) == R_NilValue ||
 	CHKCONS(CDDR(x)) == NULL || CDDR(x) == R_NilValue ||
 	CHKCONS(CDDDR(x)) == NULL || CDDDR(x) == R_NilValue)
 	error(_("bad value"));
-    cell = CDDDR(x);
-    CLEAR_BNDCELL_TAG(cell);
-    FIX_REFCNT(cell, CAR(cell), y);
-    CHECK_OLD_TO_NEW(cell, y);
-    CAR0(cell) = y;
-    return y;
+    return set_argument(CDDDR(x), y);
 }
 
 #define CD4R(x) CDR(CDR(CDR(CDR(x))))
 
 SEXP (SETCAD4R)(SEXP x, SEXP y)
 {
-    SEXP cell;
     if (CHKCONS(x) == NULL || x == R_NilValue ||
 	CHKCONS(CDR(x)) == NULL || CDR(x) == R_NilValue ||
 	CHKCONS(CDDR(x)) == NULL || CDDR(x) == R_NilValue ||
 	CHKCONS(CDDDR(x)) == NULL || CDDDR(x) == R_NilValue ||
 	CHKCONS(CD4R(x)) == NULL || CD4R(x) == R_NilValue)
 	error(_("bad value"));
-    cell = CD4R(x);
-    CLEAR_BNDCELL_TAG(cell);
-    FIX_REFCNT(cell, CAR(cell), y);
-    CHECK_OLD_TO_NEW(cell, y);
-    CAR0(cell) = y;
-    return y;
+    return set_argument(CD4R(x), y);
 }
 
 attribute_hidden

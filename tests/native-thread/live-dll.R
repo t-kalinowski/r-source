@@ -71,6 +71,23 @@ for (job in list(background(.External(frame)), background(.External2(count)),
 }
 
 # Use the original initialized DLL with an ordinary stock C API.
+language <- calls$native_language
+expr <- quote(list(a, b, c, d))
+for (i in 1:8) {
+    err <- tryCatch(wait(background(.Call(language, expr, i))), error = identity)
+    stopifnot(inherits(err, "thread_error"), grepl("shared", conditionMessage(err)))
+}
+construct <- function(x) {
+    gctorture(TRUE)
+    .Call(language, x, 0L)
+}
+job <- background(construct, expr)
+out <- wait(job)
+invisible(gc())
+stopifnot(identical(out, .Call(language, expr, 0L)),
+          identical(expr, quote(list(a, b, c, d))),
+          thread_info(job)[["adopted_bytes"]] > 0)
+
 invisible(native_worker)
 invisible(native_error)
 invisible(native_make)

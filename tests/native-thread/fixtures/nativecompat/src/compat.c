@@ -110,6 +110,33 @@ static SEXP native_nargs(SEXP args) {
 static SEXP native_frame(SEXP call, SEXP op, SEXP args, SEXP env) {
     return env;
 }
+static SEXP native_language(SEXP x, SEXP action) {
+    switch (Rf_asInteger(action)) {
+    case 1: SET_TAG(x, TAG(x)); return x;
+    case 2: SETCAR(x, CAR(x)); return x;
+    case 3: SETCDR(x, CDR(x)); return x;
+    case 4: SETCADR(x, CADR(x)); return x;
+    case 5: SETCADDR(x, CADDR(x)); return x;
+    case 6: SETCADDDR(x, CADDDR(x)); return x;
+    case 7: SETCAD4R(x, CAD4R(x)); return x;
+    case 8: {
+        /* The head belongs to us, but the destination cell does not. */
+        SEXP prefix = PROTECT(Rf_cons(R_NilValue, x));
+        SETCADR(prefix, CAR(x));
+        UNPROTECT(1);
+        return prefix;
+    }
+    }
+    SEXP call = PROTECT(Rf_lang3(Rf_install("list"), x, R_NilValue));
+    SET_TAG(CDR(call), Rf_install("first"));
+    SETCADDR(call, x);
+    SEXP tail = PROTECT(Rf_allocList(2));
+    SETCAR(tail, x);
+    SETCADR(tail, x);
+    Rf_listAppend(call, tail);
+    UNPROTECT(2);
+    return call;
+}
 static SEXP native_writable(SEXP x) {
     return Rf_ScalarReal(REAL(x)[0]);
 }
@@ -169,6 +196,7 @@ const R_CallMethodDef attribute_visible R_ThreadCallMethods_v1[] = {
 };
 /* Reentrant calls in the initialized session DLL. Stock R ignores this. */
 const R_CallMethodDef attribute_visible R_ThreadSharedMethods_v1[] = {
+    {"native_language", (DL_FUNC) &native_language, 2},
     {"native_last", (DL_FUNC) &native_last, 1},
     {"native_identity", (DL_FUNC) &native_identity, 1},
     {"native_worker", (DL_FUNC) &native_worker, 1},
@@ -182,6 +210,7 @@ const R_CallMethodDef attribute_visible R_ThreadSharedMethods_v1[] = {
     {NULL, NULL, 0}
 };
 static const R_CallMethodDef methods[] = {
+    {"native_language", (DL_FUNC) &native_language, 2},
     {"native_last", (DL_FUNC) &native_last, 1},
     {"native_identity", (DL_FUNC) &native_identity, 1},
     {"native_condition", (DL_FUNC) &native_condition, 2},

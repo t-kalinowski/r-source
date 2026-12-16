@@ -72,6 +72,10 @@ typedef struct {
     SEXP (*read_string)(SEXP, R_xlen_t);
     void (*write_string)(SEXP, R_xlen_t, SEXP);
     SEXP (*set_element)(SEXP, R_xlen_t, SEXP);
+    SEXP (*pair)(SEXP, SEXP);
+    SEXP (*set_car)(SEXP, SEXP);
+    SEXP (*set_cdr)(SEXP, SEXP);
+    void (*set_tag)(SEXP, SEXP);
     void (*raise_error)(SEXP, const char *, va_list) __attribute__((noreturn));
     void (*raise_warning)(SEXP, const char *, va_list);
     void (*fail)(const char *, ...) __attribute__((noreturn));

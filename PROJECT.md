@@ -1043,6 +1043,12 @@ The stock-built fixture returns the current worker frame and counts
 arguments. It rejects swapped conventions, a different name at the
 same address, wrong arity and stale handles without entering C.
 
+The stock-built fixture also constructs calls and tagged lists under
+private GC torture. A fresh head can have a borrowed tail. All eight
+pairlist setters check ownership of the specific cell they will change.
+Before that check a no-op write to the shared cell succeeded. All eight
+now fail before mutation. Helgrind and Memcheck passed the fixture.
+
 The first audited variadic routine is `stats::complete.cases`. It now
 builds against public headers and accesses dimensions with the typed
 element reader. An existing edge case compared the first row name of
