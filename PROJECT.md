@@ -606,6 +606,19 @@ child to finalize while a worker still had it in a local variable. The
 same test now observes both lifetimes, including a closure retaining a
 private list and a session environment after the future is collected.
 
+**Copy-on-modify after native writes.** A second failure survived the GC
+fix. With `parent <- list(alias)`, a worker saved `parent[[1]]`. A native
+`SET_VECTOR_ELT` removed that edge. R then considered `alias` unique and
+an ordinary assignment changed the worker's saved vector. The worker
+doesn't count each child it reads. While a direct job exists, the
+session's reference-count barrier marks values displaced during native
+calls as shared. This covers reentry before the native call returns.
+It can also cause extra copies for values no worker saw. This preserves
+the memory model without scanning private heaps at every native call.
+The expanded root test exercises both evaluators, a full GC and a nested
+callback. Both detectors passed the ordinary and full-GC cases. All
+97 native-thread checks passed with the callback case included.
+
 An abandoned direct job used to hold its arguments until a subsequent
 pool operation drained the cleanup queue. Its finalizer still requests
 cancellation. The session now reaps completed direct jobs at evaluator

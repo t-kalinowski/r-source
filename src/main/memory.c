@@ -1651,6 +1651,21 @@ static void old_to_new(SEXP x, SEXP y)
 }
 
 #ifdef COMPUTE_REFCNT_VALUES
+static R_INLINE void drop_stored_reference(SEXP old)
+{
+#ifdef R_LIVE_OWNER
+    /* A native store can remove an edge from a borrowed aggregate.
+       A worker may have followed that edge without incrementing the
+       child's count. Preserve copy-on-modify through any other alias,
+       including in a callback before the native frame returns. */
+    if (R_live_jobs && R_thread_native_parent) {
+        MARK_NOT_MUTABLE(old);
+        return;
+    }
+#endif
+    DECREMENT_REFCNT(old);
+}
+
 #define FIX_REFCNT_EX(x, old, new, chkpnd) do {				\
 	SEXP __x__ = (x);						\
 	if (TRACKREFS(__x__)) {						\
@@ -1661,7 +1676,7 @@ static void old_to_new(SEXP x, SEXP y)
 		    if ((chkpnd) && ASSIGNMENT_PENDING(__x__))		\
 			SET_ASSIGNMENT_PENDING(__x__, FALSE);		\
 		    else						\
-			DECREMENT_REFCNT(__old__);			\
+			drop_stored_reference(__old__);			\
 		}							\
 		if (__new__) INCREMENT_REFCNT(__new__);			\
 	    }								\

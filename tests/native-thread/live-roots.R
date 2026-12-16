@@ -71,6 +71,40 @@ thread_poll()
 invisible(gc())
 stopifnot("child" %in% finalized)
 
+# An ordinary replacement after a native detach must still copy. The
+# worker has already read this child, but its reference is invisible to
+# the session's count. Exercise both interpreters with and without a GC.
+read_child <- function(x) {
+    held <- x[[1L]]
+    while (!gate) {}
+    held[[1L]]
+}
+for (fn in list(read_child, compiler::cmpfun(read_child))) {
+    control <- background(fn, list(7))
+    stopifnot(identical(wait(control), 7))
+    for (mode in c("ordinary", "collect", "callback")) {
+        gate <- FALSE
+        alias <- rep(7, 1024L)
+        parent <- list(alias)
+        job <- background(fn, parent)
+        while (!resolved(job) && thread_info(job)[["lookups"]] <= thread_info(control)[["lookups"]])
+            thread_poll()
+        stopifnot(!resolved(job))
+        if (mode == "callback") {
+            native_callback(function() evalq({
+                native_clear_first(parent)
+                alias[[1L]] <- 8
+            }, globalenv()))
+        } else {
+            native_clear_first(parent)
+            if (mode == "collect") invisible(gc())
+            alias[[1L]] <- 8
+        }
+        gate <- TRUE
+        stopifnot(identical(wait(job), 7), alias[[1L]] == 8, is.null(parent[[1L]]))
+    }
+}
+
 # Losing the last future cancels the job. The ordinary evaluator must
 # release its arguments even if no one ever waits or pumps the event fd.
 spin <- function(value) repeat {}
