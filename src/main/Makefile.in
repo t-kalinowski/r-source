@@ -57,8 +57,8 @@ OBJECTS = $(SOURCES_C:.c=.o) $(SOURCES_F:.f=.o) @LIBOBJS@ @ALLOCA@
 ifneq (,$(findstring linux,$(R_PLATFORM)))
 WORKER_SOURCES = altrep apply arithmetic array attrib bind builtin character coerce complex \
   context deparse dotcode dstruct duplicate envir errors eval format identical inlined list live logic \
-  match memory names objects options paste print printutils relop seq subassign subscript subset summary \
-  sysutils unique util
+  match memory names objects options paste print printutils qsort relop seq sort subassign subscript subset summary \
+  sysutils unique util live-radix
 WORKER_OBJECTS = $(WORKER_SOURCES:%=%.worker.o)
 OBJECTS += evaluator.o
 OBJCOPY ?= objcopy
@@ -85,6 +85,7 @@ distdir = $(top_builddir)/$(PACKAGE)-$(VERSION)/$(subdir)
 DISTFILES = Makefile.in Makefile.win \
 	$(HEADERS) \
 	$(SOURCES_C) \
+	live-radix.c \
 	$(EXTRA_SOURCES_C) \
 	$(SOURCES_F) \
 	gram.y
@@ -141,6 +142,7 @@ LIVE_HEADERS = $(top_srcdir)/src/include/Defn.h \
   $(top_srcdir)/src/include/Rlive.h $(top_srcdir)/src/include/Rlivecontext.h \
   $(top_srcdir)/src/include/Rinlinedfuns.h $(top_srcdir)/src/include/Rthread.h
 $(SOURCES_C:.c=.o): $(LIVE_HEADERS)
+qsort.o qsort.worker.o: $(srcdir)/qsort-body.c
 %.worker.o: %.c $(LIVE_HEADERS)
 	$(CC) $(ALL_CPPFLAGS) -DR_SUBINTERPRETER $(ALL_CFLAGS) \
 	  -ffunction-sections -fdata-sections -c $< -o $@

@@ -838,6 +838,21 @@ interpreted and compiled calls, factors, shared environments in lists,
 and compact repetition counts that stay compact in the session. Both
 detectors passed.
 
+**Sorting.** Use worker builds of R's partial, quick and shell sorts.
+Only a private duplicate receives writes. `median`, `rank`, `order` and
+`sort` pass [live-sort.R](tests/native-thread/live-sort.R). Omit the
+optional ALTREP sortedness hint on worker results. The session's radix
+sort uses global work arrays and writes into string headers. The
+[worker radix sorter](src/main/live-radix.c) instead permutes private
+row indices, processing columns from last to first. Numbers use stable
+low-byte-first passes. Strings split by prefix using a bounded work
+stack. Scratch storage is 12 bytes per row plus column pointers and
+the result. The separate `grouping()` mode remains unsupported.
+[live-radix.R](tests/native-thread/live-radix.R) covers ties, signed zero,
+NA and NaN, integer limits, mixed directions and long strings. A separate
+seeded comparison of 600 three-column orders matched stock R. Both
+sort tests passed Helgrind and Memcheck.
+
 **Attribute wrappers.** Adding names to a long vector can make R wrap
 the vector. Even a read-only pointer request can change which vector
 the wrapper holds. The session uses `R_thread_vector_data` to select

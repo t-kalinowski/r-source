@@ -45,7 +45,9 @@ static const CCODE worker_primitives[] =
     do_class, do_classgets, R_do_set_class, do_namesgets,
     do_matrix, do_array, do_aperm, do_drop, do_rowscols, do_transpose,
     do_matprod, do_colsum, do_pmatch, do_anyNA, do_identical, do_switch,
-    do_formals, do_body, do_deparse, do_rep, do_rep_int, do_rep_len, do_seq, do_sequence
+    do_formals, do_body, do_deparse, do_rep, do_rep_int, do_rep_len, do_seq, do_sequence,
+    do_qsort, do_psort, do_sort, do_sorted_fpass, do_isunsorted,
+    do_order, do_rank, do_xtfrm, do_wrap_meta, do_radixsort
 };
 #endif
 
@@ -85,6 +87,15 @@ attribute_hidden const RLiveAPI R_live_api = {
    evaluator only needs logical values and can use the shared constants. */
 SEXP mkTrue(void) { return R_TrueValue; }
 SEXP mkFalse(void) { return R_FalseValue; }
+
+/* Sortedness and absence of NAs are optional hints. Leave a worker's
+   result as an ordinary vector instead of constructing a mutable ALTREP
+   wrapper belonging to the session. */
+attribute_hidden SEXP do_wrap_meta(SEXP call, SEXP op, SEXP args, SEXP env)
+{
+    checkArity(op, args);
+    return CAR(args);
+}
 
 attribute_hidden void R_live_checkpoint(void)
 {

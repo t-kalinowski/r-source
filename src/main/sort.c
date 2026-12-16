@@ -173,11 +173,11 @@ Rboolean isUnsorted(SEXP x, Rboolean strictly)
 	case CPLXSXP:
 	    if(strictly) {
 		for(i = 0; i+1 < n ; i++)
-		    if(ccmp(COMPLEX(x)[i], COMPLEX(x)[i+1], true) >= 0)
+		    if(ccmp(COMPLEX_RO(x)[i], COMPLEX_RO(x)[i+1], true) >= 0)
 			return TRUE;
 	    } else {
 		for(i = 0; i+1 < n ; i++)
-		    if(ccmp(COMPLEX(x)[i], COMPLEX(x)[i+1], true) > 0)
+		    if(ccmp(COMPLEX_RO(x)[i], COMPLEX_RO(x)[i+1], true) > 0)
 			return TRUE;
 	    }
 	    break;
@@ -197,12 +197,12 @@ Rboolean isUnsorted(SEXP x, Rboolean strictly)
 	case RAWSXP: // being compatible with raw_relop() in ./relop.c
 	    if(strictly) {
 		for(i = 0; i+1 < n ; i++)
-		    if(RAW(x)[i] >= RAW(x)[i+1])
+		    if(RAW_RO(x)[i] >= RAW_RO(x)[i+1])
 			return TRUE;
 
 	    } else {
 		for(i = 0; i+1 < n ; i++)
-		    if(RAW(x)[i] > RAW(x)[i+1])
+		    if(RAW_RO(x)[i] > RAW_RO(x)[i+1])
 			return TRUE;
 	    }
 	    break;
@@ -474,7 +474,7 @@ static bool fastpass_sortcheck(SEXP x, int wanted) {
     if (! done && TYPEOF(x) == INTSXP && wanted > 0 && ! ALTREP(x)) {
 	R_xlen_t len = XLENGTH(x);
 	if (len > 0) {
-	    int *px = INTEGER(x);
+	    const int *px = INTEGER_RO(x);
 	    int last = px[0];
 	    if (last != NA_INTEGER) {
 		for (R_xlen_t i = 1; i < len; i++) {
@@ -793,7 +793,7 @@ attribute_hidden SEXP do_psort(SEXP call, SEXP op, SEXP args, SEXP rho)
     int nind = LENGTH(p);
     R_xlen_t *l = (R_xlen_t *) R_alloc(nind, sizeof(R_xlen_t));
     if (TYPEOF(p) == REALSXP) {
-	double *rl = REAL(p);
+	const double *rl = REAL_RO(p);
 	for (int i = 0; i < nind; i++) {
 	    if (!R_FINITE(rl[i])) error(_("NA or infinite index"));
 	    l[i] = (R_xlen_t) rl[i];
@@ -801,7 +801,7 @@ attribute_hidden SEXP do_psort(SEXP call, SEXP op, SEXP args, SEXP rho)
 		error(_("'partial' index %lld outside bounds"), (long long)l[i]);
 	}
     } else {
-	int *il = INTEGER(p);
+	const int *il = INTEGER_RO(p);
 	for (int i = 0; i < nind; i++) {
 	    if (il[i] == NA_INTEGER) error(_("NA index"));
 	    if (il[i] < 1 || il[i] > n)
@@ -813,7 +813,7 @@ attribute_hidden SEXP do_psort(SEXP call, SEXP op, SEXP args, SEXP rho)
     SETCADR(args, coerceVector(p, INTSXP));
     p = CADR(args);
     int nind = LENGTH(p);
-    int *l = INTEGER(p);
+    const int *l = INTEGER_RO(p);
     for (int i = 0; i < nind; i++) {
 	if (l[i] == NA_INTEGER)
 	    error(_("NA index"));
@@ -831,6 +831,16 @@ attribute_hidden SEXP do_psort(SEXP call, SEXP op, SEXP args, SEXP rho)
 
 			/*--- Part IV : Rank & Order ---*/
 
+/* Index sorting checks for interrupts. Worker cancellation can bypass
+   the explicit free, so keep scratch space on its transient stack. */
+#ifdef R_LIVE_HEAP
+# define alloc_isna(n) ((int *) R_alloc(n, sizeof(int)))
+# define free_isna(p) ((void) 0)
+#else
+# define alloc_isna(n) R_Calloc(n, int)
+# define free_isna(p) R_Free(p)
+#endif
+
 static int equal(R_xlen_t i, R_xlen_t j, SEXP x, bool nalast, SEXP rho)
 {
     int c = -1;
@@ -847,13 +857,13 @@ static int equal(R_xlen_t i, R_xlen_t j, SEXP x, bool nalast, SEXP rho)
 	switch (TYPEOF(x)) {
 	case LGLSXP:
 	case INTSXP:
-	    c = icmp(INTEGER(x)[i], INTEGER(x)[j], nalast);
+	    c = icmp(INTEGER_RO(x)[i], INTEGER_RO(x)[j], nalast);
 	    break;
 	case REALSXP:
-	    c = rcmp(REAL(x)[i], REAL(x)[j], nalast);
+	    c = rcmp(REAL_RO(x)[i], REAL_RO(x)[j], nalast);
 	    break;
 	case CPLXSXP:
-	    c = ccmp(COMPLEX(x)[i], COMPLEX(x)[j], nalast);
+	    c = ccmp(COMPLEX_RO(x)[i], COMPLEX_RO(x)[j], nalast);
 	    break;
 	case STRSXP:
 	    c = scmp(STRING_ELT(x, i), STRING_ELT(x, j), nalast);
@@ -885,13 +895,13 @@ static int greater(R_xlen_t i, R_xlen_t j, SEXP x, bool nalast,
 	switch (TYPEOF(x)) {
 	case LGLSXP:
 	case INTSXP:
-	    c = icmp(INTEGER(x)[i], INTEGER(x)[j], nalast);
+	    c = icmp(INTEGER_RO(x)[i], INTEGER_RO(x)[j], nalast);
 	    break;
 	case REALSXP:
-	    c = rcmp(REAL(x)[i], REAL(x)[j], nalast);
+	    c = rcmp(REAL_RO(x)[i], REAL_RO(x)[j], nalast);
 	    break;
 	case CPLXSXP:
-	    c = ccmp(COMPLEX(x)[i], COMPLEX(x)[j], nalast);
+	    c = ccmp(COMPLEX_RO(x)[i], COMPLEX_RO(x)[j], nalast);
 	    break;
 	case STRSXP:
 	    c = scmp(STRING_ELT(x, i), STRING_ELT(x, j), nalast);
@@ -917,13 +927,13 @@ static int listgreater(int i, int j, SEXP key, bool nalast,
 	switch (TYPEOF(x)) {
 	case LGLSXP:
 	case INTSXP:
-	    c = icmp(INTEGER(x)[i], INTEGER(x)[j], nalast);
+	    c = icmp(INTEGER_RO(x)[i], INTEGER_RO(x)[j], nalast);
 	    break;
 	case REALSXP:
-	    c = rcmp(REAL(x)[i], REAL(x)[j], nalast);
+	    c = rcmp(REAL_RO(x)[i], REAL_RO(x)[j], nalast);
 	    break;
 	case CPLXSXP:
-	    c = ccmp(COMPLEX(x)[i], COMPLEX(x)[j], nalast);
+	    c = ccmp(COMPLEX_RO(x)[i], COMPLEX_RO(x)[j], nalast);
 	    break;
 	case STRSXP:
 	    c = scmp(STRING_ELT(x, i), STRING_ELT(x, j), nalast);
@@ -1014,13 +1024,13 @@ static int listgreaterl(R_xlen_t i, R_xlen_t j, SEXP key, bool nalast,
 	switch (TYPEOF(x)) {
 	case LGLSXP:
 	case INTSXP:
-	    c = icmp(INTEGER(x)[i], INTEGER(x)[j], nalast);
+	    c = icmp(INTEGER_RO(x)[i], INTEGER_RO(x)[j], nalast);
 	    break;
 	case REALSXP:
-	    c = rcmp(REAL(x)[i], REAL(x)[j], nalast);
+	    c = rcmp(REAL_RO(x)[i], REAL_RO(x)[j], nalast);
 	    break;
 	case CPLXSXP:
-	    c = ccmp(COMPLEX(x)[i], COMPLEX(x)[j], nalast);
+	    c = ccmp(COMPLEX_RO(x)[i], COMPLEX_RO(x)[j], nalast);
 	    break;
 	case STRSXP:
 	    c = scmp(STRING_ELT(x, i), STRING_ELT(x, j), nalast);
@@ -1152,31 +1162,31 @@ orderVector1(int *indx, int n, SEXP key, bool nalast, bool decreasing, SEXP rho)
 {
     int c, i, j, h, t, lo = 0, hi = n-1;
     int itmp, *isna = NULL, numna = 0;
-    int *ix = NULL /* -Wall */;
-    double *x = NULL /* -Wall */;
-    Rcomplex *cx = NULL /* -Wall */;
+    const int *ix = NULL /* -Wall */;
+    const double *x = NULL /* -Wall */;
+    const Rcomplex *cx = NULL /* -Wall */;
     const SEXP *sx = NULL /* -Wall */;
 
     if (n < 2) return;
     switch (TYPEOF(key)) {
     case LGLSXP:
     case INTSXP:
-	ix = INTEGER(key);
+	ix = INTEGER_RO(key);
 	break;
     case REALSXP:
-	x = REAL(key);
+	x = REAL_RO(key);
 	break;
     case STRSXP:
 	sx = STRING_PTR_RO(key);
 	break;
     case CPLXSXP:
-	cx = COMPLEX(key);
+	cx = COMPLEX_RO(key);
 	break;
     }
 
     if(isNull(rho)) {
 	/* First sort NAs to one end */
-	isna = R_Calloc(n, int);
+	isna = alloc_isna(n);
 	switch (TYPEOF(key)) {
 	case LGLSXP:
 	case INTSXP:
@@ -1192,7 +1202,7 @@ orderVector1(int *indx, int n, SEXP key, bool nalast, bool decreasing, SEXP rho)
 	    for (i = 0; i < n; i++) isna[i] = ISNAN(cx[i].r) || ISNAN(cx[i].i);
 	    break;
 	default:
-	    R_Free(isna);
+	    free_isna(isna);
 	    UNIMPLEMENTED_TYPE("orderVector1", key);
 	}
 	for (i = 0; i < n; i++) numna += isna[i];
@@ -1210,7 +1220,7 @@ orderVector1(int *indx, int n, SEXP key, bool nalast, bool decreasing, SEXP rho)
 		sort2_with_index
 #undef less
 		if (n - numna < 2) {
-		    R_Free(isna);
+		    free_isna(isna);
 		    return;
 		}
 		if (nalast) hi -= numna; else lo += numna;
@@ -1278,7 +1288,7 @@ orderVector1(int *indx, int n, SEXP key, bool nalast, bool decreasing, SEXP rho)
 #undef less
 	}
     }
-    if(isna) R_Free(isna);
+    if(isna) free_isna(isna);
 }
 
 /* version for long vectors */
@@ -1289,9 +1299,9 @@ orderVector1l(R_xlen_t *indx, R_xlen_t n, SEXP key, bool nalast,
 {
     R_xlen_t c, i, j, h, t, lo = 0, hi = n-1;
     int *isna = NULL, numna = 0;
-    int *ix = NULL /* -Wall */;
-    double *x = NULL /* -Wall */;
-    Rcomplex *cx = NULL /* -Wall */;
+    const int *ix = NULL /* -Wall */;
+    const double *x = NULL /* -Wall */;
+    const Rcomplex *cx = NULL /* -Wall */;
     const SEXP *sx = NULL /* -Wall */;
     R_xlen_t itmp;
 
@@ -1299,22 +1309,22 @@ orderVector1l(R_xlen_t *indx, R_xlen_t n, SEXP key, bool nalast,
     switch (TYPEOF(key)) {
     case LGLSXP:
     case INTSXP:
-	ix = INTEGER(key);
+	ix = INTEGER_RO(key);
 	break;
     case REALSXP:
-	x = REAL(key);
+	x = REAL_RO(key);
 	break;
     case STRSXP:
 	sx = STRING_PTR_RO(key);
 	break;
     case CPLXSXP:
-	cx = COMPLEX(key);
+	cx = COMPLEX_RO(key);
 	break;
     }
 
     if(isNull(rho)) {
 	/* First sort NAs to one end */
-	isna = R_Calloc(n, int);
+	isna = alloc_isna(n);
 	switch (TYPEOF(key)) {
 	case LGLSXP:
 	case INTSXP:
@@ -1347,7 +1357,7 @@ orderVector1l(R_xlen_t *indx, R_xlen_t n, SEXP key, bool nalast,
 		sort2_with_index
 #undef less
 		if (n - numna < 2) {
-		    R_Free(isna);
+		    free_isna(isna);
 		    return;
 		}
 		if (nalast) hi -= numna; else lo += numna;
@@ -1415,7 +1425,7 @@ orderVector1l(R_xlen_t *indx, R_xlen_t n, SEXP key, bool nalast,
 #undef less
 	}
     }
-    if(isna) R_Free(isna);
+    if(isna) free_isna(isna);
 }
 #endif
 
@@ -1509,7 +1519,7 @@ attribute_hidden SEXP do_rank(SEXP call, SEXP op, SEXP args, SEXP rho)
     SEXP sn = CADR(args);
     R_xlen_t n;
     if (TYPEOF(sn) == REALSXP)  {
-	double d = REAL(sn)[0];
+	double d = REAL_RO(sn)[0];
 	if(ISNAN(d)) error(_("vector size cannot be NA/NaN"));
 	if(!R_FINITE(d)) error(_("vector size cannot be infinite"));
 	if(d > R_XLEN_T_MAX) error(_("vector size specified is too large"));
