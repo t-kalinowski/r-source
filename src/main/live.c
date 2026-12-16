@@ -45,7 +45,7 @@ static const CCODE worker_primitives[] =
     do_class, do_classgets, R_do_set_class, do_namesgets,
     do_matrix, do_array, do_aperm, do_drop, do_rowscols, do_transpose,
     do_matprod, do_colsum, do_pmatch, do_anyNA, do_identical, do_switch,
-    do_formals, do_body
+    do_formals, do_body, do_deparse
 };
 #endif
 
@@ -385,12 +385,14 @@ static void evaluate_job(RLiveJob *job)
 
 attribute_hidden int R_live_execute(RLiveJob *job, char *message, size_t capacity)
 {
-    RLiveContext ctx = {0};
+    R_PrintData printing = {0};
+    RLiveContext ctx = { .printing = &printing, .decimal = job->outdec };
     RLiveInterpreter interpreter = { .job = job, .context = &ctx };
     job->interpreter = R_live = &interpreter;
     job->message = message;
     job->capacity = capacity;
     evaluate_job(job);
+    R_live_free_encoder();
     invalidate_cached_recodings();
     job->interpreter = NULL;
     free(R_live->stack);

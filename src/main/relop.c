@@ -99,9 +99,7 @@ static R_INLINE bool compute_lang_equal(SEXP x, SEXP y)
     return val;
 }
 
-static SEXP compute_language_relop(SEXP call, SEXP op, SEXP x, SEXP y)
-{
-    static enum {
+enum language_comparison {
 	UNINITIALIZED,
 	EQONLY,
 	IDENTICAL_CALLS,
@@ -109,7 +107,12 @@ static SEXP compute_language_relop(SEXP call, SEXP op, SEXP x, SEXP y)
 	IDENTICAL,
 	ERROR_CALLS,
 	ERROR
-    } option = UNINITIALIZED;
+};
+
+#ifndef R_LIVE_HEAP
+attribute_hidden int R_language_comparison(void)
+{
+    static enum language_comparison option = UNINITIALIZED;
 
     if (option == UNINITIALIZED) {
 	option = EQONLY;
@@ -130,6 +133,17 @@ static SEXP compute_language_relop(SEXP call, SEXP op, SEXP x, SEXP y)
 	}
     }
 
+    return option;
+}
+#endif
+
+static SEXP compute_language_relop(SEXP call, SEXP op, SEXP x, SEXP y)
+{
+#ifdef R_LIVE_HEAP
+    int option = asInteger(R_live_lookup(R_BaseEnv, R_NilValue, LIVE_COMPARE_LANGUAGE));
+#else
+    int option = R_language_comparison();
+#endif
     switch(option) {
     case EQONLY:
 	switch(PRIMVAL(op)) {

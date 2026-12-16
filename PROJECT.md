@@ -473,8 +473,20 @@ R message builder, including dots, `lapply`, character coercion, `unlist`
 and `paste`. The worker reads the session's initialized type table. String
 scratch buffers are thread-local and integer and logical formatting bypass
 the session caches. Workers leave the message untranslated when no domain
-is supplied. Formatting doubles, complex numbers or language objects is
-still excluded until the relevant print and deparse state is isolated.
+is supplied.
+
+**Formatting.** The expression `quote(a + b) == "a + b"` used to enter
+the session deparser, corrupting its protection stack even when the
+answer was right. Link the worker's own deparser and numeric formatter.
+The job owns its print parameters, decimal separator, browse limit and
+encoder buffers. Trace the strings in those parameters. Ask the session
+about base operators used to parenthesize calls and the language
+comparison setting. Formatting a name must not force its binding.
+S4 and external pointer deparsing remain outside the worker contract.
+[live-format.R](tests/native-thread/live-format.R) compares expressions,
+closures, numeric and complex vectors under two decimal settings
+while the session also formats and collects. Helgrind went from 2,408
+reports in 296 contexts to zero. Memcheck also reported zero.
 
 [live-messages.R](tests/native-thread/live-messages.R) also caught
 an indirect call into the session allocator. `inherits()` used the parser's

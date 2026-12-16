@@ -122,6 +122,11 @@
 
 #include "RBufferUtils.h"
 
+#ifdef R_LIVE_HEAP
+# undef SYMVALUE
+# define SYMVALUE(op) R_live_lookup(R_BaseEnv, (op), LIVE_DEPARSE_OP)
+#endif
+
 typedef R_StringBuffer DeparseBuffer;
 
 typedef struct {
@@ -893,6 +898,9 @@ static void deparse2buff(SEXP s, LocalParseData *d)
     if (!d->active) return;
 
     if (IS_S4_OBJECT(s)) {
+#ifdef R_LIVE_HEAP
+        R_live_fail("cannot deparse S4 objects in a shared-heap worker");
+#endif
 	d->isS4 = true;
 	/* const void *vmax = vmaxget(); */
 	SEXP class = getAttrib(s, R_ClassSymbol),
@@ -1495,6 +1503,9 @@ static void deparse2buff(SEXP s, LocalParseData *d)
 	break;
     case EXTPTRSXP:
     {
+#ifdef R_LIVE_HEAP
+        R_live_fail("cannot deparse external pointers in a shared-heap worker");
+#endif
 	char tpb[32]; /* need 12+2+2*sizeof(void*) */
 	d->sourceable = false;
 	snprintf(tpb, 32, "<pointer: %p>", R_ExternalPtrAddr(s));
@@ -1619,7 +1630,7 @@ static void vector2buff(SEXP vector, LocalParseData *d)
     bool surround = false, allNA,
 	intSeq = false; // := true iff integer sequence 'm:n' (up *or* down)
     if(TYPEOF(vector) == INTSXP && tlen > 1) {
-	int *vec = INTEGER(vector);
+	const int *vec = INTEGER_RO(vector);
 	// vec[1] - vec[0] could overflow, and does in package Rmpfr
 	double d_i = (double) vec[1] - (double)vec[0];
 	intSeq = (vec[0] != NA_INTEGER &&
@@ -1683,7 +1694,7 @@ static void vector2buff(SEXP vector, LocalParseData *d)
 		strp = EncodeElement(vector, tlen - 1, '"', '.');
 		print2buff(strp, d);
 	} else {
-	    int *vec = INTEGER(vector);
+	    const int *vec = INTEGER_RO(vector);
 	    bool addL = d->opts & KEEPINTEGER & !(d->opts & S_COMPAT);
 	    allNA = (d->opts & KEEPNA) || addL;
 	    for(i = 0; i < tlen; i++)
@@ -1717,7 +1728,7 @@ static void vector2buff(SEXP vector, LocalParseData *d)
 	allNA = d->opts & KEEPNA;
 	if((d->opts & KEEPNA) && TYPEOF(vector) == REALSXP) {
 	    for(i = 0; i < tlen; i++)
-		if(!ISNA(REAL(vector)[i])) {
+		if(!ISNA(REAL_RO(vector)[i])) {
 		    allNA = false;
 		    break;
 		}
@@ -1725,7 +1736,7 @@ static void vector2buff(SEXP vector, LocalParseData *d)
 		print2buff("as.double(", d); surround = true;
 	    }
 	} else if((d->opts & KEEPNA) && TYPEOF(vector) == CPLXSXP) {
-	    Rcomplex *vec = COMPLEX(vector);
+	    const Rcomplex *vec = COMPLEX_RO(vector);
 	    for(i = 0; i < tlen; i++) {
 		if( !ISNA(vec[i].r) && !ISNA(vec[i].i) ) {
 		    allNA = false;
@@ -1754,24 +1765,24 @@ static void vector2buff(SEXP vector, LocalParseData *d)
 	    if(do_names) // put '<tag> = '
 		deparse2buf_name(nv, i, d);
 	    if(allNA && TYPEOF(vector) == REALSXP &&
-	       ISNA(REAL(vector)[i])) {
+	       ISNA(REAL_RO(vector)[i])) {
 		strp = "NA_real_";
 	    } else if (TYPEOF(vector) == CPLXSXP &&
-		       (ISNA(COMPLEX(vector)[i].r)
-			&& ISNA(COMPLEX(vector)[i].i)) ) {
+		       (ISNA(COMPLEX_RO(vector)[i].r)
+			&& ISNA(COMPLEX_RO(vector)[i].i)) ) {
 		strp = allNA ? "NA_complex_" : EncodeElement(vector, i, quote, '.');
 	    } else if(TYPEOF(vector) == CPLXSXP &&
-		      (ISNAN(COMPLEX(vector)[i].r) || !R_FINITE(COMPLEX(vector)[i].i)) ) {
+		      (ISNAN(COMPLEX_RO(vector)[i].r) || !R_FINITE(COMPLEX_RO(vector)[i].i)) ) {
 		if (!buff)
 		    buff = alloca(NB2);
-		strp = EncodeNonFiniteComplexElement(COMPLEX(vector)[i], buff);
+		strp = EncodeNonFiniteComplexElement(COMPLEX_RO(vector)[i], buff);
 	    } else if (allNA && TYPEOF(vector) == STRSXP &&
 		       STRING_ELT(vector, i) == NA_STRING) {
 		strp = "NA_character_";
 	    } else if (TYPEOF(vector) == REALSXP && (d->opts & S_COMPAT)) {
 		int w, d, e;
-		formatReal(&REAL(vector)[i], 1, &w, &d, &e, 0);
-		strp = EncodeReal2(REAL(vector)[i], w, d, e);
+		formatReal(&REAL_RO(vector)[i], 1, &w, &d, &e, 0);
+		strp = EncodeReal2(REAL_RO(vector)[i], w, d, e);
 	    } else if (TYPEOF(vector) == STRSXP) {
 		const void *vmax = vmaxget();
 #ifdef longstring_WARN
@@ -1782,9 +1793,9 @@ static void vector2buff(SEXP vector, LocalParseData *d)
 		strp = EncodeElement(vector, i, quote, '.');
 		vmaxset(vmax);
 	    } else if (TYPEOF(vector) == RAWSXP) {
-		strp = EncodeRaw(RAW(vector)[i], "0x");
+		strp = EncodeRaw(RAW_RO(vector)[i], "0x");
 	    } else if (TYPEOF(vector) == REALSXP && (d->opts & HEXNUMERIC)) {
-		double x = REAL(vector)[i];
+		double x = REAL_RO(vector)[i];
 		// Windows warns here, but incorrectly as this is C99
 		// and the snprintf used from trio is compliant.
 		if (R_FINITE(x)) {
@@ -1793,21 +1804,21 @@ static void vector2buff(SEXP vector, LocalParseData *d)
 		} else
 		    strp = EncodeElement(vector, i, quote, '.');
 	    } else if (TYPEOF(vector) == REALSXP && (d->opts & DIGITS17)) {
-		double x = REAL(vector)[i];
+		double x = REAL_RO(vector)[i];
 		if (R_FINITE(x)) {
 		    snprintf(hex, 32, "%.17g", x);
 		    strp = hex;
 		} else
 		    strp = EncodeElement(vector, i, quote, '.');
 	    } else if (TYPEOF(vector) == CPLXSXP && (d->opts & HEXNUMERIC)) {
-		Rcomplex z =  COMPLEX(vector)[i];
+		Rcomplex z =  COMPLEX_RO(vector)[i];
 		if (R_FINITE(z.r) && R_FINITE(z.i)) {
 		    snprintf(hex, 64, "%a + %ai", z.r, z.i);
 		    strp = hex;
 		} else
 		    strp = EncodeElement(vector, i, quote, '.');
 	    } else if (TYPEOF(vector) == CPLXSXP && (d->opts & DIGITS17)) {
-		Rcomplex z =  COMPLEX(vector)[i];
+		Rcomplex z =  COMPLEX_RO(vector)[i];
 		if (R_FINITE(z.r) && R_FINITE(z.i)) {
 		    snprintf(hex, 64, "%.17g%+.17gi", z.r, z.i);
 		    strp = hex;

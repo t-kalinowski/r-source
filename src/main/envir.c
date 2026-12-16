@@ -1092,6 +1092,16 @@ attribute_hidden void R_live_resolve(void *data)
         return;
     }
     if (job->mode == LIVE_OPTION) value = GetOption1(symbol);
+    else if (job->mode == LIVE_COMPARE_LANGUAGE)
+        value = ScalarInteger(R_language_comparison());
+    else if (job->mode == LIVE_DEPARSE_OP) {
+        /* Only the base primitive's precedence and the class of :: or
+           ::: matter. Formatting a name must not force a lazy binding. */
+        value = SYMVALUE(symbol);
+        if (TYPEOF(value) != BUILTINSXP && TYPEOF(value) != SPECIALSXP &&
+            TYPEOF(value) != CLOSXP)
+            value = R_NilValue;
+    }
     else if (job->mode == LIVE_SAME_POINTER) {
         borrow_value(job, symbol);
         value = EXTPTR_PTR(job->env) == EXTPTR_PTR(symbol) ? R_TrueValue : R_FalseValue;

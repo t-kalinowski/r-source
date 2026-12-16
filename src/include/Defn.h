@@ -2143,7 +2143,7 @@ SEXP Rf_StringFromComplex(Rcomplex, int*);
 SEXP Rf_EnsureString(SEXP);
 
 /* ../../main/print.c : */
-typedef struct {
+typedef struct R_PrintData {
     int width;
     int na_width;
     int na_width_noquote;

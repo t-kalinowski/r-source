@@ -43,7 +43,12 @@
 /* For backward compatibility */
 #define R_print_par_t R_PrintData
 
+#ifdef R_LIVE_HEAP
+attribute_hidden R_PrintData *R_live_print(void);
+# define R_print (*R_live_print())
+#else
 extern R_print_par_t R_print;
+#endif
 
 /* Computation of printing formats */
 void formatRaw(const Rbyte *, R_xlen_t, int *);

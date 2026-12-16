@@ -1313,6 +1313,8 @@ static void live_mark_roots(RLiveInterpreter *interpreter)
     live_mark(c->source, h);
     live_mark(c->bcbody, h);
     live_mark(c->translations, h);
+    live_mark(c->printing->na_string, h);
+    live_mark(c->printing->na_string_noquote, h);
     live_mark(h->vstack, h);
     for (int i = 0; i < interpreter->stack_top; i++)
         live_mark(interpreter->stack[i], h);

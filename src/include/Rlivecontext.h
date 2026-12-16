@@ -11,7 +11,8 @@ typedef enum {
     LIVE_STORAGE, LIVE_MISSING, LIVE_PARENT, LIVE_ATTRIBUTE, LIVE_NATIVE,
     LIVE_FRAME_SIZE, LIVE_FRAME_NAMES, LIVE_ATTRIBUTES, LIVE_S4, LIVE_EXISTS,
     LIVE_SUBSTITUTE, LIVE_ENV_LOCKED, LIVE_BINDING_LOCKED, LIVE_BINDING_ACTIVE,
-    LIVE_OPTION, LIVE_ATTRIBUTE_CELLS, LIVE_SAME_POINTER, LIVE_COLLATION
+    LIVE_OPTION, LIVE_ATTRIBUTE_CELLS, LIVE_SAME_POINTER, LIVE_COLLATION,
+    LIVE_COMPARE_LANGUAGE, LIVE_DEPARSE_OP
 } RLiveLookup;
 
 #ifdef R_LIVE_OWNER
@@ -44,6 +45,7 @@ struct RLiveJob {
     int expressions, map; /* a map keeps the caller's dots in roots[[3]] */
     Rboolean partial_args, partial_dollar, partial_attr;
     MATPROD_TYPE matprod;
+    char outdec[11];
     const void *collator;
     int collation;
 
@@ -75,6 +77,10 @@ struct RLiveContext {
     int depth, limit, keep, bcactive, gc_enabled, in_gc, jit;
     RLiveBinding values[32], functions[32];
     void *latin1, *utf8, *ucsmb, *ucsutf8;
+    struct R_PrintData *printing;
+    struct RLiveEncoder *encoder;
+    char *decimal;
+    int browse;
     uintptr_t start, cstack, oldlimit;
     Rboolean visible, suspended;
 };
@@ -121,6 +127,9 @@ struct RLiveContext {
 #define R_warn_partial_match_dollar (R_live->job->partial_dollar)
 #define R_warn_partial_match_attr (R_live->job->partial_attr)
 #define R_Matprod (R_live->job->matprod)
+#define OutDec (R_live->context->decimal)
+#define R_BrowseLines (R_live->context->browse)
+attribute_hidden void R_live_free_encoder(void);
 
 /* The debugger belongs to the session. In particular, the session writes
    the debug flag on its calling frame at the end of every loop. */
@@ -176,6 +185,7 @@ attribute_hidden SEXP R_live_intern(const char *, int, cetype_t);
 attribute_hidden void R_live_resolve(void *);
 attribute_hidden SEXP R_live_future_value(RLiveJob *);
 attribute_hidden int R_live_execute(RLiveJob *, char *, size_t);
+attribute_hidden int R_language_comparison(void);
 
 static R_INLINE int live_reference(SEXP x)
 {

@@ -73,8 +73,17 @@
 #include <trioremap.h> /* for %lld */
 #endif
 
-/* Global print parameter struct: */
+#ifdef R_LIVE_HEAP
+/* asChar() can format a value before an explicit PrintDefaults(). */
+attribute_hidden R_PrintData *R_live_print(void)
+{
+    R_PrintData *p = R_live->context->printing;
+    if (!p->na_string) PrintInit(p, R_GlobalEnv);
+    return p;
+}
+#else
 R_PrintData R_print;
+#endif
 
 static void printAttributes(SEXP, R_PrintData *, bool);
 static void PrintObject(SEXP, R_PrintData *);
@@ -111,7 +120,11 @@ attribute_hidden void PrintInit(R_PrintData *data, SEXP env)
    alter there if you alter this */
 void PrintDefaults(void)
 {
+#ifdef R_LIVE_HEAP
+    PrintInit(R_live->context->printing, R_GlobalEnv);
+#else
     PrintInit(&R_print, R_GlobalEnv);
+#endif
 }
 
 attribute_hidden SEXP do_invisible(SEXP call, SEXP op, SEXP args, SEXP rho)
