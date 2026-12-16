@@ -23,6 +23,9 @@
 
 #include <Defn.h>
 #include <R_ext/Altrep.h>
+#ifdef R_LIVE_HEAP
+#include <Print.h>
+#endif
 
 
 /***
@@ -1041,6 +1044,27 @@ static const void *altlist_Dataptr_or_null_default(SEXP x)
    immutable doubles in data1. The session may populate data2 at any
    time. Never read it, even to check whether it has been expanded. */
 extern R_altrep_class_t R_compact_intseq_class, R_compact_realseq_class;
+extern attribute_hidden R_altrep_class_t R_deferred_string_class;
+
+/* The two links and any materialized storage belong to the worker up
+   to publication. The session then inherits a normal base conversion. */
+attribute_hidden SEXP R_deferred_coerceToString(SEXP v, SEXP info)
+{
+    PROTECT(v);
+    if (!info) {
+        info = PROTECT(ScalarInteger(R_print.scipen));
+        if (strcmp(OutDec, ".")) {
+            SEXP decimal = PROTECT(mkString(OutDec));
+            setAttrib(info, install("OutDec"), decimal);
+            UNPROTECT(1);
+        }
+    } else PROTECT(info);
+    MARK_NOT_MUTABLE(v);
+    SEXP state = PROTECT(CONS(v, info));
+    SEXP result = R_new_altrep(R_deferred_string_class, state, R_NilValue);
+    UNPROTECT(3);
+    return result;
+}
 
 /* Publish an ordinary base sequence. Only its allocator and the methods
    used before publication differ from the session's implementation. */
@@ -1141,6 +1165,7 @@ static void *range_dataptr(SEXP x, Rboolean writable)
    worker accessors on it. Keep the original wrapper for attributes. */
 static SEXP wrapped_data(SEXP x)
 {
+    if (!R_LIVE_FOREIGN(x)) return R_live_string_state(x);
     return R_live_lookup(x, R_NilValue, LIVE_STORAGE);
 }
 
@@ -1173,8 +1198,26 @@ static SEXP wrapped_storage(SEXP x)
     return out;
 }
 
+static SEXP expand_private_strings(SEXP x)
+{
+    if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify a shared string vector");
+    if (R_altrep_data1(x) != R_NilValue) {
+        PROTECT(x);
+        R_set_altrep_data2(x, wrapped_storage(x));
+        R_set_altrep_data1(x, R_NilValue);
+        UNPROTECT(1);
+    }
+    return R_altrep_data2(x);
+}
+
+static void wrapped_set_string(SEXP x, R_xlen_t i, SEXP v)
+{
+    SET_STRING_ELT(expand_private_strings(x), i, v);
+}
+
 static void *wrapped_dataptr(SEXP x, Rboolean writable)
 {
+    if (!R_LIVE_FOREIGN(x)) return STDVEC_DATAPTR(expand_private_strings(x));
     if (writable) R_live_fail("cannot write to a shared attribute wrapper");
     SEXP data = R_live_translate(x, wrapped_storage);
     return (void *) DATAPTR_RO(data);
@@ -1221,10 +1264,14 @@ static const RLiveMethods *live_methods(SEXP x)
         [CPLXSXP].ALTCOMPLEX = { WRAPPED_METHODS(COMPLEX),
             .Get_region = altcomplex_Get_region_default },
         [RAWSXP].ALTRAW = { WRAPPED_METHODS(RAW), .Get_region = altraw_Get_region_default },
-        [STRSXP].ALTSTRING = { WRAPPED_METHODS(STRING), WRAPPED_ORDER(altstring) },
+        [STRSXP].ALTSTRING = { WRAPPED_METHODS(STRING), WRAPPED_ORDER(altstring),
+            .Set_elt = wrapped_set_string },
         [VECSXP].ALTLIST = { WRAPPED_METHODS(VECTOR) }
     };
-    if (!R_LIVE_FOREIGN(x)) R_live_fail("unsupported private ALTREP class");
+    if (!R_LIVE_FOREIGN(x)) {
+        if (R_altrep_inherits(x, R_deferred_string_class)) return &wrapped[STRSXP];
+        R_live_fail("unsupported private ALTREP class");
+    }
     wrapped_data(x); /* the session checks class identity before any method */
     return &wrapped[TYPEOF(x)];
 }

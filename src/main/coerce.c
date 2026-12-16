@@ -1311,7 +1311,6 @@ SEXP coerceVector(SEXP v, SEXPTYPE type)
 	case RAWSXP:
 	    ans = coerceToRaw(v);	    break;
 	case STRSXP:
-#ifndef R_LIVE_HEAP
 	    if (ATTRIB(v) == R_NilValue)
 		switch(TYPEOF(v)) {
 		case INTSXP:
@@ -1320,7 +1319,6 @@ SEXP coerceVector(SEXP v, SEXPTYPE type)
 		    UNPROTECT(1); /* v */
 		    return ans;
 		}
-#endif
 	    ans = coerceToString(v);	    break;
 	case EXPRSXP:
 	    ans = coerceToExpression(v);    break;

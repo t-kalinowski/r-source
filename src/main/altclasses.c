@@ -848,7 +848,7 @@ static SEXP deferred_string_Extract_subset(SEXP x, SEXP indx, SEXP call)
  * Class Object and Method Table
  */
 
-static R_altrep_class_t R_deferred_string_class;
+attribute_hidden R_altrep_class_t R_deferred_string_class;
 
 #ifdef R_LIVE_OWNER
 /* Only the owner inspects the mutable state/expansion links. Ignore

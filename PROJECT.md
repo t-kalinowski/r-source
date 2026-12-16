@@ -597,7 +597,7 @@ dispatch now works, including the final column binding step.
 
 `cbind` and `rbind` protect coerced arguments while reading them.
 The recycling loops take read-only inputs. Both detectors passed
-the expanded matrix test with data-frame dispatch, proxy labels,
+the expanded matrix test with data-frame dispatch, deferred labels,
 list columns, recycling and private GC torture. The entire LAPACK
 workload, including the subsetted model summaries, passes directly.
 
@@ -608,8 +608,7 @@ the returned model still sees a second change through the original
 formula environment. Snapshot predictions keep the old transform.
 The direct run passed Helgrind and Memcheck. Coefficients, residuals,
 summaries, predictions and design matrices from 60 weighted fits were
-`identical()` to stock R. The RDS sizes differed because the worker
-created ordinary strings for row labels instead of deferring conversion.
+`identical()` to stock R.
 
 An explicit `environment<-` call in the session retargeted a formula
 already passed to a job. The replacement now copies a borrowed formula
@@ -1014,6 +1013,13 @@ string vector if it already exists. The boundary test reads both ends
 of a million-element conversion with less than 1 MB of worker heap,
 preserves a previous `OutDec` and `scipen` and checks an expanded vector
 after a native write. It passed Helgrind and Memcheck.
+
+Workers also create deferred labels using the session's class. A
+private write expands only the worker's object. Before this change,
+returning `as.character(seq_len(8192L))` made 8,194 session requests.
+With the base representation, 8,192 and 1,000,000 labels each took
+13 requests and adopted 24,576 bytes on this build. The expanded
+boundary test passed both detectors.
 
 `seq.int`, `sequence` and the three replication primitives use read-only
 input pointers, including for counts and step sizes. Crossed factors

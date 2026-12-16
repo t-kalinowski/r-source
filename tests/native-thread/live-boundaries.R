@@ -31,6 +31,29 @@ invisible(native_replace_strings(labels))
 stopifnot(native_materialized(labels),
           identical(wait(background(ends, labels)), rep("replacement", 2L)))
 
+# Conversion in the worker should share the same compact representation
+# through handoff. Check both mutation and reads after a later GC.
+convert <- function(n) as.character(seq_len(n))
+job <- background(convert, 8192L)
+labels <- wait(job)
+stopifnot(!native_materialized(labels), thread_info(job)[["requests"]] < 100L)
+rm(job)
+invisible(gc())
+stopifnot(identical(ends(labels), c("1", "8192")))
+edit <- function(x) {
+    y <- as.character(x)
+    before <- y[[2L]]
+    y[2L] <- "second"
+    list(before, y)
+}
+stopifnot(identical(wait(background(edit, 1:5)), edit(1:5)))
+saved <- options(scipen = 10L, OutDec = ",")
+job <- background(as.character, numbers)
+answer <- wait(job)
+expected <- as.character(numbers)
+options(saved)
+stopifnot(!native_materialized(answer), identical(answer, expected))
+
 # Integer and double ranges have immutable descriptors. Reading them does
 # not populate the session's expansion cache. Writes use a private copy.
 inspect_range <- function(x)
