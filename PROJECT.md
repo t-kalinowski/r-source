@@ -462,6 +462,11 @@ For each remaining mutation, fix it where the write originates.
   Workers now compute missing hashes without storing them. The session
   skips memoization while direct jobs exist. The same Helgrind run
   now reports zero errors.
+* Lazy loading also wrote the object bit into an already interned
+  string. A public `unserialize()` test reproduced the same conflict on
+  strings and cached primitives. [serialize.c](src/main/serialize.c)
+  now leaves both canonical headers intact. Helgrind went from 131
+  reports in four contexts to zero on the extended string test.
 * The session now defers automatic compilation of uncompiled closures
   while any direct job is outstanding. Both JIT flags and `BODY` are
   mutable. Checking only the submitted function would miss closures

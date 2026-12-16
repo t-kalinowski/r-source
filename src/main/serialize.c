@@ -2107,20 +2107,18 @@ static SEXP ReadItem_Recursive (int flags, SEXP ref_table, R_inpstream_t stream)
 	    s = R_NilValue; /* keep compiler happy */
 	    error(_("ReadItem: unknown type %i, perhaps written by later version of R"), type);
 	}
-	if (type != CHARSXP) SETLEVELS(s, levs);
-	SET_OBJECT(s, objf);
-	if (TYPEOF(s) == CHARSXP) {
-	    /* With the CHARSXP cache maintained through the ATTRIB
-	       field that field has already been filled in by the
-	       mkChar/mkCharCE call above, so we need to leave it
-	       alone.  If there is an attribute (as there might be if
-	       the serialized data was created by an older version) we
-	       read and ignore the value. */
+	if (type == CHARSXP || type == SPECIALSXP || type == BUILTINSXP) {
+	    /* Interned strings and cached primitives already have their
+	       session headers. Even setting the object bit to zero can
+	       race with a reader of the type field. Consume any legacy
+	       attributes without replacing the string cache link. */
 	    R_ReadItemDepth++;
 	    if (hasattr) ReadItem(ref_table, stream);
 	    R_ReadItemDepth--;
 	}
 	else {
+	    SETLEVELS(s, levs);
+	    SET_OBJECT(s, objf);
 	    R_ReadItemDepth++;
 	    SET_ATTRIB(s, hasattr ? ReadItem(ref_table, stream) : R_NilValue);
 	    R_ReadItemDepth--;

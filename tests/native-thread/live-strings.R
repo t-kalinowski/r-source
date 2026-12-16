@@ -22,6 +22,29 @@ active <- FALSE
 stopifnot(identical(wait(reader), rep(FALSE, length(labels))),
           identical(unname(unlist(mget(labels, e))), rep(23L, length(labels))))
 
+# Lazy loading and unserialize() recover canonical strings and primitives.
+# A reader can already hold the very object being recovered.
+scan <- function(op, x) {
+    total <- 0L
+    while (active) {
+        total <- op(total, 1L)
+        if (x[[1L]] == "not present") stop("unexpected match")
+    }
+    total
+}
+wire <- serialize(list(`+`, labels), NULL)
+active <- FALSE
+control <- background(scan, `+`, labels)
+stopifnot(identical(wait(control), 0L))
+active <- TRUE
+reader <- background(scan, `+`, labels)
+while (!resolved(reader) && thread_info(reader)[["lookups"]] <= thread_info(control)[["lookups"]])
+    thread_poll()
+stopifnot(!resolved(reader))
+for (i in 1:20) restored <- unserialize(wire)
+active <- FALSE
+stopifnot(wait(reader) > 0L, identical(restored, list(`+`, labels)))
+
 # Bind the same newly interned symbols in private hash tables. Growing a
 # local table must never change the shared strings or the other frame.
 store <- function(keys) {
