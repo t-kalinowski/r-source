@@ -2633,6 +2633,18 @@ SEXP R_execMethod(SEXP op, SEXP rho)
     return val;
 }
 
+/* A worker always sees borrowed values as shared. Keep that property
+   through the temporary bindings so the actual replacement decides
+   whether it needs a writable copy. For example, shortening a compact
+   sequence need only read the retained elements. */
+static R_INLINE SEXP assignment_copy(SEXP x, bool attributes)
+{
+#ifdef R_LIVE_HEAP
+    if (R_LIVE_FOREIGN(x)) return x;
+#endif
+    return attributes ? R_shallow_duplicate_attr(x) : shallow_duplicate(x);
+}
+
 static SEXP EnsureLocal(SEXP symbol, SEXP rho, R_varloc_t *ploc)
 {
     SEXP vl;
@@ -2645,7 +2657,7 @@ static SEXP EnsureLocal(SEXP symbol, SEXP rho, R_varloc_t *ploc)
 	       then the wrapper can be discarded at the end of the
 	       assignment process in try_assign_unwrap(). */
 	    PROTECT(vl);
-	    PROTECT(vl = R_shallow_duplicate_attr(vl));
+	    PROTECT(vl = assignment_copy(vl, true));
 	    defineVar(symbol, vl, rho);
 	    INCREMENT_NAMED(vl);
 	    UNPROTECT(2);
@@ -2660,7 +2672,7 @@ static SEXP EnsureLocal(SEXP symbol, SEXP rho, R_varloc_t *ploc)
     if (vl == R_UnboundValue)
 	error(_("object '%s' not found"), EncodeChar(PRINTNAME(symbol)));
 
-    PROTECT(vl = shallow_duplicate(vl));
+    PROTECT(vl = assignment_copy(vl, false));
     defineVar(symbol, vl, rho);
     *ploc = R_findVarLocInFrame(rho, symbol);
     INCREMENT_NAMED(vl);
@@ -3263,7 +3275,7 @@ static SEXP evalseq(SEXP expr, SEXP rho, int forcelocal,  R_varloc_t tmploc,
 	if (ploc->cell)
 	    SET_ASSIGNMENT_PENDING(ploc->cell, TRUE);
 	if (maybe_in_assign || MAYBE_SHARED(nval))
-	    nval = shallow_duplicate(nval);
+	    nval = assignment_copy(nval, false);
 	UNPROTECT(1);
 	return CONS_NR(nval, expr);
     }
@@ -3283,7 +3295,7 @@ static SEXP evalseq(SEXP expr, SEXP rho, int forcelocal,  R_varloc_t tmploc,
 	   replacement function is. */
 	if (MAYBE_REFERENCED(nval) &&
 	    (MAYBE_SHARED(nval) || MAYBE_SHARED(CAR(val))))
-	    nval = shallow_duplicate(nval);
+	    nval = assignment_copy(nval, false);
 	UNPROTECT(4);
 	return CONS_NR(nval, val);
     }
@@ -3353,7 +3365,7 @@ static void tmp_cleanup(void *data)
 	SEXP __lhs__ = (lhs); \
 	SEXP __v__ = CAR(__lhs__); \
 	if (MAYBE_SHARED(__v__)) { \
-	    __v__ = shallow_duplicate(__v__); \
+	    __v__ = assignment_copy(__v__, false); \
 	    ENSURE_NAMED(__v__); \
 	    SETCAR(__lhs__, __v__); \
 	} \

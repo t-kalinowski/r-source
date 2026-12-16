@@ -25,7 +25,7 @@ static const CCODE worker_primitives[] =
     do_if, do_begin, do_paren, do_set, do_while, do_for, do_repeat, do_break,
     do_function, do_return, do_invisible, do_internal, do_quote, do_arith,
     do_relop, do_logic, do_logic2, do_colon, do_seq_len, do_seq_along,
-    do_length, do_math1, do_log, do_log1arg, do_summary, do_abs, do_makelist,
+    do_length, do_lengthgets, do_math1, do_log, do_log1arg, do_summary, do_abs, do_makelist,
     do_Math2, do_math2, do_math3, do_cum, do_complex, do_cmathfuns,
     do_subset, do_subset2, do_subset3, do_subassign, do_subassign2,
     do_subassign3, do_is, do_isna, do_isfinite, do_makevector, do_newenv,

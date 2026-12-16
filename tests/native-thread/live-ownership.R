@@ -61,6 +61,27 @@ rm(jobs)
 invisible(gc())
 stopifnot(x[1L] == 1.5, all(vapply(out, identical, FALSE, modify(x))))
 
+# A replacement may discard its input, including a child reached by
+# a getter. A setter that writes to that same child must still copy.
+`replace_all<-` <- function(x, value) value
+original <- list(payload = x)
+discard <- function() {
+    replace_all(original$payload) <- 42
+    original
+}
+job <- background(discard)
+stopifnot(identical(wait(job), list(payload = 42)),
+          thread_info(job)[["peak_heap_bytes"]] < 8 * length(x))
+edit <- function(z) {
+    saved <- z
+    update <- function() z$payload[1L] <<- 42
+    update()
+    list(z$payload[1L], saved$payload[1L])
+}
+for (fun in list(edit, compiler::cmpfun(edit)))
+    stopifnot(identical(wait(background(fun, original)), list(42, 1.5)),
+              original$payload[1L] == 1.5)
+
 # Writes through a free name and through an explicit environment both fail.
 change_global <- function() x <<- 9L
 change_field <- function(e) e$count <- 0L

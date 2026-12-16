@@ -870,9 +870,8 @@ SEXP xlengthgets(SEXP x, R_xlen_t len)
 	return (x);
     PROTECT(rval = allocVector(TYPEOF(x), len));
     PROTECT(xnames = getAttrib(x, R_NamesSymbol));
-    if (xnames != R_NilValue)
-	names = allocVector(STRSXP, len);
-    else names = R_NilValue;	/*- just for -Wall --- should we do this ? */
+    PROTECT(names = xnames != R_NilValue ? allocVector(STRSXP, len) : R_NilValue);
+    /* Read only the retained prefix. An ALTREP element read can allocate. */
     switch (TYPEOF(x)) {
     case NILSXP:
 	break;
@@ -880,7 +879,8 @@ SEXP xlengthgets(SEXP x, R_xlen_t len)
     case INTSXP:
 	for (i = 0; i < len; i++)
 	    if (i < lenx) {
-		INTEGER(rval)[i] = INTEGER(x)[i];
+		INTEGER(rval)[i] = TYPEOF(x) == LGLSXP ?
+		    LOGICAL_ELT(x, i) : INTEGER_ELT(x, i);
 		if (xnames != R_NilValue)
 		    SET_STRING_ELT(names, i, STRING_ELT(xnames, i));
 	    }
@@ -890,7 +890,7 @@ SEXP xlengthgets(SEXP x, R_xlen_t len)
     case REALSXP:
 	for (i = 0; i < len; i++)
 	    if (i < lenx) {
-		REAL(rval)[i] = REAL(x)[i];
+		REAL(rval)[i] = REAL_ELT(x, i);
 		if (xnames != R_NilValue)
 		    SET_STRING_ELT(names, i, STRING_ELT(xnames, i));
 	    }
@@ -900,7 +900,7 @@ SEXP xlengthgets(SEXP x, R_xlen_t len)
     case CPLXSXP:
 	for (i = 0; i < len; i++)
 	    if (i < lenx) {
-		COMPLEX(rval)[i] = COMPLEX(x)[i];
+		COMPLEX(rval)[i] = COMPLEX_ELT(x, i);
 		if (xnames != R_NilValue)
 		    SET_STRING_ELT(names, i, STRING_ELT(xnames, i));
 	    }
@@ -937,7 +937,7 @@ SEXP xlengthgets(SEXP x, R_xlen_t len)
     case RAWSXP:
 	for (i = 0; i < len; i++)
 	    if (i < lenx) {
-		RAW(rval)[i] = RAW(x)[i];
+		RAW(rval)[i] = RAW_ELT(x, i);
 		if (xnames != R_NilValue)
 		    SET_STRING_ELT(names, i, STRING_ELT(xnames, i));
 	    }
@@ -950,7 +950,7 @@ SEXP xlengthgets(SEXP x, R_xlen_t len)
     if (isVector(x) && xnames != R_NilValue)
 	setAttrib(rval, R_NamesSymbol, names);
     // *not* keeping "class": in line with  x[1:k]
-    UNPROTECT(2);
+    UNPROTECT(3);
     return rval;
 }
 

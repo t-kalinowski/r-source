@@ -25,6 +25,28 @@ for (x in list(3:1, as.double(1:3), c(1i, 2i, 3i), c(TRUE, FALSE, NA),
     for (value in actual) stopifnot(identical(value, expected))
 }
 
+resize <- function(x) {
+    length(x) <- 5L
+    grown <- x
+    length(x) <- 2L
+    list(grown, x)
+}
+inputs <- list(3:1, as.double(1:3), c(1i, 2i, 3i), c(TRUE, FALSE, NA),
+               as.raw(1:3), c("a", "b", "c"), list(e, e, 1L),
+               setNames(as.double(1:3), letters[1:3]), expression(f(), g(), h()))
+stopifnot(identical(mtlapply(inputs, resize), lapply(inputs, resize)))
+stress <- function(x) {
+    gctorture(TRUE)
+    length(x) <- 2L
+    x
+}
+long <- as.double(seq_len(1000000L))
+job <- background(stress, long)
+stopifnot(identical(wait(job), c(1, 2)), !native_materialized(long),
+          thread_info(job)[["peak_heap_bytes"]] < 8 * length(long))
+named <- setNames(as.double(1:3), letters[1:3])
+stopifnot(identical(wait(background(stress, named)), named[1:2]))
+
 # Each factor product needs its own buffer for the new labels.
 cross <- function(a, b) {
     for (i in 1:10) z <- a:b

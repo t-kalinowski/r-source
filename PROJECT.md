@@ -593,6 +593,16 @@ that assigns `local <- x` still has to copy before modifying `local`.
 Superassignment may update an enclosing private frame. Stop at a shared
 target, including the implicit global target if no binding exists.
 
+For complex assignment, keep a borrowed value in the temporary
+bindings until the setter runs. The worker always sees a saturated
+reference count on it. A setter that writes must copy. A setter can
+also replace the entire value without touching it. [live-ownership.R](tests/native-thread/live-ownership.R)
+checks both cases on a nested list. [live-sequences.R](tests/native-thread/live-sequences.R)
+checks shortening a compact million-element double sequence to two
+values under GC torture. With only the setter changed, the evaluator
+still copied the full input. Deferring the copy reduced peak job heap
+from 8,016,616 to 16,568 bytes. Both detectors passed the sequence test.
+
 ### A counterexample to checking uniqueness only once
 
 At the review baseline a warning handler saw `1 2 3`, yet a call it
