@@ -19,9 +19,15 @@
 attribute_hidden const CCODE R_live_primitives[] =
 #else
 extern attribute_hidden const CCODE R_live_primitives[];
+static SEXP live_sleep(SEXP, SEXP, SEXP, SEXP);
 static const CCODE worker_primitives[] =
 #endif
 {
+#ifdef R_LIVE_OWNER
+    do_syssleep,
+#else
+    live_sleep,
+#endif
     do_if, do_begin, do_paren, do_set, do_while, do_for, do_repeat, do_break,
     do_function, do_return, do_invisible, do_internal, do_quote, do_arith,
     do_relop, do_logic, do_logic2, do_colon, do_seq_len, do_seq_along,
@@ -265,7 +271,6 @@ static SEXP unsupported(SEXP call, SEXP op, SEXP args, SEXP rho)
    and a compiled .Internal call use the same entry as a named call. */
 static CCODE worker_entry(const FUNTAB *op)
 {
-    if (op->cfun == do_syssleep) return live_sleep;
     size_t n = sizeof(worker_primitives) / sizeof(*worker_primitives);
     for (size_t i = 0; i < n; i++) {
         if (op->cfun != R_live_primitives[i]) continue;

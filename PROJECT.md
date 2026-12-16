@@ -554,6 +554,10 @@ the session to expand a leading tilde because Unix R uses process
 state and a static buffer. The expanded [formatting test](tests/native-thread/live-format.R)
 passed both detectors. The existing [text workload](tests/native-thread/text.R)
 also passes directly, including named quantiles and `tools::file_ext`.
+Compiling `platform.c` for path expansion gave the worker a second
+address for `do_syssleep`. The [lookup test](tests/native-thread/live-lookup.R)
+caught the broken pointer comparison. Pair the session entry with
+the cancellable worker sleep in the normal primitive dispatch table.
 
 [live-formula.R](tests/native-thread/live-formula.R) checks that a
 returned formula keeps its local frame and sees later changes in its
