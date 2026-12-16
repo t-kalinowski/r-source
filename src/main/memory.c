@@ -1355,9 +1355,28 @@ static void live_mark_roots(RLiveInterpreter *interpreter)
 }
 #endif
 
-#ifdef R_LIVE_HEAP
-static void live_sweep(RLiveHeap *h, int final)
+static size_t live_size(RLiveHeap *h, size_t *pages)
 {
+    *pages = 0;
+    for (int i = 0; i < NUM_SMALL_NODE_CLASSES; i++)
+        *pages += h->classes[i].PageCount;
+    return *pages * LIVE_PAGE_SIZE + h->large * sizeof(VECREC) +
+        h->classes[LARGE_NODE_CLASS].AllocCount * sizeof(SEXPREC_ALIGN);
+}
+
+/* Between sweeps private storage can only grow. Sampling here and at
+   handoff covers cancellation too, without touching the allocation path. */
+static void live_peak(RLiveJob *job)
+{
+    size_t pages, bytes = live_size(job->heap, &pages);
+    if (job->peak_heap_bytes < bytes) job->peak_heap_bytes = bytes;
+}
+
+#ifdef R_LIVE_HEAP
+static void live_sweep(RLiveJob *job, int final)
+{
+    RLiveHeap *h = job->heap;
+    live_peak(job);
     live_trace(h);
     h->used = 0;
     /* The free portion of each page list follows the surviving nodes.
@@ -1412,7 +1431,7 @@ attribute_hidden void R_live_collect(void)
     ++R_live->job->collections;
     R_in_gc = TRUE;
     live_mark_roots(R_live);
-    live_sweep(R_live->heap, 0);
+    live_sweep(R_live->job, 0);
     R_in_gc = FALSE;
     R_live->job->collection_seconds += R_live_time() - start;
 }
@@ -1422,13 +1441,9 @@ attribute_hidden void R_live_finish_heap(SEXP result)
     RLiveHeap *h = R_live->heap;
     if (!live_contains(h, result)) return;
     live_mark(result, h);
-    live_sweep(h, 1);
     RLiveJob *job = R_live->job;
-    for (int i = 0; i < NUM_SMALL_NODE_CLASSES; i++)
-        job->adopted_pages += h->classes[i].PageCount;
-    job->adopted_bytes = job->adopted_pages * LIVE_PAGE_SIZE +
-        h->large * sizeof(VECREC) +
-        h->classes[LARGE_NODE_CLASS].AllocCount * sizeof(SEXPREC_ALIGN);
+    live_sweep(job, 1);
+    job->adopted_bytes = live_size(h, &job->adopted_pages);
 }
 
 #elif defined(R_LIVE_OWNER)
@@ -1468,9 +1483,11 @@ static void live_publish_edge(SEXP x, RLiveHeap *h)
 
 /* Only the session touches its generation lists. No object or vector
    moves. Empty classes and cancelled invocations return their pages. */
-attribute_hidden void R_live_adopt(RLiveHeap *h, SEXP result)
+attribute_hidden void R_live_adopt(RLiveJob *job, SEXP result)
 {
+    RLiveHeap *h = job->heap;
     if (!h) return;
+    live_peak(job);
     if (result && !live_contains(h, result)) result = NULL;
     for (int i = 0; i < NUM_NODE_CLASSES; i++) {
         RHeapClass *from = &h->classes[i], *to = &R_GenHeap[i];

@@ -29,8 +29,20 @@ for (job in jobs) {
               after["Vcells", "max used"] >= 500000,
               reset["Vcells", "max used"] == reset["Vcells", "used"],
               identical(result[[5]], 42), identical(result[[6]], shared),
-              thread_info(job)[["collections"]] >= 4)
+              thread_info(job)[["collections"]] >= 4,
+              thread_info(job)[["peak_heap_bytes"]] >= 8 * 500000L,
+              thread_info(job)[["peak_heap_bytes"]] < 8 * length(shared),
+              thread_info(job)[["adopted_bytes"]] < 8 * 500000L)
 }
+
+identity_job <- background(identity, shared)
+stopifnot(identical(wait(identity_job), shared),
+          thread_info(identity_job)[["peak_heap_bytes"]] < 8 * length(shared),
+          thread_info(identity_job)[["adopted_bytes"]] == 0)
+result_job <- background(shared + 1)
+stopifnot(identical(wait(result_job), shared + 1),
+          thread_info(result_job)[["peak_heap_bytes"]] >= thread_info(result_job)[["adopted_bytes"]],
+          thread_info(result_job)[["adopted_bytes"]] >= 8 * length(shared))
 
 # The torture interval belongs to the invocation, even on a reused OS thread.
 stress <- function(input, gap) {

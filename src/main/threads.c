@@ -538,7 +538,7 @@ attribute_hidden int R_live_dll_busy(DllInfo *dll)
 static void publish_live(RTTask *task)
 {
     RLiveJob *job = task->live;
-    R_live_adopt(job->heap, job->box ? job->result : NULL);
+    R_live_adopt(job, job->box ? job->result : NULL);
     job->heap = NULL;
     if (job->box) {
         if (job->has_warnings) {
@@ -2070,7 +2070,7 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
                                "collections", "adopted_pages", "adopted_bytes",
                                "peak_roots", "bytecode", "native_calls", "requests",
                                "first_request_seconds", "request_seconds",
-                               "collection_seconds"};
+                               "collection_seconds", "peak_heap_bytes"};
         int n = (int) (sizeof(labels) / sizeof(*labels));
         SEXP result = PROTECT(allocVector(REALSXP, n));
         SEXP names = PROTECT(allocVector(STRSXP, n));
@@ -2097,6 +2097,7 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
         REAL(result)[15] = done && job->requests ? job->first_request_seconds : NA_REAL;
         REAL(result)[16] = done ? job->request_seconds : NA_REAL;
         REAL(result)[17] = done ? job->collection_seconds : NA_REAL;
+        REAL(result)[18] = done ? (double)job->peak_heap_bytes : NA_REAL;
         pthread_mutex_unlock(&pool_mutex);
         setAttrib(result, R_NamesSymbol, names);
         UNPROTECT(2);

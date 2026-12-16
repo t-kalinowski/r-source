@@ -31,6 +31,7 @@ record <- function(workload, sample, elapsed, units, jobs = NULL, before = NULL)
         requests = total("requests"), request_ms = 1000 * total("request_seconds"),
         first_request_us = if (length(jobs)) 1e6 * median(info[, "first_request_seconds"]) else NA_real_,
         collections = total("collections"), collection_ms = 1000 * total("collection_seconds"),
+        peak_job_bytes = if (length(jobs)) max(info[, "peak_heap_bytes"]) else NA_real_,
         adopted_bytes = total("adopted_bytes"), park_ms = 1000 * delta("park_seconds"),
         gc_pause_ms = 1000 * delta("gc_pause_seconds"),
         native_pause_ms = 1000 * delta("native_pause_seconds")

@@ -328,6 +328,9 @@ collections. These times for different jobs can overlap.
 After a successful call, \code{adopted_pages} counts small-object pages
 retained by the session and \code{adopted_bytes} includes these pages and
 the separate allocations for large vectors, including their headers.
+For a finished direct call, \code{peak_heap_bytes} measures the maximum
+private heap size in the same units, including temporary objects. It
+excludes stacks, collector metadata and native library allocations.
 Borrowed objects contribute zero bytes. These direct counters are
 \code{NA} for snapshot jobs.
 }

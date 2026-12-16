@@ -772,6 +772,19 @@ pointer slots and pages. A numeric vector and a list with the same byte
 size have very different traversal costs. A scalar can retain one page.
 An identity call returning a shared argument retains zero worker pages.
 
+`thread_info(job)[["peak_heap_bytes"]]` counts the largest private heap
+before a sweep or publication. Between these points allocated pages
+and large-vector storage can only grow. This excludes borrowed data,
+stacks, GC bookkeeping and native library allocations. The benchmark
+reports the largest job in each batch separately from process RSS.
+With a 32 MB input the following measurements used three direct calls.
+
+| Call | Peak private bytes | Adopted bytes |
+| --- | ---: | ---: |
+| Return the argument | 16,384 | 0 |
+| Compute `x + 2`, drop it, collect and return a constant | 32,017,272 | 0 |
+| Return `x + 2` | 32,008,240 | 32,000,048 |
+
 I checked addresses with `lobstr::obj_addr` 1.2.2 using an ordinary
 `rep(1.25, 2^20)`. The identity call returned the same address with zero
 adopted bytes. Changing its first element on the worker returned a new

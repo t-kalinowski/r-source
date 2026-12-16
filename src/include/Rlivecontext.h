@@ -35,7 +35,7 @@ struct RLiveJob {
     SEXP *borrowed;
     size_t count, slots;
     size_t lookups, peak_roots, collections, adopted_pages, adopted_bytes, bytecode;
-    size_t requests;
+    size_t requests, peak_heap_bytes;
     double first_request_seconds, request_seconds, collection_seconds;
     DllInfo **libraries; /* membership and lifetime managed by the session */
     size_t library_count, native_calls;
@@ -161,7 +161,7 @@ extern attribute_hidden CCODE R_live_dispatch[];
 #endif
 
 attribute_hidden RLiveHeap *R_live_create_heap(void);
-attribute_hidden void R_live_adopt(RLiveHeap *, SEXP);
+attribute_hidden void R_live_adopt(RLiveJob *, SEXP);
 attribute_hidden void R_live_mark_job(RLiveJob *, SEXP *, int);
 attribute_hidden int R_live_prepare_gc(int);
 attribute_hidden void R_live_visit_roots(SEXP *);
