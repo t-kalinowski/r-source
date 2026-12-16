@@ -1182,6 +1182,16 @@ compares `.lm.fit`, `lm.fit` and `lm.wfit` for rank-deficient designs,
 multiple responses and zero weights. It also checks a compact response
 under private GC torture. Memcheck and Helgrind reported zero errors.
 
+**Nested optimization.** The L-BFGS-B driver returns to its caller
+to evaluate the objective and gradient. [The public test](tests/native-thread/optimization.R)
+starts a second fit on the second objective evaluation. Even serial
+R 4.6.2 returned the starting point `(0, 0)` with convergence code zero
+instead of the minimum `(2, 3)`. Each [driver invocation](src/appl/optim.c)
+now owns its optimizer and line search state. Per-thread storage alone
+would still corrupt nested calls. The nested and unnested results match.
+For 160 unnested fits with varying bounds, dimensions, memory settings
+and gradients, the serial results serialized identically to stock R.
+
 The session [loads LAPACK](src/main/lapack.c) on a worker's first
 request. It checks the installed dispatch table against the audited
 module's export and pins the DLL until publication. Applying a shared

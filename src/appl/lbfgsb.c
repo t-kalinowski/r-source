@@ -58,6 +58,23 @@
 static int c__1 = 1;
 static int c__11 = 11;
 
+/* State saved across returns to the objective and gradient callbacks.
+   A callback may itself run another optimization on this thread. */
+typedef struct {
+    int stage, brackt;
+    double ginit, gtest, gx, gy, finit, fx, fy, stx, sty,
+	stmin, stmax, width, width1;
+} LineSearch;
+
+typedef struct {
+    int prjctd, cnstnd, boxed, updatd;
+    int nintol, iback, nskip, head, col, itail, iter, iupdat,
+	nint, nfgv, info, ifun, iword, nfree, nact, ileave, nenter;
+    double theta, fold, tol, dnorm, epsmch, gd, stpmx, sbgnrm,
+	stp, gdold, dtd;
+    LineSearch search;
+} LBFGSBState;
+
 static void active(int, double *, double *, int *, double *, int *,
 		   int, int *, int *, int *);
 static void bmv(int, double *, double *, int *, double *, double *, int *);
@@ -74,7 +91,7 @@ static void cmprlb(int, int, double *,
 		   int *);
 static void dcsrch(double *, double *, double *,
 		   double, double, double,
-		   double, double, char *);
+		   double, double, char *, LineSearch *);
 static void dcstep(double *, double *,
 		   double *, double *, double *, double *,
 		   double *, double *, double *, int *, double *,
@@ -96,14 +113,14 @@ static void lnsrlb(int, double *, double *,
 		   double *, double *, double *, double *,
 		   double *, double *, double *, int *, int *,
 		   int *, int *, int *, char *, int *, int *,
-		   char *);
+		   char *, LineSearch *);
 static void mainlb(int, int, double *,
 		   double *, double *, int *, double *, double *,
 		   double, double *, double *, double *,
 		   double *, double *, double *, double *,
 		   double *, double *, double *, double *,
 		   double *, double *, int *, int *, int *, char *,
-		   int, char *, int *);
+		   int, char *, LBFGSBState *);
 static void matupd(int, int, double *, double *, double *,
 		   double *, double *, double *, int *, int *,
 		   int *, int *, double *, double *, double *,
@@ -132,7 +149,7 @@ static void prn3lb(int n, double *x, double *f, char *task, int iprint,
 static
 void setulb(int n, int m, double *x, double *l, double *u, int *nbd,
 	    double *f, double *g, double factr, double *pgtol,
-	    double *wa, int * iwa, char *task, int iprint, int *isave)
+	    double *wa, int * iwa, char *task, int iprint, LBFGSBState *s)
 {
 /*     ************
 
@@ -320,37 +337,18 @@ void setulb(int n, int m, double *x, double *l, double *u, int *nbd,
        ************
 */
 
-    char csave[60];
-
-    /* Local variables */
-    static int lsnd, ld, lr, lt, lz, lwa, lwn, lss, lws, lwt, lsy, lwy;
-
-    /* make sure csave is initialized */
-    csave[0] = '\0';
-
-    /* Parameter adjustments */
-    --wa;
-
-    if (strncmp(task, "START", 5) == 0) {
-	lws = 1;
-	lwy = lws + m * n;
-	lsy = lwy + m * n;
-	lss = lsy + m * m;
-	lwt = lss + m * m;
-	lwn = lwt + m * m;
-	lsnd = lwn + (m * m << 2);
-	lz = lsnd + (m * m << 2);
-	lr = lz + n;
-	ld = lr + n;
-	lt = ld + n;
-	lwa = lt + n;
-    }
+    char csave[60] = "";
+    /* Zero-based offsets into the caller's work array. */
+    int lws = 0, lwy = lws + m * n, lsy = lwy + m * n,
+	lss = lsy + m * m, lwt = lss + m * m, lwn = lwt + m * m,
+	lsnd = lwn + (m * m << 2), lz = lsnd + (m * m << 2),
+	lr = lz + n, ld = lr + n, lt = ld + n, lwa = lt + n;
 
     mainlb(n, m, x, l, u, nbd, f, g, factr, pgtol,
 	   &wa[lws], &wa[lwy], &wa[lsy],&wa[lss], &wa[lwt],&wa[lwn],
 	   &wa[lsnd], &wa[lz], &wa[lr], &wa[ld], &wa[lt], &wa[lwa],
 	   iwa, &iwa[n], &iwa[n << 1], task, iprint,
-	   csave, isave);
+	   csave, s);
     return;
 } /* setulb */
 /* ======================= The end of setulb ============================= */
@@ -362,7 +360,7 @@ static void mainlb(int n, int m, double *x,
 		   double *snd, double *z, double *r, double *d,
 		   double *t, double *wa, int *indx, int *iwhere,
 		   int *indx2, char *task, int iprint,
-		   char *csave, int *isave)
+		   char *csave, LBFGSBState *s)
 {
 /*     ************
        Subroutine mainlb
@@ -565,68 +563,60 @@ static void mainlb(int n, int m, double *x,
     --l;
     --x;
     --wa;
-    // formerly lsave
-    static int prjctd, cnstnd, boxed, updatd;
-    // in isave
-    static int nintol, iback, nskip, head, col, itail, iter, iupdat,
-	nint, nfgv, info, ifun, iword, nfree, nact, ileave, nenter;
-    // formerly dsave
-    static double theta, fold, tol, dnorm, epsmch, gd, stpmx, sbgnrm,
-	stp, gdold, dtd;
 
     /* Function Body */
     if (strncmp(task, "START", 5) == 0) {
 /*	  Generate the current machine precision. */
-	epsmch = DBL_EPSILON;
-	fold = 0.;
-	dnorm = 0.;
-	gd = 0.;
-	sbgnrm = 0.;
-	stp = 0.;
+	s->epsmch = DBL_EPSILON;
+	s->fold = 0.;
+	s->dnorm = 0.;
+	s->gd = 0.;
+	s->sbgnrm = 0.;
+	s->stp = 0.;
 	xstep = 0.;
-	stpmx = 0.;
-	gdold = 0.;
-	dtd = 0.;
+	s->stpmx = 0.;
+	s->gdold = 0.;
+	s->dtd = 0.;
 /*	  Initialize counters and scalars when task='START'. */
 /*	     for the limited memory BFGS matrices: */
-	col = 0;
-	head = 1;
-	theta = 1.;
-	iupdat = 0;
-	updatd = FALSE_;
-	iback = 0;
-	itail = 0;
-	ifun = 0;
-	iword = 0;
-	nact = 0;
-	ileave = 0;
-	nenter = 0;
+	s->col = 0;
+	s->head = 1;
+	s->theta = 1.;
+	s->iupdat = 0;
+	s->updatd = FALSE_;
+	s->iback = 0;
+	s->itail = 0;
+	s->ifun = 0;
+	s->iword = 0;
+	s->nact = 0;
+	s->ileave = 0;
+	s->nenter = 0;
 /*	     for operation counts: */
-	iter = 0;
-	nfgv = 0;
-	nint = 0;
-	nintol = 0;
-	nskip = 0;
-	nfree = n;
+	s->iter = 0;
+	s->nfgv = 0;
+	s->nint = 0;
+	s->nintol = 0;
+	s->nskip = 0;
+	s->nfree = n;
 /*	     for stopping tolerance: */
-	tol = factr * epsmch;
+	s->tol = factr * s->epsmch;
 /*	     'word' records the status of subspace solutions. */
 	strcpy(word, "---");
 /*	     'info' records the termination information. */
-	info = 0;
+	s->info = 0;
 /*	  Check the input arguments for errors. */
-	errclb(n, m, factr, &l[1], &u[1], &nbd[1], task, &info, &k);
+	errclb(n, m, factr, &l[1], &u[1], &nbd[1], task, &s->info, &k);
 	if (strncmp(task, "ERROR", 5) == 0) {
-	    prn3lb(n, x+1, f, task, iprint, info, iter, nfgv, nintol, nskip,
-		   nact, sbgnrm, nint, word, iback, stp, xstep, k);
+	    prn3lb(n, x+1, f, task, iprint, s->info, s->iter, s->nfgv, s->nintol, s->nskip,
+		   s->nact, s->sbgnrm, s->nint, word, s->iback, s->stp, xstep, k);
 	    return;
 	}
 
-	prn1lb(n, m, l+1, u+1, x+1, iprint, epsmch);
+	prn1lb(n, m, l+1, u+1, x+1, iprint, s->epsmch);
 
 /*	  Initialize iwhere & project x onto the feasible set. */
-	active(n, &l[1], &u[1], &nbd[1], &x[1], &iwhere[1], iprint, &prjctd,
-		&cnstnd, &boxed);
+	active(n, &l[1], &u[1], &nbd[1], &x[1], &iwhere[1], iprint, &s->prjctd,
+		&s->cnstnd, &s->boxed);
 /*	  The end of the initialization. */
     } else {
 /*	After returning from the driver go to the point where execution */
@@ -640,7 +630,7 @@ static void mainlb(int n, int m, double *x,
 		/* restore the previous iterate. */
 		F77_CALL(dcopy)(&n, &t[1], &c__1, &x[1], &c__1);
 		F77_CALL(dcopy)(&n, &r[1], &c__1, &g[1], &c__1);
-		*f = fold;
+		*f = s->fold;
 	    }
 	    goto L999;
 	}
@@ -650,29 +640,29 @@ static void mainlb(int n, int m, double *x,
 /*	    return to the driver to calculate f and g; reenter at 111. */
     goto L1000;
 L111:
-    nfgv = 1;
+    s->nfgv = 1;
 /*     Compute the infinity norm of the (-) projected gradient. */
-    projgr(n, &l[1], &u[1], &nbd[1], &x[1], &g[1], &sbgnrm);
+    projgr(n, &l[1], &u[1], &nbd[1], &x[1], &g[1], &s->sbgnrm);
 
     if (iprint >= 1)
 	Rprintf("At iterate %5d  f= %12.5g  |proj g|= %12.5g\n",
-		iter, *f, sbgnrm);
+		s->iter, *f, s->sbgnrm);
 
-    if (sbgnrm <= *pgtol) {
+    if (s->sbgnrm <= *pgtol) {
 /*				  terminate the algorithm. */
 	strcpy(task, "CONVERGENCE: NORM OF PROJECTED GRADIENT <= PGTOL");
 	goto L999;
     }
 /* ----------------- the beginning of the loop -------------------------- */
 L222:
-    if (iprint >= 99) Rprintf("Iteration %5d\n", iter);
-    iword = -1;
+    if (iprint >= 99) Rprintf("Iteration %5d\n", s->iter);
+    s->iword = -1;
 
-    if (! cnstnd && col > 0) {
+    if (! s->cnstnd && s->col > 0) {
 /*					      skip the search for GCP. */
 	F77_CALL(dcopy)(&n, &x[1], &c__1, &z[1], &c__1);
-	wrk = updatd;
-	nint = 0;
+	wrk = s->updatd;
+	s->nint = 0;
 	goto L333;
     }
 /* ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc */
@@ -682,32 +672,32 @@ L222:
 /* ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc */
     cauchy(n, &x[1], &l[1], &u[1], &nbd[1], &g[1], &indx2[1], &iwhere[1], &t[
 	    1], &d[1], &z[1], m, &wy[wy_offset], &ws[ws_offset], &sy[
-	    sy_offset], &wt[wt_offset], &theta, &col, &head, &wa[1], &wa[(m
-	    << 1) + 1], &wa[(m << 2) + 1], &wa[m * 6 + 1], &nint, iprint, &
-	    sbgnrm, &info, &epsmch);
-    if (info != 0) {
+	    sy_offset], &wt[wt_offset], &s->theta, &s->col, &s->head, &wa[1], &wa[(m
+	    << 1) + 1], &wa[(m << 2) + 1], &wa[m * 6 + 1], &s->nint, iprint, &
+	    s->sbgnrm, &s->info, &s->epsmch);
+    if (s->info != 0) {
 /*	   singular triangular system detected; refresh the lbfgs memory. */
 	if (iprint >= 1)
 	    Rprintf("%s\n%s\n", "Singular triangular system detected;",
 		    "   refresh the lbfgs memory and restart the iteration.");
-	info = 0;
-	col = 0;
-	head = 1;
-	theta = 1.;
-	iupdat = 0;
-	updatd = FALSE_;
+	s->info = 0;
+	s->col = 0;
+	s->head = 1;
+	s->theta = 1.;
+	s->iupdat = 0;
+	s->updatd = FALSE_;
 	goto L222;
     }
-    nintol += nint;
+    s->nintol += s->nint;
 /*     Count the entering and leaving variables for iter > 0; */
 /*     find the index set of free and active variables at the GCP. */
-    freev(n, &nfree, &indx[1], &nenter, &ileave, &indx2[1], &iwhere[1], &
-	    wrk, &updatd, &cnstnd, iprint, &iter);
-    nact = n - nfree;
+    freev(n, &s->nfree, &indx[1], &s->nenter, &s->ileave, &indx2[1], &iwhere[1], &
+	    wrk, &s->updatd, &s->cnstnd, iprint, &s->iter);
+    s->nact = n - s->nfree;
 L333:
 /*     If there are no free variables or B=theta*I, then */
 /*					  skip the subspace minimization. */
-    if (nfree == 0 || col == 0) {
+    if (s->nfree == 0 || s->col == 0) {
 	goto L555;
     }
 /* ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc */
@@ -721,48 +711,48 @@ L333:
 /*	 where	   E = [-I  0] */
 /*		       [ 0  I] */
     if (wrk)
-	formk(n, &nfree, &indx[1], &nenter, &ileave, &indx2[1], &iupdat, &
-		updatd, &wn[wn_offset], &snd[snd_offset], m, &ws[ws_offset], &
-		wy[wy_offset], &sy[sy_offset], &theta, &col, &head, &info);
-    if (info != 0) {
+	formk(n, &s->nfree, &indx[1], &s->nenter, &s->ileave, &indx2[1], &s->iupdat, &
+		s->updatd, &wn[wn_offset], &snd[snd_offset], m, &ws[ws_offset], &
+		wy[wy_offset], &sy[sy_offset], &s->theta, &s->col, &s->head, &s->info);
+    if (s->info != 0) {
 /*	    nonpositive definiteness in Cholesky factorization; */
 /*	    refresh the lbfgs memory and restart the iteration. */
 	if (iprint >= 0)
 	    Rprintf("%s\n%s\n",
 		    "Nonpositive definiteness in Cholesky factorization in formk;",
 		    "   refresh the lbfgs memory and restart the iteration.");
-	info = 0;
-	col = 0;
-	head = 1;
-	theta = 1.;
-	iupdat = 0;
-	updatd = FALSE_;
+	s->info = 0;
+	s->col = 0;
+	s->head = 1;
+	s->theta = 1.;
+	s->iupdat = 0;
+	s->updatd = FALSE_;
 	goto L222;
     }
 /*	  compute r=-Z'B(xcp-xk)-Z'g (using wa(2m+1)=W'(xcp-x) */
 /*						     from 'cauchy'). */
     cmprlb(n, m, &x[1], &g[1], &ws[ws_offset], &wy[wy_offset],
 	   &sy[sy_offset], &wt[wt_offset], &z[1], &r[1], &wa[1], &indx[1],
-	   &theta, &col, &head, &nfree, &cnstnd, &info);
-    if (info != 0)
+	   &s->theta, &s->col, &s->head, &s->nfree, &s->cnstnd, &s->info);
+    if (s->info != 0)
 	goto L444;
 /*	 call the direct method. */
-    subsm(n, m, &nfree, &indx[1], &l[1], &u[1], &nbd[1], &z[1], &r[1], &
-	    ws[ws_offset], &wy[wy_offset], &theta, &col, &head, &iword, &wa[1]
-	    , &wn[wn_offset], iprint, &info);
+    subsm(n, m, &s->nfree, &indx[1], &l[1], &u[1], &nbd[1], &z[1], &r[1], &
+	    ws[ws_offset], &wy[wy_offset], &s->theta, &s->col, &s->head, &s->iword, &wa[1]
+	    , &wn[wn_offset], iprint, &s->info);
 L444:
-    if (info != 0) {
+    if (s->info != 0) {
 /*	    singular triangular system detected; */
 /*	    refresh the lbfgs memory and restart the iteration. */
 	if (iprint >= 1)
 	    Rprintf("%s\n%s\n", "Singular triangular system detected;",
 		    "   refresh the lbfgs memory and restart the iteration.");
-	info = 0;
-	col = 0;
-	head = 1;
-	theta = 1.;
-	iupdat = 0;
-	updatd = FALSE_;
+	s->info = 0;
+	s->col = 0;
+	s->head = 1;
+	s->theta = 1.;
+	s->iupdat = 0;
+	s->updatd = FALSE_;
 	goto L222;
     }
 L555:
@@ -775,40 +765,40 @@ L555:
     for (int i = 1; i <= n; ++i)
 	d[i] = z[i] - x[i];
 L666:
-    lnsrlb(n, &l[1], &u[1], &nbd[1], &x[1], f, &fold, &gd, &gdold, &g[1], &
-	    d[1], &r[1], &t[1], &z[1], &stp, &dnorm, &dtd, &xstep, &
-	    stpmx, &iter, &ifun, &iback, &nfgv, &info, task, &boxed, &cnstnd,
-	    csave);
-    if (info != 0 || iback >= 20) {
+    lnsrlb(n, &l[1], &u[1], &nbd[1], &x[1], f, &s->fold, &s->gd, &s->gdold,
+	   &g[1], &d[1], &r[1], &t[1], &z[1], &s->stp, &s->dnorm, &s->dtd,
+	   &xstep, &s->stpmx, &s->iter, &s->ifun, &s->iback, &s->nfgv,
+	   &s->info, task, &s->boxed, &s->cnstnd, csave, &s->search);
+    if (s->info != 0 || s->iback >= 20) {
 /*	    restore the previous iterate. */
 	F77_CALL(dcopy)(&n, &t[1], &c__1, &x[1], &c__1);
 	F77_CALL(dcopy)(&n, &r[1], &c__1, &g[1], &c__1);
-	*f = fold;
-	if (col == 0) {
+	*f = s->fold;
+	if (s->col == 0) {
 /*	       abnormal termination. */
-	    if (info == 0) {
-		info = -9;
+	    if (s->info == 0) {
+		s->info = -9;
 /*		  restore the actual number of f and g evaluations etc. */
-		--nfgv;
-		--ifun;
-		--iback;
+		--s->nfgv;
+		--s->ifun;
+		--s->iback;
 	    }
 	    strcpy(task, "ERROR: ABNORMAL_TERMINATION_IN_LNSRCH");
-	    ++iter;
+	    ++s->iter;
 	    goto L999;
 	} else {
 /*	       refresh the lbfgs memory and restart the iteration. */
 	    if (iprint >= 1)
 		Rprintf("%s\n%s\n", "Bad direction in the line search;",
 		    "   refresh the lbfgs memory and restart the iteration.");
-	    if (info == 0)
-		--nfgv;
-	    info = 0;
-	    col = 0;
-	    head = 1;
-	    theta = 1.;
-	    iupdat = 0;
-	    updatd = FALSE_;
+	    if (s->info == 0)
+		--s->nfgv;
+	    s->info = 0;
+	    s->col = 0;
+	    s->head = 1;
+	    s->theta = 1.;
+	    s->iupdat = 0;
+	    s->updatd = FALSE_;
 	    strcpy(task, "RESTART_FROM_LNSRCH");
 	    goto L222;
 	}
@@ -817,28 +807,28 @@ L666:
 	goto L1000;
     } else {
 /*	    calculate and print out the quantities related to the new X. */
-	++iter;
+	++s->iter;
 /*	  Compute the infinity norm of the projected (-)gradient. */
-	projgr(n, &l[1], &u[1], &nbd[1], &x[1], &g[1], &sbgnrm);
+	projgr(n, &l[1], &u[1], &nbd[1], &x[1], &g[1], &s->sbgnrm);
 /*	  Print iteration information. */
-	prn2lb(n, x+1, f, g+1, iprint, iter, nfgv, nact,
-	       sbgnrm, nint, word, iword, iback, stp, xstep);
+	prn2lb(n, x+1, f, g+1, iprint, s->iter, s->nfgv, s->nact,
+	       s->sbgnrm, s->nint, word, s->iword, s->iback, s->stp, xstep);
 	goto L1000;
     }
 L777:
 /*     Test for termination. */
-    if (sbgnrm <= *pgtol) {
+    if (s->sbgnrm <= *pgtol) {
 /*				  terminate the algorithm. */
 	strcpy(task, "CONVERGENCE: NORM OF PROJECTED GRADIENT <= PGTOL");
 	goto L999;
     }
 /* Computing MAX */
-    d__1 = fabs(fold), d__2 = fabs(*f), d__1 = max(d__1, d__2);
+    d__1 = fabs(s->fold), d__2 = fabs(*f), d__1 = max(d__1, d__2);
     ddum = max(d__1, 1.);
-    if (fold - *f <= tol * ddum) {
+    if (s->fold - *f <= s->tol * ddum) {
 /*					  terminate the algorithm. */
 	strcpy(task, "CONVERGENCE: REL_REDUCTION_OF_F <= FACTR*EPSMCH");
-	if (iback >= 10) info = -5;
+	if (s->iback >= 10) s->info = -5;
 /*	     i.e., to issue a warning if iback>10 in the line search. */
 	goto L999;
     }
@@ -846,18 +836,18 @@ L777:
     for (int i = 1; i <= n; ++i)
 	r[i] = g[i] - r[i];
     rr = F77_CALL(ddot)(&n, &r[1], &c__1, &r[1], &c__1);
-    if (stp == 1.) {
-	dr = gd - gdold;
-	ddum = -gdold;
+    if (s->stp == 1.) {
+	dr = s->gd - s->gdold;
+	ddum = -s->gdold;
     } else {
-	dr = (gd - gdold) * stp;
-	F77_CALL(dscal)(&n, &stp, &d[1], &c__1);
-	ddum = -gdold * stp;
+	dr = (s->gd - s->gdold) * s->stp;
+	F77_CALL(dscal)(&n, &s->stp, &d[1], &c__1);
+	ddum = -s->gdold * s->stp;
     }
-    if (dr <= epsmch * ddum) {
+    if (dr <= s->epsmch * ddum) {
 /*			      skip the L-BFGS update. */
-	++nskip;
-	updatd = FALSE_;
+	++s->nskip;
+	s->updatd = FALSE_;
 	if (iprint >= 1)
 	    Rprintf("ys=%10.3e  -gs=%10.3e, BFGS update SKIPPED\n", dr, ddum);
 	goto L888;
@@ -867,29 +857,29 @@ L777:
 /*     Update the L-BFGS matrix. */
 
 /* ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc */
-    updatd = TRUE_;
-    ++iupdat;
+    s->updatd = TRUE_;
+    ++s->iupdat;
 /*     Update matrices WS and WY and form the middle matrix in B. */
     matupd(n, m, &ws[ws_offset], &wy[wy_offset], &sy[sy_offset], &ss[
-	    ss_offset], &d[1], &r[1], &itail, &iupdat, &col, &head, &
-	    theta, &rr, &dr, &stp, &dtd);
+	    ss_offset], &d[1], &r[1], &s->itail, &s->iupdat, &s->col, &s->head, &
+	    s->theta, &rr, &dr, &s->stp, &s->dtd);
 /*     Form the upper half of the pds T = theta*SS + L*D^(-1)*L'; */
 /*	  Store T in the upper triangular of the array wt; */
 /*	  Cholesky factorize T to J*J' with */
 /*	     J' stored in the upper triangular of wt. */
-    formt(m, &wt[wt_offset], &sy[sy_offset], &ss[ss_offset], &col, &theta,
-	  &info);
-    if (info != 0) {
+    formt(m, &wt[wt_offset], &sy[sy_offset], &ss[ss_offset], &s->col, &s->theta,
+	  &s->info);
+    if (s->info != 0) {
 	if (iprint >= 0)
 	    Rprintf("%s\n%s\n",
 		    "Nonpositive definiteness in Cholesky factorization in formt();",
 		    "   refresh the lbfgs memory and restart the iteration.");
-	info = 0;
-	col = 0;
-	head = 1;
-	theta = 1.;
-	iupdat = 0;
-	updatd = FALSE_;
+	s->info = 0;
+	s->col = 0;
+	s->head = 1;
+	s->theta = 1.;
+	s->iupdat = 0;
+	s->updatd = FALSE_;
 	goto L222;
     }
 /*     Now the inverse of the middle matrix in B is */
@@ -900,28 +890,9 @@ L888:
     goto L222;
 L999:
 L1000:
-/*     Save local variables. */
-//    isave[1-1] = nintol;
-//    isave[3-1] = itfile;
-//    isave[4-1] = iback;
-//    isave[5-1] = nskip;
-//    isave[6-1] = head;
-//    isave[7-1] = col;
-//    isave[8-1] = itail;
-//    isave[9-1] = iter;
-//    isave[10-1] = iupdat;
-//    isave[12-1] = nint;
-    isave[13-1] = nfgv;
-//    isave[14-1] = info;
-//    isave[15-1] = ifun;
-//    isave[16-1] = iword;
-//    isave[17-1] = nfree;
-//    isave[18-1] = nact;
-//    isave[19-1] = ileave;
-//    isave[20-1] = nenter;
-
-    prn3lb(n, x+1, f, task, iprint, info, iter, nfgv, nintol, nskip, nact,
-	   sbgnrm, nint, word, iback, stp, xstep, k);
+    prn3lb(n, x+1, f, task, iprint, s->info, s->iter, s->nfgv, s->nintol,
+	   s->nskip, s->nact, s->sbgnrm, s->nint, word, s->iback,
+	   s->stp, xstep, k);
     return;
 } /* mainlb */
 /* ======================= The end of mainlb ============================= */
@@ -2429,7 +2400,7 @@ static void lnsrlb(int n, double *l, double *u,
 		   double *dnorm, double *dtd, double *xstep,
 		   double *stpmx, int *iter, int *ifun, int *iback, int *nfgv,
 		   int *info, char *task, int *boxed, int *cnstnd,
-		   char *csave)
+		   char *csave, LineSearch *search)
 {
 /*     **********
 
@@ -2538,7 +2509,7 @@ L556:
 	    return;
 	}
     }
-    dcsrch(f, gd, stp, ftol, gtol, xtol, stpmin, *stpmx, csave);
+    dcsrch(f, gd, stp, ftol, gtol, xtol, stpmin, *stpmx, csave, search);
     *xstep = *stp * *dnorm;
     if (strncmp(csave, "CONV", 4) != 0 && strncmp(csave, "WARN", 4) != 0) {
 	strcpy(task, "FG_LNSRCH");
@@ -2980,7 +2951,7 @@ static void subsm(int n, int m, int *nsub, int *ind,
 static void dcsrch(double *f, double *g, double *stp,
 		   /*Chgd: the next five are no longer pointers:*/
 		   double ftol, double gtol, double xtol,
-		   double stpmin, double stpmax, char *task)
+		   double stpmin, double stpmax, char *task, LineSearch *s)
 {
 /*	**********
 
@@ -3113,9 +3084,6 @@ static void dcsrch(double *f, double *g, double *stp,
 */
 
     /* Local variables */
-    static int stage, brackt;
-    static double ginit, gtest, gx, gy, finit, fx, fy, stx, sty,
-	stmin, stmax, width, width1;
     double ftest, fm, gm, fxm, fym, gxm, gym;
 
     /* Function Body */
@@ -3137,42 +3105,42 @@ static void dcsrch(double *f, double *g, double *stp,
 	    return;
 	}
 /*	  Initialize local variables. */
-	brackt = FALSE_;
-	stage = 1;
-	finit = *f;
-	ginit = *g;
-	gtest = ftol * ginit;
-	width = stpmax - stpmin;
-	width1 = width / .5;
+	s->brackt = FALSE_;
+	s->stage = 1;
+	s->finit = *f;
+	s->ginit = *g;
+	s->gtest = ftol * s->ginit;
+	s->width = stpmax - stpmin;
+	s->width1 = s->width / .5;
 /*	  The variables stx, fx, gx contain the values of the step, */
 /*	  function, and derivative at the best step. */
 /*	  The variables sty, fy, gy contain the value of the step, */
 /*	  function, and derivative at sty. */
 /*	  The variables stp, f, g contain the values of the step, */
 /*	  function, and derivative at stp. */
-	stx = 0.;	fx = finit;	gx = ginit;
-	sty = 0.;	fy = finit;	gy = ginit;
-	stmin = 0.;
-	stmax = *stp + *stp * 4.;
+	s->stx = 0.;	s->fx = s->finit;	s->gx = s->ginit;
+	s->sty = 0.;	s->fy = s->finit;	s->gy = s->ginit;
+	s->stmin = 0.;
+	s->stmax = *stp + *stp * 4.;
 	strcpy(task, "FG");
 	return;
     }
 /*      If psi(stp) <= 0 and f'(stp) >= 0 for some step, then the */
 /*      algorithm enters the second stage. */
-    ftest = finit + *stp * gtest;
-    if (stage == 1 && *f <= ftest && *g >= 0.)
-	stage = 2;
+    ftest = s->finit + *stp * s->gtest;
+    if (s->stage == 1 && *f <= ftest && *g >= 0.)
+	s->stage = 2;
 /*	Test for warnings. */
-    if (brackt && (*stp <= stmin || *stp >= stmax))
+    if (s->brackt && (*stp <= s->stmin || *stp >= s->stmax))
 	strcpy(task, "WARNING: ROUNDING ERRORS PREVENT PROGRESS");
-    if (brackt && stmax - stmin <= xtol * stmax)
+    if (s->brackt && s->stmax - s->stmin <= xtol * s->stmax)
 	strcpy(task, "WARNING: XTOL TEST SATISFIED");
-    if (*stp == stpmax && *f <= ftest && *g <= gtest)
+    if (*stp == stpmax && *f <= ftest && *g <= s->gtest)
 	strcpy(task, "WARNING: STP = STPMAX");
-    if (*stp == stpmin && (*f > ftest || *g >= gtest))
+    if (*stp == stpmin && (*f > ftest || *g >= s->gtest))
 	strcpy(task, "WARNING: STP = STPMIN");
 /*	Test for convergence. */
-    if (*f <= ftest && fabs(*g) <= gtol * (-ginit))
+    if (*f <= ftest && fabs(*g) <= gtol * (-s->ginit))
 	strcpy(task, "CONVERGENCE");
 /*	Test for termination. */
     if (strncmp(task, "WARN", 4) == 0 || strncmp(task, "CONV", 4) == 0)
@@ -3181,42 +3149,42 @@ static void dcsrch(double *f, double *g, double *stp,
 /*     A modified function is used to predict the step during the */
 /*     first stage if a lower function value has been obtained but */
 /*     the decrease is not sufficient. */
-    if (stage == 1 && *f <= fx && *f > ftest) {
+    if (s->stage == 1 && *f <= s->fx && *f > ftest) {
 /*	  Define the modified function and derivative values. */
-	fm = *f - *stp * gtest;
-	fxm = fx - stx * gtest;
-	fym = fy - sty * gtest;
-	gm = *g - gtest;
-	gxm = gx - gtest;
-	gym = gy - gtest;
+	fm = *f - *stp * s->gtest;
+	fxm = s->fx - s->stx * s->gtest;
+	fym = s->fy - s->sty * s->gtest;
+	gm = *g - s->gtest;
+	gxm = s->gx - s->gtest;
+	gym = s->gy - s->gtest;
 /*	  Call dcstep to update stx, sty, and to compute the new step. */
-	dcstep(&stx, &fxm, &gxm, &sty, &fym, &gym, stp, &fm, &gm, &brackt, &
-		stmin, &stmax);
+	dcstep(&s->stx, &fxm, &gxm, &s->sty, &fym, &gym, stp, &fm, &gm,
+	       &s->brackt, &s->stmin, &s->stmax);
 /*	  Reset the function and derivative values for f. */
-	fx = fxm + stx * gtest;
-	fy = fym + sty * gtest;
-	gx = gxm + gtest;
-	gy = gym + gtest;
+	s->fx = fxm + s->stx * s->gtest;
+	s->fy = fym + s->sty * s->gtest;
+	s->gx = gxm + s->gtest;
+	s->gy = gym + s->gtest;
     } else {
 /*	 Call dcstep to update stx, sty, and to compute the new step. */
-	dcstep(&stx, &fx, &gx, &sty, &fy, &gy, stp, f, g, &brackt, &stmin, &
-		stmax);
+	dcstep(&s->stx, &s->fx, &s->gx, &s->sty, &s->fy, &s->gy, stp, f, g,
+	       &s->brackt, &s->stmin, &s->stmax);
     }
 /*     Decide if a bisection step is needed. */
-    if (brackt) {
-	if (fabs(sty - stx) >= width1 * .66) {
-	    *stp = stx + (sty - stx) * .5;
+    if (s->brackt) {
+	if (fabs(s->sty - s->stx) >= s->width1 * .66) {
+	    *stp = s->stx + (s->sty - s->stx) * .5;
 	}
-	width1 = width;
-	width = fabs(sty - stx);
+	s->width1 = s->width;
+	s->width = fabs(s->sty - s->stx);
     }
 /*     Set the minimum and maximum steps allowed for stp. */
-    if (brackt) {
-	stmin = min(stx,sty);
-	stmax = max(stx,sty);
+    if (s->brackt) {
+	s->stmin = min(s->stx,s->sty);
+	s->stmax = max(s->stx,s->sty);
     } else {
-	stmin = *stp + (*stp - stx) * 1.1;
-	stmax = *stp + (*stp - stx) * 4.;
+	s->stmin = *stp + (*stp - s->stx) * 1.1;
+	s->stmax = *stp + (*stp - s->stx) * 4.;
     }
 /*     Force the step to be within the bounds stpmax and stpmin. */
     if(*stp < stpmin) *stp = stpmin;
@@ -3224,9 +3192,9 @@ static void dcsrch(double *f, double *g, double *stp,
 
 /*     If further progress is not possible, let stp be the best */
 /*     point obtained during the search. */
-    if ((brackt && (*stp <= stmin || *stp >= stmax)) ||
-	(brackt && (stmax - stmin <= xtol * stmax))) {
-	*stp = stx;
+    if ((s->brackt && (*stp <= s->stmin || *stp >= s->stmax)) ||
+	(s->brackt && (s->stmax - s->stmin <= xtol * s->stmax))) {
+	*stp = s->stx;
     }
 /*     Obtain another function and derivative. */
     strcpy(task, "FG");

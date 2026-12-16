@@ -1,4 +1,21 @@
 options(threads = 4L, warn = 2)
+
+# Optimizing from a callback must not disturb the outer line search,
+# even when both optimizers run on the same thread.
+nested <- function(reenter) {
+    n <- 0L
+    objective <- function(x) {
+        n <<- n + 1L
+        if (reenter && n == 2L)
+            stats::optim(c(-1, 3), function(x) sum((x - 1)^2),
+                         method = "L-BFGS-B")
+        sum((x - 2:3)^2)
+    }
+    stats::optim(c(0, 0), objective, function(x) 2 * (x - 2:3),
+                 method = "L-BFGS-B")
+}
+stopifnot(identical(nested(TRUE), nested(FALSE)))
+
 offset <- c(x = 2, y = -1)
 loss <- function(p, target) sum((p - target)^2)
 gradient <- function(p, target) 2 * (p - target)
