@@ -279,7 +279,17 @@ unwind to the invocation's top-level R context. A private shallow copy
 gets the additional class `thread_error` before heap adoption. The
 original message, call and extra fields survive repeated waits. A text
 summary remains for dependent jobs. Runtime restrictions and cancellation
-still escape to C. Warnings still terminate the invocation.
+still escape to C.
+
+**Warnings.** Ordinary warnings use the worker's calling and exiting
+handlers. A private restart lets a calling handler muffle a warning.
+The worker collects the rest in order and includes them in the result
+graph, even on failure or when the value itself is borrowed. The session
+removes them from the cached box before delivery on first wait.
+[live-warnings.R](tests/native-thread/live-warnings.R) verifies reentrant
+waits, suppression, the caller's warning policy and delivery across
+worker and joint collections. Helgrind and Memcheck reported zero errors.
+User-defined conditions still need the R constructor and S3 methods.
 
 The expression, node and protection stack overflow conditions are the
 immutable objects preserved by the session at startup. Worker copies of

@@ -22,7 +22,7 @@ attribute_hidden int R_thread_host_wait(void (*)(void *), void *);
 struct RLiveJob {
     void *task;
     SEXP roots, call, box, result, parent_box;
-    Rboolean visible, failed;
+    Rboolean visible, failed, has_warnings;
     RLiveHeap *heap;
     RLiveInterpreter *interpreter; /* inspect only while parked */
     SEXP *borrowed;
@@ -56,7 +56,7 @@ struct RLiveContext {
     R_bcstack_t *bcbase, *bctop, *bcend, *bcprotect, *bccommitted;
     R_bcFrame_type *bcframe;
     void *bcpc;
-    SEXP bcbody, translations, current, returned, source, handlers, restarts;
+    SEXP bcbody, translations, current, returned, source, handlers, restarts, warnings;
     int bccount;
     int depth, limit, keep, bcactive, gc_enabled, in_gc, jit;
     RLiveBinding values[32], functions[32];

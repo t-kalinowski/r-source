@@ -31,7 +31,7 @@ static const CCODE worker_primitives[] =
     do_isvector, do_typeof, do_inherits, do_asatomic, do_islistfactor,
     do_unlist, do_paste, do_gettext, do_thread_wait, do_thread_status, do_names,
     do_parentframe, do_emptyenv, do_baseenv, do_globalenv, do_withVisible, do_c,
-    do_missing, do_addCondHands, do_onexit
+    do_missing, do_addCondHands, do_onexit, do_warning, do_getRestart, do_invokeRestart
 };
 #endif
 
@@ -234,7 +234,7 @@ static void run_call(RLiveJob *job)
     top.cloenv = top.sysparent = R_GlobalEnv;
     top.call = top.callfun = top.conexit = top.promargs = R_NilValue;
     c->global = c->toplevel = c->session = &top;
-    c->handlers = c->restarts = c->source = R_NilValue;
+    c->handlers = c->restarts = c->source = c->warnings = R_NilValue;
     c->returned = c->current = c->bcbody = c->translations = R_NilValue;
     c->limit = c->keep = job->expressions;
     c->gc_enabled = 1;
@@ -274,6 +274,17 @@ static void run_call(RLiveJob *job)
     PROTECT(value);
     job->visible = R_Visible;
     endcontext(&boundary);
+    if (c->warnings != R_NilValue) {
+        /* Keep a single graph for adoption, even for a foreign result
+           such as NULL with locally allocated warning conditions. */
+        int n = length(c->warnings);
+        SEXP warnings = PROTECT(allocVector(VECSXP, n));
+        for (SEXP p = c->warnings; p != R_NilValue; p = CDR(p))
+            SET_VECTOR_ELT(warnings, --n, CAR(p));
+        value = CONS(value, warnings);
+        job->has_warnings = TRUE;
+        UNPROTECT(1);
+    }
     R_live_finish_heap(value);
     job->result = value;
     UNPROTECT(1);

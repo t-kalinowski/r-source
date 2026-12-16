@@ -526,6 +526,10 @@ static void publish_live(RTTask *task)
     R_live_adopt(job->heap, job->box ? job->result : NULL);
     job->heap = NULL;
     if (job->box) {
+        if (job->has_warnings) {
+            SET_VECTOR_ELT(job->box, 1, CDR(job->result));
+            job->result = CAR(job->result);
+        }
         MARK_NOT_MUTABLE(job->result);
         SET_VECTOR_ELT(job->box, 0, job->result);
         SET_VECTOR_ELT(job->box, 2, ScalarLogical(job->visible));
@@ -1768,14 +1772,17 @@ SEXP attribute_hidden do_thread_wait(SEXP call, SEXP op, SEXP args, SEXP rho)
     SEXP box = task->live ? task->live->box : R_ExternalPtrProtected(future);
     if (box == R_NilValue) {
         box = PROTECT(R_thread_restore_value(task->result));
-        /* Cache first. A warning handler can wait on this same future or
-           leave by a nonlocal exit, including under options(warn = 2). */
         R_SetExternalPtrProtected(future, box);
+        UNPROTECT(1);
+    }
+    /* Cache first. A warning handler can wait on this same future or
+       leave by a nonlocal exit, including under options(warn = 2). */
+    if (VECTOR_ELT(box, 1) != R_NilValue) {
         SEXP warnings = PROTECT(VECTOR_ELT(box, 1));
         SET_VECTOR_ELT(box, 1, R_NilValue);
         for (R_xlen_t i = 0; i < XLENGTH(warnings); i++)
             R_signalWarningCondition(VECTOR_ELT(warnings, i));
-        UNPROTECT(2);
+        UNPROTECT(1);
     }
     if (state == RT_FAILED) {
         SEXP value = VECTOR_ELT(box, 0);

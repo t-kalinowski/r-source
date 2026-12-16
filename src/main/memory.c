@@ -1309,6 +1309,7 @@ static void live_mark_roots(RLiveInterpreter *interpreter)
     live_mark(c->returned, h);
     live_mark(c->handlers, h);
     live_mark(c->restarts, h);
+    live_mark(c->warnings, h);
     live_mark(c->source, h);
     live_mark(c->bcbody, h);
     live_mark(c->translations, h);

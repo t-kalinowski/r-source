@@ -87,11 +87,11 @@ This experimental path supports a subset of base operations and requires
 \code{shared = TRUE}. It rejects active bindings, unforced user promises,
 method calls on shared ALTREP objects other than base compact integer
 and double sequences and base attribute wrappers over supported storage,
-and native callbacks. Warnings
-terminate the invocation. Shared lookups run at session safe points, so
+and native callbacks. Shared lookups run at session safe points, so
 a long native call in the session can delay progress.
-Ordinary errors run worker-local handlers and exit actions. An uncaught
-error retains its message and classes at \code{wait}. Cancellation and
+Ordinary errors and warnings run worker-local handlers. An uncaught
+error runs exit actions and retains its message and classes at \code{wait}.
+Unhandled warnings are delivered at the first session wait. Cancellation and
 unsupported runtime operations terminate evaluation directly.
 The worker can construct error messages from strings, integers and
 logical values. It leaves messages untranslated by default. Formatting

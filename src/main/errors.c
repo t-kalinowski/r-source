@@ -65,8 +65,8 @@ inError = 3: In user error handler (i.e. options(error=handler))
 static int inError = 0;
 static int inWarning = 0;
 static int inPrintWarnings = 0;
-static int immediateWarning = 0;
-static int noBreakWarning = 0;
+static R_THREAD_LOCAL int immediateWarning = 0;
+static R_THREAD_LOCAL int noBreakWarning = 0;
 
 static void try_jump_to_restart(void);
 // The next is crucial to the use of NORET attributes.
@@ -408,6 +408,9 @@ static SEXP getCurrentCall(void)
 	return c ? c->call : R_NilValue;
 }
 
+attribute_hidden SEXP R_vmakeWarningCondition(SEXP, const char *, const char *,
+                                              int, const char *, va_list);
+
 void warning(const char *format, ...)
 {
     char buf[BUFSIZE], *p;
@@ -415,7 +418,12 @@ void warning(const char *format, ...)
     va_list(ap);
     va_start(ap, format);
 #ifdef R_LIVE_HEAP
-    if (R_live) R_live_vfail(format, ap);
+    if (R_live) {
+        R_signalWarningCondition(R_vmakeWarningCondition(R_CurrentExpression,
+                                 "simpleWarning", NULL, 0, format, ap));
+        va_end(ap);
+        return;
+    }
 #endif
     size_t psize;
     int pval;
@@ -579,9 +587,6 @@ void warningcall(SEXP call, const char *format, ...)
 {
     va_list(ap);
     va_start(ap, format);
-#ifdef R_LIVE_HEAP
-    if (R_live) R_live_vfail(format, ap);
-#endif
     vsignalWarning(call, format, ap);
     va_end(ap);
 }
@@ -1860,6 +1865,13 @@ static SEXP findSimpleErrorHandler(void)
 
 static void vsignalWarning(SEXP call, const char *format, va_list ap)
 {
+#ifdef R_LIVE_HEAP
+    if (R_live) {
+        R_signalWarningCondition(R_vmakeWarningCondition(call, "simpleWarning",
+                                                         NULL, 0, format, ap));
+        return;
+    }
+#endif
     char buf[BUFSIZE];
     SEXP hooksym, hcall, qcall, qfun;
 
@@ -2167,6 +2179,9 @@ NORET static void invokeRestart(SEXP r, SEXP arglist)
     SEXP exit = RESTART_EXIT(r);
 
     if (exit == R_NilValue) {
+#ifdef R_LIVE_HEAP
+        R_live_fail("cannot abort the session from a shared-heap worker");
+#endif
 	R_RestartStack = R_NilValue;
 	jump_to_toplevel();
     }
@@ -2788,6 +2803,37 @@ void R_signalErrorCondition(SEXP cond, SEXP call)
 attribute_hidden /* for now */
 void R_signalWarningCondition(SEXP cond)
 {
+#ifdef R_LIVE_HEAP
+    /* An exiting handler resumes through its own R frame. A calling
+       handler may instead take this private muffleWarning restart.
+       No restart contains an address on the worker's C stack. */
+    PROTECT(cond);
+    RLiveContext *ctx = R_live->context;
+    if (R_HandlerStack == R_NilValue)
+        ctx->warnings = CONS(cond, ctx->warnings);
+    else {
+        Rboolean visible = R_Visible;
+        SEXP returned = PROTECT(R_ReturnedValue);
+        SEXP exit = PROTECT(NewEnvironment(R_NilValue, R_NilValue, R_EmptyEnv));
+        SEXP restart = PROTECT(allocVector(VECSXP, 2));
+        SET_VECTOR_ELT(restart, 0, mkString("muffleWarning"));
+        SET_VECTOR_ELT(restart, 1, exit);
+        setAttrib(restart, R_ClassSymbol, mkString("restart"));
+        RCNTXT boundary;
+        begincontext(&boundary, CTXT_FUNCTION, R_NilValue, exit, R_GlobalEnv,
+                     R_NilValue, R_NilValue);
+        if (!SETJMP(boundary.cjmpbuf)) {
+            R_RestartStack = CONS(restart, R_RestartStack);
+            R_signalCondition(cond, VECTOR_ELT(cond, 1), TRUE, FALSE);
+            ctx->warnings = CONS(cond, ctx->warnings);
+        }
+        endcontext(&boundary);
+        R_ReturnedValue = returned;
+        R_Visible = visible;
+        UNPROTECT(3);
+    }
+    UNPROTECT(1);
+#else
     static SEXP condSym = NULL;
     static SEXP expr = NULL;
     if (expr == NULL) {
@@ -2799,6 +2845,7 @@ void R_signalWarningCondition(SEXP cond)
     defineVar(condSym, cond, env);
     evalKeepVis(expr, env);
     UNPROTECT(1); /* env*/
+#endif
 }
 
 
