@@ -1615,22 +1615,13 @@ NORET static void errorMissingSubscript(SEXP x)
     UNPROTECT(1); /* cond; not reached */
 }
 
-/* Index coercion, warnings and allocation can re-enter R between the
-   uniqueness check and the final store. Keep existing readers running,
-   but do not grant new borrows during this interval. R_jumpctxt clears
-   the outermost marker on a nonlocal exit. */
 static R_INLINE SEXP replace_value(CCODE replace, SEXP call, SEXP op,
                                   SEXP args, SEXP rho, SEXP target)
 {
-#ifdef R_LIVE_OWNER
-    if (!R_live_writer && TYPEOF(target) != ENVSXP) {
-        R_live_writer = R_GlobalContext;
-        SEXP value = replace(call, op, args, rho);
-        R_live_writer = NULL;
-        return value;
-    }
-#endif
-    return replace(call, op, args, rho);
+    bool outer = R_begin_replacement(target);
+    SEXP value = replace(call, op, args, rho);
+    R_end_replacement(outer);
+    return value;
 }
 
 static SEXP subassign(SEXP call, SEXP op, SEXP args, SEXP rho)

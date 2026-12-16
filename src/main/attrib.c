@@ -22,6 +22,7 @@
 #include <config.h>
 #endif
 
+#define R_USE_SIGNALS 1
 #include <Defn.h>
 #include <Rthreadbridge.h>
 #include <Internal.h>
@@ -553,9 +554,11 @@ static SEXP commentgets(SEXP vec, SEXP comment)
 attribute_hidden SEXP do_commentgets(SEXP call, SEXP op, SEXP args, SEXP env)
 {
     checkArity(op, args);
+    bool outer = R_begin_replacement(CAR(args));
     if (MAYBE_SHARED(CAR(args))) SETCAR(args, duplicate(CAR(args)));
     if (length(CADR(args)) == 0) SETCADR(args, R_NilValue);
     setAttrib(CAR(args), R_CommentSymbol, CADR(args));
+    R_end_replacement(outer);
     SETTER_CLEAR_NAMED(CAR(args));
     return CAR(args);
 }
@@ -640,6 +643,7 @@ attribute_hidden SEXP do_classgets(SEXP call, SEXP op, SEXP args, SEXP env)
     check_env_attributes(CAR(args));
     // have 2 args: check1arg(args, call, "x");
 
+    bool outer = R_begin_replacement(CAR(args));
     if (MAYBE_SHARED(CAR(args)) ||
 	((! IS_ASSIGNMENT_CALL(call)) && MAYBE_REFERENCED(CAR(args))))
 	SETCAR(args, shallow_duplicate(CAR(args)));
@@ -647,6 +651,7 @@ attribute_hidden SEXP do_classgets(SEXP call, SEXP op, SEXP args, SEXP env)
     if(IS_S4_OBJECT(CAR(args)))
       UNSET_S4_OBJECT(CAR(args));
     setAttrib(CAR(args), R_ClassSymbol, CADR(args));
+    R_end_replacement(outer);
     SETTER_CLEAR_NAMED(CAR(args));
     return CAR(args);
 }
@@ -988,6 +993,7 @@ attribute_hidden SEXP do_namesgets(SEXP call, SEXP op, SEXP args, SEXP env)
 	getAttrib(CAR(args), R_NamesSymbol) == R_NilValue)
 	return CAR(args);
     PROTECT(args = ans);
+    bool outer = R_begin_replacement(CAR(args));
     if (MAYBE_SHARED(CAR(args)) ||
 	((! IS_ASSIGNMENT_CALL(call)) && MAYBE_REFERENCED(CAR(args))))
 	SETCAR(args, R_shallow_duplicate_attr(CAR(args)));
@@ -1017,6 +1023,7 @@ attribute_hidden SEXP do_namesgets(SEXP call, SEXP op, SEXP args, SEXP env)
 	setAttrib(CAR(args), R_DimNamesSymbol, names);
     else
 	setAttrib(CAR(args), R_NamesSymbol, names);
+    R_end_replacement(outer);
     UNPROTECT(1);
     SETTER_CLEAR_NAMED(CAR(args));
     return CAR(args);
@@ -1123,10 +1130,12 @@ attribute_hidden SEXP do_dimnamesgets(SEXP call, SEXP op, SEXP args, SEXP env)
     if (DispatchOrEval(call, op, "dimnames<-", args, env, &ans, 0, 1))
 	return(ans);
     PROTECT(args = ans);
+    bool outer = R_begin_replacement(CAR(args));
     if (MAYBE_SHARED(CAR(args)) ||
 	((! IS_ASSIGNMENT_CALL(call)) && MAYBE_REFERENCED(CAR(args))))
 	SETCAR(args, R_shallow_duplicate_attr(CAR(args)));
     setAttrib(CAR(args), R_DimNamesSymbol, CADR(args));
+    R_end_replacement(outer);
     UNPROTECT(1);
     SETTER_CLEAR_NAMED(CAR(args));
     return CAR(args);
@@ -1271,11 +1280,13 @@ attribute_hidden SEXP do_dimgets(SEXP call, SEXP op, SEXP args, SEXP env)
 	if (s == R_NilValue) return x;
     }
     PROTECT(args = ans);
+    bool outer = R_begin_replacement(x);
     if (MAYBE_SHARED(x) ||
 	((! IS_ASSIGNMENT_CALL(call)) && MAYBE_REFERENCED(x)))
 	SETCAR(args, x = shallow_duplicate(x));
     setAttrib(x, R_DimSymbol, CADR(args));
     setAttrib(x, R_NamesSymbol, R_NilValue);
+    R_end_replacement(outer);
     UNPROTECT(1);
     SETTER_CLEAR_NAMED(x);
     return x;
@@ -1393,10 +1404,12 @@ attribute_hidden SEXP do_levelsgets(SEXP call, SEXP op, SEXP args, SEXP env)
 	errorcall(call, _("factor level [%lld] is duplicated"),
 		  (long long)any_duplicated(CADR(args), FALSE));
     args = ans;
+    bool outer = R_begin_replacement(CAR(args));
     if (MAYBE_SHARED(CAR(args)) ||
 	((! IS_ASSIGNMENT_CALL(call)) && MAYBE_REFERENCED(CAR(args))))
 	SETCAR(args, duplicate(CAR(args)));
     setAttrib(CAR(args), R_LevelsSymbol, CADR(args));
+    R_end_replacement(outer);
     UNPROTECT(1);
     return CAR(args);
 }
@@ -1454,6 +1467,7 @@ attribute_hidden SEXP do_attributesgets(SEXP call, SEXP op, SEXP args, SEXP env)
     }
 
 
+    bool outer = R_begin_replacement(object);
     /* Empty the existing attribute list */
 #ifdef R_LIVE_HEAP
     /* Duplicating a reference object can return the original object. */
@@ -1495,6 +1509,7 @@ attribute_hidden SEXP do_attributesgets(SEXP call, SEXP op, SEXP args, SEXP env)
 		      VECTOR_ELT(attrs, i));
 	}
     }
+    R_end_replacement(outer);
     UNPROTECT(2); /* names, object */
     return object;
 }
@@ -1691,6 +1706,7 @@ attribute_hidden SEXP do_attrgets(SEXP call, SEXP op, SEXP args, SEXP env)
 
 	PROTECT(value = CADDR(ans));
 	obj = CAR(ans);
+	bool outer = R_begin_replacement(obj);
 	if (MAYBE_SHARED(obj) ||
 	    ((! IS_ASSIGNMENT_CALL(call)) && MAYBE_REFERENCED(obj)))
 	    PROTECT(obj = shallow_duplicate(obj));
@@ -1698,12 +1714,14 @@ attribute_hidden SEXP do_attrgets(SEXP call, SEXP op, SEXP args, SEXP env)
 	    PROTECT(obj);
 	check_slot_assign(obj, input, value, env);
 	obj = R_do_slot_assign(obj, input, value);
+	R_end_replacement(outer);
 	UNPROTECT(2);
 	SETTER_CLEAR_NAMED(obj);
 	return obj;
     }
     else { // attr(obj, "name") <- value :
 	obj = CAR(args);
+	bool outer = R_begin_replacement(obj);
 	if (MAYBE_SHARED(obj) ||
 	    ((! IS_ASSIGNMENT_CALL(call)) && MAYBE_REFERENCED(obj)))
 	    PROTECT(obj = shallow_duplicate(obj));
@@ -1725,6 +1743,7 @@ attribute_hidden SEXP do_attrgets(SEXP call, SEXP op, SEXP args, SEXP env)
 	 *                  error(.....)
 	 */
 	setAttrib(obj, name, val);
+	R_end_replacement(outer);
 	UNPROTECT(2);
 	SETTER_CLEAR_NAMED(obj);
 	return obj;

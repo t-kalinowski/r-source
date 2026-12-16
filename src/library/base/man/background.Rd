@@ -135,9 +135,9 @@ can submit direct calls, inspect completion and request cancellation.
 Direct jobs stay queued until the outermost native callback returns.
 The callback cannot block on unfinished work while readers are paused.
 A non-local exit also releases the pause. The debugger runs only in
-the session. During in-place vector or list replacement, a handler cannot
-submit shared work or block on an unfinished job. The session defers
-requests for new bindings until the replacement ends.
+the session. During default element or attribute replacement, a coercion
+method or handler cannot submit shared work or block on an unfinished job.
+The session defers requests for new bindings until the replacement ends.
 For a direct predecessor, \code{then} takes a closure or builtin and evaluates its
 extra arguments in the caller at submission. The worker receives the
 original result as its first argument after the session adopts it.

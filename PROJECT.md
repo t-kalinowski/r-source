@@ -27,7 +27,7 @@ expression evaluation. Check `thread_info(job)[["direct"]]`.
 
 | Priority | What drives it |
 | --- | --- |
-| [Protect in-place replacement](#a-counterexample-to-checking-uniqueness-only-once) | Implemented for the three default replacement operators. Other write paths still need auditing. |
+| [Protect in-place replacement](#a-counterexample-to-checking-uniqueness-only-once) | Default element and attribute setters defer new readers. Other write paths still need auditing. |
 | [Reduce shared lookup costs](#lookup-design) | Implemented. The 4,096-iteration loop went from 4,101 to 22 requests and retained seven distinct roots. |
 | [Trace worker roots during shared GC](#collect-at-the-owner) | Old generations and native writers require joint tracing. Young collections can leave workers running. Workers collect private pages independently. |
 | [Run worker bytecode](#bytecode-is-a-separate-execution-path) | Implemented for arithmetic and control flow. Six workers took 6.4–7.0 ms on a loop stock R completed serially in 32.8 ms. |
@@ -596,6 +596,18 @@ requests and rejects shared submissions and blocking waits. Existing
 readers continue. A normal return or a jump past the owning context
 clears the marker. Assigning to an environment still allows an active
 binding to run R code. See [live-access.R](tests/native-thread/live-access.R).
+
+The same interval exists in attribute setters. A custom
+`as.character()` method invoked by `names(x) <- labels` submitted
+the original unnamed vector, yet a queued reader got the new names.
+Warnings during `dim(x) <- value` and `attr(x, "dim") <- value` also
+exposed an in-place target. The default element and attribute setters
+now share `R_begin_replacement` and `R_end_replacement` in
+[Defn.h](src/include/Defn.h). The checks run after method dispatch.
+The three new regressions passed Helgrind and Memcheck. A separate
+probe dropped a parent list during a job, collected the session and
+changed the remaining alias. The worker still saw its old child value
+in both the expression and bytecode evaluators.
 
 ### Header access
 

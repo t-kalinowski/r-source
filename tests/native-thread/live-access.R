@@ -53,6 +53,30 @@ for (op in c("[[", "$")) {
 }
 options(check.bounds = FALSE)
 
+# Attribute coercion can run user code after choosing an in-place target.
+# Hold the worker so no scheduling order can hide a newly granted borrow.
+block <- background(spin)
+as.character.labels <- function(x, ...) {
+    late <<- background(echo, current)
+    c("a", "b", "c")
+}
+for (field in c("names", "dim", "attr")) {
+    current <- c(1, 2, 3)
+    late <- NULL
+    problem <- tryCatch(withCallingHandlers({
+        if (field == "names") names(current) <- structure(1:3, class = "labels")
+        if (field == "dim") dim(current) <- c(1+1i, 3+0i)
+        if (field == "attr") attr(current, "dim") <- c(1+1i, 3+0i)
+    }, warning = function(w) {
+        late <<- background(echo, current)
+        invokeRestart("muffleWarning")
+    }), error = identity)
+    stopifnot(inherits(problem, "error"),
+              grepl("in-place", conditionMessage(problem), fixed = TRUE),
+              is.null(late), is.null(attributes(current)))
+}
+stopifnot(cancel(block), identical(wait(background(echo, current)), c(1, 2, 3)))
+
 # An active binding writes through a function, outside the vector store.
 e <- new.env()
 makeActiveBinding("item", function(value) job <<- background(echo, value), e)

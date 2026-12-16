@@ -1827,6 +1827,30 @@ extern0 int R_PCRE_limit_recursion;
 # include <Rlivecontext.h>
 #endif
 
+#ifdef R_USE_SIGNALS
+/* Coercion, warnings and allocation may re-enter R between a uniqueness
+   check and the final store. Keep current readers running but grant no
+   new borrows in the interval. R_jumpctxt clears an abandoned marker.
+   Environments are reference objects with their own mutation protocol. */
+static R_INLINE bool R_begin_replacement(SEXP target)
+{
+#ifdef R_LIVE_OWNER
+    if (!R_live_writer && TYPEOF(target) != ENVSXP) {
+	R_live_writer = R_GlobalContext;
+	return true;
+    }
+#endif
+    return false;
+}
+
+static R_INLINE void R_end_replacement(bool outer)
+{
+#ifdef R_LIVE_OWNER
+    if (outer) R_live_writer = NULL;
+#endif
+}
+#endif
+
 #define checkArity(a,b) Rf_checkArityCall(a,b,call)
 
 /*--- FUNCTIONS ------------------------------------------------------ */

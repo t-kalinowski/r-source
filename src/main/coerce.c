@@ -28,6 +28,7 @@
 /* #define NINTERRUPT 10000000 */
 
 #include <Parse.h>
+#define R_USE_SIGNALS 1
 #include <Defn.h> /*-- Maybe modularize into own Coerce.h ..*/
 #include <Internal.h>
 #include <float.h> /* for DBL_DIG */
@@ -3131,10 +3132,12 @@ attribute_hidden SEXP R_do_set_class(SEXP call, SEXP op, SEXP args, SEXP env)
     checkArity(op, args);
     check1arg(args, call, "x");
 
+    bool outer = R_begin_replacement(CAR(args));
     if (MAYBE_SHARED(CAR(args)) ||
 	((! IS_ASSIGNMENT_CALL(call)) && MAYBE_REFERENCED(CAR(args))))
 	SETCAR(args, shallow_duplicate(CAR(args)));
     SEXP ans = R_set_class(CAR(args), CADR(args), call);
+    R_end_replacement(outer);
     SETTER_CLEAR_NAMED(CAR(args));
     return ans;
 }
