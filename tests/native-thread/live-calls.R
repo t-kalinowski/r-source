@@ -69,4 +69,8 @@ absent <- tryCatch(wait(background(unloadedThreadPackage::run())), error = condi
 stopifnot(grepl("options", failure, fixed = TRUE), identical(getOption("digits"), old),
           grepl("namespace", absent, fixed = TRUE),
           !"unloadedThreadPackage" %in% loadedNamespaces())
+registry <- function() list(isNamespaceLoaded("stats"),
+                            isNamespaceLoaded("unloadedThreadPackage"),
+                            loadedNamespaces())
+stopifnot(identical(wait(background(registry)), registry()))
 cat("Direct call frames, dynamic calls, namespace lookup and visibility passed\n")

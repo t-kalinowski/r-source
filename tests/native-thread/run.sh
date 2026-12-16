@@ -70,6 +70,9 @@ if "$thread_rscript" --vanilla -e \
   timeout 90 "$thread_rscript" --vanilla "$thread_tests/package-exports.R" \
     > "$thread_results/package-exports.log" 2>&1
   echo "PASS unchanged CRAN package exports in workers"
+  timeout 90 "$thread_rscript" --vanilla "$thread_tests/live-packages.R" \
+    > "$thread_results/live-packages.log" 2>&1
+  echo "PASS unchanged CRAN package exports on shared heap"
 fi
 
 if "$thread_rscript" --vanilla -e \

@@ -354,6 +354,12 @@ through a local session frame and `stats::median` exposed an
 uninitialized second copy of the namespace marker. Use the existing
 session symbol. `seq_along` borrows the permanent length primitive.
 Both detectors pass on the expanded call and S3 tests.
+`isNamespaceLoaded` and `loadedNamespaces` see the session registry.
+[live-packages.R](tests/native-thread/live-packages.R) compares direct
+calls and maps with preloaded exports from xfun, assertthat, magrittr
+and RColorBrewer. The namespace behind the returned function has the
+same identity as in the session. No isolated interpreter starts. Both
+detectors pass. Cold package exports still encounter the promise gate.
 In direct mode all six function cases in `thread-core.R` now pass.
 Its subsequent assertion about a snapshot of a rebound variable
 intentionally belongs to the snapshot evaluator.
