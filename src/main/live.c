@@ -155,7 +155,9 @@ attribute_hidden SEXP R_live_lookup(SEXP env, SEXP symbol, RLiveLookup mode)
     if (job->failure)
         R_live_fail("%s '%s' in a shared-heap worker", job->failure,
                     CHAR(PRINTNAME(symbol)));
-    return job->value;
+    SEXP value = job->value;
+    job->env = job->symbol = job->value = NULL;
+    return value;
 }
 
 attribute_hidden SEXP R_live_intern(const char *text, int n, cetype_t encoding)
@@ -169,7 +171,10 @@ attribute_hidden SEXP R_live_intern(const char *text, int n, cetype_t encoding)
     R_live_request(job);
     R_live_checkpoint();
     if (job->failure) R_live_fail("cannot intern string in a shared-heap worker");
-    return job->value;
+    SEXP value = job->value;
+    job->text = NULL;
+    job->value = NULL;
+    return value;
 }
 
 static void run_closure(RLiveJob *job)
@@ -230,10 +235,11 @@ attribute_hidden int R_live_execute(RLiveJob *job, char *message, size_t capacit
 {
     RLiveContext ctx = {0};
     RLiveInterpreter interpreter = { .job = job, .context = &ctx };
-    R_live = &interpreter;
+    job->interpreter = R_live = &interpreter;
     job->message = message;
     job->capacity = capacity;
     evaluate_job(job);
+    job->interpreter = NULL;
     free(R_live->stack);
     free(R_live->context->bcbase);
     R_live = NULL;

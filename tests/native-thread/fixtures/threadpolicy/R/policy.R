@@ -1,5 +1,6 @@
 native_mutate <- function(x, value) .Call(C_native_mutate, x, as.double(value))
 native_replace_strings <- function(x) .Call(C_native_replace_strings, x)
+native_clear_first <- function(x) invisible(.Call(C_native_clear_first, x))
 native_callback <- function(f) .Call(C_native_callback, f)
 native_readable <- function(fd) .Call(C_native_readable, fd)
 native_lazy_list <- function(n, fun) .Call(C_native_lazy_list, as.integer(n), fun)

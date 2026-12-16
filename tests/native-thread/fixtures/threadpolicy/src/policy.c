@@ -134,6 +134,11 @@ static SEXP native_replace_strings(SEXP x) {
     UNPROTECT(1);
     return R_NilValue;
 }
+static SEXP native_clear_first(SEXP x) {
+    SET_VECTOR_ELT(x, 0, R_NilValue);
+    return R_NilValue;
+}
+
 static SEXP native_callback(SEXP f) {
     SEXP call = PROTECT(Rf_lang1(f));
     SEXP out = Rf_eval(call, R_GlobalEnv);
@@ -167,6 +172,7 @@ static const R_CallMethodDef methods[] = {
     {"native_readable", (DL_FUNC) &native_readable, 1},
     {"native_mutate", (DL_FUNC) &native_mutate, 2},
     {"native_replace_strings", (DL_FUNC) &native_replace_strings, 1},
+    {"native_clear_first", (DL_FUNC) &native_clear_first, 1},
     {"native_callback", (DL_FUNC) &native_callback, 1},
     {"native_custom_vector", (DL_FUNC) &native_custom_vector, 2},
     {"native_custom_connection", (DL_FUNC) &native_custom_connection, 0},

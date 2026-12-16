@@ -53,6 +53,7 @@ make -j4 check
 | --- | --- |
 | `live-lookup.R`, `live-access.R`, `live-strings.R` | Direct lexical lookup, replacement callbacks, interning and concurrent string reads. |
 | `live-ownership.R`, `live-publication.R`, `live-concurrent.R` | Private allocation, transfer, JIT and worker reuse. |
+| `live-roots.R` | Reclamation of expired lookups, closure capture and list elements detached by native code. |
 | `live-boundaries.R`, `live-native.R`, `live-conditions.R`, `live-pool.R` | Direct task limits, native pauses, errors and pool capacity. |
 | `startup.R`, `capacity.R`, `width.R` | Launchers, eight workers and configured pool width. |
 | `thread-core.R`, `scheduler.R`, `dependencies.R`, `completion.R` | Concurrent R evaluation, dependency graphs, errors and completion ordering. |

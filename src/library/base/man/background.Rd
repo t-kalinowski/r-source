@@ -251,9 +251,9 @@ in more than one job.
 
 For a direct closure invocation, \code{direct} is 1. \code{lookups}
 counts requests to resolve bindings in session environments. Local reads
-and cache hits require no such request. \code{peak_roots} counts the peak
-number of distinct session objects kept alive for lookup results and cache
-keys, excluding the initial call. \code{collections} counts private
+and cache hits require no such request. \code{peak_roots} counts the most
+distinct session objects handed to a job as lookup results or cache keys
+between session collections, excluding the initial call. \code{collections} counts private
 garbage collections, excluding the final scan for surviving objects.
 After a successful call, \code{adopted_pages} counts small-object pages
 retained by the session and \code{adopted_bytes} includes these pages and

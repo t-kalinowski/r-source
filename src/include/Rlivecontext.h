@@ -21,6 +21,9 @@ struct RLiveJob {
     SEXP roots, call, box, result;
     Rboolean visible;
     RLiveHeap *heap;
+    RLiveInterpreter *interpreter; /* inspect only while parked */
+    SEXP *borrowed;
+    size_t count, slots;
     size_t lookups, peak_roots, collections, adopted_pages, adopted_bytes;
     int refresh;
     char *message;
@@ -40,7 +43,6 @@ struct RLiveJob {
     int pending;
 };
 
-#ifdef R_LIVE_HEAP
 typedef struct {
     SEXP env, symbol, value;
     RLiveLookup mode;
@@ -59,6 +61,7 @@ struct RLiveContext {
     Rboolean visible, suspended;
 };
 
+#ifdef R_LIVE_HEAP
 #define R_PPStackSize R_LIVE_VAR(R_PPStackSize, stack_size)
 #define R_PPStackTop R_LIVE_VAR(R_PPStackTop, stack_top)
 #define R_PPStack R_LIVE_VAR(R_PPStack, stack)
@@ -122,6 +125,8 @@ attribute_hidden int R_live_ddval(SEXP);
 
 attribute_hidden RLiveHeap *R_live_create_heap(void);
 attribute_hidden void R_live_adopt(RLiveHeap *, SEXP);
+attribute_hidden void R_live_mark_job(RLiveJob *, SEXP *);
+attribute_hidden void R_live_visit_roots(SEXP *);
 attribute_hidden void R_live_collect(void);
 attribute_hidden void R_live_finish_heap(SEXP);
 attribute_hidden void R_live_checkpoint(void);

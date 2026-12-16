@@ -965,13 +965,13 @@ R_BindingType_t R_GetBindingType(SEXP sym, SEXP env) {
 }
 
 #ifdef R_LIVE_OWNER
-/* One strong reference per distinct borrow, including the starting
-   environment used as a cache key. The owner alone grows this table. */
-static size_t borrow_slot(SEXP table, size_t n, SEXP x)
+/* Count each handoff once between session collections. The collector
+   traces the actual worker roots and clears these entries. */
+static size_t borrow_slot(SEXP *table, size_t n, SEXP x)
 {
     uintptr_t key = (uintptr_t)x >> 4;
     size_t i = (key ^ (key >> 12)) & (n - 1);
-    while (VECTOR_ELT(table, i) != R_NilValue && VECTOR_ELT(table, i) != x)
+    while (table[i] && table[i] != x)
         i = (i + 1) & (n - 1);
     return i;
 }
@@ -979,26 +979,24 @@ static size_t borrow_slot(SEXP table, size_t n, SEXP x)
 static void borrow_value(RLiveJob *job, SEXP x)
 {
     if (x == R_NilValue) return;
-    SEXP table = VECTOR_ELT(job->roots, 2);
-    size_t n = table == R_NilValue ? 0 : XLENGTH(table);
+    SEXP *table = job->borrowed;
+    size_t n = job->slots;
     size_t i = n ? borrow_slot(table, n, x) : 0;
-    if (n && VECTOR_ELT(table, i) == x) return;
-    if (job->peak_roots == n / 2) {
+    if (n && table[i]) return;
+    if (job->count == n / 2) {
         size_t size = n ? 2 * n : 16;
-        SEXP next = PROTECT(allocVector(VECSXP, size));
-        for (size_t j = 0; j < n; ++j) {
-            SEXP v = VECTOR_ELT(table, j);
-            if (v != R_NilValue)
-                SET_VECTOR_ELT(next, borrow_slot(next, size, v), v);
-        }
-        SET_VECTOR_ELT(job->roots, 2, next);
-        table = next;
+        SEXP *next = calloc(size, sizeof(*next));
+        if (!next) error("cannot record a shared-heap lookup");
+        for (size_t j = 0; j < n; ++j)
+            if (table[j]) next[borrow_slot(next, size, table[j])] = table[j];
+        free(table);
+        job->borrowed = table = next;
+        job->slots = size;
         i = borrow_slot(table, size, x);
-        UNPROTECT(1);
     }
     MARK_NOT_MUTABLE(x);
-    SET_VECTOR_ELT(table, i, x);
-    ++job->peak_roots;
+    table[i] = x;
+    if (++job->count > job->peak_roots) job->peak_roots = job->count;
 }
 
 /* Only the session follows mutable hash chains. Keep the value itself

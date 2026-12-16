@@ -21,7 +21,7 @@ its own pages and gives the session those containing its result.
 | --- | --- |
 | [Protect in-place replacement](#a-counterexample-to-checking-uniqueness-only-once) | Implemented for the three default replacement operators. Other write paths still need auditing. |
 | [Reduce shared lookup costs](#lookup-design) | Implemented. The 4,096-iteration loop went from 4,101 to 22 requests and retained seven distinct roots. |
-| [Trace worker roots during shared GC](#collect-at-the-owner) | The collector needs the values still held by workers, including ones no longer bound to names. |
+| [Trace worker roots during shared GC](#collect-at-the-owner) | Implemented for every session collection. Workers still collect private pages independently. |
 | [Run worker bytecode](#bytecode-is-a-separate-execution-path) | Six workers took 77 ms on a loop stock R completed serially in 33 ms. |
 
 The key distinction is **passing a value versus looking up a name**.
@@ -212,10 +212,10 @@ if a previous call found the same name in the shared cache.
    Polling an R variable is unsuitable for application synchronization.
 
 Cache eviction only drops the cache's own reference. A worker may still
-have the old value on its stack or inside a local list. The session keeps
-a set of distinct borrowed objects in the job's preserved root vector
-until adoption or discard. `thread_info(job)[["peak_roots"]]` measures
-its size. The proposed joint collector can bound retention further.
+have the old value on its stack or inside a local list. The session
+visits both at GC. It records distinct handoffs in a C table cleared
+on every session collection. `thread_info(job)[["peak_roots"]]` gives
+the high-water count. Entries alone no longer keep a value alive.
 
 On fresh builds the same free-variable loop took 31.0 ms before caching
 and 1.6 ms after it (five warm batches, one job). Four jobs took 80.8 ms
@@ -404,8 +404,8 @@ objects and reuse freed cells. No session traversal, shared mark writes
 or pool lock is needed. The index belongs to the worker, so no owner
 field is needed in every `SEXPREC`.
 
-**Joint collection.** Use the pause around
-[`RunGenCollect`](src/main/memory.c#L2012) to find live references.
+**Joint collection.** The pause around
+[`RunGenCollect`](src/main/memory.c#L2077) now exposes live references.
 A job that has read ten thousand successive values of `x` and retained
 two need not keep all ten thousand alive.
 
@@ -428,11 +428,21 @@ two need not keep all ten thousand alive.
    retain only the error to deliver. Resume after session GC, including
    cleanup on exceptional exits.
 
-This requires publishing a scannable context **before** a worker declares
-itself parked. A TLS pointer alone is insufficient. Keep the existing
-session roots until every park and return path has this property. A
-borrowed pointer crossing a safe point follows ordinary R protection
-rules even if a parent list subsequently loses the edge to that child.
+`R_live_execute` publishes the interpreter address on the job before
+the first possible park and clears it before freeing either stack.
+The session alone changes the task list. Once the reader count drops to
+zero it can run `R_live_mark_job` without holding the pool mutex.
+`live_mark_roots` and `live_trace` also serve private collections. The
+worker reserves one worklist entry per possible cell as its heap grows.
+This costs at least one pointer per cell at peak capacity. The session
+reuses the worklist to remove just the marks it set.
+
+[live-roots.R](tests/native-thread/live-roots.R) exposed two failures
+with the old root vector. An unused lookup prevented finalization until
+the job ended. A native call that cleared a list element allowed that
+child to finalize while a worker still had it in a local variable. The
+same test now observes both lifetimes, including a closure retaining a
+private list and a session environment after the future is collected.
 
 **Independent session collections.** Aim to reserve the joint protocol
 for collections that touch old generations. R already promotes survivors
@@ -584,9 +594,9 @@ was no rebuild or full suite in this review.
 
 **Current validation.** Fresh branch and stock builds use the same
 Linux/glibc shared-library configuration. The two fixture packages were
-built by stock R. All nine `live-*.R` scripts pass after the replacement
-and lookup changes. `live-lookup` and `live-ownership` passed three
-consecutive runs with the same library.
+built by stock R. All eleven `live-*.R` scripts pass after the joint
+collector change. The new `live-roots` test passed three consecutive
+runs. Memcheck and Helgrind each reported zero errors on it.
 
 The tighter Helgrind schedule (`--fair-sched=yes --scheduling-quantum=1000`)
 now reports zero errors on `live-strings` and `live-concurrent`. The latter
@@ -600,12 +610,9 @@ path, including compiled code.
 1. Audit other paths between uniqueness checks and stores.
    Verify the header split, shared flags and writable C statics under a
    race detector with [live-concurrent.R](tests/native-thread/live-concurrent.R).
-2. Exercise the same root visitor across local and joint GC. Test a
-   parked worker, an outstanding response, an orphaned future and a
-   completed result before adoption. Extend
-   [live-publication.R](tests/native-thread/live-publication.R) with a
-   closure retaining both worker and session values. Only then attempt
-   independent young collections.
+2. Stress the joint visitor during request handling and before adoption.
+   Check orphaned futures. Audit the path to a young session object
+   before allowing the session to collect while workers run.
 3. Enable worker bytecode for the measured loop. Keep native calls and
    writes behind the same gates in both evaluators. Rerun against stock
    bytecode, then migrate expressions, maps, dependencies and host loops

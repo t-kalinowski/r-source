@@ -647,8 +647,8 @@ struct RLiveHeap {
     SEXP vstack;
     uintptr_t *index;
     size_t capacity, entries;
-    SEXP *work;
-    size_t used;
+    SEXP *work, *forwarded;
+    size_t used, work_size;
 };
 #ifdef R_LIVE_HEAP
 #define R_GenHeap (R_live->heap->classes)
@@ -660,8 +660,8 @@ struct RLiveHeap {
 #define R_VStack R_LIVE_VAR(R_VStack, heap->vstack)
 #endif
 
-/* Only the worker that owns a page consults this index. A small node
-   matches its aligned page, a large node only its exact address. */
+/* A small node matches its aligned page, a large node only its exact
+   address. The session can inspect the index while its owner is parked. */
 #define LIVE_PAGE_SIZE 8192
 _Static_assert(sizeof(struct sxpinfo_struct) == 8, "R node header layout");
 _Static_assert(R_PAGE_SIZE <= LIVE_PAGE_SIZE, "R page size");
@@ -683,8 +683,20 @@ static void live_insert(RLiveHeap *h, uintptr_t key)
     h->entries++;
 }
 
-static void live_reserve(RLiveHeap *h)
+/* Reserve one mark entry per possible node before expanding this heap.
+   A joint collection cannot allocate or raise an error on the worker. */
+static void live_reserve(RLiveHeap *h, size_t extra)
 {
+    for (int i = 0; i < NUM_NODE_CLASSES; ++i)
+        extra += h->classes[i].AllocCount;
+    if (extra > h->work_size) {
+        size_t size = h->work_size ? h->work_size * 2 : 256;
+        if (size < extra) size = extra;
+        SEXP *work = realloc(h->work, size * sizeof(*work));
+        if (!work) R_live_fail("cannot allocate worker mark stack");
+        h->work = work;
+        h->work_size = size;
+    }
     if (2 * h->entries < h->capacity) return;
     size_t n = h->capacity;
     uintptr_t *old = h->index;
@@ -1084,7 +1096,7 @@ static void GetNewPage(int node_class)
 
 #ifdef R_LIVE_HEAP
     if (R_live) {
-        live_reserve(R_live->heap);
+        live_reserve(R_live->heap, page_count);
         page = aligned_alloc(LIVE_PAGE_SIZE, LIVE_PAGE_SIZE);
         if (!page) R_live_fail("cannot allocate worker page");
         live_insert(R_live->heap, (uintptr_t)page);
@@ -1249,29 +1261,89 @@ attribute_hidden RLiveHeap *R_live_create_heap(void)
     return h;
 }
 
-/* A worker has one generation. Shared edges are leaves. They are rooted
-   by the session for the duration of the invocation. */
+#endif
+
+#ifdef R_LIVE_OWNER
+static void ForwardThreadRoot(SEXP, SEXP *);
+#endif
+
+#if defined(R_LIVE_HEAP) || defined(R_LIVE_OWNER)
+/* The worker only marks its own nodes. During a joint collection the
+   session also forwards every edge leaving this private heap. */
 static void live_mark(SEXP x, RLiveHeap *h)
 {
-    if (!x || !live_contains(h, x) || MARK(x)) return;
+    if (!x) return;
+    if (!live_contains(h, x)) {
+#ifdef R_LIVE_OWNER
+        ForwardThreadRoot(x, h->forwarded);
+#endif
+        return;
+    }
+    if (MARK(x)) return;
     MARK_NODE(x);
     h->work[h->used++] = x;
 }
 
-static void live_begin_mark(RLiveHeap *h)
+static void live_trace(RLiveHeap *h)
 {
-    h->work = malloc((h->nodes + 1) * sizeof(SEXP));
-    if (!h->work) R_live_fail("cannot allocate worker mark stack");
-}
-
-static void live_sweep(RLiveHeap *h, int final)
-{
-    while (h->used) {
-        SEXP node = h->work[--h->used];
+    for (size_t i = 0; i < h->used; i++) {
+        SEXP node = h->work[i];
         DO_CHILDREN(node, live_mark, h);
     }
-    free(h->work);
-    h->work = NULL;
+}
+
+static void live_mark_roots(RLiveInterpreter *interpreter)
+{
+    RLiveHeap *h = interpreter->heap;
+    RLiveContext *c = interpreter->context;
+    RLiveJob *job = interpreter->job;
+    live_mark(job->env, h);
+    live_mark(job->symbol, h);
+    live_mark(job->value, h);
+    live_mark(c->current, h);
+    live_mark(c->returned, h);
+    live_mark(c->handlers, h);
+    live_mark(c->restarts, h);
+    live_mark(c->source, h);
+    live_mark(c->bcbody, h);
+    live_mark(h->vstack, h);
+    for (int i = 0; i < interpreter->stack_top; i++)
+        live_mark(interpreter->stack[i], h);
+    for (RPRSTACK *p = c->pending; p; p = p->next)
+        live_mark(p->promise, h);
+    for (RCNTXT *p = c->global; p; p = p->nextcontext) {
+        live_mark(p->conexit, h);
+        live_mark(p->promargs, h);
+        live_mark(p->callfun, h);
+        live_mark(p->sysparent, h);
+        live_mark(p->call, h);
+        live_mark(p->cloenv, h);
+        live_mark(p->bcbody, h);
+        live_mark(p->handlerstack, h);
+        live_mark(p->restartstack, h);
+        live_mark(p->srcref, h);
+        if (!p->returnValue.tag) live_mark(p->returnValue.u.sxpval, h);
+    }
+    for (R_bcstack_t *p = c->bcbase; p < c->bctop; p++) {
+        if (p->tag == RAWMEM_TAG) p += p->u.ival;
+        else if (!p->tag || IS_PARTIAL_SXP_TAG(p->tag)) live_mark(p->u.sxpval, h);
+    }
+    for (size_t i = 0; i < sizeof(c->values) / sizeof(*c->values); ++i) {
+        live_mark(c->values[i].env, h);
+        live_mark(c->values[i].symbol, h);
+        live_mark(c->values[i].value, h);
+        live_mark(c->functions[i].env, h);
+        live_mark(c->functions[i].symbol, h);
+        live_mark(c->functions[i].value, h);
+    }
+}
+#endif
+
+#ifdef R_LIVE_HEAP
+static void live_sweep(RLiveHeap *h, int final)
+{
+    live_trace(h);
+    h->used = 0;
     /* The free portion of each page list follows the surviving nodes.
        Rebuild the address index because large, dead nodes return to libc. */
     if (h->capacity) memset(h->index, 0, h->capacity * sizeof(uintptr_t));
@@ -1320,41 +1392,15 @@ static void live_sweep(RLiveHeap *h, int final)
 
 attribute_hidden void R_live_collect(void)
 {
-    RLiveHeap *h = R_live->heap;
     ++R_live->job->collections;
-    live_begin_mark(h);
-    live_mark(R_CurrentExpr, h);
-    live_mark(R_ReturnedValue, h);
-    live_mark(R_HandlerStack, h);
-    live_mark(R_RestartStack, h);
-    live_mark(R_Srcref, h);
-    live_mark(R_VStack, h);
-    for (int i = 0; i < R_PPStackTop; i++) live_mark(R_PPStack[i], h);
-    for (RCNTXT *p = R_GlobalContext; p; p = p->nextcontext) {
-        live_mark(p->conexit, h);
-        live_mark(p->promargs, h);
-        live_mark(p->callfun, h);
-        live_mark(p->sysparent, h);
-        live_mark(p->call, h);
-        live_mark(p->cloenv, h);
-        live_mark(p->bcbody, h);
-        live_mark(p->handlerstack, h);
-        live_mark(p->restartstack, h);
-        live_mark(p->srcref, h);
-        if (!p->returnValue.tag) live_mark(p->returnValue.u.sxpval, h);
-    }
-    for (R_bcstack_t *p = R_BCNodeStackBase; p < R_BCNodeStackTop; p++) {
-        if (p->tag == RAWMEM_TAG) p += p->u.ival;
-        else if (!p->tag || IS_PARTIAL_SXP_TAG(p->tag)) live_mark(p->u.sxpval, h);
-    }
-    live_sweep(h, 0);
+    live_mark_roots(R_live);
+    live_sweep(R_live->heap, 0);
 }
 
 attribute_hidden void R_live_finish_heap(SEXP result)
 {
     RLiveHeap *h = R_live->heap;
     if (!live_contains(h, result)) return;
-    live_begin_mark(h);
     live_mark(result, h);
     live_sweep(h, 1);
     RLiveJob *job = R_live->job;
@@ -1366,6 +1412,24 @@ attribute_hidden void R_live_finish_heap(SEXP result)
 }
 
 #elif defined(R_LIVE_OWNER)
+/* The private pages stay in the job. Undo every temporary mark without
+   walking unused pages or touching the worker's allocation lists. */
+attribute_hidden void R_live_mark_job(RLiveJob *job, SEXP *list)
+{
+    RLiveHeap *h = job->heap;
+    h->forwarded = list;
+    if (job->interpreter) live_mark_roots(job->interpreter);
+    else live_mark(job->result, h);
+    live_trace(h);
+    for (size_t i = 0; i < h->used; ++i) UNMARK_NODE(h->work[i]);
+    h->used = 0;
+    h->forwarded = NULL;
+    if (job->count) {
+        memset(job->borrowed, 0, job->slots * sizeof(SEXP));
+        job->count = 0;
+    }
+}
+
 static void live_publish_edge(SEXP x, RLiveHeap *h)
 {
     if (x && !live_contains(h, x)) INCREMENT_REFCNT(x);
@@ -2170,6 +2234,9 @@ static int RunGenCollect(R_size_t size_needed)
 
     FORWARD_NODE(R_PreciousList);
     R_thread_visit_roots(ForwardThreadRoot, &forwarded_nodes);
+#ifdef R_LIVE_OWNER
+    if (R_live_jobs) R_live_visit_roots(&forwarded_nodes);
+#endif
 
     for (i = 0; i < R_PPStackTop; i++)	   /* Protected pointers */
 	FORWARD_NODE(R_PPStack[i]);
@@ -3268,7 +3335,7 @@ SEXP allocVector3(SEXPTYPE type, R_xlen_t length, R_allocator_t *allocator)
 	    R_size_t hdrsize = sizeof(SEXPREC_ALIGN);
 	    void *mem = NULL; /* initialize to suppress warning */
 #ifdef R_LIVE_HEAP
-            if (R_live) live_reserve(R_live->heap);
+            if (R_live) live_reserve(R_live->heap, 1);
 #endif
 	    if (size < (R_SIZE_T_MAX / sizeof(VECREC)) - hdrsize) { /*** not sure this test is quite right -- why subtract the header? LT */
 		/* I think subtracting the header is fine, "size" (*VSize)
@@ -3433,7 +3500,9 @@ static SEXP allocFormalsList(int nargs, ...)
     R_live_request(job);
     R_live_checkpoint();
     if (job->failure) R_live_fail("cannot initialize primitive formals");
-    return job->value;
+    SEXP value = job->value;
+    job->value = NULL;
+    return value;
 #else
     SEXP res = R_NilValue;
     SEXP n;

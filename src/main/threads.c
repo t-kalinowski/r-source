@@ -520,7 +520,8 @@ static void reap_main(void)
                     SET_VECTOR_ELT(job->box, 2, ScalarLogical(job->visible));
                 }
                 SET_VECTOR_ELT(job->roots, 0, R_NilValue);
-                SET_VECTOR_ELT(job->roots, 2, R_NilValue);
+                free(job->borrowed);
+                job->borrowed = NULL;
                 --R_live_jobs;
             }
             if (publish) publish_box(publish);
@@ -649,6 +650,15 @@ attribute_hidden void R_live_resume(Rboolean mutated)
     pthread_cond_broadcast(&live_wake);
     dispatch_locked();
     pthread_mutex_unlock(&pool_mutex);
+}
+
+/* Only the session adds and removes entries. Once all readers have
+   parked, the worker stacks and pending results are stable too. */
+attribute_hidden void R_live_visit_roots(SEXP *list)
+{
+    if (!pause_depth) return;
+    for (RTTask *task = all_tasks; task; task = task->next)
+        if (task->live && task->live->heap) R_live_mark_job(task->live, list);
 }
 
 static void start_read_locked(RTTask *task)
@@ -1341,10 +1351,9 @@ static SEXP submit_closure(SEXP fun, SEXP values)
     /* Allocate the bookkeeping on this side. Returning an argument then
        needs no pages from the worker, even for a reference object. */
     SEXP box = PROTECT(allocVector(VECSXP, 3));
-    SEXP roots = PROTECT(allocVector(VECSXP, 3));
+    SEXP roots = PROTECT(allocVector(VECSXP, 2));
     SET_VECTOR_ELT(roots, 0, call);
     SET_VECTOR_ELT(roots, 1, box);
-    /* Slot 2 holds the job's set of borrowed values until publication. */
     R_PreserveObject(roots);
     RTTask *task = calloc(1, sizeof(*task));
     RLiveJob *job = calloc(1, sizeof(*job));
