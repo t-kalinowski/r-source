@@ -58,7 +58,7 @@ ifneq (,$(findstring linux,$(R_PLATFORM)))
 WORKER_SOURCES = altrep apply arithmetic array attrib bind builtin character coerce complex cum \
   context deparse dotcode dstruct duplicate envir errors eval format identical inlined list live logic \
   match memory names objects options paste print printutils qsort random relop RNG seq sort split subassign subscript subset summary \
-  sysutils times unique util live-radix
+  sprintf sysutils times unique util live-radix
 WORKER_OBJECTS = $(WORKER_SOURCES:%=%.worker.o)
 OBJECTS += evaluator.o
 OBJCOPY ?= objcopy

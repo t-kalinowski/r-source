@@ -21,7 +21,7 @@
 #define R_BUFFER_UTILS
 
 /* used in bind.c character.c deparse.c, printutils.c, saveload.c
-   scan.c seq.c sprintf.c sysutils.c */
+   scan.c seq.c sysutils.c */
 
 typedef struct {
  char *data;

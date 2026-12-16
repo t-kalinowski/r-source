@@ -502,6 +502,15 @@ closures, numeric and complex vectors under two decimal settings
 while the session also formats and collects. Helgrind went from 2,408
 reports in 296 contexts to zero. Memcheck also reported zero.
 
+[live-sprintf.R](tests/native-thread/live-sprintf.R) reproduced a
+reentrancy problem in stock R too. A nested `sprintf` called from
+`as.double` overwrote the outer prefix. Keep a small buffer on each
+call's stack and grow it via `R_alloc` for long strings. This removes
+the need to save the prefix around `as.character` and handles unwind
+on either path. Numeric inputs use element reads. In a separate
+comparison against stock, 40,003 ordinary formatted strings serialized
+identically. The new test passed Helgrind and Memcheck.
+
 [live-messages.R](tests/native-thread/live-messages.R) also caught
 an indirect call into the session allocator. `inherits()` used the parser's
 `mkFalse` to allocate a logical scalar. Helgrind showed conflicts on

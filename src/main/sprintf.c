@@ -25,8 +25,6 @@
 
 #include <Defn.h>
 #include <Internal.h>
-#include "RBufferUtils.h"
-#include <R_ext/RS.h> /* for R_Calloc/R_Free */
 #ifdef Win32
 #include <trioremap.h>
 #endif
@@ -80,15 +78,13 @@ attribute_hidden SEXP do_sprintf(SEXP call, SEXP op, SEXP args, SEXP env)
     int i, nargs, cnt, v, thislen, nfmt, nprotect = 0;
     /* fmt2 is a copy of fmt with '*' expanded.
        bit will hold numeric formats and %<w>s, so be quite small. */
-    char fmt[MAXLINE+1], fmt2[MAXLINE+10], *fmtp, bit[MAXLINE+1],
-	*outputString;
+    char fmt[MAXLINE+1], fmt2[MAXLINE+10], *fmtp, bit[MAXLINE+1];
     const char *formatString;
     size_t n, cur, chunk;
 
     SEXP format, _this, a[MAXNARGS], ans /* -Wall */ = R_NilValue;
     int ns, maxlen, lens[MAXNARGS], nthis, nstar, star_arg = 0, nunused;
     bool used[MAXNARGS];
-    static R_StringBuffer outbuff = {NULL, 0, MAXELTSIZE};
     bool has_star, use_UTF8;
 
 #define _my_sprintf(_X_)						\
@@ -134,10 +130,14 @@ attribute_hidden SEXP do_sprintf(SEXP call, SEXP op, SEXP args, SEXP env)
 
     CHECK_maxlen;
 
-    outputString = R_AllocStringBuffer(0, &outbuff);
+    /* Both as.double and as.character can call sprintf recursively.
+       Keep this call's output across rows and let R unwind any growth. */
+    char local[256], *outputString = local;
+    size_t capacity = sizeof(local);
 
     /* We do the format analysis a row at a time */
     for(ns = 0; ns < maxlen; ns++) {
+	size_t written = 0;
 	outputString[0] = '\0';
 	use_UTF8 = getCharCE(STRING_ELT(format, ns % nfmt)) == CE_UTF8;
 	if (!use_UTF8) {
@@ -230,9 +230,9 @@ attribute_hidden SEXP do_sprintf(SEXP call, SEXP op, SEXP args, SEXP env)
 			    nprotect++;
 			}
 			if(TYPEOF(_this) != INTSXP || LENGTH(_this)<1 ||
-			   INTEGER(_this)[ns % LENGTH(_this)] == NA_INTEGER)
+			   INTEGER_ELT(_this, ns % LENGTH(_this)) == NA_INTEGER)
 			    error(_("argument for '*' conversion specification must be a number"));
-			star_arg = INTEGER(_this)[ns % LENGTH(_this)];
+			star_arg = INTEGER_ELT(_this, ns % LENGTH(_this));
 			has_star = true;
 		    }
 		    else
@@ -293,7 +293,7 @@ attribute_hidden SEXP do_sprintf(SEXP call, SEXP op, SEXP args, SEXP env)
 				    R_xlen_t i = 0;
 				    R_xlen_t n = XLENGTH(_this);
 				    for(i = 0; i < n; i++) {
-					double r = REAL(_this)[i];
+					double r = REAL_ELT(_this, i);
 					if (R_IsNA(r)) continue; // NA_REAL is ok
 					if (!R_FINITE(r) || (double)((int) r) != r) {
 					    exactlyInteger = false;
@@ -335,17 +335,8 @@ attribute_hidden SEXP do_sprintf(SEXP call, SEXP op, SEXP args, SEXP env)
 				break;
 			    case 's':
 				if(TYPEOF(_this) != STRSXP) {
-				    /* as.character method might call sprintf() */
-				    size_t nc = strlen(outputString);
-				    char *z = R_Calloc(nc+1, char);
-				    strcpy(z, outputString);
 				    PROTECT(tmp = lang2(R_AsCharacterSymbol, _this));
-
 				    COERCE_THIS_TO_A
-				    outputString = R_AllocStringBuffer(nc + 1,
-				                                       &outbuff);
-				    strcpy(outputString, z);
-				    R_Free(z);
 				}
 				break;
 			    default:
@@ -359,7 +350,7 @@ attribute_hidden SEXP do_sprintf(SEXP call, SEXP op, SEXP args, SEXP env)
 			switch(TYPEOF(_this)) {
 			case LGLSXP:
 			    {
-				int x = LOGICAL(_this)[ns % thislen];
+				int x = LOGICAL_ELT(_this, ns % thislen);
 				if (checkfmt(fmtp, "di"))
 				    error(_("invalid format '%s'; %s"), fmtp,
 					  _("use format %d or %i for logical objects"));
@@ -373,7 +364,7 @@ attribute_hidden SEXP do_sprintf(SEXP call, SEXP op, SEXP args, SEXP env)
 			    }
 			case INTSXP:
 			    {
-				int x = INTEGER(_this)[ns % thislen];
+				int x = INTEGER_ELT(_this, ns % thislen);
 				if (checkfmt(fmtp, "dioxX"))
 				    error(_("invalid format '%s'; %s"), fmtp,
 					  _("use format %d, %i, %o, %x or %X for integer objects"));
@@ -387,7 +378,7 @@ attribute_hidden SEXP do_sprintf(SEXP call, SEXP op, SEXP args, SEXP env)
 			    }
 			case REALSXP:
 			    {
-				double x = REAL(_this)[ns % thislen];
+				double x = REAL_ELT(_this, ns % thislen);
 				if (checkfmt(fmtp, "aAfeEgG"))
 				    error(_("invalid format '%s'; %s"), fmtp,
 					  _("use format %f, %e, %g or %a for numeric objects"));
@@ -455,15 +446,19 @@ attribute_hidden SEXP do_sprintf(SEXP call, SEXP op, SEXP args, SEXP env)
 		strncpy(bit, curFormat, chunk);
 		bit[chunk] = '\0';
 	    }
-	    if(ss) {
-		outputString = R_AllocStringBuffer(strlen(outputString) +
-						   strlen(ss) + 1, &outbuff);
-		strcat(outputString, ss);
-	    } else {
-		outputString = R_AllocStringBuffer(strlen(outputString) +
-						   strlen(bit) + 1, &outbuff);
-		strcat(outputString, bit);
+	    const char *piece = ss ? ss : bit;
+	    size_t len = strlen(piece);
+	    if (len > INT_MAX - written)
+		error(_("result would exceed 2^31-1 bytes"));
+	    size_t need = written + len + 1;
+	    if (need > capacity) {
+		capacity = need > 2 * capacity ? need : 2 * capacity;
+		char *larger = R_alloc(capacity, 1);
+		memcpy(larger, outputString, written);
+		outputString = larger;
 	    }
+	    memcpy(outputString + written, piece, len + 1);
+	    written += len;
 	}  /* end for ( each chunk ) */
 
 	if(ns == 0) { /* may have adjusted maxlen now ... */
@@ -493,6 +488,5 @@ attribute_hidden SEXP do_sprintf(SEXP call, SEXP op, SEXP args, SEXP env)
     }
 
     UNPROTECT(nprotect);
-    R_FreeStringBufferL(&outbuff);
     return ans;
 }
