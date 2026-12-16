@@ -20,8 +20,8 @@ its own pages and gives the session those containing its result.
 **Try it.** Use the Linux/glibc shared build and set
 `options(threads = 4L, threads.direct = TRUE)`. Explicit function calls,
 bare closure names and their continuations already use the session heap.
-The migration option brings expressions onto it too. The default for
-expressions remains the snapshot evaluator while the two paths support
+The migration option brings expressions and parallel maps onto it too.
+Both default to the snapshot evaluator while the two paths support
 different operations. `shared = FALSE` explicitly requests detached
 expression evaluation. Check `thread_info(job)[["direct"]]`.
 
@@ -626,14 +626,17 @@ that want isolation. Never switch execution models on an error.
   demonstrates that `background(add(x))` can look up `x` later than
   `background(add, x)` and checks a first lookup after execution begins.
   It passes under both Helgrind and Memcheck.
-* **Maps.** At width one keep `do_lapply`. Otherwise share `X` and `FUN`
-  once and assign index ranges to jobs. Reuse the index and argument
-  machinery in [apply.c](src/main/apply.c). Unlike explicit arguments to
-  `background`, unused `...` must stay lazy. Allow only the waiting map
+* **Maps.** Width one keeps `do_lapply`. With `threads.direct = TRUE`
+  each batch calls the range version in [apply.c](src/main/apply.c)
+  in a private frame with the original `X` and `FUN`. The session combines
+  lists in input order, restores names and cancels only sibling jobs on
+  failure. [live-map.R](tests/native-thread/live-map.R) first failed on
+  environment identity. It passes, including returned closures, unused
+  dots and an error while another slot spins.
+  Next allow only the waiting map
   caller to force one of its own dots on first demand, once for all
   batches. Keep this separate from arbitrary promise forcing in a
-  lookup callback. Assemble names, order and `NULL` elements on the
-  session thread. On failure cancel only siblings in that map.
+  lookup callback.
 * **Dependencies.** A direct `then(f, fun, ...)` now evaluates its
   extra arguments in the caller and waits in the scheduler. The parent
   keeps its adopted result rooted until the last consumer finishes.

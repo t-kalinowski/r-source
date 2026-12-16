@@ -519,6 +519,7 @@ static void publish_live(RTTask *task)
         SET_VECTOR_ELT(job->box, 2, ScalarLogical(job->visible));
     }
     SET_VECTOR_ELT(job->roots, 0, R_NilValue);
+    if (job->map) SET_VECTOR_ELT(job->roots, 2, R_NilValue);
     job->call = NULL;
     free(job->borrowed);
     job->borrowed = NULL;
@@ -1407,7 +1408,7 @@ static SEXP named_closure(SEXP expr, SEXP env)
     return R_NilValue;
 }
 
-static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent)
+static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, SEXP dots)
 {
     if (TYPEOF(fun) != CLOSXP && TYPEOF(fun) != BUILTINSXP)
         error("expected a closure or builtin for background evaluation");
@@ -1430,9 +1431,10 @@ static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent)
     /* Allocate the bookkeeping on this side. Returning an argument then
        needs no pages from the worker, even for a reference object. */
     SEXP box = PROTECT(allocVector(VECSXP, 3));
-    SEXP roots = PROTECT(allocVector(VECSXP, 2));
+    SEXP roots = PROTECT(allocVector(VECSXP, dots ? 3 : 2));
     SET_VECTOR_ELT(roots, 0, call);
     SET_VECTOR_ELT(roots, 1, box);
+    if (dots) SET_VECTOR_ELT(roots, 2, dots);
     R_PreserveObject(roots);
     RTTask *task = calloc(1, sizeof(*task) + (parent ? sizeof(RTLink) : 0));
     RLiveJob *job = calloc(1, sizeof(*job));
@@ -1454,6 +1456,7 @@ static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent)
     job->call = call;
     job->box = box;
     job->expressions = R_Expressions;
+    job->map = dots != NULL;
     task->shared = task->handle = 1;
     task->event_fd = -1;
     atomic_init(&task->cancel, 0);
@@ -1474,6 +1477,39 @@ static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent)
     pthread_mutex_unlock(&pool_mutex);
     UNPROTECT(6);
     return future;
+}
+
+/* Give each invocation a private loop frame. Only the range changes
+   between calls. The worker forwards the original dots without matching
+   their names against the batch helper's internal arguments. */
+static SEXP submit_map(SEXP expr, SEXP env, SEXP x, R_xlen_t size)
+{
+    if (TYPEOF(env) != ENVSXP) error("'envir' must be an environment");
+    if (R_thread_native_parent)
+        error("cannot block on a shared-heap map inside a native callback");
+    R_xlen_t n = xlength(x), count = 1 + (n - 1) / size;
+    if (count > 4 * RT_MAX_WORKERS) error("too many native thread batches");
+    const char *names[] = {".thread_values", "FUN", ".thread_offset", ".thread_count"};
+    SEXP formals = PROTECT(allocList(4));
+    SEXP p = formals;
+    for (int i = 0; i < 4; i++, p = CDR(p)) {
+        SET_TAG(p, install(names[i]));
+        SETCAR(p, R_MissingArg);
+    }
+    SEXP batch = PROTECT(mkCLOSXP(formals, expr, R_BaseEnv));
+    SEXP dots = PROTECT(R_findVarInFrame(env, R_DotsSymbol));
+    SEXP values = PROTECT(allocVector(VECSXP, 4));
+    SET_VECTOR_ELT(values, 0, x);
+    SET_VECTOR_ELT(values, 1, R_findVarInFrame(env, install("FUN")));
+    SEXP futures = PROTECT(allocVector(VECSXP, count));
+    for (int i = 0; i < count; i++) {
+        R_xlen_t offset = i * size;
+        SET_VECTOR_ELT(values, 2, ScalarReal((double) offset));
+        SET_VECTOR_ELT(values, 3, ScalarReal((double) (i + 1 == count ? n - offset : size)));
+        SET_VECTOR_ELT(futures, i, submit_call(batch, values, NULL, dots));
+    }
+    UNPROTECT(5);
+    return futures;
 }
 
 static SEXP submit(SEXP expr, SEXP env, int shared, SEXP values, R_xlen_t size)
@@ -1564,6 +1600,8 @@ SEXP attribute_hidden do_thread_background(SEXP call, SEXP op, SEXP args, SEXP r
         R_xlen_t size = asXLength(CADDDR(args));
         if (size <= 0 || !isVector(CADDR(args)) || !xlength(CADDR(args)))
             error("invalid native thread map");
+        if (direct_evaluation())
+            return submit_map(CAR(args), CADR(args), CADDR(args), size);
         return submit(CAR(args), CADR(args), 1, CADDR(args), size);
     }
     SEXP shared = CADDR(args);
@@ -1575,7 +1613,7 @@ SEXP attribute_hidden do_thread_background(SEXP call, SEXP op, SEXP args, SEXP r
     SEXP fun = PROTECT(length(values) ? eval(expr, env) : named_closure(expr, env));
     if (length(values) || fun != R_NilValue) {
         if (!LOGICAL_ELT(shared, 0)) error("a closure invocation requires shared = TRUE");
-        SEXP result = submit_call(fun, values, NULL);
+        SEXP result = submit_call(fun, values, NULL, NULL);
         UNPROTECT(1);
         return result;
     }
@@ -1584,7 +1622,7 @@ SEXP attribute_hidden do_thread_background(SEXP call, SEXP op, SEXP args, SEXP r
         /* applyClosure creates a private frame with this lexical parent.
            No names in the body have to be collected or resolved here. */
         SEXP closure = PROTECT(mkCLOSXP(R_NilValue, expr, env));
-        SEXP result = submit_call(closure, values, NULL);
+        SEXP result = submit_call(closure, values, NULL, NULL);
         UNPROTECT(1);
         return result;
     }
@@ -1597,7 +1635,7 @@ SEXP attribute_hidden do_thread_then(SEXP call, SEXP op, SEXP args, SEXP rho)
     RTTask *dependency = get_future(CAR(args));
     if (dependency->live) {
         SEXP values = PROTECT(eval(CADDDR(CDR(args)), CADDR(args)));
-        SEXP result = submit_call(CADDDR(args), values, dependency);
+        SEXP result = submit_call(CADDDR(args), values, dependency, NULL);
         UNPROTECT(1);
         return result;
     }
@@ -1689,6 +1727,9 @@ SEXP attribute_hidden do_thread_wait(SEXP call, SEXP op, SEXP args, SEXP rho)
         if (state == RT_CANCELLED)
             condition = PROTECT(R_makeErrorCondition(call, "thread_error", "thread_cancelled",
                                   0, "background evaluation was cancelled"));
+        else if (task->live && task->live->map)
+            condition = PROTECT(R_makeErrorCondition(call, "thread_error", NULL,
+                                  0, "%s", task_error(task)));
         else {
             const char *kind = task->dependency_failed ? "thread_dependency_error" : NULL;
             condition = PROTECT(R_makeErrorCondition(call, "thread_error", kind,

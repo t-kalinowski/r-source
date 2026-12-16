@@ -248,8 +248,15 @@ static void run_call(RLiveJob *job)
     }
     R_live_checkpoint();
     SEXP value;
-    if (TYPEOF(CAR(call)) == CLOSXP)
-        value = applyClosure(call, CAR(call), args, R_GlobalEnv, R_NilValue, TRUE);
+    if (TYPEOF(CAR(call)) == CLOSXP) {
+        SEXP extra = R_NilValue;
+        if (job->map) {
+            extra = PROTECT(CONS(VECTOR_ELT(job->roots, 2), R_NilValue));
+            SET_TAG(extra, R_DotsSymbol);
+        }
+        value = applyClosure(call, CAR(call), args, R_GlobalEnv, extra, TRUE);
+        if (job->map) UNPROTECT(1);
+    }
     else {
         /* Reuse ordinary builtin dispatch, including the primitive
            gate and visibility. The promises hold already evaluated data. */

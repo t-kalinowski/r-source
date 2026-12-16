@@ -29,7 +29,7 @@ struct RLiveJob {
     size_t lookups, peak_roots, collections, adopted_pages, adopted_bytes, bytecode;
     char *message;
     size_t capacity;
-    int expressions;
+    int expressions, map; /* a map keeps the caller's dots in roots[[3]] */
 
     /* One outstanding lookup, filled in by the session while the worker
        is asleep. No worker stack or worker-owned node crosses this edge. */
