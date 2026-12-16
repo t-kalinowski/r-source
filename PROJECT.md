@@ -385,8 +385,10 @@ checks `parent.frame()`, `withVisible()`, vector assembly with `c()`
 and the identities of the empty, base and global environments.
 The caller of a nested function is another worker frame. Returning
 a session environment confers no write access. Dynamic calls through
-`do.call` use the same primitive gate. `::` can read an available
-export of an already loaded namespace. Workers cannot load a new
+`do.call` use the same primitive gate. `call` builds a private argument
+list, preserving names and quoted expressions. `::` selects an export
+and `:::` reads the namespace frame of an already loaded package.
+Workers cannot load a new
 namespace or force an arbitrary shared promise. Both S3 lookup
 through a local session frame and `stats::median` exposed an
 uninitialized second copy of the namespace marker. Use the existing

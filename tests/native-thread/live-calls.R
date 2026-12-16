@@ -65,6 +65,8 @@ item <- structure(5L, class = "item")
 dynamic <- function(i) {
     x <- i + 1L
     list(seq_along(list(i)), seq_along(item), base::sum(i, x),
+         call("list", value = x, expr = quote(x + 1L), data = item),
+         eval(call("+", quote(x), 1L)),
          do.call("+", list(quote(x), 1L)),
          do.call(identity, list(quote(x)), quote = TRUE))
 }
@@ -72,6 +74,7 @@ for (fn in list(dynamic, compiler::cmpfun(dynamic)))
     stopifnot(identical(mtlapply(1:18, fn), lapply(1:18, fn)))
 med <- stats::median
 stopifnot(identical(wait(background(stats::median)), med),
+          identical(wait(background(stats:::median.default)), stats:::median.default),
           identical(wait(background(as.call, quote(f(x)))), quote(f(x))))
 old <- getOption("digits")
 failure <- tryCatch(wait(background(do.call(base::options, list(digits = 4L)))),
