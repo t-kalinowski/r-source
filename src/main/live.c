@@ -185,7 +185,7 @@ static void run_closure(RLiveJob *job)
     top.call = top.callfun = top.conexit = top.promargs = R_NilValue;
     c->global = c->toplevel = c->session = &top;
     c->handlers = c->restarts = c->source = R_NilValue;
-    c->returned = c->current = c->bcbody = R_NilValue;
+    c->returned = c->current = c->bcbody = c->codes = R_NilValue;
     c->limit = c->keep = job->expressions;
     c->gc_enabled = 1;
     c->visible = TRUE;

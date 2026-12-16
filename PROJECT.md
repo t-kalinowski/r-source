@@ -22,7 +22,7 @@ its own pages and gives the session those containing its result.
 | [Protect in-place replacement](#a-counterexample-to-checking-uniqueness-only-once) | Implemented for the three default replacement operators. Other write paths still need auditing. |
 | [Reduce shared lookup costs](#lookup-design) | Implemented. The 4,096-iteration loop went from 4,101 to 22 requests and retained seven distinct roots. |
 | [Trace worker roots during shared GC](#collect-at-the-owner) | Implemented for every session collection. Workers still collect private pages independently. |
-| [Run worker bytecode](#bytecode-is-a-separate-execution-path) | Six workers took 77 ms on a loop stock R completed serially in 33 ms. |
+| [Run worker bytecode](#bytecode-is-a-separate-execution-path) | Implemented for arithmetic and control flow. Six workers took 6.4–7.0 ms on a loop stock R completed serially in 32.8 ms. |
 
 The key distinction is **passing a value versus looking up a name**.
 
@@ -272,46 +272,49 @@ storage alone would still leave a dangling pointer into a previous heap.
 
 ### Bytecode is a separate execution path
 
-The direct path currently evaluates
-[`R_BytecodeExpr(e)`](src/main/eval.c#L1177). A compiled closure producing
-the right answer there says nothing about worker bytecode execution. On
-a threaded-code build, [`R_bcEncode`](src/main/eval.c#L8794) embeds the
-addresses of labels in the session's [`bcEval_loop`](src/main/eval.c#L7585).
-The worker's copy has **different addresses**.
+On a threaded-code build, `R_bcEncode` embeds addresses of labels in
+the session's `bcEval_loop`. The worker's loop has different addresses.
+[`live_code`](src/main/eval.c#L7283) reads the session's initialized opcode
+table and substitutes worker addresses in a private copy of the instruction
+stream. It preserves operands, offsets and the shared constant pool. This
+needs no session request. A once-only initializer sets up the worker table.
+The invocation roots each translation alongside its source body.
 
-Keep the expression path as the reference. Initialize the worker's
-opcode table once before starting pool threads. Move `bcEval_loop`'s
-static interrupt counter into the interpreter. Have the session decode
-a requested code stream with `R_bcDecode`, and the worker encode its own
-instructions once per body per job. Share the rooted constant pool,
-keep binding caches private and never rewrite shared bytecode.
-Audit opcodes that bypass primitive dispatch, particularly native calls,
-binding stores and cached local lookups. Compare compiled and interpreted
-results and verify which evaluator actually executed before measuring
-scaling.
+The worker checks the whole stream before executing its first instruction.
+Arithmetic, simple control flow, binding reads and ordinary assignments
+are eligible. Other bodies still use their R expression on the worker.
+There is no retry after an error. The bytecode binding cache can hold
+only private cells. Misses use the ordinary lexical resolver. The
+interrupt counter belongs to the invocation. Each nested body enters
+the same check, including a compiled promise. Keep native calls, inline
+frames and complex replacement off this path until audited.
 
-**Why prioritize bytecode?** I repeated the supplied-weight loop with
-12 calls of 131,072 additions each. JIT was off. I passed the same
-`compiler::cmpfun` closure to `lapply` and to direct jobs, verifying the
-answers and `direct` flag. The worker runs its expression as above.
+[live-bytecode.R](tests/native-thread/live-bytecode.R) verifies actual
+entries via `thread_info(job)[["bytecode"]]`, checks local collections
+under vector arithmetic, tests shared writes and cancels a compiled loop.
+Both Helgrind and Memcheck reported zero errors on the arithmetic loop.
+
+**Fixed-work comparison.** [direct-benchmark.R](tests/native-thread/direct-benchmark.R)
+runs twelve calls of 131,072 additions with an explicit weight. It uses
+the same `compiler::cmpfun` body on both builds with JIT off, includes
+submission and waits, and checks each answer and worker entry outside
+the timed interval.
 
 | Fixed total work | Elapsed ms |
 | --- | ---: |
-| Stock R 4.6.2, serial bytecode | 33 |
-| Branch, serial bytecode | 30 |
-| Stock / branch, serial uncompiled expression | 204 / 208–214 |
-| Direct, one worker | 362–377 |
-| Direct, two workers | 191–198 |
-| Direct, four workers | 103–107 |
-| Direct, six workers | 77 |
+| Stock R 4.6.2, serial bytecode | 32.8 |
+| Branch, serial bytecode | 32.8–33.2 |
+| Direct, one worker | 30.6–30.8 |
+| Direct, two workers | 16.0 |
+| Direct, four workers | 8.4 |
+| Direct, six workers | 6.4–7.0 |
 
-Each range spans two process medians of five warm runs, in stock,
-branch, branch, stock order, reversing the worker widths on the second
-pass. Times include submitting and waiting for all jobs. Six workers
-were about 4.8 times faster than one and still took 2.3 times as long as
-stock serial bytecode. These are existing builds, GCC `-O2` on the same
-host, with stock `libR.so` hash prefix `d53907969e435c6b`. One loop cannot
-establish general serial overhead.
+These are ranges of two process medians on the i7-8700K. Each process
+measures seven samples after warmup, averaging five batches per sample.
+Run stock, serial and ascending widths, then reverse the order. The
+review build took 77 ms on six workers because it evaluated the stored
+expression. This single loop cannot establish general serial overhead
+or scaling for allocation-heavy tasks.
 
 ## When the session can lend a value
 
@@ -637,9 +640,9 @@ path, including compiled code.
 2. Stress the joint visitor during request handling and before adoption.
    Audit the path to a young session object
    before allowing the session to collect while workers run.
-3. Enable worker bytecode for the measured loop. Keep native calls and
-   writes behind the same gates in both evaluators. Rerun against stock
-   bytecode, then migrate expressions, maps, dependencies and host loops
+3. Extend worker bytecode to ordinary closure calls. Keep native calls
+   and writes behind the same gates in both evaluators. Migrate
+   expressions, maps, dependencies and host loops
    with the [existing regression suite](tests/native-thread/README.md).
 
 Measure end-to-end time, cold lookup latency, peak memory, adopted

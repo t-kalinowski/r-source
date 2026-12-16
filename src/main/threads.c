@@ -1790,7 +1790,7 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
                                "result_shared_bytes", "result_snapshot_bytes",
                                "worker", "worker_copy_bytes", "direct", "lookups",
                                "collections", "adopted_pages", "adopted_bytes",
-                               "peak_roots"};
+                               "peak_roots", "bytecode"};
         int n = (int) (sizeof(labels) / sizeof(*labels));
         SEXP result = PROTECT(allocVector(REALSXP, n));
         SEXP names = PROTECT(allocVector(STRSXP, n));
@@ -1810,6 +1810,7 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
         REAL(result)[9] = published ? (double)job->adopted_pages : NA_REAL;
         REAL(result)[10] = published ? (double)job->adopted_bytes : NA_REAL;
         REAL(result)[11] = job ? (double)job->peak_roots : NA_REAL;
+        REAL(result)[12] = job && terminal(task->state) ? (double)job->bytecode : NA_REAL;
         pthread_mutex_unlock(&pool_mutex);
         setAttrib(result, R_NamesSymbol, names);
         UNPROTECT(2);

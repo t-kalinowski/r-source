@@ -78,6 +78,9 @@ terminate the invocation. Shared lookups run at session safe points, so
 a long native call in the session can delay progress.
 The session defers automatic compilation of uncompiled closures while
 direct jobs are outstanding. Existing compiled code can still run.
+The worker uses bytecode for supported arithmetic and control flow.
+It evaluates the stored expression for a body containing other instructions.
+The choice is made before that body begins execution.
 During a native callback the runtime parks direct readers. A callback
 can inspect completion and request cancellation. It cannot start a direct
 job or block on unfinished work while readers are paused. A non-local
@@ -258,12 +261,13 @@ For a direct closure invocation, \code{direct} is 1. \code{lookups}
 counts requests to resolve bindings in session environments. Local reads
 and cache hits require no such request. \code{peak_roots} counts the most
 distinct session objects handed to a job as lookup results or cache keys
-between session collections, excluding the initial call. \code{collections} counts private
-garbage collections, excluding the final scan for surviving objects.
+between session collections, excluding the initial call. \code{collections}
+counts private garbage collections, excluding the final scan for surviving
+objects. \code{bytecode} counts entries into the worker bytecode evaluator.
 After a successful call, \code{adopted_pages} counts small-object pages
 retained by the session and \code{adopted_bytes} includes these pages and
 the separate allocations for large vectors, including their headers.
-Borrowed objects contribute zero bytes. These five counters are
+Borrowed objects contribute zero bytes. These direct counters are
 \code{NA} for snapshot jobs.
 }
 \examples{

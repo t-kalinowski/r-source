@@ -24,7 +24,7 @@ struct RLiveJob {
     RLiveInterpreter *interpreter; /* inspect only while parked */
     SEXP *borrowed;
     size_t count, slots;
-    size_t lookups, peak_roots, collections, adopted_pages, adopted_bytes;
+    size_t lookups, peak_roots, collections, adopted_pages, adopted_bytes, bytecode;
     int refresh;
     char *message;
     size_t capacity;
@@ -54,7 +54,8 @@ struct RLiveContext {
     R_bcstack_t *bcbase, *bctop, *bcend, *bcprotect, *bccommitted;
     R_bcFrame_type *bcframe;
     void *bcpc;
-    SEXP bcbody, current, returned, source, handlers, restarts;
+    SEXP bcbody, codes, current, returned, source, handlers, restarts;
+    int bccount;
     int depth, limit, keep, bcactive, gc_enabled, jit;
     RLiveBinding values[32], functions[32];
     uintptr_t start, cstack, oldlimit;
@@ -127,6 +128,7 @@ attribute_hidden RLiveHeap *R_live_create_heap(void);
 attribute_hidden void R_live_adopt(RLiveHeap *, SEXP);
 attribute_hidden void R_live_mark_job(RLiveJob *, SEXP *);
 attribute_hidden void R_live_visit_roots(SEXP *);
+attribute_hidden int R_live_opcode(void *);
 attribute_hidden void R_live_collect(void);
 attribute_hidden void R_live_finish_heap(SEXP);
 attribute_hidden void R_live_checkpoint(void);

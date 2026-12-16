@@ -1306,6 +1306,7 @@ static void live_mark_roots(RLiveInterpreter *interpreter)
     live_mark(c->restarts, h);
     live_mark(c->source, h);
     live_mark(c->bcbody, h);
+    live_mark(c->codes, h);
     live_mark(h->vstack, h);
     for (int i = 0; i < interpreter->stack_top; i++)
         live_mark(interpreter->stack[i], h);

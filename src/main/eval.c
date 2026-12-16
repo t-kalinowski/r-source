@@ -1172,12 +1172,6 @@ SEXP eval(SEXP e, SEXP rho)
 
     switch (TYPEOF(e)) {
     case BCODESXP:
-#ifdef R_LIVE_HEAP
-        if (R_live) {
-            tmp = eval(R_BytecodeExpr(e), rho);
-            break;
-        }
-#endif
 	tmp = bcEval(e, rho);
 	    break;
     case SYMSXP:
@@ -2793,6 +2787,9 @@ attribute_hidden SEXP do_if(SEXP call, SEXP op, SEXP args, SEXP rho)
 
 static R_INLINE SEXP GET_BINDING_CELL(SEXP symbol, SEXP rho)
 {
+#ifdef R_LIVE_HEAP
+    if (R_LIVE_FOREIGN(rho)) return R_NilValue;
+#endif
     if (rho == R_BaseEnv || rho == R_BaseNamespace || IS_USER_DATABASE(rho))
 	return R_NilValue;
     else {
@@ -4594,32 +4591,21 @@ int DispatchGroup(const char* group, SEXP call, SEXP op, SEXP args, SEXP rho,
 static int R_bcVersion = 12;
 static int R_bcMinVersion = 9;
 
-static SEXP R_AddSym = NULL;
-static SEXP R_SubSym = NULL;
-static SEXP R_MulSym = NULL;
-static SEXP R_DivSym = NULL;
-static SEXP R_ExptSym = NULL;
-static SEXP R_SqrtSym = NULL;
-static SEXP R_ExpSym = NULL;
-static SEXP R_EqSym = NULL;
-static SEXP R_NeSym = NULL;
-static SEXP R_LtSym = NULL;
-static SEXP R_LeSym = NULL;
-static SEXP R_GeSym = NULL;
-static SEXP R_GtSym = NULL;
-static SEXP R_AndSym = NULL;
-static SEXP R_OrSym = NULL;
-static SEXP R_NotSym = NULL;
-static SEXP R_CSym = NULL;
-static SEXP R_LogSym = NULL;
-static SEXP R_DotInternalSym = NULL;
-static SEXP R_DotExternalSym = NULL;
-static SEXP R_DotExternal2Sym = NULL;
-static SEXP R_DotExternalgraphicsSym = NULL;
-static SEXP R_DotCallSym = NULL;
-static SEXP R_DotCallgraphicsSym = NULL;
-static SEXP R_DotFortranSym = NULL;
-static SEXP R_DotCSym = NULL;
+/* Both opcode loops use the symbols interned once at session startup. */
+#ifdef R_LIVE_HEAP
+# define BC_SYMBOL extern attribute_hidden SEXP
+#elif defined(R_LIVE_OWNER)
+# define BC_SYMBOL attribute_hidden SEXP
+#else
+# define BC_SYMBOL static SEXP
+#endif
+BC_SYMBOL R_AddSym, R_SubSym, R_MulSym, R_DivSym, R_ExptSym, R_SqrtSym, R_ExpSym;
+BC_SYMBOL R_EqSym, R_NeSym, R_LtSym, R_LeSym, R_GeSym, R_GtSym;
+BC_SYMBOL R_AndSym, R_OrSym, R_NotSym, R_CSym, R_LogSym;
+BC_SYMBOL R_DotInternalSym, R_DotExternalSym, R_DotExternal2Sym;
+BC_SYMBOL R_DotExternalgraphicsSym, R_DotCallSym, R_DotCallgraphicsSym;
+BC_SYMBOL R_DotFortranSym, R_DotCSym;
+#undef BC_SYMBOL
 
 /* R_ConstantsRegistry allows runtime detection of modification of compiler
    constants. It is a linked list of weak references. Each weak reference
@@ -5053,6 +5039,11 @@ static R_INLINE R_bcstack_t *bcStackScalarReal(R_bcstack_t *s, R_bcstack_t *v)
 
 static R_INLINE SEXP getPrimitive(SEXP symbol, SEXPTYPE type)
 {
+#ifdef R_LIVE_HEAP
+    SEXP value = R_live_lookup(R_BaseEnv, symbol, LIVE_FUNCTION);
+    if (TYPEOF(value) != type)
+        R_live_fail("unexpected base primitive '%s'", CHAR(PRINTNAME(symbol)));
+#else
     SEXP value = SYMVALUE(symbol);
     if (TYPEOF(value) == PROMSXP) {
 	ENSURE_PROMISE_IS_EVALUATED(value);
@@ -5069,6 +5060,7 @@ static R_INLINE SEXP getPrimitive(SEXP symbol, SEXPTYPE type)
 		  CHAR(PRINTNAME(symbol)),
 		  type == BUILTINSXP ? "BUILTIN" : "SPECIAL");
     }
+#endif
     return value;
 }
 
@@ -5861,12 +5853,16 @@ NORET static void UNBOUND_VARIABLE_ERROR(SEXP symbol, SEXP rho)
 
 static R_INLINE SEXP FIND_VAR_NO_CACHE(SEXP symbol, SEXP rho, SEXP cell)
 {
+#ifdef R_LIVE_HEAP
+    return R_findVar(symbol, rho);
+#else
     R_varloc_t loc =  R_findVarLoc(symbol, rho);
     if (loc.cell && IS_ACTIVE_BINDING(loc.cell)) {
 	SEXP value = R_GetVarLocValue(loc);
 	return value;
     }
     else return R_GetVarLocValue(loc);
+#endif
 }
 
 /* findVar variant that handles dd vars and cached bindings */
@@ -5952,6 +5948,12 @@ static R_INLINE SEXP getvar(SEXP symbol, SEXP rho,
     } while(0)
 #endif
 
+/* A nested body must pass its own worker instruction check in bcEval. */
+#ifdef R_LIVE_HEAP
+# define INLINE_BC_FRAME 0
+#else
+# define INLINE_BC_FRAME 1
+#endif
 #define INLINE_GETVAR
 #ifdef INLINE_GETVAR
 /* Try to handle the most common case as efficiently as possible.  If
@@ -6016,7 +6018,7 @@ static R_INLINE SEXP getvar(SEXP symbol, SEXP rho,
     }									\
     SEXP symbol = GETCONST(constants, sidx);				\
     SEXP value = findVarEX(symbol, rho, dd, vcache, sidx);		\
-    if (! keepmiss && TYPEOF(value) == PROMSXP &&			\
+    if (INLINE_BC_FRAME && ! keepmiss && TYPEOF(value) == PROMSXP &&	\
 	! PRSEEN(value) && ! PROMISE_IS_EVALUATED(value) &&		\
 	TYPEOF(PRCODE(value)) == BCODESXP) {				\
 	START_BCFRAME_PROM(value);					\
@@ -6315,7 +6317,7 @@ static int opcode_counts[OPCOUNT];
 static void bc_check_sigint(RCNTXT *pointer_owner)
 {
     R_thread_eval_interrupt(pointer_owner);
-#ifndef IMMEDIATE_FINALIZERS
+#if !defined(IMMEDIATE_FINALIZERS) && !defined(R_LIVE_HEAP)
     /* finalizers are run here since this should only be called at
        points where running arbitrary code should be safe */
     R_RunPendingFinalizers();
@@ -6956,6 +6958,9 @@ typedef struct {
 /***** need a faster guard check */
 static R_INLINE SEXP SymbolValue(SEXP sym)
 {
+#ifdef R_LIVE_HEAP
+    return R_live_lookup(R_BaseEnv, sym, LIVE_FUNCTION);
+#else
     if (IS_ACTIVE_BINDING(sym))
 	return eval(sym, R_BaseEnv);
     else {
@@ -6968,6 +6973,7 @@ static R_INLINE SEXP SymbolValue(SEXP sym)
 	}
 	return value;
     }
+#endif
 }
 
 #define DO_BASEGUARD() do {				\
@@ -7247,6 +7253,66 @@ attribute_hidden Rboolean R_BCVersionOK(SEXP s)
 
     return (version >= R_bcMinVersion && version <= R_bcVersion);
 }
+
+#if defined(R_LIVE_HEAP) && defined(THREADED_CODE)
+#include <pthread.h>
+
+/* Admit a complete instruction stream before executing any of it. Other
+   bodies use their expression through the regular worker evaluator. */
+static Rboolean live_instruction(int op)
+{
+    switch (op) {
+    case RETURN_OP: case GOTO_OP: case BRIFNOT_OP: case POP_OP: case DUP_OP:
+    case VISIBLE_OP: case INVISIBLE_OP: case LDCONST_OP: case LDNULL_OP:
+    case LDTRUE_OP: case LDFALSE_OP: case GETVAR_OP: case SETVAR_OP:
+    case SETVAR2_OP: case BASEGUARD_OP: case COLON_OP: case SEQLEN_OP:
+    case SEQALONG_OP: case STARTFOR_OP: case STEPFOR_OP: case ENDFOR_OP:
+    case UMINUS_OP: case UPLUS_OP: case ADD_OP: case SUB_OP: case MUL_OP:
+    case DIV_OP: case EXPT_OP: case SQRT_OP: case EXP_OP: case EQ_OP:
+    case NE_OP: case LT_OP: case LE_OP: case GE_OP: case GT_OP:
+    case AND_OP: case OR_OP: case NOT_OP:
+        return TRUE;
+    default:
+        return FALSE;
+    }
+}
+
+/* The two copies of bcEval_loop have different label addresses. Keep
+   operands and offsets intact and share the original constant pool.
+   The private list holds alternating source bodies and translated code. */
+static SEXP live_code(SEXP body)
+{
+    RLiveContext *c = R_live->context;
+    for (SEXP p = c->codes; p != R_NilValue; p = CDDR(p))
+        if (CAR(p) == body) return CADR(p);
+
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, bcEval_init);
+    SEXP source = BCODE_CODE(body);
+    int len = LENGTH(source);
+    SEXP code = PROTECT(allocVector(INTSXP, len));
+    BCODE *pc = BCODE_PTR(code);
+    memcpy(pc, BCODE_PTR(source), len * sizeof(int));
+    size_t n = len * sizeof(int) / sizeof(BCODE);
+    for (size_t i = 1; i < n;) {
+        int op = R_live_opcode(pc[i].v);
+        if (op < 0) R_live_fail("unknown session bytecode instruction");
+        if (!live_instruction(op)) {
+            code = R_NilValue;
+            break;
+        }
+        pc[i].v = opinfo[op].addr;
+        i += opinfo[op].argc + 1;
+    }
+    SEXP entry = PROTECT(CONS(code, c->codes));
+    c->codes = CONS(body, entry);
+    UNPROTECT(2);
+    return code;
+}
+
+#undef BCCODE
+#define BCCODE(e) BCODE_PTR(live_code(e))
+#endif
 
 struct bcEval_globals {
     R_bcstack_t *oldntop;
@@ -7564,7 +7630,7 @@ static R_INLINE void finish_force_promise(void)
     } while (0)
 
 #define INLINE_CLOSURE_CALL_OK(fun)				\
-    (! R_disable_bytecode && TYPEOF(BODY(fun)) == BCODESXP &&	\
+    (INLINE_BC_FRAME && !R_disable_bytecode && TYPEOF(BODY(fun)) == BCODESXP && \
      R_BCVersionOK(BODY(fun)) && ! RDEBUG(fun) &&		\
      ! RSTEP(fun) && ! RDEBUG(rho) &&				\
      R_GlobalContext->callflag != CTXT_GENERIC)
@@ -7576,6 +7642,15 @@ static SEXP bcEval(SEXP body, SEXP rho)
   /* check version and allow bytecode to be disabled for testing */
   if (R_disable_bytecode || ! R_BCVersionOK(body))
       return eval(bytecodeExpr(body), rho);
+#ifdef R_LIVE_HEAP
+# ifdef THREADED_CODE
+  if (R_LIVE_FOREIGN(rho) || live_code(body) == R_NilValue)
+      return eval(bytecodeExpr(body), rho);
+  ++R_live->job->bytecode;
+# else
+  return eval(bytecodeExpr(body), rho);
+# endif
+#endif
 
   struct bcEval_globals globals;
   save_bcEval_globals(&globals);
@@ -7609,7 +7684,11 @@ static SEXP bcEval_loop(struct bcEval_locals *ploc)
   void *oldbcpc = R_BCpc;
   R_BCpc = &currentpc;
 
+#ifdef R_LIVE_HEAP
+# define evalcount R_live->context->bccount
+#else
   static int evalcount = 0;
+#endif
   RCNTXT *pointer_owner = R_thread_pointer_owner;
   BC_CHECK_SIGINT();
 
@@ -7926,8 +8005,10 @@ static SEXP bcEval_loop(struct bcEval_locals *ploc)
 	    }
 	    break;
 	}
+#ifndef R_LIVE_HEAP
 	if (R_check_constants < 0)
 	    value = duplicate(value);
+#endif
 	MARK_NOT_MUTABLE(value);
 	BCNPUSH(value);
 	NEXT();
@@ -8118,8 +8199,10 @@ static SEXP bcEval_loop(struct bcEval_locals *ploc)
     OP(PUSHCONSTARG, 1):
       {
 	SEXP value = GETCONST(constants, GETOP());
+#ifndef R_LIVE_HEAP
 	if (R_check_constants < 0)
 	    value = duplicate(value);
+#endif
 	MARK_NOT_MUTABLE(value);
 	PUSHCALLARG(value);
 	NEXT();
@@ -8794,6 +8877,9 @@ static SEXP bcEval_loop(struct bcEval_locals *ploc)
     LASTOP;
   }
 }
+#ifdef R_LIVE_HEAP
+# undef evalcount
+#endif
 
 #ifdef THREADED_CODE
 static void bcEval_init(void) {
@@ -8850,15 +8936,28 @@ attribute_hidden SEXP R_bcEncode(SEXP bytes)
     }
 }
 
-static int findOp(void *addr)
+static int opcode_index(void *addr)
 {
     int i;
 
     for (i = 0; i < OPCOUNT; i++)
 	if (opinfo[i].addr == addr)
 	    return i;
-    error(_("cannot find index for threaded code address"));
-    return 0; /* not reached */
+    return -1;
+}
+
+#ifdef R_LIVE_OWNER
+attribute_hidden int R_live_opcode(void *addr)
+{
+    return opcode_index(addr);
+}
+#endif
+
+static int findOp(void *addr)
+{
+    int op = opcode_index(addr);
+    if (op < 0) error(_("cannot find index for threaded code address"));
+    return op;
 }
 
 attribute_hidden SEXP R_bcDecode(SEXP code) {

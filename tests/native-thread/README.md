@@ -55,6 +55,7 @@ make -j4 check
 | `live-ownership.R`, `live-publication.R`, `live-concurrent.R` | Private allocation, transfer, JIT and worker reuse. |
 | `live-roots.R` | Reclamation of expired lookups, closure capture and list elements detached by native code. |
 | `live-completion.R` | FIFO publication, cancelled calls and readiness while the session defers handoffs. |
+| `live-bytecode.R` | Direct opcode execution, compiled arithmetic, stack roots and operator restrictions. |
 | `live-boundaries.R`, `live-native.R`, `live-conditions.R`, `live-pool.R` | Direct task limits, native pauses, errors and pool capacity. |
 | `startup.R`, `capacity.R`, `width.R` | Launchers, eight workers and configured pool width. |
 | `thread-core.R`, `scheduler.R`, `dependencies.R`, `completion.R` | Concurrent R evaluation, dependency graphs, errors and completion ordering. |
@@ -86,6 +87,12 @@ R -d "valgrind --tool=helgrind --fair-sched=yes --scheduling-quantum=1000 --erro
 ```
 
 ## Measurement
+
+For the fixed-work compiled loop, run `Rscript --vanilla
+tests/native-thread/direct-benchmark.R 0` on both builds. Repeat with
+widths 1, 2, 4 and 6 on the candidate. Each CSV row averages five batches
+of twelve jobs. The script checks each answer and the worker evaluator
+used, outside the timed region.
 
 Run the serial comparison with no concurrent compilation or other benchmark:
 
