@@ -415,12 +415,20 @@ INLINE_FUN void R_set_altrep_data2(SEXP x, SEXP v) { SETCDR(x, v); }
 
 INLINE_FUN int INTEGER_ELT(SEXP x, R_xlen_t i)
 {
+#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
+    if (R_live) return R_live_api.get_integer(x, i);
+#endif
     CHECK_VECTOR_INT_ELT(x, i);
     return ALTREP(x) ? ALTINTEGER_ELT(x, i) : INTEGER0(x)[i];
 }
 
 INLINE_FUN void SET_INTEGER_ELT(SEXP x, R_xlen_t i, int v)
 {
+#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
+    if (R_live) { R_live_api.put_integer(x, i, v); return; }
+#elif defined(COMPILING_R) && defined(R_LIVE_HEAP)
+    if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify a shared object");
+#endif
     CHECK_VECTOR_INT_ELT(x, i);
     if (ALTREP(x)) ALTINTEGER_SET_ELT(x, i, v);
     else INTEGER0(x)[i] = v;
@@ -428,12 +436,20 @@ INLINE_FUN void SET_INTEGER_ELT(SEXP x, R_xlen_t i, int v)
 
 INLINE_FUN int LOGICAL_ELT(SEXP x, R_xlen_t i)
 {
+#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
+    if (R_live) return R_live_api.get_logical(x, i);
+#endif
     CHECK_VECTOR_LGL_ELT(x, i);
     return ALTREP(x) ? ALTLOGICAL_ELT(x, i) : LOGICAL0(x)[i];
 }
 
 INLINE_FUN void SET_LOGICAL_ELT(SEXP x, R_xlen_t i, int v)
 {
+#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
+    if (R_live) { R_live_api.put_logical(x, i, v); return; }
+#elif defined(COMPILING_R) && defined(R_LIVE_HEAP)
+    if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify a shared object");
+#endif
     CHECK_VECTOR_LGL_ELT(x, i);
     if (ALTREP(x)) ALTLOGICAL_SET_ELT(x, i, v);
     else LOGICAL0(x)[i] = v;
@@ -441,12 +457,20 @@ INLINE_FUN void SET_LOGICAL_ELT(SEXP x, R_xlen_t i, int v)
 
 INLINE_FUN double REAL_ELT(SEXP x, R_xlen_t i)
 {
+#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
+    if (R_live) return R_live_api.get_real(x, i);
+#endif
     CHECK_VECTOR_REAL_ELT(x, i);
     return ALTREP(x) ? ALTREAL_ELT(x, i) : REAL0(x)[i];
 }
 
 INLINE_FUN void SET_REAL_ELT(SEXP x, R_xlen_t i, double v)
 {
+#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
+    if (R_live) { R_live_api.put_real(x, i, v); return; }
+#elif defined(COMPILING_R) && defined(R_LIVE_HEAP)
+    if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify a shared object");
+#endif
     CHECK_VECTOR_REAL_ELT(x, i);
     if (ALTREP(x)) ALTREAL_SET_ELT(x, i, v);
     else REAL0(x)[i] = v;
@@ -454,12 +478,20 @@ INLINE_FUN void SET_REAL_ELT(SEXP x, R_xlen_t i, double v)
 
 INLINE_FUN Rcomplex COMPLEX_ELT(SEXP x, R_xlen_t i)
 {
+#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
+    if (R_live) return R_live_api.get_complex(x, i);
+#endif
     CHECK_VECTOR_CPLX_ELT(x, i);
     return ALTREP(x) ? ALTCOMPLEX_ELT(x, i) : COMPLEX0(x)[i];
 }
 
 INLINE_FUN void SET_COMPLEX_ELT(SEXP x, R_xlen_t i, Rcomplex v)
 {
+#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
+    if (R_live) { R_live_api.put_complex(x, i, v); return; }
+#elif defined(COMPILING_R) && defined(R_LIVE_HEAP)
+    if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify a shared object");
+#endif
     CHECK_VECTOR_CPLX_ELT(x, i);
     if (ALTREP(x)) ALTCOMPLEX_SET_ELT(x, i, v);
     else COMPLEX0(x)[i] = v;
@@ -467,12 +499,20 @@ INLINE_FUN void SET_COMPLEX_ELT(SEXP x, R_xlen_t i, Rcomplex v)
 
 INLINE_FUN Rbyte RAW_ELT(SEXP x, R_xlen_t i)
 {
+#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
+    if (R_live) return R_live_api.get_raw(x, i);
+#endif
     CHECK_VECTOR_RAW_ELT(x, i);
     return ALTREP(x) ? ALTRAW_ELT(x, i) : RAW0(x)[i];
 }
 
 INLINE_FUN void SET_RAW_ELT(SEXP x, R_xlen_t i, Rbyte v)
 {
+#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
+    if (R_live) { R_live_api.put_raw(x, i, v); return; }
+#elif defined(COMPILING_R) && defined(R_LIVE_HEAP)
+    if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify a shared object");
+#endif
     CHECK_VECTOR_RAW_ELT(x, i);
     if (ALTREP(x)) ALTRAW_SET_ELT(x, i, v);
     else RAW0(x)[i] = v;

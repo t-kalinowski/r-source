@@ -1035,6 +1035,15 @@ detectors passed with bundled LAPACK. In a serial comparison of 1,500
 element loops brought Cholesky back to about 120 ms on both builds.
 External BLAS and LAPACK implementations still need separate testing.
 
+The stock-built [native fixture](tests/native-thread/live-dll.R)
+exposed a hole in the writable-pointer policy. Complex and raw vectors
+could bypass it, as could the numeric element setters. All typed data
+pointers now use one read or write path after their type checks.
+Exported element accessors use the worker's ALTREP methods and reject
+foreign stores. The test checks writes to private copies, rejection on
+shared objects and an unexpanded million-element range. Both the DLL
+and LAPACK tests passed Helgrind and Memcheck after this change.
+
 All 1,256 stock exports keep their symbol types. Both routing symbols
 are hidden. Package authors must audit every transitive R API call.
 Unlisted functions may still enter session code. Mutable exported

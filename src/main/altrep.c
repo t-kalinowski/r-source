@@ -549,6 +549,9 @@ static R_INLINE void *ALTVEC_DATAPTR_EX(SEXP x, Rboolean writable)
 
 attribute_hidden const void *ALTVEC_DATAPTR_OR_NULL(SEXP x)
 {
+#ifdef R_LIVE_OWNER
+    if (R_live) return R_live_api.maybe_data(x);
+#endif
     return ALTVEC_DISPATCH(Dataptr_or_null, x);
 }
 

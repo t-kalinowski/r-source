@@ -91,12 +91,23 @@ for (job in list(background(.Call(writable, x)), background(.Call(replace, input
 }
 stopifnot(identical(x, rep(2.5, 32768L)), identical(input, list(e)))
 modify <- calls$native_modify
-xs <- list(42L, TRUE, c(a = 1L), c(b = 2L))
-for (i in 1:4) {
+inputs <- function() list(42L, TRUE, c(a = 1L), c(b = 2L), 3.5, c("a", "b"),
+                          1i, as.raw(1), c(1L, 2L), c(TRUE, FALSE), c(1, 2),
+                          c(1i, 2i), as.raw(1:2))
+xs <- inputs()
+for (i in seq_along(xs)) {
     err <- tryCatch(wait(background(.Call(modify, xs[[i]], i))), error = identity)
     stopifnot(inherits(err, "thread_error"), grepl("shared", conditionMessage(err)))
 }
-stopifnot(identical(xs, list(42L, TRUE, c(a = 1L), c(b = 2L))))
+stopifnot(identical(xs, inputs()))
+local_set <- function(x, i) .Call(modify, x[1:2], i)
+for (i in c(6L, 9:13))
+    stopifnot(identical(wait(background(local_set, xs[[i]], i)), xs[[i]][c(2L, 2L)]))
+last <- calls$native_last
+end <- function(x) .Call(last, x)
+job <- background(end, 1:1000000)
+stopifnot(identical(wait(job), 1000000L), thread_info(job)[["peak_heap_bytes"]] < 1e6,
+          identical(wait(background(end, c(5L, 7L))), 7L))
 
 # Cancellation at a public C API checkpoint and a joint GC inside native
 # work must use the worker's interpreter state.

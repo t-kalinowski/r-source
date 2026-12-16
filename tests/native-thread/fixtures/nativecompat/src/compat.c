@@ -1,4 +1,5 @@
 #define R_NO_REMAP
+#define ENABLE_LEGACY_NONAPI_FUNS /* exercise the exported DATAPTR too */
 #include <R.h>
 #include <Rinternals.h>
 #include <R_ext/Rdynload.h>
@@ -111,12 +112,28 @@ static SEXP native_modify(SEXP x, SEXP kind) {
     case 1: return Rf_ScalarReal(INTEGER(x)[0]);
     case 2: return Rf_ScalarLogical(LOGICAL(x)[0]);
     case 3: return Rf_setAttrib(x, R_NamesSymbol, R_NilValue);
-    default: SHALLOW_DUPLICATE_ATTRIB(x, x); return x;
+    case 4: SHALLOW_DUPLICATE_ATTRIB(x, x); break;
+    case 5: (void) DATAPTR(x); break;
+    case 6: SET_STRING_ELT(x, 0, STRING_ELT(x, 1)); break;
+    case 7: (void) COMPLEX(x); break;
+    case 8: (void) RAW(x); break;
+    case 9: SET_INTEGER_ELT(x, 0, INTEGER_ELT(x, 1)); break;
+    case 10: SET_LOGICAL_ELT(x, 0, LOGICAL_ELT(x, 1)); break;
+    case 11: SET_REAL_ELT(x, 0, REAL_ELT(x, 1)); break;
+    case 12: SET_COMPLEX_ELT(x, 0, COMPLEX_ELT(x, 1)); break;
+    case 13: SET_RAW_ELT(x, 0, RAW_ELT(x, 1)); break;
+    default: Rf_error("unknown vector operation");
     }
+    return x;
 }
 static SEXP native_replace(SEXP x) {
     SET_VECTOR_ELT(x, 0, R_NilValue);
     return x;
+}
+static SEXP native_last(SEXP x) {
+    R_xlen_t end = XLENGTH(x) - 1;
+    const int *p = DATAPTR_OR_NULL(x);
+    return Rf_ScalarInteger(p ? p[end] : INTEGER_ELT(x, end));
 }
 static SEXP native_spin(void) {
     for (;;) R_CheckUserInterrupt();
@@ -146,6 +163,7 @@ const R_CallMethodDef attribute_visible R_ThreadCallMethods_v1[] = {
 };
 /* Reentrant calls in the initialized session DLL. Stock R ignores this. */
 const R_CallMethodDef attribute_visible R_ThreadSharedMethods_v1[] = {
+    {"native_last", (DL_FUNC) &native_last, 1},
     {"native_identity", (DL_FUNC) &native_identity, 1},
     {"native_worker", (DL_FUNC) &native_worker, 1},
     {"native_condition", (DL_FUNC) &native_condition, 2},
@@ -158,6 +176,7 @@ const R_CallMethodDef attribute_visible R_ThreadSharedMethods_v1[] = {
     {NULL, NULL, 0}
 };
 static const R_CallMethodDef methods[] = {
+    {"native_last", (DL_FUNC) &native_last, 1},
     {"native_identity", (DL_FUNC) &native_identity, 1},
     {"native_condition", (DL_FUNC) &native_condition, 2},
     {"native_modify", (DL_FUNC) &native_modify, 2},

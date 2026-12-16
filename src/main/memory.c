@@ -4797,17 +4797,32 @@ void *(STDVEC_DATAPTR)(SEXP x)
 /* nedded for implementing Dataptr ALTREP methods */
 void *DATAPTR_RW(SEXP x) { return DATAPTR(x); }
 
-int *(LOGICAL)(SEXP x) {
+/* Typed accessors keep their usual type checks. Route the actual data
+   access through the caller's interpreter, including ALTREP storage. */
+static R_INLINE void *writable_data(SEXP x)
+{
 #ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.write_logical(x);
+    if (R_live) return R_live_api.write_data(x);
 #elif defined(R_LIVE_HEAP)
     if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify a shared object");
 #endif
+    return DATAPTR(x);
+}
+
+static R_INLINE const void *readonly_data(SEXP x)
+{
+#ifdef R_LIVE_OWNER
+    if (R_live) return R_live_api.read_data(x);
+#endif
+    return DATAPTR_RO(x);
+}
+
+int *(LOGICAL)(SEXP x) {
     if(TYPEOF(x) != LGLSXP)
 	error("%s() can only be applied to a '%s', not a '%s'",
 	      "LOGICAL",  "logical", R_typeToChar(x));
     CHKZLN(x);
-    return LOGICAL(x);
+    return writable_data(x);
 }
 
 const int *(LOGICAL_RO)(SEXP x) {
@@ -4815,32 +4830,24 @@ const int *(LOGICAL_RO)(SEXP x) {
 	error("%s() can only be applied to a '%s', not a '%s'",
 	      "LOGICAL",  "logical", R_typeToChar(x));
     CHKZLN(x);
-    return LOGICAL_RO(x);
+    return readonly_data(x);
 }
 
 /* Maybe this should exclude logicals, but it is widely used */
 int *(INTEGER)(SEXP x) {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.write_integer(x);
-#elif defined(R_LIVE_HEAP)
-    if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify a shared object");
-#endif
     if(TYPEOF(x) != INTSXP && TYPEOF(x) != LGLSXP)
 	error("%s() can only be applied to a '%s', not a '%s'",
 	      "INTEGER", "integer", R_typeToChar(x));
     CHKZLN(x);
-    return INTEGER(x);
+    return writable_data(x);
 }
 
 const int *(INTEGER_RO)(SEXP x) {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.read_integer(x);
-#endif
     if(TYPEOF(x) != INTSXP && TYPEOF(x) != LGLSXP)
 	error("%s() can only be applied to a '%s', not a '%s'",
 	      "INTEGER", "integer", R_typeToChar(x));
     CHKZLN(x);
-    return INTEGER_RO(x);
+    return readonly_data(x);
 }
 
 Rbyte *(RAW)(SEXP x) {
@@ -4848,7 +4855,7 @@ Rbyte *(RAW)(SEXP x) {
 	error("%s() can only be applied to a '%s', not a '%s'",
 	      "RAW", "raw", R_typeToChar(x));
     CHKZLN(x);
-    return RAW(x);
+    return writable_data(x);
 }
 
 const Rbyte *(RAW_RO)(SEXP x) {
@@ -4856,31 +4863,23 @@ const Rbyte *(RAW_RO)(SEXP x) {
 	error("%s() can only be applied to a '%s', not a '%s'",
 	      "RAW", "raw", R_typeToChar(x));
     CHKZLN(x);
-    return RAW(x);
+    return readonly_data(x);
 }
 
 double *(REAL)(SEXP x) {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.write_real(x);
-#elif defined(R_LIVE_HEAP)
-    if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify a shared object");
-#endif
     if(TYPEOF(x) != REALSXP)
 	error("%s() can only be applied to a '%s', not a '%s'",
 	      "REAL", "numeric", R_typeToChar(x));
     CHKZLN(x);
-    return REAL(x);
+    return writable_data(x);
 }
 
 const double *(REAL_RO)(SEXP x) {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.read_real(x);
-#endif
     if(TYPEOF(x) != REALSXP)
 	error("%s() can only be applied to a '%s', not a '%s'",
 	      "REAL", "numeric", R_typeToChar(x));
     CHKZLN(x);
-    return REAL_RO(x);
+    return readonly_data(x);
 }
 
 Rcomplex *(COMPLEX)(SEXP x) {
@@ -4888,7 +4887,7 @@ Rcomplex *(COMPLEX)(SEXP x) {
 	error("%s() can only be applied to a '%s', not a '%s'",
 	      "COMPLEX", "complex", R_typeToChar(x));
     CHKZLN(x);
-    return COMPLEX(x);
+    return writable_data(x);
 }
 
 const Rcomplex *(COMPLEX_RO)(SEXP x) {
@@ -4896,7 +4895,7 @@ const Rcomplex *(COMPLEX_RO)(SEXP x) {
 	error("%s() can only be applied to a '%s', not a '%s'",
 	      "COMPLEX", "complex", R_typeToChar(x));
     CHKZLN(x);
-    return COMPLEX_RO(x);
+    return readonly_data(x);
 }
 
 SEXP *(STRING_PTR)(SEXP x) {
@@ -4904,7 +4903,7 @@ SEXP *(STRING_PTR)(SEXP x) {
 	error("%s() can only be applied to a '%s', not a '%s'",
 	      "STRING_PTR", "character", R_typeToChar(x));
     CHKZLN(x);
-    return STRING_PTR(x);
+    return writable_data(x);
 }
 
 const SEXP *(STRING_PTR_RO)(SEXP x) {
@@ -4912,7 +4911,7 @@ const SEXP *(STRING_PTR_RO)(SEXP x) {
 	error("%s() can only be applied to a '%s', not a '%s'",
 	      __func__, "character", R_typeToChar(x));
     CHKZLN(x);
-    return STRING_PTR_RO(x);
+    return readonly_data(x);
 }
 
 const SEXP *(VECTOR_PTR_RO)(SEXP x) {
@@ -4920,7 +4919,7 @@ const SEXP *(VECTOR_PTR_RO)(SEXP x) {
 	error("%s() can only be applied to a '%s', not a '%s'",
 	      __func__, "list", R_typeToChar(x));
     CHKZLN(x);
-    return VECTOR_PTR_RO(x);
+    return readonly_data(x);
 }
 
 void (SET_STRING_ELT)(SEXP x, R_xlen_t i, SEXP v) {

@@ -55,13 +55,19 @@ typedef struct {
     R_len_t (*object_length)(SEXP);
     int (*vector_length)(SEXP);
     R_xlen_t (*size)(SEXP);
-    const double *(*read_real)(SEXP);
-    const int *(*read_integer)(SEXP);
     const void *(*read_data)(SEXP);
+    const void *(*maybe_data)(SEXP);
     void *(*write_data)(SEXP);
-    double *(*write_real)(SEXP);
-    int *(*write_integer)(SEXP);
-    int *(*write_logical)(SEXP);
+    int (*get_logical)(SEXP, R_xlen_t);
+    int (*get_integer)(SEXP, R_xlen_t);
+    double (*get_real)(SEXP, R_xlen_t);
+    Rcomplex (*get_complex)(SEXP, R_xlen_t);
+    Rbyte (*get_raw)(SEXP, R_xlen_t);
+    void (*put_logical)(SEXP, R_xlen_t, int);
+    void (*put_integer)(SEXP, R_xlen_t, int);
+    void (*put_real)(SEXP, R_xlen_t, double);
+    void (*put_complex)(SEXP, R_xlen_t, Rcomplex);
+    void (*put_raw)(SEXP, R_xlen_t, Rbyte);
     SEXP (*element)(SEXP, R_xlen_t);
     SEXP (*read_string)(SEXP, R_xlen_t);
     void (*write_string)(SEXP, R_xlen_t, SEXP);
@@ -73,6 +79,7 @@ typedef struct {
     void (*check_stack)(size_t);
 } RLiveAPI;
 extern attribute_hidden const RLiveAPI R_live_api;
+attribute_hidden void R_live_fail(const char *, ...) __attribute__((noreturn));
 extern attribute_hidden _Thread_local RLiveInterpreter *R_live
     __attribute__((tls_model("initial-exec")));
 

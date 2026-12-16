@@ -447,10 +447,11 @@ The supported R API is deliberately small.
   `Rf_ScalarLogical` to construct ordinary vectors and lists.
   `R_alloc` supplies scratch space for the duration of the call.
 * Use `XLENGTH`, `LENGTH`, `Rf_length`, `Rf_asInteger`, `Rf_asReal`, `Rf_asBool`,
-  `VECTOR_ELT`, `Rf_getAttrib`, `INTEGER_RO` and `REAL_RO` for reads. The matrix
+  `Rf_getAttrib`, the typed `*_ELT` readers, `DATAPTR_OR_NULL` and
+  read-only vector pointers such as `REAL_RO` for reads. The matrix
   code uses `Rf_isFactor`, `Rf_isNull`, `Rf_isMatrix`, `Rf_nrows`
-  and `Rf_ncols`. Use `REAL`, `INTEGER`, `LOGICAL`, `Rf_setAttrib`
-  and `SET_VECTOR_ELT` only on private output vectors.
+  and `Rf_ncols`. Use `REAL`, `INTEGER`, `LOGICAL`, `COMPLEX`, `RAW`,
+  `Rf_setAttrib` and the `SET_*_ELT` setters only on private output vectors.
 * `Rf_isNumeric`, `Rf_coerceVector` to double on numeric vectors and
   `SHALLOW_DUPLICATE_ATTRIB` from one vector to a private vector support
   vectorized math. Coercion may return the original, read-only input.
