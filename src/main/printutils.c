@@ -128,6 +128,7 @@ R_size_t R_Decode2Long(char *p, int *ierr)
 struct RLiveEncoder {
     char logical[NB], integer[NB], raw[10], real[NB], real2[NB],
          real_dec[2*NB], drop[NB], drop_dec[2*NB], cplx[NB+3];
+    char environment[1000];
     R_StringBuffer string;
 };
 static struct RLiveEncoder *encoder(void)
@@ -192,7 +193,7 @@ attribute_hidden
 const char *EncodeEnvironment(SEXP x)
 {
     const void *vmax = vmaxget();
-    static char ch[1000];
+    ENCODE_BUFFER(ch, environment, 1000);
     if (x == R_GlobalEnv)
 	snprintf(ch, 1000,  "<environment: R_GlobalEnv>");
     else if (x == R_BaseEnv)

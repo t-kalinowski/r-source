@@ -511,6 +511,15 @@ on either path. Numeric inputs use element reads. In a separate
 comparison against stock, 40,003 ordinary formatted strings serialized
 identically. The new test passed Helgrind and Memcheck.
 
+`format`, `format.info` and `nchar` now use read-only inputs and
+private work buffers. The session chooses the Unicode width table
+when setting the locale, so a first width lookup has no cache to
+initialize. The binding, paste and character buffers live for one
+invocation and are freed on any exit. This also reduced the ELF TLS
+segment to 80 bytes on the test build. The expanded formatting test
+passed both detectors, including Unicode widths, compact inputs and
+two concurrent decimal marks.
+
 [live-messages.R](tests/native-thread/live-messages.R) also caught
 an indirect call into the session allocator. `inherits()` used the parser's
 `mkFalse` to allocate a logical scalar. Helgrind showed conflicts on

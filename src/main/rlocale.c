@@ -201,6 +201,7 @@ static cjk_locale_name_t cjk_locale_name[] = {
 };
 
 
+static int width_locale;
 static int get_locale_id(void)
 {
     char lc_str[128];
@@ -233,25 +234,9 @@ int Ri18n_wcwidth(R_wchar_t c)
     /* This quickly gives one for printing ASCII characters */
     if (c > 0x1F && c < 0x7F) return 1;
 
-    static int lc = 0;
-#ifdef Win32
-    static int localeCP_lc = -1;
-    if (localeCP_lc != localeCP) {
-	lc = get_locale_id();
-	localeCP_lc = localeCP;
-    }
-#else
-    static char encname_lc[R_CODESET_MAX + 1] = "";
-    if (strcmp(encname_lc, R_nativeEncoding())) {
-	lc = get_locale_id();
-	strncpy(encname_lc, R_nativeEncoding(), R_CODESET_MAX);
-	encname_lc[R_CODESET_MAX] = '\0';
-    }
-#endif
-
     int wd = wcwidthsearch(c, table_wcwidth,
 			   (sizeof(table_wcwidth)/sizeof(struct interval_wcwidth)),
-			   lc);
+			   width_locale);
     if (wd >= 0) return wd; // currently all are 1 or 2.
     int zw = wcsearch(c, zero_width, zero_width_count);
     return zw ? 0 : 1; // assume unknown chars are width one.
@@ -292,6 +277,15 @@ int Ri18n_wcswidth (const wchar_t *wc, size_t n)
     return rs;
 }
 #endif
+
+/* Publish the width table selection with the rest of LC_CTYPE.
+   Locales sharing an encoding can use different character widths. */
+attribute_hidden void R_update_width_locale(void)
+{
+#ifdef USE_RI18N_WIDTH
+    width_locale = get_locale_id();
+#endif
+}
 
 // ------------------- end of width functions --------------------
 

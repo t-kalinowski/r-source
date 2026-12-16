@@ -31,7 +31,11 @@
 #define imax2(x, y) ((x < y) ? y : x)
 
 #include "RBufferUtils.h"
-static R_THREAD_LOCAL R_StringBuffer cbuff = {NULL, 0, MAXELTSIZE};
+#ifdef R_LIVE_HEAP
+# define cbuff (R_live->context->buffers->bind)
+#else
+static R_StringBuffer cbuff = {NULL, 0, MAXELTSIZE};
+#endif
 
 #include "duplicate.h"
 

@@ -279,6 +279,7 @@ attribute_hidden void R_check_locale(void)
 	systemCP = GetACP();
     }
 #endif
+    R_update_width_locale();
 }
 
 /*  date

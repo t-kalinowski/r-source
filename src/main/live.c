@@ -32,6 +32,7 @@ static const CCODE worker_primitives[] =
     do_envir, do_stop, do_dotsLength, do_dotsNames, do_dotsElt, do_lapply,
     do_isvector, do_typeof, do_inherits, do_asatomic, do_islistfactor,
     do_unlist, do_paste, do_sprintf, do_gettext, do_thread_wait, do_thread_status, do_names,
+    do_format, do_formatinfo, do_nchar,
     do_parentframe, do_emptyenv, do_baseenv, do_globalenv, do_withVisible, do_c,
     do_missing, do_addCondHands, do_onexit, do_warning, do_getRestart, do_invokeRestart,
     do_match, do_logic3, do_attributes, do_attributesgets, do_nargs, do_parentenv,
@@ -59,6 +60,7 @@ static const CCODE worker_primitives[] =
 #endif
 
 #ifdef R_LIVE_HEAP
+#include "RBufferUtils.h"
 #include <pthread.h>
 #include <math.h>
 #include <errno.h>
@@ -413,12 +415,20 @@ static void evaluate_job(RLiveJob *job)
 attribute_hidden int R_live_execute(RLiveJob *job, char *message, size_t capacity)
 {
     R_PrintData printing = {0};
-    RLiveContext ctx = { .printing = &printing, .decimal = job->outdec };
+    struct RLiveBuffers buffers = {
+        .bind.defaultSize = MAXELTSIZE, .paste.defaultSize = MAXELTSIZE,
+        .character.defaultSize = MAXELTSIZE
+    };
+    RLiveContext ctx = { .printing = &printing, .decimal = job->outdec,
+                         .buffers = &buffers };
     RLiveInterpreter interpreter = { .job = job, .context = &ctx };
     job->interpreter = R_live = &interpreter;
     job->message = message;
     job->capacity = capacity;
     evaluate_job(job);
+    R_FreeStringBuffer(&buffers.bind);
+    R_FreeStringBuffer(&buffers.paste);
+    R_FreeStringBuffer(&buffers.character);
     free(ctx.rng);
     R_live_free_encoder();
     invalidate_cached_recodings();

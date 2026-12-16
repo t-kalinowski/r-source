@@ -89,17 +89,13 @@ abbreviate chartr make.names strtrim tolower toupper give error.
 #include <R_ext/Itermacros.h>
 #include <rlocale.h>   // overrides iswxxxx on some platforms.
 
-/* We use a shared buffer here to avoid reallocing small buffers, and
-   keep a standard-size (MAXELTSIZE = 8192) buffer allocated shared
-   between the various functions.
-
-   If we want to make this thread-safe, we would need to initialize an
-   instance non-statically in each using function, but this would add
-   to the overhead.
- */
-
+/* Reuse the small buffer within an interpreter. */
 #include "RBufferUtils.h"
+#ifdef R_LIVE_HEAP
+# define cbuff (R_live->context->buffers->character)
+#else
 static R_StringBuffer cbuff = {NULL, 0, MAXELTSIZE};
+#endif
 
 static int int_max = INT_MAX;
 

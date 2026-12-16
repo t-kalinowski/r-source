@@ -29,6 +29,12 @@ typedef struct {
  size_t defaultSize;
 } R_StringBuffer;
 
+#ifdef R_LIVE_HEAP
+struct RLiveBuffers {
+    R_StringBuffer bind, paste, character;
+};
+#endif
+
 /* code in ./memory.c : */
 /* Note that R_StringBuffer *buf needs to be initialized before call */
 void *R_AllocStringBuffer(size_t blen, R_StringBuffer *buf);

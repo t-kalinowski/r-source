@@ -1,4 +1,29 @@
 options(threads = 3L, threads.direct = TRUE, warn = 2)
+library(threadpolicy)
+
+widths <- function(x) {
+    list(nchar(x, "width"), nchar(x), nchar(x, "bytes"), format.info(x),
+         format(x, width = 8L, justify = "centre"))
+}
+labels <- c("\u754c", "caf\u00e9", "", NA, "e\u0301")
+jobs <- lapply(1:6, function(i) background(widths, labels))
+for (job in jobs) stopifnot(identical(wait(job), widths(labels)))
+
+numbers <- function(x, mark)
+    list(format.info(x), format(x, decimal.mark = mark, scientific = FALSE),
+         format(x, scientific = TRUE, digits = 5L, decimal.mark = mark))
+compact <- as.double(1:20)
+marks <- rep(c(".", ","), 3)
+jobs <- lapply(marks, function(mark) background(numbers, compact, mark))
+values <- lapply(jobs, wait)
+stopifnot(!native_materialized(compact),
+          identical(values, lapply(marks, function(mark) numbers(compact, mark))))
+inputs <- list(c(TRUE, FALSE, NA), c(1e5 + 2i, -1.2i), c(1.12, NA, NaN, Inf),
+               matrix(1:4, 2L), setNames(1:4, letters[1:4]))
+stopifnot(identical(mtlapply(inputs, numbers, mark = ","),
+                    lapply(inputs, numbers, mark = ",")))
+for (env in list(globalenv(), asNamespace("stats"), new.env()))
+    stopifnot(identical(wait(background(format, env)), format(env)))
 
 # Even a comparison can enter the deparser. Make the first comparison
 # on workers while the session is using the same formatting routines.

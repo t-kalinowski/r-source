@@ -79,6 +79,7 @@ struct RLiveContext {
     void *latin1, *utf8, *ucsmb, *ucsutf8;
     struct R_PrintData *printing;
     struct RLiveEncoder *encoder;
+    struct RLiveBuffers *buffers;
     struct RLiveRNG *rng;
     char *decimal;
     int browse, warn;

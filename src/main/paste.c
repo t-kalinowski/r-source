@@ -36,7 +36,11 @@
 
 #include "Print.h"
 #include "RBufferUtils.h"
-static R_THREAD_LOCAL R_StringBuffer cbuff = {NULL, 0, MAXELTSIZE};
+#ifdef R_LIVE_HEAP
+# define cbuff (R_live->context->buffers->paste)
+#else
+static R_StringBuffer cbuff = {NULL, 0, MAXELTSIZE};
+#endif
 
 #ifndef HAVE_STPCPY
 static char *R_stpcpy(char *dest, const char *src)
@@ -460,8 +464,13 @@ attribute_hidden SEXP do_format(SEXP call, SEXP op, SEXP args, SEXP env)
     if (isEnvironment(x)) {
 	return mkString(EncodeEnvironment(x));
     }
-    else if (TYPEOF(x) == EXTPTRSXP)
+    else if (TYPEOF(x) == EXTPTRSXP) {
+#ifdef R_LIVE_HEAP
+	R_live_fail("cannot format a shared external pointer");
+#else
 	return mkString(EncodeExtptr(x));
+#endif
+    }
     else if (!isVectorAtomic(x))
 	error(_("first argument must be atomic or environment"));
     args = CDR(args);
@@ -503,7 +512,7 @@ attribute_hidden SEXP do_format(SEXP call, SEXP op, SEXP args, SEXP env)
 	error(_("invalid '%s' argument"), "scientific");
     int sci = 0;
     if(isLogical(CAR(args))) {
-	int tmp = LOGICAL(CAR(args))[0];
+	int tmp = LOGICAL_ELT(CAR(args), 0);
 	if(tmp == NA_LOGICAL) sci = NA_INTEGER;
 	else sci = tmp > 0 ? -99 : 310;
     } else if (isNumeric(CAR(args))) {
@@ -515,11 +524,10 @@ attribute_hidden SEXP do_format(SEXP call, SEXP op, SEXP args, SEXP env)
     // copy/paste from "OutDec" part of ./options.c
     if (TYPEOF(CAR(args)) != STRSXP || LENGTH(CAR(args)) != 1)
 	error(_("invalid '%s' argument"), "decimal.mark");
-    char *my_OutDec;
+    char sdec[11], *my_OutDec;
     if(STRING_ELT(CAR(args), 0) == NA_STRING)
 	my_OutDec = OutDec; // default
     else {
-	static char sdec[11];
 #undef  _WARN_decimal_mark_non_1 /* as we now warn in EncodeReal0() */
 #ifdef  _WARN_decimal_mark_non_1
  	if(R_nchar(STRING_ELT(CAR(args), 0), Chars,
@@ -542,10 +550,10 @@ attribute_hidden SEXP do_format(SEXP call, SEXP op, SEXP args, SEXP env)
 
 	case LGLSXP:
 	    PROTECT(y = allocVector(STRSXP, n));
-	    if (trim) w = 0; else formatLogical(LOGICAL(x), n, &w);
+	    if (trim) w = 0; else formatLogical(LOGICAL_RO(x), n, &w);
 	    w = max2(w, wd);
 	    for (i = 0; i < n; i++) {
-		strp = EncodeLogical(LOGICAL(x)[i], w);
+		strp = EncodeLogical(LOGICAL_RO(x)[i], w);
 		SET_STRING_ELT(y, i, mkChar(strp));
 	    }
 	    break;
@@ -553,21 +561,21 @@ attribute_hidden SEXP do_format(SEXP call, SEXP op, SEXP args, SEXP env)
 	case INTSXP:
 	    PROTECT(y = allocVector(STRSXP, n));
 	    if (trim) w = 0;
-	    else formatInteger(INTEGER(x), n, &w);
+	    else formatInteger(INTEGER_RO(x), n, &w);
 	    w = max2(w, wd);
 	    for (i = 0; i < n; i++) {
-		strp = EncodeInteger(INTEGER(x)[i], w);
+		strp = EncodeInteger(INTEGER_RO(x)[i], w);
 		SET_STRING_ELT(y, i, mkChar(strp));
 	    }
 	    break;
 
 	case REALSXP:
-	    formatReal(REAL(x), n, &w, &d, &e, nsmall);
+	    formatReal(REAL_RO(x), n, &w, &d, &e, nsmall);
 	    if (trim) w = 0;
 	    w = max2(w, wd);
 	    PROTECT(y = allocVector(STRSXP, n));
 	    for (i = 0; i < n; i++) {
-		strp = EncodeReal0(REAL(x)[i], w, d, e, my_OutDec);
+		strp = EncodeReal0(REAL_RO(x)[i], w, d, e, my_OutDec);
 		SET_STRING_ELT(y, i, mkChar(strp));
 	    }
 	    break;
@@ -575,12 +583,12 @@ attribute_hidden SEXP do_format(SEXP call, SEXP op, SEXP args, SEXP env)
 	case CPLXSXP:
 	{
 	    int wi, di, ei;
-	    formatComplex(COMPLEX(x), n, &w, &d, &e, &wi, &di, &ei, nsmall);
+	    formatComplex(COMPLEX_RO(x), n, &w, &d, &e, &wi, &di, &ei, nsmall);
 	    if (trim) wi = w = 0;
 	    w = max2(w, wd); wi = max2(wi, wd);
 	    PROTECT(y = allocVector(STRSXP, n));
 	    for (i = 0; i < n; i++) {
-		strp = EncodeComplex(COMPLEX(x)[i], w, d, e, wi, di, ei, my_OutDec);
+		strp = EncodeComplex(COMPLEX_RO(x)[i], w, d, e, wi, di, ei, my_OutDec);
 		SET_STRING_ELT(y, i, mkChar(strp));
 	    }
 	    break;
@@ -716,26 +724,26 @@ attribute_hidden SEXP do_formatinfo(SEXP call, SEXP op, SEXP args, SEXP env)
     switch (TYPEOF(x)) {
 
     case RAWSXP:
-	formatRaw(RAW(x), n, &w);
+	formatRaw(RAW_RO(x), n, &w);
 	break;
 
     case LGLSXP:
-	formatLogical(LOGICAL(x), n, &w);
+	formatLogical(LOGICAL_RO(x), n, &w);
 	break;
 
     case INTSXP:
-	formatInteger(INTEGER(x), n, &w);
+	formatInteger(INTEGER_RO(x), n, &w);
 	break;
 
     case REALSXP:
 	no = 3;
-	formatReal(REAL(x), n, &w, &d, &e, nsmall);
+	formatReal(REAL_RO(x), n, &w, &d, &e, nsmall);
 	break;
 
     case CPLXSXP:
 	no = 6;
 	wi = di = ei = 0;
-	formatComplex(COMPLEX(x), n, &w, &d, &e, &wi, &di, &ei, nsmall);
+	formatComplex(COMPLEX_RO(x), n, &w, &d, &e, &wi, &di, &ei, nsmall);
 	break;
 
     case STRSXP:
