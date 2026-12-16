@@ -1142,23 +1142,26 @@ are read only during direct work. Helgrind and Memcheck report zero
 errors in the updated generation test.
 
 The [shared benchmark](tests/native-thread/shared-benchmark.R) runs
-the same work as a map and as 24 individual jobs. At `8dc3606a52` a
-first five-sample run gave median milliseconds per map as follows.
+the same work as a map and as 24 individual jobs. The
+[matched measurements](tests/native-thread/evidence/2026-12-16-c084f8b954/README.md)
+include all samples and the build configuration. On six physical cores,
+median milliseconds per workload at `c084f8b954` were as follows.
 
 | Work | Stock | Width 1 | 2 | 4 | 6 | 8 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Add an argument | 66 | 70 | 33 | 17 | 16 | 17 |
-| Read a free variable | 247 | 247 | 162 | 85 | 77 | 76 |
-| Allocate and index lists | 70 | 79 | 61 | 37 | 35 | 36 |
-| 40 maps of 200 increments | 3 | 4 | 12 | 19 | 34 | 46 |
+| Add an argument | 67 | 63 | 35 | 18 | 17 | 15 |
+| Read a free variable | 244 | 241 | 121 | 64 | 54 | 54 |
+| Allocate and index lists | 71 | 81 | 64 | 38 | 34 | 34 |
+| 40 maps of 200 increments | 3 | 3 | 10 | 14 | 29 | 38 |
 
 Width one uses serial `lapply`. The explicit and lexical loops each
 do 3,145,728 additions. The four-worker future versions made 48 and
-3,120 requests respectively. The latter spent 34 ms across all jobs
-waiting for them. At this width the median synchronous identity call
-was 30 microseconds. The 32 MB identity result retained no worker
-pages. A deliberate full GC held readers for about 13 ms.
-Tiny jobs and lookup-heavy loops need attention.
+3,120 requests respectively. The latter spent 35 ms across all jobs
+waiting for them. At this width the median batch of 500 synchronous
+identity calls took 15 ms. Returning the same 32 MB input from 100
+jobs retained no worker pages. Computing one new vector transferred
+32,000,048 bytes. A deliberate full GC held readers for about 13 ms.
+Tiny maps cost more at every parallel width.
 
 The new counters showed a pause even during pure R submissions.
 `classgets` treated the new future's external pointer as potentially
