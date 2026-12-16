@@ -6241,12 +6241,25 @@ static int tryAssignDispatch(char *generic, SEXP call, SEXP lhs, SEXP rhs,
   NEXT(); \
 } while (0)
 
+/* A compiled replacement call belongs to the shared constant pool.
+   The bit is only a uniqueness optimization. While there are readers
+   neither evaluator may set it. Fresh AST calls are still private. */
+static R_INLINE void mark_compiled_assignment(SEXP call)
+{
+#ifndef R_LIVE_HEAP
+# ifdef R_LIVE_OWNER
+    if (R_live_jobs) return;
+# endif
+    if (call != R_NilValue) MARK_ASSIGNMENT_CALL(call);
+#endif
+}
+
 #define DO_START_ASSIGN_DISPATCH(generic) do { \
   SEXP call = GETCONST(constants, GETOP()); \
   int label = GETOP(); \
   SEXP lhs = GETSTACK(-2); \
   SEXP rhs = GETSTACK(-1); \
-  MARK_ASSIGNMENT_CALL(call); \
+  mark_compiled_assignment(call); \
   if (MAYBE_SHARED(lhs)) { \
     lhs = shallow_duplicate(lhs); \
     SETSTACK(-2, lhs); \
@@ -6274,7 +6287,7 @@ static int tryAssignDispatch(char *generic, SEXP call, SEXP lhs, SEXP rhs,
   SEXP rhs = GETSTACK_BELOW_CALL_FRAME(-2); \
   SEXP call = GETSTACK_BELOW_CALL_FRAME(-1); \
   SEXP args = BUILTIN_CALL_FRAME_ARGS(); \
-  MARK_ASSIGNMENT_CALL(call); \
+  mark_compiled_assignment(call); \
   PUSHCALLARG(rhs); \
   SEXP value = fun(call, symbol, args, rho); \
   POP_CALL_FRAME_PLUS(3, value); \
@@ -6304,7 +6317,7 @@ static int tryAssignDispatch(char *generic, SEXP call, SEXP lhs, SEXP rhs,
     SEXP lhs = GETSTACK(-2); \
     if (isObject(lhs)) { \
 	SEXP call = GETCONST(constants, callidx); \
-	MARK_ASSIGNMENT_CALL(call); \
+	mark_compiled_assignment(call); \
 	SEXP rhs = GETSTACK(-1); \
 	if (MAYBE_SHARED(lhs)) { \
 	    lhs = shallow_duplicate(lhs); \
@@ -6736,7 +6749,7 @@ static R_INLINE void VECSUBASSIGN_PTR(SEXP vec, R_bcstack_t *srhs,
     args = CONS_NR(vec, args);
     PROTECT(args);
     SEXP call = callidx < 0 ? R_NilValue : GETCONST(consts, callidx);
-    MARK_ASSIGNMENT_CALL(call);
+    mark_compiled_assignment(call);
     if (subassign2)
 	vec = do_subassign2_dflt(call, R_Subassign2Sym, args, rho);
     else
@@ -6804,8 +6817,8 @@ static R_INLINE void MATSUBASSIGN_PTR(R_bcstack_t *sx, R_bcstack_t *srhs,
     if (dim != R_NilValue) {
 	R_xlen_t i = bcStackIndex(si);
 	R_xlen_t j = bcStackIndex(sj);
-	R_xlen_t nrow = INTEGER(dim)[0];
-	R_xlen_t ncol = INTEGER(dim)[1];
+	R_xlen_t nrow = INTEGER_ELT(dim, 0);
+	R_xlen_t ncol = INTEGER_ELT(dim, 1);
 	if (i > 0 && j > 0 && i <= nrow && j <= ncol) {
 	    R_xlen_t k = i - 1 + nrow * (j - 1);
 	    DO_FAST_SETVECELT(sv, srhs, mat,  k, subset2);
@@ -6823,7 +6836,7 @@ static R_INLINE void MATSUBASSIGN_PTR(R_bcstack_t *sx, R_bcstack_t *srhs,
     args = CONS_NR(mat, args);
     PROTECT(args);
     SEXP call = callidx < 0 ? R_NilValue : GETCONST(consts, callidx);
-    MARK_ASSIGNMENT_CALL(call);
+    mark_compiled_assignment(call);
     if (subassign2)
 	mat = do_subassign2_dflt(call, R_Subassign2Sym, args, rho);
     else
@@ -6869,7 +6882,7 @@ static R_INLINE void SUBASSIGN_N_PTR(R_bcstack_t *sx, int rank,
     SET_TAG(args, R_valueSym);
     PROTECT(args = CONS_NR(x, addStackArgsList(rank, si, args)));
     SEXP call = callidx < 0 ? R_NilValue : GETCONST(consts, callidx);
-    MARK_ASSIGNMENT_CALL(call);
+    mark_compiled_assignment(call);
     if (subassign2)
 	x = do_subassign2_dflt(call, R_Subassign2Sym, args, rho);
     else
@@ -7342,6 +7355,12 @@ static Rboolean live_instruction(int op)
     case GETVAR_MISSOK_OP: case DDVAL_MISSOK_OP:
     case VECSUBSET_OP: case VECSUBSET2_OP: case MATSUBSET_OP: case MATSUBSET2_OP:
     case SUBSET_N_OP: case SUBSET2_N_OP: case DOLLAR_OP:
+    case STARTASSIGN_OP: case ENDASSIGN_OP: case SETTER_CALL_OP:
+    case GETTER_CALL_OP: case DUP2ND_OP: case SWAP_OP: case DOLLARGETS_OP:
+    case STARTSUBASSIGN_OP: case STARTSUBASSIGN_N_OP: case DFLTSUBASSIGN_OP:
+    case STARTSUBASSIGN2_OP: case STARTSUBASSIGN2_N_OP: case DFLTSUBASSIGN2_OP:
+    case VECSUBASSIGN_OP: case MATSUBASSIGN_OP: case SUBASSIGN_N_OP:
+    case VECSUBASSIGN2_OP: case MATSUBASSIGN2_OP: case SUBASSIGN2_N_OP:
         return TRUE;
     default:
         return FALSE;
@@ -8451,12 +8470,12 @@ static SEXP bcEval_loop(struct bcEval_locals *ploc)
 	}
 	else loc.cell = cell;
 
-	int maybe_in_assign = ASSIGNMENT_PENDING(loc.cell);
-	SET_ASSIGNMENT_PENDING(loc.cell, TRUE);
+	int maybe_in_assign = loc.cell != R_NilValue && ASSIGNMENT_PENDING(loc.cell);
+	if (loc.cell != R_NilValue) SET_ASSIGNMENT_PENDING(loc.cell, TRUE);
 	BCNPUSH(loc.cell);
 
 	if (maybe_in_assign || MAYBE_SHARED(value))
-	    value = shallow_duplicate(value);
+	    value = assignment_copy(value, false);
 	BCNPUSH(value);
 
 	BCNDUP3RD();
@@ -8467,7 +8486,7 @@ static SEXP bcEval_loop(struct bcEval_locals *ploc)
     OP(ENDASSIGN, 1):
       {
 	SEXP lhscell = GETSTACK(-2);
-	SET_ASSIGNMENT_PENDING(lhscell, FALSE);
+	if (lhscell != R_NilValue) SET_ASSIGNMENT_PENDING(lhscell, FALSE);
 
 	int sidx = GETOP();
 	SEXP symbol = GETCONST(constants, sidx);
@@ -8540,7 +8559,7 @@ static SEXP bcEval_loop(struct bcEval_locals *ploc)
 	SEXP symbol = GETCONST(constants, GETOP());
 	SEXP x = GETSTACK(-2);
 	SEXP rhs = GETSTACK(-1);
-	MARK_ASSIGNMENT_CALL(call);
+	mark_compiled_assignment(call);
 	if (MAYBE_SHARED(x)) {
 	    x = shallow_duplicate(x);
 	    SETSTACK(-2, x);
@@ -8697,9 +8716,9 @@ static SEXP bcEval_loop(struct bcEval_locals *ploc)
 	SEXP call = GETCONST(constants, GETOP());
 	SEXP vexpr = GETCONST(constants, GETOP());
 	SEXP args, prom, last;
-	MARK_ASSIGNMENT_CALL(call);
+	mark_compiled_assignment(call);
 	if (MAYBE_SHARED(lhs)) {
-	  lhs = shallow_duplicate(lhs);
+	  lhs = assignment_copy(lhs, false);
 	  SETSTACK_BELOW_CALL_FRAME(-2, lhs);
 	  ENSURE_NAMED(lhs);
 	}

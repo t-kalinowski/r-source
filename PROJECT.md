@@ -646,8 +646,8 @@ There is no retry after an error. The bytecode binding cache can hold
 only private cells. Misses use the ordinary lexical resolver. The
 interrupt counter belongs to the invocation. Each nested body enters
 the same check, including a compiled promise. Compiled `.Call` uses
-the same registration check as expression evaluation. Keep inline
-frames and complex replacement off this path until audited.
+the same registration check as expression evaluation. Inline frames
+and nonlocal replacement still use the expression path.
 
 [live-bytecode.R](tests/native-thread/live-bytecode.R) verifies actual
 entries via `thread_info(job)[["bytecode"]]`, checks local collections
@@ -661,6 +661,15 @@ on a shared reference. Both Helgrind and Memcheck reported zero errors.
 The branch test also checks the compiled entry count for short-circuit
 evaluation including `NA` and unreachable errors. Switch offsets come
 from the read-only constant table.
+
+Compiled replacement calls refer to shared language constants.
+Neither evaluator sets the optional assignment bit on those constants
+while a direct reader can be present. Keep pending-assignment flags
+on private binding cells. A setter such as `length<-` can choose how
+much of a shared input it needs. [live-bytecode-replacement.R](tests/native-thread/live-bytecode-replacement.R)
+checks actual execution, nested updates, unchanged inputs, concurrent
+use of the same compiled body, rejected shared writes and shortening
+a million-element range. It passed both detectors.
 
 **Fixed-work comparison.** [direct-benchmark.R](tests/native-thread/direct-benchmark.R)
 runs twelve calls of 131,072 additions with an explicit weight. It uses
@@ -1025,11 +1034,11 @@ With the base representation, 8,192 and 1,000,000 labels each took
 boundary test passed both detectors.
 
 Subsets with missing or reordered indices retain the numeric source
-subset and original print settings. One representation difference in
-the 60-fit comparison comes from `drop` on a matrix product. The same
-small expression produces ordinary labels interpreted and deferred
-labels compiled on **both** builds. The direct evaluator currently
-interprets `predict.lm` because of its assignment and branch opcodes.
+subset and original print settings. In a prediction expression, `drop`
+on a matrix product produced ordinary labels interpreted and deferred
+labels compiled on both builds. With branch and replacement opcodes
+available, `predict.lm` now executes as bytecode. The 60-fit comparison
+produced identical RDS files on stock, serial and four workers.
 
 `seq.int`, `sequence` and the three replication primitives use read-only
 input pointers, including for counts and step sizes. Crossed factors
@@ -1404,6 +1413,15 @@ host a single snapshot `background(42L)` reproduces Memcheck reports
 in 150 contexts on both the review build and the current build, starting
 in libc initialization under `dlmopen`. The mixed tests are not clean
 under Memcheck. No suppression was applied to the direct tests.
+
+On Ubuntu glibc 2.39 with Helgrind 3.22, the long direct bytecode
+test also reported a condition-variable signal inside
+`__pthread_cond_wait_common` at `pthread_cond_wait.c:516`. The stack
+starts at `pthread_cond_timedwait`. An independent two-thread C loop
+with a locked signal and an already-expiring locked timed wait
+produced the same diagnostic for all 11 timeouts in 10,000 iterations.
+Keep these reports visible and distinguish them from data races or
+an unlocked application signal. Memcheck passed the bytecode test.
 
 **Build both sides together.** Changing `RLiveJob` exposed an incremental
 build bug. The worker objects knew about `Rlivecontext.h` but the session
