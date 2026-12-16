@@ -6139,7 +6139,12 @@ static int tryDispatch(char *generic, SEXP call, SEXP x, SEXP rho, SEXP *pv)
   RCNTXT cntxt;
   SEXP pargs, rho1;
   int dispatched = FALSE;
+#ifdef R_LIVE_HEAP
+  /* Dispatch uses the permanent primitive. Its base binding can change. */
+  SEXP op = R_Primitive(generic);
+#else
   SEXP op = SYMVALUE(install(generic)); /**** avoid this */
+#endif
 
   PROTECT(pargs = promiseArgs(CDR(call), rho));
   IF_PROMSXP_SET_PRVALUE(CAR(pargs), x);
@@ -6406,7 +6411,7 @@ static R_INLINE SEXP mkVector1(SEXP s)
 	    return;						\
 	case RAWSXP:						\
 	    if (i < 0 || XLENGTH(vec) <= i) break;		\
-	    SETSTACK_PTR(sv, ScalarRaw(RAW(vec)[i]));		\
+	    SETSTACK_PTR(sv, ScalarRaw(RAW_ELT(vec, i)));	\
 	    return;						\
 	case VECSXP:						\
 	    if (i < 0 || XLENGTH(vec) <= i) break;		\
@@ -6420,10 +6425,16 @@ static R_INLINE SEXP mkVector1(SEXP s)
 	}							\
     } while (0)
 
-#define FAST_VECELT_OK(vec) \
-    (ATTRIB(vec) == R_NilValue ||		\
-     (TAG(ATTRIB(vec)) == R_DimSymbol &&	\
-      CDR(ATTRIB(vec)) == R_NilValue))
+static R_INLINE int FAST_VECELT_OK(SEXP vec)
+{
+#ifdef R_LIVE_HEAP
+    /* The slow path handles environments. A shared reference's attribute
+       list can change concurrently, even if the object is rooted. */
+    if (live_reference(vec)) return FALSE;
+#endif
+    return ATTRIB(vec) == R_NilValue ||
+        (TAG(ATTRIB(vec)) == R_DimSymbol && CDR(ATTRIB(vec)) == R_NilValue);
+}
 
 static R_INLINE void VECSUBSET_PTR(SEXP vec, R_bcstack_t *si,
 				   R_bcstack_t *sv, SEXP rho,
@@ -6483,6 +6494,9 @@ static R_INLINE void VECSUBSET_PTR(SEXP vec, R_bcstack_t *si,
 
 static R_INLINE SEXP getMatrixDim(SEXP mat)
 {
+#ifdef R_LIVE_HEAP
+    if (live_reference(mat)) return R_NilValue;
+#endif
     SEXP attr = ATTRIB(mat);
     /* look for the common case of 'dim' as the only attribute first */
     SEXP dim = TAG(attr) == R_DimSymbol ? CAR(attr) :
@@ -6494,6 +6508,9 @@ static R_INLINE SEXP getMatrixDim(SEXP mat)
 
 static R_INLINE SEXP getArrayDim(SEXP mat)
 {
+#ifdef R_LIVE_HEAP
+    if (live_reference(mat)) return R_NilValue;
+#endif
     SEXP attr = ATTRIB(mat);
     /* look for the common case of 'dim' as the only attribute first */
     SEXP dim = TAG(attr) == R_DimSymbol ? CAR(attr) :
@@ -7289,6 +7306,11 @@ static Rboolean live_instruction(int op)
     case DDVAL_OP: case PUSHARG_OP: case PUSHCONSTARG_OP: case PUSHNULLARG_OP:
     case PUSHTRUEARG_OP: case PUSHFALSEARG_OP: case CALL_OP:
     case CALLBUILTIN_OP: case CALLSPECIAL_OP: case DOTCALL_OP:
+    case STARTSUBSET_OP: case DFLTSUBSET_OP: case STARTSUBSET_N_OP:
+    case STARTSUBSET2_OP: case DFLTSUBSET2_OP: case STARTSUBSET2_N_OP:
+    case GETVAR_MISSOK_OP: case DDVAL_MISSOK_OP:
+    case VECSUBSET_OP: case VECSUBSET2_OP: case MATSUBSET_OP: case MATSUBSET2_OP:
+    case SUBSET_N_OP: case SUBSET2_N_OP: case DOLLAR_OP:
         return TRUE;
     default:
         return FALSE;

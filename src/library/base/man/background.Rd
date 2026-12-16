@@ -106,7 +106,7 @@ Indexing a compact range does not expand it in the session. An operation
 requiring contiguous data can allocate a private buffer for the job.
 The session defers automatic compilation of uncompiled closures while
 direct jobs are outstanding. Existing compiled code can still run.
-The worker uses bytecode for supported arithmetic and control flow.
+The worker uses bytecode for supported arithmetic, calls, indexing and control flow.
 It evaluates the stored expression for a body containing other instructions.
 The choice is made before that body begins execution.
 During a native callback the runtime parks direct readers. A callback

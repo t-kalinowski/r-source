@@ -36,6 +36,48 @@ for (job in jobs)
               thread_info(job)[["collections"]] > 0)
 stopifnot(identical(input, rep(1.25, 65536L)))
 
+# Scalar indexing is common on the innermost path of an R loop. Exercise
+# the compiled opcodes on both new lists and values in a shared list.
+take <- compile(function(x, n) {
+    total <- 0
+    for (i in seq_len(n)) {
+        z <- list(i, x[[1L]])
+        total <- total + z[[1L]] + z[[2L]][i]
+    }
+    total
+})
+values <- list(1:32768)
+jobs <- lapply(1:3, function(i) background(take, values, 32768L))
+invisible(gc())
+for (job in jobs)
+    stopifnot(identical(wait(job), take(values, 32768L)),
+              thread_info(job)[["bytecode"]] == 1,
+              thread_info(job)[["collections"]] > 0)
+
+pick <- compile(function(x, d, a, e) {
+    list(x$name, x[2L], x[[1L]], d[2L, 1L], d[[2L, 2L]],
+         d[, 2L, drop = FALSE], a[1L, 2L, 2L], a[[2L, 1L, 1L]],
+         e$item, e[["item"]])
+})
+x <- list(name = as.raw(1:4), value = 2L)
+d <- matrix(1:6, nrow = 2L)
+a <- array(1:8, c(2L, 2L, 2L))
+e <- new.env(parent = emptyenv())
+e$item <- 15L
+job <- background(pick, x, d, a, e)
+stopifnot(identical(wait(job), pick(x, d, a, e)), thread_info(job)[["bytecode"]] == 1)
+index <- compile(function(x, i, ...) list(x[i, ], x[, ..1]))
+job <- background(index, d, i = 1L, 2L)
+stopifnot(identical(wait(job), index(d, i = 1L, 2L)), thread_info(job)[["bytecode"]] == 1)
+
+`[.adjust` <- function(x, i) i + 10L
+`[[.adjust` <- function(x, i) i + 20L
+`$.adjust` <- function(x, name) 30L
+dispatch <- compile(function(x) list(x[1L], x[[2L]], x$value))
+obj <- structure(1:3, class = "adjust")
+job <- background(dispatch, obj)
+stopifnot(identical(wait(job), dispatch(obj)), thread_info(job)[["bytecode"]] > 0)
+
 # Each invocation can call a nested compiled body repeatedly. Named
 # arguments stay lazy, including the rejected primitive in the unused one.
 step <- compile(function(weight, unused) weight + 1)

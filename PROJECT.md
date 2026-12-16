@@ -421,12 +421,13 @@ The invocation roots each translation alongside its source body.
 
 The worker checks the whole stream before executing its first instruction.
 Arithmetic, simple control flow, binding reads, ordinary assignments,
-closure construction, variadic calls and primitive calls through
+indexing, closure construction, variadic calls and primitive calls through
 `PRIMFUN` are eligible. Other bodies use their R expression on the worker.
 There is no retry after an error. The bytecode binding cache can hold
 only private cells. Misses use the ordinary lexical resolver. The
 interrupt counter belongs to the invocation. Each nested body enters
-the same check, including a compiled promise. Keep native calls, inline
+the same check, including a compiled promise. Compiled `.Call` uses
+the same registration check as expression evaluation. Keep inline
 frames and complex replacement off this path until audited.
 
 [live-bytecode.R](tests/native-thread/live-bytecode.R) verifies actual
@@ -434,8 +435,10 @@ entries via `thread_info(job)[["bytecode"]]`, checks local collections
 under vector arithmetic, tests shared writes and cancels a compiled loop.
 It also runs 12,000 nested compiled calls, forwards named arguments
 and verifies that a forbidden call in an unused argument is never
-forced. Both Helgrind and Memcheck reported zero errors on the
-expanded test.
+forced. One `[[` previously took an allocation loop out of bytecode.
+The test now covers vectors, matrices, arrays, environments, dots as
+indices and S3 indexing. Only the session can examine mutable attributes
+on a shared reference. Both Helgrind and Memcheck reported zero errors.
 
 **Fixed-work comparison.** [direct-benchmark.R](tests/native-thread/direct-benchmark.R)
 runs twelve calls of 131,072 additions with an explicit weight. It uses
