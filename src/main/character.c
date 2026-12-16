@@ -97,8 +97,6 @@ abbreviate chartr make.names strtrim tolower toupper give error.
 static R_StringBuffer cbuff = {NULL, 0, MAXELTSIZE};
 #endif
 
-static int int_max = INT_MAX;
-
 /* Functions to perform analogues of the standard C string library. */
 /* Most are vectorized */
 
@@ -441,19 +439,11 @@ do_substr(SEXP call, SEXP op, SEXP args, SEXP env)
 	    (so != R_NilValue && (!isInteger(so) || l == 0)))
 	    error(_("invalid substring arguments"));
 
-	int *starts = INTEGER(sa), *stops = NULL;
-	if (so == R_NilValue) {
-	    stops = &int_max;
-	    l = 1;
-	} else { // as.integer(.) in R
-	    stops = INTEGER(so);
-	}
-
 	SEXP lastel = NULL;
 	for (R_xlen_t i = 0; i < len; i++) {
 
-	    int start = starts[i % k],
-		stop  = stops [i % l];
+	    int start = INTEGER_ELT(sa, i % k),
+		stop  = so == R_NilValue ? INT_MAX : INTEGER_ELT(so, i % l);
 	    SEXP el = STRING_ELT(x,i);
 	    if (el == NA_STRING || start == NA_INTEGER || stop == NA_INTEGER) {
 		SET_STRING_ELT(s, i, NA_STRING);
@@ -664,14 +654,6 @@ do_substrgets(SEXP call, SEXP op, SEXP args, SEXP env)
 	    (so != R_NilValue && (!isInteger(so) || l == 0)))
 	    error(_("invalid substring arguments"));
 
-	int *starts = INTEGER(sa), *stops = NULL;
-	if (so == R_NilValue) {
-	    stops = &int_max;
-	    l = 1;
-	} else {
-	    stops = INTEGER(so);
-	}
-
 	SEXP value = CADDDR(args);
 	int v = LENGTH(value);
 	if (!isString(value) || v == 0)
@@ -680,8 +662,8 @@ do_substrgets(SEXP call, SEXP op, SEXP args, SEXP env)
 	void* vmax = vmaxget();
 	for (R_xlen_t i = 0; i < len; i++) {
 
-	    int start = starts[i % k],
-		stop  = stops [i % l];
+	    int start = INTEGER_ELT(sa, i % k),
+		stop  = so == R_NilValue ? INT_MAX : INTEGER_ELT(so, i % l);
 	    SEXP el = STRING_ELT(x, i);
 	    SEXP v_el = STRING_ELT(value, i % v);
 	    if (el == NA_STRING || v_el == NA_STRING ||
@@ -1224,14 +1206,15 @@ struct wtr_spec {
     } u;
 };
 
-static void
-wtr_build_spec(const wchar_t *s, struct wtr_spec *trs) {
+static struct wtr_spec *
+wtr_build_spec(const wchar_t *s) {
     int i, len = (int) wcslen(s);
-    struct wtr_spec *This, *_new;
-
-    This = trs;
+    /* At most one entry per input character. Let R unwind the entire
+       table on an invalid range or a short replacement. */
+    struct wtr_spec head = {0}, *This = &head, *_new;
+    struct wtr_spec *next = (struct wtr_spec *) R_alloc(len, sizeof(*next));
     for (i = 0; i < len - 2; ) {
-	_new = R_Calloc(1, struct wtr_spec);
+	_new = next++;
 	_new->next = NULL;
 	if (s[i + 1] == L'-') {
 	    _new->type = WTR_RANGE;
@@ -1249,23 +1232,13 @@ wtr_build_spec(const wchar_t *s, struct wtr_spec *trs) {
 	This = This->next = _new;
     }
     for ( ; i < len; i++) {
-	_new = R_Calloc(1, struct wtr_spec);
+	_new = next++;
 	_new->next = NULL;
 	_new->type = WTR_CHAR;
 	_new->u.c = s[i];
 	This = This->next = _new;
     }
-}
-
-static void
-wtr_free_spec(struct wtr_spec *trs) {
-    struct wtr_spec *This, *next;
-    This = trs;
-    while(This) {
-	next = This->next;
-	R_Free(This);
-	This = next;
-    }
+    return head.next;
 }
 
 static wchar_t
@@ -1310,14 +1283,15 @@ struct tr_spec {
     } u;
 };
 
-static void
-tr_build_spec(const char *s, struct tr_spec *trs) {
+static struct tr_spec *
+tr_build_spec(const char *s) {
     int i, len = (int) strlen(s);
-    struct tr_spec *This, *_new;
-
-    This = trs;
+    /* At most one entry per input character. Let R unwind the entire
+       table on an invalid range or a short replacement. */
+    struct tr_spec head = {0}, *This = &head, *_new;
+    struct tr_spec *next = (struct tr_spec *) R_alloc(len, sizeof(*next));
     for (i = 0; i < len - 2; ) {
-	_new = R_Calloc(1, struct tr_spec);
+	_new = next++;
 	_new->next = NULL;
 	if (s[i + 1] == '-') {
 	    _new->type = TR_RANGE;
@@ -1335,23 +1309,13 @@ tr_build_spec(const char *s, struct tr_spec *trs) {
 	This = This->next = _new;
     }
     for ( ; i < len; i++) {
-	_new = R_Calloc(1, struct tr_spec);
+	_new = next++;
 	_new->next = NULL;
 	_new->type = TR_CHAR;
 	_new->u.c = s[i];
 	This = This->next = _new;
     }
-}
-
-static void
-tr_free_spec(struct tr_spec *trs) {
-    struct tr_spec *This, *next;
-    This = trs;
-    while(This) {
-	next = This->next;
-	R_Free(This);
-	This = next;
-    }
+    return head.next;
 }
 
 static unsigned char
@@ -1494,21 +1458,8 @@ attribute_hidden SEXP do_chartr(SEXP call, SEXP op, SEXP args, SEXP env)
     if (mbcslocale || use_WC == TRUE) {
 	int j, nb, nc;
 	xtable_t *xtable, *tbl;
-	int xtable_cnt;
-	struct wtr_spec *trs_cnt, **trs_cnt_ptr;
 	wchar_t c_old, c_new, *wc;
 	const char *xi, *s;
-	struct wtr_spec *trs_old, **trs_old_ptr;
-	struct wtr_spec *trs_new, **trs_new_ptr;
-
-	/* Initialize the old and new wtr_spec lists. */
-	trs_old = R_Calloc(1, struct wtr_spec);
-	trs_old->type = WTR_INIT;
-	trs_old->next = NULL;
-	trs_new = R_Calloc(1, struct wtr_spec);
-	trs_new->type = WTR_INIT;
-	trs_new->next = NULL;
-	/* Build the old and new wtr_spec lists. */
 	if (use_WC && IS_UTF8(STRING_ELT(old, 0))) {
 	    s = CHAR(STRING_ELT(old, 0));
 	    nc = (int) utf8towcs(NULL, s, 0);
@@ -1528,11 +1479,7 @@ attribute_hidden SEXP do_chartr(SEXP call, SEXP op, SEXP args, SEXP env)
 	    wc = (wchar_t *) R_AllocStringBuffer((nc+1)*sizeof(wchar_t), &cbuff);
 	    mbstowcs(wc, s, nc + 1);
 	}
-	wtr_build_spec(wc, trs_old);
-	trs_cnt = R_Calloc(1, struct wtr_spec);
-	trs_cnt->type = WTR_INIT;
-	trs_cnt->next = NULL;
-	wtr_build_spec(wc, trs_cnt); /* use count only */
+	struct wtr_spec *trs_old = wtr_build_spec(wc);
 
 	if (use_WC && IS_UTF8(STRING_ELT(_new, 0))) {
 	    s = CHAR(STRING_ELT(_new, 0));
@@ -1553,27 +1500,20 @@ attribute_hidden SEXP do_chartr(SEXP call, SEXP op, SEXP args, SEXP env)
 	    wc = (wchar_t *) R_AllocStringBuffer((nc+1)*sizeof(wchar_t), &cbuff);
 	    mbstowcs(wc, s, nc + 1);
 	}
-	wtr_build_spec(wc, trs_new);
+	struct wtr_spec *trs_new = wtr_build_spec(wc);
 
-	/* Initialize the pointers for walking through the old and new
-	   wtr_spec lists and retrieving the next chars from the lists.
-	*/
-
-	trs_cnt_ptr = R_Calloc(1, struct wtr_spec *);
-	*trs_cnt_ptr = trs_cnt->next;
-	for (xtable_cnt = 0 ; wtr_get_next_char_from_spec(trs_cnt_ptr);
-	      xtable_cnt++) ;
-	wtr_free_spec(trs_cnt);
-	R_Free(trs_cnt_ptr);
-	xtable = (xtable_t *) R_alloc(xtable_cnt+1, sizeof(xtable_t));
-
-	trs_old_ptr = R_Calloc(1, struct wtr_spec *);
-	*trs_old_ptr = trs_old->next;
-	trs_new_ptr = R_Calloc(1, struct wtr_spec *);
-	*trs_new_ptr = trs_new->next;
+	int xtable_cnt = 0;
+	for (struct wtr_spec *p = trs_old; p; p = p->next) {
+	    unsigned int count = p->type == WTR_CHAR ? 1 :
+		(unsigned int) p->u.r.last - (unsigned int) p->u.r.first + 1;
+	    if (count > (unsigned int) (INT_MAX - xtable_cnt))
+		error(_("translation table is too large"));
+	    xtable_cnt += (int) count;
+	}
+	xtable = (xtable_t *) R_alloc((size_t)xtable_cnt + 1, sizeof(xtable_t));
 	for (i = 0; ; i++) {
-	    c_old = wtr_get_next_char_from_spec(trs_old_ptr);
-	    c_new = wtr_get_next_char_from_spec(trs_new_ptr);
+	    c_old = wtr_get_next_char_from_spec(&trs_old);
+	    c_new = wtr_get_next_char_from_spec(&trs_new);
 	    if (c_old == '\0')
 		break;
 	    else if (c_new == '\0')
@@ -1583,11 +1523,6 @@ attribute_hidden SEXP do_chartr(SEXP call, SEXP op, SEXP args, SEXP env)
 		xtable[i].c_new = c_new;
 	    }
 	}
-
-	/* Free the memory occupied by the wtr_spec lists. */
-	wtr_free_spec(trs_old);
-	wtr_free_spec(trs_new);
-	R_Free(trs_old_ptr); R_Free(trs_new_ptr);
 
 	ISORT(xtable, xtable_cnt, xtable_t , xtable_comp);
 	COMPRESS(xtable, &xtable_cnt, xtable_t, xtable_comp);
@@ -1638,32 +1573,14 @@ attribute_hidden SEXP do_chartr(SEXP call, SEXP op, SEXP args, SEXP env)
 	R_FreeStringBufferL(&cbuff);
     } else {
 	unsigned char xtable[UCHAR_MAX + 1], *p, c_old, c_new;
-	struct tr_spec *trs_old, **trs_old_ptr;
-	struct tr_spec *trs_new, **trs_new_ptr;
-
 	for (unsigned int ii = 0; ii <= UCHAR_MAX; ii++)
 	    xtable[ii] = (unsigned char) ii;
 
-	/* Initialize the old and new tr_spec lists. */
-	trs_old = R_Calloc(1, struct tr_spec);
-	trs_old->type = TR_INIT;
-	trs_old->next = NULL;
-	trs_new = R_Calloc(1, struct tr_spec);
-	trs_new->type = TR_INIT;
-	trs_new->next = NULL;
-	/* Build the old and new tr_spec lists. */
-	tr_build_spec(translateChar(STRING_ELT(old, 0)), trs_old);
-	tr_build_spec(translateChar(STRING_ELT(_new, 0)), trs_new);
-	/* Initialize the pointers for walking through the old and new
-	   tr_spec lists and retrieving the next chars from the lists.
-	*/
-	trs_old_ptr = R_Calloc(1, struct tr_spec *);
-	*trs_old_ptr = trs_old->next;
-	trs_new_ptr = R_Calloc(1, struct tr_spec *);
-	*trs_new_ptr = trs_new->next;
+	struct tr_spec *trs_old = tr_build_spec(translateChar(STRING_ELT(old, 0)));
+	struct tr_spec *trs_new = tr_build_spec(translateChar(STRING_ELT(_new, 0)));
 	for (;;) {
-	    c_old = tr_get_next_char_from_spec(trs_old_ptr);
-	    c_new = tr_get_next_char_from_spec(trs_new_ptr);
+	    c_old = tr_get_next_char_from_spec(&trs_old);
+	    c_new = tr_get_next_char_from_spec(&trs_new);
 	    if (c_old == '\0')
 		break;
 	    else if (c_new == '\0')
@@ -1671,10 +1588,6 @@ attribute_hidden SEXP do_chartr(SEXP call, SEXP op, SEXP args, SEXP env)
 	    else
 		xtable[c_old] = c_new;
 	}
-	/* Free the memory occupied by the tr_spec lists. */
-	tr_free_spec(trs_old);
-	tr_free_spec(trs_new);
-	R_Free(trs_old_ptr); R_Free(trs_new_ptr);
 
 	n = LENGTH(x);
 	PROTECT(y = allocVector(STRSXP, n));
@@ -1724,17 +1637,18 @@ attribute_hidden SEXP do_strtrim(SEXP call, SEXP op, SEXP args, SEXP env)
 	nw = LENGTH(width);
 	if (!nw || (nw < len && len % nw))
 	    error(_("invalid '%s' argument"), "width");
-	for (i = 0; i < nw; i++)
-	    if (INTEGER(width)[i] == NA_INTEGER ||
-		INTEGER(width)[i] < 0)
+	for (i = 0; i < nw; i++) {
+	    int value = INTEGER_ELT(width, i);
+	    if (value == NA_INTEGER || value < 0)
 		error(_("invalid '%s' argument"), "width");
+	}
 	vmax = vmaxget();
 	for (i = 0; i < len; i++) {
 	    if (STRING_ELT(x, i) == NA_STRING) {
 		SET_STRING_ELT(s, i, STRING_ELT(x, i));
 		continue;
 	    }
-	    w = INTEGER(width)[i % nw];
+	    w = INTEGER_ELT(width, i % nw);
 	    // FIXME: this could do a better job with UTF-8 or Latin-1 input
 	    This = translateChar(STRING_ELT(x, i));
 	    nc = (int) strlen(This);
@@ -1795,7 +1709,7 @@ attribute_hidden SEXP do_strtoi(SEXP call, SEXP op, SEXP args, SEXP env)
 
     if(!isInteger(b) || (LENGTH(b) < 1))
 	error(_("invalid '%s' argument"), "base");
-    base = INTEGER(b)[0];
+    base = INTEGER_ELT(b, 0);
     if((base != 0) && ((base < 2) || (base > 36)))
 	error(_("invalid '%s' argument"), "base");
 
@@ -1852,7 +1766,7 @@ attribute_hidden SEXP do_strrep(SEXP call, SEXP op, SEXP args, SEXP env)
     is = ix = in = 0;
     for(; is < ns; is++) {
 	el = STRING_ELT(x, ix);
-	ni = INTEGER(n)[in];
+	ni = INTEGER_ELT(n, in);
 	if((el == NA_STRING) || (ni == NA_INTEGER)) {
 	    SET_STRING_ELT(s, is, NA_STRING);
 	} else {

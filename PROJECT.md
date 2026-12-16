@@ -523,6 +523,15 @@ segment to 80 bytes on the test build. The expanded formatting test
 passed both detectors, including Unicode widths, compact inputs and
 two concurrent decimal marks.
 
+[live-character.R](tests/native-thread/live-character.R) extends this to
+substrings, replacement, case conversion, trimming, repetition and
+`chartr`. Read only the requested indices of compact arguments. After
+225 caught translation errors, Memcheck reported 14,392 bytes directly
+and 16,200 indirectly lost. Translation specifications now use one
+`R_alloc` block each, with cursors on the stack. The error loop passes
+with zero definite leaks and Helgrind reports no errors. In the session,
+800 seeded cases in UTF-8 and C locales matched stock byte for byte.
+
 [live-messages.R](tests/native-thread/live-messages.R) also caught
 an indirect call into the session allocator. `inherits()` used the parser's
 `mkFalse` to allocate a logical scalar. Helgrind showed conflicts on
