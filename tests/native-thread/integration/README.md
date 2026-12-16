@@ -1,12 +1,14 @@
 # Shiny and Plumber spike
 
 Apply these patches to the indicated package revisions. The adapters accept
-a `background(expr, shared = FALSE)` return value in a Shiny `ExtendedTask`,
-a renderer such as `renderText()`, or a Plumber handler or hook.
+direct calls such as `background(f, x)` and detached expressions such as
+`background(expr, shared = FALSE)` in a Shiny `ExtendedTask`, a renderer
+such as `renderText()`, or a Plumber handler or hook.
 Each adapter groups pending futures in a
 `thread_events()` set and registers one `later::later_fd()` watcher per
 active loop (later >= 1.4.0). The set retains each future and its promise
 callbacks until completion. The main thread resolves or rejects the promises.
+Direct work requires the [blocking-wait patch](later.patch) for later 1.4.8.
 Only pass plain inputs to the computation. Access request, session and
 reactive objects on the main thread.
 
@@ -36,6 +38,17 @@ owns the pause. Report that error to the caller. See the stock-built
 
 ## Reuse a dataset across requests
 
+With the patched loop a handler can read the session's original vector.
+Only the supplied index is evaluated in the handler.
+
+```r
+rows <- rep(c(1, 3, 5, 7), 262144L)
+read_row <- function(i) rows[[i]]
+api <- plumber::pr() |>
+    plumber::pr_get("/row", function(i) background(read_row, as.integer(i)))
+```
+
+The detached path also supports reusing one dataset.
 Submit a detached snapshot once at startup and retain the future. A request
 can depend on that future without copying the dataset into its own snapshot.
 The scheduler waits for all inputs before assigning the request to a worker.
@@ -58,6 +71,7 @@ Use an `ExtendedTask` to keep that session responsive during the calculation.
 
 From the R source root, with the package sources and dependencies available,
 set `SHINY` and `PLUMBER` to clean checkouts of the indicated revisions,
+`LATER` to the unpacked 1.4.8 sources,
 `UPSTREAM` and `CANDIDATE` to the two R build directories, and `R_LIBS` to
 a private installation directory.
 
@@ -65,14 +79,18 @@ a private installation directory.
 # rstudio/shiny   44441410d0ba7898a7131e5b5d381773a53e09e6
 # rstudio/plumber 393920505f289f914150d57e06d97347556a55dc
 dir=$PWD/tests/native-thread/integration
+git -C "$LATER" apply "$dir/later.patch"
 git -C "$SHINY" apply "$dir/shiny.patch"
 git -C "$PLUMBER" apply "$dir/plumber.patch"
-"$UPSTREAM/bin/R" CMD INSTALL -l "$R_LIBS" "$SHINY" "$PLUMBER"
+"$UPSTREAM/bin/R" CMD INSTALL -l "$R_LIBS" "$LATER" "$SHINY" "$PLUMBER"
+timeout 25 "$CANDIDATE/bin/Rscript" --vanilla "$dir/direct-loop.R"
 timeout 45 python3 "$dir/loopback.py" "$CANDIDATE/bin/Rscript"
 ```
 
-The server snapshots an 8 MiB vector, overwrites the original and collects it.
-The driver keeps one HTTP request open until cancellation. It sends 12
+The server keeps an 8 MiB vector and creates a detached snapshot of it.
+The driver keeps one HTTP request open until cancellation. It submits 32
+direct jobs and direct response hooks reading the shared vector and
+checks that none of those jobs took a snapshot. It then sends 12
 bursts of 32 requests to the same server. Each burst starts with every
 worker occupied. A control request verifies 102 pending jobs and exactly
 8 MiB in detached buffers before it releases three workers. They run a

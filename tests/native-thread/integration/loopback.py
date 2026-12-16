@@ -52,6 +52,9 @@ def main(rscript: str) -> None:
             assert server.stdout.readline().strip() == "SHINY"
             square = response(request(port, "/square?n=7"))
             assert square == {"pid": int(pid), "value": 49}, square
+            direct = {i: request(port, f"/live?id={i}") for i in range(1, 33)}
+            for i, client in reversed(direct.items()):
+                assert response(client) == {"id": i, "total": 2 * i, "via_hook": i + 1}
             size = 32
             for start in range(1, 385, size):
                 burst(server, port, int(pid), start, size)
@@ -62,7 +65,7 @@ def main(rscript: str) -> None:
         finally:
             if server.poll() is None:
                 server.kill()
-    print("PASS 384 HTTP jobs, hooks, Shiny tasks and renderers, one 8 MiB snapshot,"
+    print("PASS 32 direct and 384 snapshot HTTP jobs, hooks, Shiny tasks and renderers, one 8 MiB snapshot,"
           " errors and cancellation")
 
 

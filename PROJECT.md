@@ -680,6 +680,17 @@ that callback. Preserving rooted values across the pause reduced this
 to 116–130 registrations in five runs. The fixture now compares lookup
 counts with and without a blocking host and gets the same count.
 
+Both [package patches](tests/native-thread/integration/README.md)
+now watch the pool and completion descriptors with one registration per
+active loop. Their new blocking tests timed out with a completion-only
+watcher. They pass after servicing the pool first. Local fork commits
+are `3cebaad0` in Shiny and `b57eff5` in Plumber. Reapplying the
+patches to the listed parent revisions reproduced the changed files.
+Stock R built later, Shiny and Plumber in a private library. The native
+test files for both packages and Shiny's skill tests pass. The loopback
+server completed 32 direct HTTP jobs plus their direct hooks, 384
+snapshot requests, reactive rendering, cancellation and error responses.
+
 ## Where to resume
 
 During the design review I ran both R examples and all nine

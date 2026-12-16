@@ -5,6 +5,7 @@ options(threads = 4L)
 # Take one detached snapshot for the server. Requests depend on this
 # immutable result, even when they arrive from an unaudited native callback.
 rows <- seq_len(1024^2) + 0
+live_rows <- rows
 dataset <- background(rows, shared = FALSE)
 rows[] <- -1
 rm(rows)
@@ -15,6 +16,17 @@ remaining <- 0L
 shiny_input <- NULL
 rendered <- NULL
 done <- FALSE
+compute <- function(i) list(id = i, total = live_rows[[i]] * 2)
+annotate <- function(x) {
+    x$via_hook <- live_rows[[x$id]] + 1
+    x
+}
+direct <- function(fun, x) {
+    f <- background(fun, x)
+    stopifnot(thread_info(f)[["direct"]] == 1,
+              thread_info(f)[["input_snapshot_bytes"]] == 0)
+    f
+}
 task <- ExtendedTask$new(function(n) {
     background(list(pid = Sys.getpid(), value = n * as.integer(wait(dataset)[n])),
                shared = FALSE)
@@ -26,6 +38,7 @@ text <- renderText({
 api <- pr() |>
     pr_set_serializer(serializer_json(auto_unbox = TRUE)) |>
     pr_hook("preserialize", function(value) {
+        if (is.list(value) && !is.null(value$total)) return(direct(annotate, value))
         if (!is.list(value) || is.null(value$id) || is.null(value$value))
             return(value)
         background({
@@ -43,6 +56,7 @@ api <- pr() |>
     pr_get("/square", function(n) {
         background(list(pid = Sys.getpid(), value = as.integer(n)^2), shared = FALSE)
     }) |>
+    pr_get("/live", function(id) direct(compute, as.integer(id))) |>
     pr_get("/hold", function(n, start) {
         stopifnot(is.null(blockers), is.null(shiny_input), !resolved(slow))
         blockers <<- lapply(1:3, function(i) background(repeat {}, shared = FALSE))
