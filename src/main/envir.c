@@ -1098,7 +1098,18 @@ attribute_hidden void R_live_resolve(void *data)
         job->value = value;
         return;
     }
-    if (job->mode == LIVE_PARENT) value = ENCLOS(job->env);
+    if (job->mode == LIVE_FRAME_SIZE || job->mode == LIVE_FRAME_NAMES) {
+        if (IS_USER_DATABASE(job->env)) {
+            job->failure = "cannot enumerate a user database";
+            return;
+        }
+        value = job->mode == LIVE_FRAME_SIZE ? ScalarReal((double) xlength(job->env)) :
+            R_lsInternal3(job->env, TRUE, FALSE);
+    }
+    else if (job->mode == LIVE_S4)
+        value = IS_S4_OBJECT(job->env) ? R_TrueValue : R_FalseValue;
+    else if (job->mode == LIVE_PARENT) value = ENCLOS(job->env);
+    else if (job->mode == LIVE_ATTRIBUTES) value = R_getAttributes(job->env);
     else if (job->mode == LIVE_ATTRIBUTE) value = getAttrib(job->env, symbol);
     else if (job->mode == LIVE_PROMISE) {
         if (!PROMISE_IS_EVALUATED(job->env)) {
@@ -3586,8 +3597,11 @@ attribute_hidden SEXP do_ls(SEXP call, SEXP op, SEXP args, SEXP rho)
 SEXP R_lsInternal3(SEXP env, Rboolean all, Rboolean sorted)
 {
 #ifdef R_LIVE_HEAP
-    if (R_LIVE_FOREIGN(env))
-        R_live_fail("cannot enumerate a shared environment");
+    if (R_LIVE_FOREIGN(env)) {
+        if (TYPEOF(env) != ENVSXP || !all || sorted)
+            R_live_fail("unsupported shared frame enumeration");
+        return R_live_lookup(env, R_NilValue, LIVE_FRAME_NAMES);
+    }
 #endif
     if(IS_USER_DATABASE(env)) {
 	R_ObjectTable *tb = (R_ObjectTable*)
@@ -3820,10 +3834,22 @@ attribute_hidden SEXP do_eapply(SEXP call, SEXP op, SEXP args, SEXP rho)
     return(ans);
 }
 
+/* A shared hash table can grow and relink its entries. Even length()
+   must leave traversal to the owner. */
+#ifdef R_LIVE_HEAP
+#define SHARED_FRAME_SIZE(rho, type) do { \
+    if (R_LIVE_FOREIGN(rho)) \
+        return (type) REAL_ELT(R_live_lookup(rho, R_NilValue, LIVE_FRAME_SIZE), 0); \
+} while (0)
+#else
+#define SHARED_FRAME_SIZE(rho, type) ((void)0)
+#endif
+
 /* Leaks out via inlining in ../library/tools/src/ */
 #define R_ENVLENGTH(NAME_, LENGTH_FN_, TYPE_)				\
 TYPE_ NAME_(SEXP rho)							\
 {									\
+    SHARED_FRAME_SIZE(rho, TYPE_);					\
     if(IS_USER_DATABASE(rho)) {						\
 	R_ObjectTable *tb = (R_ObjectTable*) R_ExternalPtrAddr(HASHTAB(rho)); \
 	return LENGTH_FN_(thread_udb_objects(tb->objects, tb));				\

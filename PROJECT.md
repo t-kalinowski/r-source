@@ -498,6 +498,14 @@ For each remaining mutation, fix it where the write originates.
 * The session alone handles binding flags, environment caches and
   promise state. Worker code must avoid even incidental reads of those
   mutable flags on foreign objects.
+* [live-references.R](tests/native-thread/live-references.R) changes the
+  class of an environment while growing its hash table. Helgrind found
+  1,112 conflicting accesses in 24 contexts. The worker asked for the
+  length by following mutable hash chains. The session changed the
+  object bit in the byte containing the type. The session now measures
+  shared frames, reads their S4 flags and parks readers for a change
+  to the object bit on a reference object. The same test now reports
+  zero errors under both Helgrind and Memcheck.
 * [live-strings.R](tests/native-thread/live-strings.R) exposed two
   conflicting accesses under Helgrind. `installNoTrChar` wrote the
   hash flag while `Seql` read encoding flags from the same byte.
@@ -692,9 +700,10 @@ wrapper gets an extra reference. Worker accessors act on that payload
 and leave attributes on the original object. A borrowed pointer keeps
 its storage rooted until the invocation ends. Both detectors pass on
 the seven base wrapper types, including a native pointer request
-before and after a worker read. `names()` can enumerate a private
-environment created with the usual `new.env()` default parent.
-Enumerating shared frames still requires session assistance and fails.
+before and after a worker read. `names()` on a private environment
+runs locally. The session enumerates shared frames and reads reference
+attributes. It returns the requested names or attributes as an ordinary
+borrowed vector, without forcing active bindings in the frame.
 
 **Session native calls.** Preserve the outermost native scope in
 [context.c](src/main/context.c), including nonlocal exits. Parking

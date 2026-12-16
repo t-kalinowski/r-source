@@ -182,8 +182,7 @@ SEXP getAttrib(SEXP vec, SEXP name)
 {
 #ifdef R_LIVE_HEAP
     /* Reference objects can change attributes without being copied. */
-    if ((TYPEOF(vec) == ENVSXP || TYPEOF(vec) == EXTPTRSXP || TYPEOF(vec) == WEAKREFSXP)
-        && R_LIVE_FOREIGN(vec)) {
+    if (live_reference(vec) && R_LIVE_FOREIGN(vec)) {
         if (isScalarString(name)) name = installTrChar(STRING_ELT(name, 0));
         if (!isSymbol(name)) error(_("'name' is not a symbol or a scalar string"));
         return R_live_lookup(vec, name, LIVE_ATTRIBUTE);
@@ -1315,9 +1314,8 @@ SEXP dimgets(SEXP vec, SEXP val)
 SEXP R_getAttributes(SEXP x)
 {
 #ifdef R_LIVE_HEAP
-    if ((TYPEOF(x) == ENVSXP || TYPEOF(x) == EXTPTRSXP || TYPEOF(x) == WEAKREFSXP)
-        && R_LIVE_FOREIGN(x))
-        R_live_fail("cannot inspect attributes of a shared reference object");
+    if (live_reference(x) && R_LIVE_FOREIGN(x))
+        return R_live_lookup(x, R_NilValue, LIVE_ATTRIBUTES);
 #endif
     if (TYPEOF(x) == ENVSXP)
 	R_CheckStack(); /* in case attributes might lead to a cycle */

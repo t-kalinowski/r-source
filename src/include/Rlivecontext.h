@@ -8,7 +8,8 @@
 typedef enum {
     LIVE_FRAME, LIVE_VALUE, LIVE_FUNCTION, LIVE_DOTS, LIVE_PROMISE,
     LIVE_INSTALL, LIVE_STRING, LIVE_FORMALS, LIVE_RESOLVED, LIVE_STATUS, LIVE_WAIT,
-    LIVE_STORAGE, LIVE_MISSING, LIVE_PARENT, LIVE_ATTRIBUTE, LIVE_NATIVE
+    LIVE_STORAGE, LIVE_MISSING, LIVE_PARENT, LIVE_ATTRIBUTE, LIVE_NATIVE,
+    LIVE_FRAME_SIZE, LIVE_FRAME_NAMES, LIVE_ATTRIBUTES, LIVE_S4
 } RLiveLookup;
 
 #ifdef R_LIVE_OWNER
@@ -156,5 +157,38 @@ attribute_hidden SEXP R_live_intern(const char *, int, cetype_t);
 attribute_hidden void R_live_resolve(void *);
 attribute_hidden SEXP R_live_future_value(RLiveJob *);
 attribute_hidden int R_live_execute(RLiveJob *, char *, size_t);
+
+static R_INLINE int live_reference(SEXP x)
+{
+    return TYPEOF(x) == ENVSXP || TYPEOF(x) == EXTPTRSXP || TYPEOF(x) == WEAKREFSXP;
+}
+
+#ifdef R_LIVE_OWNER
+/* The object bit shares the TYPEOF byte. A reference object keeps
+   its identity across class changes, even when it has many readers. */
+static R_INLINE void live_set_object(SEXP x, int value)
+{
+    if (R_live_jobs && live_reference(x)) {
+        if (OBJECT(x) == value) return;
+        R_live_pause();
+        SET_OBJECT(x, value);
+        R_live_resume(FALSE);
+    }
+    else SET_OBJECT(x, value);
+}
+#undef SET_OBJECT
+#define SET_OBJECT(x, v) live_set_object(x, v)
+#else
+/* S4 shares gp with frame locks, binding caches and promise flags. */
+static R_INLINE int live_s4(SEXP x)
+{
+    if ((live_reference(x) || TYPEOF(x) == SYMSXP || TYPEOF(x) == PROMSXP) &&
+        R_LIVE_FOREIGN(x))
+        return R_live_lookup(x, R_NilValue, LIVE_S4) == R_TrueValue ? S4_OBJECT_MASK : 0;
+    return IS_S4_OBJECT(x);
+}
+#undef IS_S4_OBJECT
+#define IS_S4_OBJECT(x) live_s4(x)
+#endif
 
 #endif

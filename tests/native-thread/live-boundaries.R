@@ -52,9 +52,13 @@ x <- named(rep(1.5, 1000L))
 stopifnot(native_materialized(x), identical(wait(background(peek, x)), peek(x)),
           native_materialized(x))
 read_names <- function(x) names(x)
-problem <- tryCatch(wait(background(read_names, e)), error = identity)
+e$a <- 1L
+stopifnot(identical(wait(background(read_names, e)), "a"))
+add_name <- function(x) { x$b <- 2L; names(x) }
+problem <- tryCatch(wait(background(add_name, e)), error = identity)
 stopifnot(inherits(problem, "thread_error"),
-          grepl("shared environment", conditionMessage(problem), fixed = TRUE))
+          grepl("shared environment", conditionMessage(problem), fixed = TRUE),
+          identical(names(e), "a"))
 local_names <- function() {
     env <- new.env()
     env$a <- 1L
