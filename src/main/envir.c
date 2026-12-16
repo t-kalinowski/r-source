@@ -965,8 +965,8 @@ R_BindingType_t R_GetBindingType(SEXP sym, SEXP env) {
 }
 
 #ifdef R_LIVE_OWNER
-/* Count each handoff once between session collections. The collector
-   traces the actual worker roots and clears these entries. */
+/* Record each handoff once between session collections. A young pass
+   promotes these roots. A joint pass can trace live references instead. */
 static size_t borrow_slot(SEXP *table, size_t n, SEXP x)
 {
     uintptr_t key = (uintptr_t)x >> 4;

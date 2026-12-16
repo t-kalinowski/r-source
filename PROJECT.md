@@ -21,7 +21,7 @@ its own pages and gives the session those containing its result.
 | --- | --- |
 | [Protect in-place replacement](#a-counterexample-to-checking-uniqueness-only-once) | Implemented for the three default replacement operators. Other write paths still need auditing. |
 | [Reduce shared lookup costs](#lookup-design) | Implemented. The 4,096-iteration loop went from 4,101 to 22 requests and retained seven distinct roots. |
-| [Trace worker roots during shared GC](#collect-at-the-owner) | Implemented for every session collection. Workers still collect private pages independently. |
+| [Trace worker roots during shared GC](#collect-at-the-owner) | Old generations and native writers require joint tracing. Young collections can leave workers running. Workers collect private pages independently. |
 | [Run worker bytecode](#bytecode-is-a-separate-execution-path) | Implemented for arithmetic and control flow. Six workers took 6.4–7.0 ms on a loop stock R completed serially in 32.8 ms. |
 
 The key distinction is **passing a value versus looking up a name**.
@@ -462,28 +462,36 @@ consumer are both gone, discard the private pages. The orphan test runs
 ordinary R after cancellation and observes finalization without a wait
 or an event loop.
 
-**Independent session collections.** Aim to reserve the joint protocol
-for collections that touch old generations. R already promotes survivors
+**Independent session collections.** R already promotes survivors
 of a young collection. Immediately afterwards, every object a worker
 can currently reach in the session is old. How can a new session object
 become visible to a worker before the next collection?
 
 * A submission is protected by its call. A later handoff, including an
   environment lookup or an interned string, goes through the session.
-  Have the session record these pointers in a temporary root table
-  before sending them. Use C storage visited alongside `R_PreciousList`
-  to avoid a `CONS` per read.
+  The session records these pointers in a temporary root table
+  before sending them. The collector visits this C storage alongside
+  `R_PreciousList`, avoiding a `CONS` per read.
 * Below a stable aggregate the worker can follow ordinary edges. R's
   existing old-to-new barrier covers children of old objects. A mutable
   edge must be mediated by the session. If that invariant is interrupted,
   for example by an unaudited native call, require a joint collection
   before using this optimization again.
 
-For a young-only pass, visit the table and ordinary session roots, then
-clear the table after promotion. Workers can run through this pass only
-once they never touch the GC metadata being changed. Check the generation
-choice on **each** pass. `RunGenCollect` can escalate via `goto again`.
-Until these conditions are proved, coordinate every session collection.
+For a young-only pass, the session forwards table entries and clears
+the table without reading the worker's stack, job result or heap.
+Each interpreter has its own `R_in_gc`. A worker treats foreign nodes
+as reference-tracked without reading the byte that also holds the
+generation and mark bits. `R_live_prepare_gc` checks **each** pass as
+`RunGenCollect` can escalate via `goto again`. A collection inside a
+native call and the first pass after native code returns both trace the
+parked workers. Keep auditing mutable edges as more operations are admitted.
+
+[live-generations.R](tests/native-thread/live-generations.R) removes
+the only binding to a list after two readers have extracted a child.
+It checks the independent and joint counts in `thread_info()`, severs a
+different list edge in a native call, and stresses string comparison
+while the session collects unused strings.
 
 **Result handoff.** Trace from the result on the worker and drop empty
 pages. Between finishing and adoption, the worker has relinquished the
@@ -646,7 +654,8 @@ runs. Memcheck and Helgrind each reported zero errors on it.
 The publication test, scheduler, dependency, completion, event and
 shutdown tests pass. A three-worker probe with `gctorture2(10)` in the
 session retained nested lists and closures across requests and waits.
-All thirteen direct worker scripts pass with compact worker ranges.
+All fourteen direct worker scripts pass with independent young collections.
+Both Helgrind and Memcheck reported zero errors on `live-generations`.
 Memcheck reported zero errors on the expanded `live-boundaries` test.
 The full [native-thread suite](tests/native-thread/run.sh) passed all
 81 checks at `5a226e9b3d`, including the optional CRAN binary and export tests.
@@ -672,8 +681,7 @@ path, including compiled code.
    Verify the header split, shared flags and writable C statics under a
    race detector with [live-concurrent.R](tests/native-thread/live-concurrent.R).
 2. Stress the joint visitor during request handling and before adoption.
-   Audit the path to a young session object
-   before allowing the session to collect while workers run.
+   Check each new shared read against the young generation invariant.
 3. Migrate expressions, maps, dependencies and host loops
    with the [existing regression suite](tests/native-thread/README.md).
 

@@ -1,0 +1,76 @@
+library(threadpolicy)
+options(threads = 2L, warn = 2)
+invisible(compiler::enableJIT(0))
+
+# The only reference after rm() is in a worker. The session needs the
+# initial handoff for a young collection and the live roots for a full GC.
+gate <- TRUE
+fresh <- list(NULL)
+read <- function() {
+    held <- fresh[[1L]]
+    while (!gate) {}
+    held
+}
+control <- background(read)
+stopifnot(is.null(wait(control)))
+start <- function() {
+    job <- background(read)
+    while (!resolved(job) && thread_info(job)[["lookups"]] <= thread_info(control)[["lookups"]])
+        thread_poll()
+    stopifnot(!resolved(job))
+    job
+}
+invisible(gc())
+gate <- FALSE
+fresh <- list(rep(2.5, 65536L))
+jobs <- list(start(), start())
+rm(fresh)
+before <- thread_info()
+for (i in seq_len(3L)) invisible(gc(full = FALSE))
+stopifnot(isTRUE(thread_info()$young_collections > before$young_collections))
+before <- thread_info()
+invisible(gc())
+stopifnot(isTRUE(thread_info()$joint_collections > before$joint_collections))
+gate <- TRUE
+for (job in jobs) stopifnot(identical(wait(job), rep(2.5, 65536L)))
+
+# Native code can invalidate the path from a root to a young object.
+# Even a young pass must scan the stopped worker after such a callback.
+gate <- FALSE
+finalized <- FALSE
+fresh <- list(new.env(parent = emptyenv()))
+fresh[[1L]]$id <- 123L
+invisible(reg.finalizer(fresh[[1L]], function(x) finalized <<- TRUE))
+job <- start()
+native_clear_first(fresh)
+before <- thread_info()
+invisible(gc(full = FALSE))
+stopifnot(thread_info()$joint_collections > before$joint_collections,
+          !finalized, is.null(fresh[[1L]]))
+gate <- TRUE
+stopifnot(identical(wait(job)$id, 123L))
+
+# Exercise private allocation and reads of shared strings during the
+# session's marking and pruning of the CHARSXP table. Also run under Helgrind.
+compare <- compiler::cmpfun(function(x) {
+    result <- x == "other"
+    while (!gate) result <- x == "other"
+    result
+})
+labels <- paste0("live_label_", seq_len(512L))
+control <- background(compare, labels)
+expected <- wait(control)
+gate <- FALSE
+job <- background(compare, labels)
+while (!resolved(job) && thread_info(job)[["lookups"]] <= thread_info(control)[["lookups"]])
+    thread_poll()
+stopifnot(!resolved(job))
+before <- thread_info()
+for (i in 1:8) {
+    invisible(paste0(labels, i))
+    invisible(gc(full = FALSE))
+}
+gate <- TRUE
+stopifnot(thread_info()$young_collections > before$young_collections,
+          identical(wait(job), expected), !any(expected))
+cat("Young session collections, promotion and joint collection after native writes passed\n")

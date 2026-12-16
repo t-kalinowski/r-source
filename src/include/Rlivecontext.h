@@ -57,7 +57,7 @@ struct RLiveContext {
     void *bcpc;
     SEXP bcbody, translations, current, returned, source, handlers, restarts;
     int bccount;
-    int depth, limit, keep, bcactive, gc_enabled, jit;
+    int depth, limit, keep, bcactive, gc_enabled, in_gc, jit;
     RLiveBinding values[32], functions[32];
     uintptr_t start, cstack, oldlimit;
     Rboolean visible, suspended;
@@ -84,6 +84,7 @@ struct RLiveContext {
 #define R_RestartStack R_LIVE_CTX(R_RestartStack, restarts)
 #define R_Visible R_LIVE_CTX(R_Visible, visible)
 #define R_GCEnabled R_LIVE_CTX(R_GCEnabled, gc_enabled)
+#define R_in_gc R_LIVE_CTX(R_in_gc, in_gc)
 #define R_interrupts_suspended R_LIVE_CTX(R_interrupts_suspended, suspended)
 #define R_CStackLimit R_LIVE_CTX(R_CStackLimit, cstack)
 #define R_OldCStackLimit R_LIVE_CTX(R_OldCStackLimit, oldlimit)
@@ -127,7 +128,8 @@ attribute_hidden int R_live_ddval(SEXP);
 
 attribute_hidden RLiveHeap *R_live_create_heap(void);
 attribute_hidden void R_live_adopt(RLiveHeap *, SEXP);
-attribute_hidden void R_live_mark_job(RLiveJob *, SEXP *);
+attribute_hidden void R_live_mark_job(RLiveJob *, SEXP *, int);
+attribute_hidden int R_live_prepare_gc(int);
 attribute_hidden void R_live_visit_roots(SEXP *);
 attribute_hidden int R_live_opcode(void *);
 attribute_hidden void R_live_init_bytecode(void);

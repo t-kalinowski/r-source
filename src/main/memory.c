@@ -1394,8 +1394,10 @@ static void live_sweep(RLiveHeap *h, int final)
 attribute_hidden void R_live_collect(void)
 {
     ++R_live->job->collections;
+    R_in_gc = TRUE;
     live_mark_roots(R_live);
     live_sweep(R_live->heap, 0);
+    R_in_gc = FALSE;
 }
 
 attribute_hidden void R_live_finish_heap(SEXP result)
@@ -1415,7 +1417,7 @@ attribute_hidden void R_live_finish_heap(SEXP result)
 #elif defined(R_LIVE_OWNER)
 /* The private pages stay in the job. Undo every temporary mark without
    walking unused pages or touching the worker's allocation lists. */
-attribute_hidden void R_live_mark_job(RLiveJob *job, SEXP *list)
+static void live_mark_parked(RLiveJob *job, SEXP *list)
 {
     RLiveHeap *h = job->heap;
     h->forwarded = list;
@@ -1425,7 +1427,18 @@ attribute_hidden void R_live_mark_job(RLiveJob *job, SEXP *list)
     for (size_t i = 0; i < h->used; ++i) UNMARK_NODE(h->work[i]);
     h->used = 0;
     h->forwarded = NULL;
+}
+
+/* Between collections a new session node reaches a worker through the
+   preserved call, another session root or an explicit handoff. Surviving
+   nodes are old after this pass. Never read worker fields on a young pass. */
+attribute_hidden void R_live_mark_job(RLiveJob *job, SEXP *list, int joint)
+{
+    if (joint && job->heap) live_mark_parked(job, list);
     if (job->count) {
+        if (!joint)
+            for (size_t i = 0; i < job->slots; i++)
+                if (job->borrowed[i]) ForwardThreadRoot(job->borrowed[i], list);
         memset(job->borrowed, 0, job->slots * sizeof(SEXP));
         job->count = 0;
     }
@@ -2077,6 +2090,9 @@ static void ForwardThreadRoot(SEXP root, SEXP *list)
 
 static int RunGenCollect(R_size_t size_needed)
 {
+#ifdef R_LIVE_OWNER
+    int paused = 0;
+#endif
     int i, gen, gens_collected;
     RCNTXT *ctxt;
     SEXP s;
@@ -2100,6 +2116,10 @@ static int RunGenCollect(R_size_t size_needed)
 
  again:
     gens_collected = num_old_gens_to_collect;
+#ifdef R_LIVE_OWNER
+    /* A young collection can escalate within this same invocation. */
+    if (R_live_jobs && !paused) paused = R_live_prepare_gc(gens_collected);
+#endif
 
 #ifndef EXPEL_OLD_TO_NEW
     /* eliminate old-to-new references in generations to collect by
@@ -2423,6 +2443,9 @@ static int RunGenCollect(R_size_t size_needed)
 	SortNodes();
 #endif
 
+#ifdef R_LIVE_OWNER
+    if (paused) R_live_resume(FALSE);
+#endif
     return gens_collected;
 }
 
@@ -3728,17 +3751,11 @@ static void R_gc_internal(R_size_t size_needed)
     R_V_maxused = R_MAX(R_V_maxused, R_VSize - VHEAP_FREE());
 
     BEGIN_SUSPEND_INTERRUPTS {
-#ifdef R_LIVE_OWNER
-        R_live_pause();
-#endif
 	R_in_gc = TRUE;
 	gc_start_timing();
 	gens_collected = RunGenCollect(size_needed);
 	gc_end_timing();
 	R_in_gc = FALSE;
-#ifdef R_LIVE_OWNER
-        R_live_resume(FALSE);
-#endif
     } END_SUSPEND_INTERRUPTS;
 
     if (R_check_constants > 2 ||

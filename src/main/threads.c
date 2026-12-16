@@ -179,6 +179,8 @@ static void future_finalizer(SEXP);
    a reader. Never hold pool_mutex over a call into the R evaluator. */
 attribute_hidden int R_live_jobs;
 static int live_readers, servicing, pause_depth;
+static int joint_required;
+static size_t young_collections, joint_collections;
 static unsigned long native_epoch;
 static atomic_int live_paused, requests_pending, publication_pending;
 static RLiveJob *requests;
@@ -671,20 +673,36 @@ attribute_hidden void R_live_resume(Rboolean mutated)
     pthread_mutex_lock(&pool_mutex);
     /* GC preserves addresses and bindings. Reentrant native code can
        change them while a reader waits for a lookup response. */
-    if (mutated) ++native_epoch;
+    if (mutated) {
+        ++native_epoch;
+        joint_required = R_live_jobs != 0;
+    }
     live_paused = 0;
     pthread_cond_broadcast(&live_wake);
     dispatch_locked();
     pthread_mutex_unlock(&pool_mutex);
 }
 
-/* Only the session adds and removes entries. Once all readers have
-   parked, the worker stacks and pending results are stable too. */
+/* An unaudited native writer can sever a path through a borrowed
+   aggregate. A joint trace restores the invariant after promotion. */
+attribute_hidden int R_live_prepare_gc(int old_generations)
+{
+    if (!old_generations && !pause_depth && !joint_required) return 0;
+    R_live_pause();
+    joint_required = 0;
+    return 1;
+}
+
+/* Only the session adds or removes tasks, records handoffs and clears
+   the pending call. It may inspect worker stacks only while paused. */
 attribute_hidden void R_live_visit_roots(SEXP *list)
 {
-    if (!pause_depth) return;
+    if (pool_pid != getpid()) return;
+    if (pause_depth) ++joint_collections;
+    else ++young_collections;
     for (RTTask *task = all_tasks; task; task = task->next)
-        if (task->live && task->live->heap) R_live_mark_job(task->live, list);
+        if (task->live && task->live->call)
+            R_live_mark_job(task->live, list, pause_depth != 0);
 }
 
 static void start_read_locked(RTTask *task)
@@ -1819,7 +1837,8 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
     }
     const char *labels[] = {"backend", "workers", "pending", "max_workers",
                            "experimental", "pinned_bytes", "detached_bytes", "live_tasks",
-                           "snapshot_bytes", "snapshot_workers"};
+                           "snapshot_bytes", "snapshot_workers",
+                           "young_collections", "joint_collections"};
     int n = (int) (sizeof(labels) / sizeof(*labels));
     SEXP result = PROTECT(allocVector(VECSXP, n));
     SEXP names = PROTECT(allocVector(STRSXP, n));
@@ -1838,6 +1857,8 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
     SET_VECTOR_ELT(result, 7, ScalarInteger(live_tasks));
     SET_VECTOR_ELT(result, 8, ScalarReal((double) R_thread_snapshot_bytes()));
     SET_VECTOR_ELT(result, 9, ScalarInteger(snapshot_count));
+    SET_VECTOR_ELT(result, 10, ScalarReal((double)young_collections));
+    SET_VECTOR_ELT(result, 11, ScalarReal((double)joint_collections));
     UNPROTECT(2);
     return result;
 }

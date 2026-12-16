@@ -262,10 +262,13 @@ typedef union { VECTOR_SEXPREC s; double align; } SEXPREC_ALIGN;
 #if defined(COMPUTE_REFCNT_VALUES)
 # ifdef R_LIVE_HEAP
 #  define REFCNT(x) (R_LIVE_FOREIGN(x) ? REFCNTMAX : (x)->sxpinfo.named)
+/* The spare bit shares a memory location with the generation and mark
+   bits. A worker never consults that byte on a session node. */
+#  define TRACKREFS(x) (R_LIVE_FOREIGN(x) || TYPEOF(x) == CLOSXP || !(x)->sxpinfo.spare)
 # else
 #  define REFCNT(x) ((x)->sxpinfo.named)
+#  define TRACKREFS(x) (TYPEOF(x) == CLOSXP ? TRUE : ! (x)->sxpinfo.spare)
 # endif
-# define TRACKREFS(x) (TYPEOF(x) == CLOSXP ? TRUE : ! (x)->sxpinfo.spare)
 #else
 # define REFCNT(x) 0
 # define TRACKREFS(x) FALSE
