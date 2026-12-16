@@ -290,7 +290,7 @@ Use ordinary R values as inputs and results. Unsupported captures can fail at su
 <details>
 <summary>Local writes and shared bindings</summary>
 
-A direct job runs in a fresh call frame over the closure's actual environment. Workers can create active and delayed bindings locally. They reject reads of shared active bindings and unforced shared user promises. They support compact integer and double sequences and base attribute wrappers over supported storage. Other shared ALTREP methods require separate review.
+A direct job runs in a fresh call frame over the closure's actual environment. Workers can create active and delayed bindings locally. They reject reads of shared active bindings and unforced shared user promises. They support compact integer and double sequences, deferred numeric-to-string conversions and base attribute wrappers over supported storage. Other shared ALTREP methods require separate review.
 
 The worker executes supported bytecode for arithmetic, control flow, calls and indexing. If the body contains other instructions, the worker chooses its stored R expression before executing the body. A failure never causes the body to be retried. The session defers automatic compilation while direct jobs are outstanding.
 

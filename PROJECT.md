@@ -934,7 +934,7 @@ code on the session thread.
 | Local promise | Force and memoize locally, including the normal recursion check. |
 | Shared promise | Read a forced value. Only the session may fetch an original lazy binding from a loaded namespace. Reject unforced user promises. |
 | Active binding or database-backed frame | Fail on access, before invoking user code. |
-| Shared ALTREP | Identity may pass through. Read compact sequences by descriptor and base attribute wrappers through the owner. Reject dispatch on other classes. |
+| Shared ALTREP | Read compact sequences by descriptor, deferred numeric strings by source and base attribute wrappers through the owner. Reject dispatch on other classes. |
 | Symbol or string interning | Ask the session to look up or create the canonical object. |
 | Package loading, process settings, connections, RNG or finalizers | Keep execution on the session. Reject worker operations that would use or change that state. |
 
@@ -979,6 +979,15 @@ new ranges with the session's class identity, so the session takes over
 dispatch at publication. Returning a million-element descending range
 adopted two pages (16,384 bytes) for both integer and double results.
 The fixture confirmed both arrived without an expanded buffer.
+
+**Deferred strings.** The session lends the original pair of numeric
+data and print settings until expansion completes. Any repair of that
+pair replaces it. Workers convert the requested elements locally,
+ignoring the session's partially filled cache. They use the finished
+string vector if it already exists. The boundary test reads both ends
+of a million-element conversion with less than 1 MB of worker heap,
+preserves a previous `OutDec` and `scipen` and checks an expanded vector
+after a native write. It passed Helgrind and Memcheck.
 
 `seq.int`, `sequence` and the three replication primitives use read-only
 input pointers, including for counts and step sizes. Crossed factors

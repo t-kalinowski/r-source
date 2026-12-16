@@ -61,6 +61,7 @@
 #include <Defn.h>
 #include <Rmath.h>
 #include <Print.h>
+#include <float.h>
 #include <R_ext/RS.h>
 #include <Rconnections.h>
 
@@ -348,6 +349,34 @@ attribute_hidden SEXP StringFromReal(double x, int *warn)
     if (ISNA(x)) return NA_STRING;
     else return mkChar(EncodeRealDrop0(x, w, d, e, OutDec));
 }
+
+#ifdef R_LIVE_HEAP
+/* Convert a borrowed (numeric data . print settings) pair without
+   populating the session's expansion cache. */
+attribute_hidden SEXP R_live_string_elt(SEXP state, R_xlen_t i)
+{
+    SEXP data = CAR(state), info = CDR(state);
+    if (TYPEOF(data) == INTSXP) {
+        int warn = 0;
+        return StringFromInteger(INTEGER_ELT(data, i), &warn);
+    }
+    double x = REAL_ELT(data, i);
+    if (ISNA(x)) return NA_STRING;
+    const char *decimal = ".";
+    if (ATTRIB(info) != R_NilValue) {
+        SEXP value = getAttrib(info, install("OutDec"));
+        if (isString(value) && XLENGTH(value) == 1)
+            decimal = CHAR(STRING_ELT(value, 0));
+    }
+    int w, d, e, digits = R_print.digits, scipen = R_print.scipen;
+    R_print.digits = DBL_DIG;
+    R_print.scipen = INTEGER_ELT(info, 0);
+    formatReal(&x, 1, &w, &d, &e, 0);
+    R_print.digits = digits;
+    R_print.scipen = scipen;
+    return mkChar(EncodeRealDrop0(x, w, d, e, decimal));
+}
+#endif
 
 
 attribute_hidden

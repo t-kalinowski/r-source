@@ -1,11 +1,35 @@
 options(threads = 2L, warn = 2)
 library(threadpolicy)
-# Reading a deferred string can populate its cache. A worker cannot install
-# a pointer to its private storage in a session-owned ALTREP object.
 first <- function(x) x[[1L]]
-text <- as.character(seq_len(10000L))
-message <- tryCatch(wait(background(first, text)), thread_error = conditionMessage)
-stopifnot(grepl("ALTREP", message, fixed = TRUE))
+
+# Read only the requested labels, even when R stores a deferred numeric
+# conversion. Neither side should have to expand a million elements.
+ends <- function(x) c(x[[1L]], x[[length(x)]])
+text <- as.character(seq_len(1000000L))
+job <- background(ends, text)
+stopifnot(identical(wait(job), c("1", "1000000")),
+          thread_info(job)[["peak_heap_bytes"]] < 1e6, !native_materialized(text))
+
+# The conversion retains the decimal mark and scientific penalty at creation.
+saved <- options(scipen = 10L, OutDec = ",")
+numbers <- c(1.25, 1e-6, NA_real_, NaN, -Inf, 3.14)
+labels <- as.character(numbers)
+options(saved)
+probe <- function(x) {
+    original <- x[seq_along(x)]
+    x[1L] <- "worker"
+    list(original, x, as.character(1.25))
+}
+expected <- probe(labels)
+stopifnot(identical(expected[[1L]][[1L]], "1,25"))
+for (fun in list(probe, compiler::cmpfun(probe))) {
+    job <- background(fun, labels)
+    invisible(gc())
+    stopifnot(identical(wait(job), expected), identical(labels[[1L]], "1,25"))
+}
+invisible(native_replace_strings(labels))
+stopifnot(native_materialized(labels),
+          identical(wait(background(ends, labels)), rep("replacement", 2L)))
 
 # Integer and double ranges have immutable descriptors. Reading them does
 # not populate the session's expansion cache. Writes use a private copy.

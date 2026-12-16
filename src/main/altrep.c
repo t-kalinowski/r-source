@@ -1146,13 +1146,37 @@ static SEXP wrapped_data(SEXP x)
 
 static R_xlen_t wrapped_length(SEXP x)
 {
-    return XLENGTH(wrapped_data(x));
+    SEXP data = wrapped_data(x);
+    return XLENGTH(TYPEOF(data) == LISTSXP ? CAR(data) : data);
+}
+
+static SEXP wrapped_STRING(SEXP x, R_xlen_t i)
+{
+    SEXP data = wrapped_data(x);
+    if (TYPEOF(data) != LISTSXP) return STRING_ELT(data, i);
+    PROTECT(data);
+    SEXP val = R_live_string_elt(data, i);
+    UNPROTECT(1);
+    return val;
+}
+
+static SEXP wrapped_storage(SEXP x)
+{
+    SEXP data = wrapped_data(x);
+    if (TYPEOF(data) != LISTSXP) return data;
+    PROTECT(data);
+    R_xlen_t n = XLENGTH(CAR(data));
+    SEXP out = PROTECT(allocVector(STRSXP, n));
+    for (R_xlen_t i = 0; i < n; ++i)
+        SET_STRING_ELT(out, i, R_live_string_elt(data, i));
+    UNPROTECT(2);
+    return out;
 }
 
 static void *wrapped_dataptr(SEXP x, Rboolean writable)
 {
     if (writable) R_live_fail("cannot write to a shared attribute wrapper");
-    SEXP data = R_live_translate(x, wrapped_data);
+    SEXP data = R_live_translate(x, wrapped_storage);
     return (void *) DATAPTR_RO(data);
 }
 
@@ -1164,7 +1188,6 @@ WRAPPED_ELT(double, REAL)
 WRAPPED_ELT(int, LOGICAL)
 WRAPPED_ELT(Rcomplex, COMPLEX)
 WRAPPED_ELT(Rbyte, RAW)
-WRAPPED_ELT(SEXP, STRING)
 WRAPPED_ELT(SEXP, VECTOR)
 #undef WRAPPED_ELT
 

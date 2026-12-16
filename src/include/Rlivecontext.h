@@ -192,6 +192,8 @@ attribute_hidden void R_live_request(RLiveJob *);
 attribute_hidden void R_live_vfail(const char *, va_list) __attribute__((noreturn));
 attribute_hidden SEXP R_live_lookup(SEXP, SEXP, RLiveLookup);
 attribute_hidden SEXP R_live_translate(SEXP, SEXP (*)(SEXP));
+attribute_hidden SEXP R_live_string_state(SEXP);
+attribute_hidden SEXP R_live_string_elt(SEXP, R_xlen_t);
 attribute_hidden SEXP R_live_intern(const char *, int, cetype_t);
 attribute_hidden void R_live_resolve(void *);
 attribute_hidden SEXP R_live_future_value(RLiveJob *);

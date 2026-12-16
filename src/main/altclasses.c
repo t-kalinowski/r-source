@@ -618,12 +618,19 @@ attribute_hidden SEXP R_compact_intrange(R_xlen_t n1, R_xlen_t n2)
 
 /* work-around for package code that mutates things it shouldn't and
    makes serialize and inspect infinite-loop */
-#define DEFERRED_STRING_FIXUP_ARG_ATTRIBS(state) do {			\
-	if (state != R_NilValue && ATTRIB(CAR(state)) != R_NilValue) {	\
-	    SETCAR(state, shallow_duplicate(CAR(state)));		\
-	    SET_ATTRIB(CAR(state), R_NilValue);				\
-	}								\
-    } while (0)
+static SEXP deferred_string_fixup(SEXP x)
+{
+    SEXP state = DEFERRED_STRING_STATE(x);
+    if (state != R_NilValue && ATTRIB(CAR(state)) != R_NilValue) {
+        /* A worker may still be reading the previous conversion state. */
+        SEXP arg = PROTECT(shallow_duplicate(CAR(state)));
+        SET_ATTRIB(arg, R_NilValue);
+        state = MAKE_DEFERRED_STRING_STATE(arg, CDR(state));
+        R_set_altrep_data1(x, state);
+        UNPROTECT(1);
+    }
+    return state;
+}
     
 static SEXP R_OutDecSym = NULL;
 
@@ -650,8 +657,7 @@ static SEXP deferred_string_Serialized_state(SEXP x)
        they still correspond to the original data. An assignment to
        the object will access the DATAPTR and force a full expansion
        and dropping the original data. */
-    SEXP state = DEFERRED_STRING_STATE(x);
-    DEFERRED_STRING_FIXUP_ARG_ATTRIBS(state);
+    SEXP state = deferred_string_fixup(x);
     return state != R_NilValue ? state : NULL;
 }
 
@@ -666,9 +672,8 @@ static
 Rboolean deferred_string_Inspect(SEXP x, int pre, int deep, int pvec,
 				 void (*inspect_subtree)(SEXP, int, int, int))
 {
-    SEXP state = DEFERRED_STRING_STATE(x);
+    SEXP state = deferred_string_fixup(x);
     if (state != R_NilValue) {
-	DEFERRED_STRING_FIXUP_ARG_ATTRIBS(state);
 	SEXP arg = DEFERRED_STRING_STATE_ARG(state);
 	Rprintf("  <deferred string conversion>\n");
 	inspect_subtree(arg, pre, deep, pvec);
@@ -844,6 +849,17 @@ static SEXP deferred_string_Extract_subset(SEXP x, SEXP indx, SEXP call)
  */
 
 static R_altrep_class_t R_deferred_string_class;
+
+#ifdef R_LIVE_OWNER
+/* Only the owner inspects the mutable state/expansion links. Ignore
+   partially filled string caches while the source is available. */
+attribute_hidden SEXP R_live_string_state(SEXP x)
+{
+    if (!R_altrep_inherits(x, R_deferred_string_class)) return NULL;
+    SEXP state = DEFERRED_STRING_STATE(x);
+    return state == R_NilValue ? DEFERRED_STRING_EXPANDED(x) : state;
+}
+#endif
 
 static void InitDefferredStringClass(void)
 {

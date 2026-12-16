@@ -1087,6 +1087,14 @@ attribute_hidden void R_live_resolve(void *data)
            ownership of its storage, including its reference count. */
         SEXP owner;
         value = R_thread_vector_data(job->env, &owner);
+        if (value == job->env && TYPEOF(value) == STRSXP) {
+            SEXP data = R_live_string_state(value);
+            if (data) {
+                value = data;
+                /* Full expansion drops the source and its print settings. */
+                if (TYPEOF(data) == LISTSXP) borrow_value(job, data);
+            }
+        }
         if (value == job->env) {
             job->failure = "cannot dispatch on a shared ALTREP object";
             return;

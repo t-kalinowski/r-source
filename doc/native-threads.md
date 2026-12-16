@@ -169,6 +169,11 @@ including those of ordinary large inputs. Writes must target private
 storage. A worker can change a private environment and return a closure
 over it. Assigning into a shared frame fails.
 
+Compact numeric sequences, deferred numeric-to-string conversions
+and base attribute wrappers support reads without expanding the
+original vector. A data pointer may require private storage. Other
+shared ALTREP classes fail on dispatch.
+
 Workers evaluate a supported compiled body as bytecode. They select
 the stored expression before execution if a body contains other
 instructions. They ask the session to service shared binding lookups,
