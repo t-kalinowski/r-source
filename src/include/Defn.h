@@ -1291,7 +1291,7 @@ typedef struct {
 /* Promise Access Macros */
 #define PRCODE(x)	((x)->u.promsxp.expr)
 #define PRENV(x)	((x)->u.promsxp.env)
-/* The session distinguishes a lazy database fetch from a base S3
+/* The session distinguishes a lazy database fetch from an S3
    forwarding promise. Forcing consumes the mark. Neither mark can
    be restored from an RDS file or a saved workspace. */
 #define PROMISE_LOADER_MASK (1 << 5)

@@ -78,6 +78,27 @@ failure <- tryCatch(wait(background(conditionMessage, custom)), error = conditio
 stopifnot(grepl("cannot force shared promise", failure, fixed = TRUE), !called)
 rm(conditionMessage.custom, envir = table)
 
+# A registered method may forward to a different name outside the
+# generic's namespace. Registration gives permission to follow the
+# binding, never to execute arbitrary code in the caller.
+home <- new.env(parent = baseenv())
+home$describe <- function(object, ...) unclass(object) + 1L
+registerS3method("summary", "live", "describe", envir = home)
+sample <- structure(41L, class = "live")
+jobs <- lapply(1:3, function(i) background(summary, sample))
+stopifnot(identical(lapply(jobs, wait), rep(list(42L), 3L)))
+delayedAssign("describe", {
+    called <<- TRUE
+    identity
+}, assign.env = home)
+failure <- tryCatch(wait(background(summary, sample)), error = conditionMessage)
+stopifnot(grepl("cannot force shared promise", failure, fixed = TRUE), !called)
+rm(describe, envir = home)
+makeActiveBinding("describe", function() { called <<- TRUE; identity }, home)
+failure <- tryCatch(wait(background(summary, sample)), error = conditionMessage)
+stopifnot(grepl("active binding", failure, fixed = TRUE), !called)
+rm(summary.live, envir = table)
+
 # The parent link of a shared environment is mutable. Never cache a frame
 # address while following the chain into session method lookup.
 original <- new.env(parent = baseenv())

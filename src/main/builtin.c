@@ -96,7 +96,13 @@ attribute_hidden SEXP do_delayed(SEXP call, SEXP op, SEXP args, SEXP rho)
     if (!isEnvironment(aenv))
 	error(_("invalid '%s' argument"), "assign.env");
 
-    defineVar(name, mkPROMISE(expr, eenv), aenv);
+    SEXP promise = mkPROMISE(expr, eenv);
+#ifdef R_LIVE_OWNER
+    /* A forwarding entry permits only a checked lookup of its target.
+       A worker never runs the expression stored in this promise. */
+    if (PRIMVAL(op)) SETLEVELS(promise, PROMISE_METHOD_MASK);
+#endif
+    defineVar(name, promise, aenv);
     return R_NilValue;
 }
 

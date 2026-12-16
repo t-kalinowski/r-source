@@ -1573,7 +1573,8 @@ registerS3method <- function(genname, class, method, envir = parent.frame()) {
         assignWrapped <- function(x, method, home, envir) {
             method <- method            # force evaluation
             home <- home                # force evaluation
-            delayedAssign(x, get(method, envir = home), assign.env = envir)
+            .Internal(delayedS3Method(x, quote(get(method, envir = home)),
+                                      environment(), envir))
         }
         if(!exists(method, envir = envir)) {
             ## need to avoid conflict with any(notex) warning message
@@ -1600,7 +1601,8 @@ registerS3methods <- function(info, package, env)
     assignWrapped <- function(x, method, home, envir) {
 	method <- method            # force evaluation
 	home <- home                # force evaluation
-	delayedAssign(x, get(method, envir = home), assign.env = envir)
+	.Internal(delayedS3Method(x, quote(get(method, envir = home)),
+				  environment(), envir))
     }
     overwrite <- matrix(NA_character_, 0, 2)
     .registerS3method <- function(genname, class, method, nm, envir)

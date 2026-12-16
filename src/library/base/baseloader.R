@@ -131,7 +131,8 @@ local({
     assignWrapped <- function(x, method, home, envir) {
         method <- method                # force evaluation
         home <- home                    # force evaluation
-        delayedAssign(x, get(method, envir = home), assign.env = envir)
+        .Internal(delayedS3Method(x, quote(get(method, envir = home)),
+                                  environment(), envir))
     }
     methods <- paste0(.S3_methods_table[, 1L], ".",
                       .S3_methods_table[, 2L])

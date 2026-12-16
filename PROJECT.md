@@ -332,9 +332,12 @@ batches have the same lexical parent as `lapply` (the base namespace).
 The worker uses the session's preserved implicit classes. It creates
 the suffix of `.Class` on its own heap. The session follows mutable
 parent links and retrieves individual attributes of shared reference
-objects on request. At base startup it records the identities of the
-delayed methods installed by `baseloader.R`. Replacing a table entry
-with another promise never authorizes the new expression.
+objects on request. Base and package registrations mark their original
+S3 forwarding promises when creating them. The session reads the method
+name and its home from the registration frame. It follows the target
+with ordinary binding checks, including when a package uses an alias.
+Replacing either binding with a user promise or active binding fails
+before evaluating it. The S3 and lazy loading tests passed both detectors.
 [live-s3.R](tests/native-thread/live-s3.R) covers method precedence,
 implicit classes, cold base methods, delayed replacements and changing
 parents. `NextMethod` uses the worker's arguments and contexts. It can
@@ -589,8 +592,8 @@ Model matrices borrow numeric columns, factor codes and contrasts
 through read-only pointers. The factor pattern matrix stays private
 for no-intercept models. [live-model-matrix.R](tests/native-thread/live-model-matrix.R)
 covers shared frames and terms, contrast evaluation, interactions and
-matrix-valued predictors. Both detectors passed. A cold `summary.lm`
-lookup still encounters a delayed package S3 registration.
+matrix-valued predictors. Both detectors passed. Cold `summary.lm`
+dispatch now reaches column binding.
 
 An explicit `environment<-` call in the session retargeted a formula
 already passed to a job. The replacement now copies a borrowed formula

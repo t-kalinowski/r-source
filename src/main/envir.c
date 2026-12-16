@@ -985,22 +985,43 @@ R_BindingType_t R_GetBindingType(SEXP sym, SEXP env) {
 }
 
 #ifdef R_LIVE_OWNER
-/* baseloader.R registers methods via delayedAssign(get(...)). The
-   table remains mutable after base is locked. Remember the promises
-   installed at startup, so replacing a binding cannot authorize a new
-   expression to run on the session thread. */
-static void remember_base_methods(void)
+static SEXP live_binding(RLiveJob *job, SEXP env, SEXP symbol)
 {
-    SEXP table = SYMVALUE(install(".__S3MethodsTable__."));
-    if (TYPEOF(table) == PROMSXP) table = PRVALUE(table);
-    if (TYPEOF(table) != ENVSXP) return;
-    SEXP names = PROTECT(R_lsInternal3(table, TRUE, FALSE));
-    for (R_xlen_t i = 0; i < XLENGTH(names); ++i) {
-        SEXP sym = installChar(STRING_ELT(names, i));
-        if (R_GetBindingType(sym, table) == R_BindingTypeDelayed)
-            SETLEVELS(R_findVarInFrame(table, sym), PROMISE_METHOD_MASK);
+    if (env == R_GlobalEnv && symbol == R_SeedsSymbol)
+        job->failure = "use set.seed() in the job instead of reading the session's";
+    else if (IS_USER_DATABASE(env))
+        job->failure = "cannot access user database binding";
+    else {
+        R_BindingType_t kind = R_GetBindingType(symbol, env);
+        if (kind == R_BindingTypeActive)
+            job->failure = "cannot read active binding";
+        else if (kind != R_BindingTypeUnbound)
+            return R_findVarInFrame(env, symbol);
     }
-    UNPROTECT(1);
+    return R_UnboundValue;
+}
+
+/* Base and package registrations use get(method, envir = home). Read
+   those two already evaluated bindings and apply the same restrictions
+   as any other lookup, including after the method has been replaced. */
+static SEXP live_method(RLiveJob *job, SEXP promise)
+{
+    SEXP frame = PRENV(promise);
+    SEXP method = live_binding(job, frame, install("method"));
+    if (job->failure) return R_UnboundValue;
+    SEXP home = live_binding(job, frame, install("home"));
+    if (job->failure) return R_UnboundValue;
+    if (!isEnvironment(home) || !isString(method) || XLENGTH(method) != 1) {
+        job->failure = "invalid delayed S3 method";
+        return R_UnboundValue;
+    }
+    SEXP name = installTrChar(STRING_ELT(method, 0));
+    for (SEXP env = home; env != R_EmptyEnv; env = ENCLOS(env)) {
+        SEXP value = live_binding(job, env, name);
+        if (job->failure || value != R_UnboundValue) return value;
+    }
+    job->failure = "cannot find registered S3 method";
+    return R_UnboundValue;
 }
 
 /* Record each handoff once between session collections. A young pass
@@ -1168,21 +1189,9 @@ attribute_hidden void R_live_resolve(void *data)
     else if (job->mode == LIVE_STRING)
         value = mkCharLenCE(job->text, job->length, job->encoding);
     else for (SEXP env = job->env; env != R_EmptyEnv; env = ENCLOS(env)) {
-        if (env == R_GlobalEnv && symbol == R_SeedsSymbol) {
-            job->failure = "use set.seed() in the job instead of reading the session's";
-            return;
-        }
-        if (IS_USER_DATABASE(env)) {
-            job->failure = "cannot access user database binding";
-            return;
-        }
-        R_BindingType_t kind = R_GetBindingType(symbol, env);
-        if (kind == R_BindingTypeActive) {
-            job->failure = "cannot read active binding";
-            return;
-        }
-        if (kind != R_BindingTypeUnbound) {
-            value = R_findVarInFrame(env, symbol);
+        value = live_binding(job, env, symbol);
+        if (job->failure) return;
+        if (value != R_UnboundValue) {
             if (job->mode == LIVE_SUBSTITUTE) {
                 /* Even a forced promise substitutes its original code. */
                 while (TYPEOF(value) == PROMSXP) value = PREXPR(value);
@@ -1196,15 +1205,9 @@ attribute_hidden void R_live_resolve(void *data)
                 value = R_UnboundValue;
                 continue;
             }
-            /* The original table entry forwards to the same name in
-               base. Calling get() here would also force a replacement
-               promise. Apply the normal binding checks to its target. */
             if (TYPEOF(value) == PROMSXP && LEVELS(value) == PROMISE_METHOD_MASK) {
-                if (IS_ACTIVE_BINDING(symbol)) {
-                    job->failure = "cannot read active binding";
-                    return;
-                }
-                value = SYMVALUE(symbol);
+                value = live_method(job, value);
+                if (job->failure) return;
             }
             if (TYPEOF(value) == PROMSXP) {
                 if (PROMISE_IS_EVALUATED(value)) value = PRVALUE(value);
@@ -4094,7 +4097,6 @@ void R_LockEnvironment(SEXP env, Rboolean bindings)
 	if (bindings) {
 #ifdef R_LIVE_OWNER
             int startup = env == R_BaseNamespace && !FRAME_IS_LOCKED(env);
-            if (startup) remember_base_methods();
 #endif
 	    SEXP s;
 	    int j;
