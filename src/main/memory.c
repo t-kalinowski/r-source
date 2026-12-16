@@ -4504,6 +4504,13 @@ void DUPLICATE_ATTRIB(SEXP to, SEXP from) {
     IS_S4_OBJECT(from) ?  SET_S4_OBJECT(to) : UNSET_S4_OBJECT(to);
 }
 void SHALLOW_DUPLICATE_ATTRIB(SEXP to, SEXP from) {
+#ifdef R_LIVE_OWNER
+    if (R_live) { R_live_api.copy_attributes(to, from); return; }
+#elif defined(R_LIVE_HEAP)
+    if (R_LIVE_FOREIGN(to)) R_live_fail("cannot modify a shared object");
+    if (live_reference(from) && R_LIVE_FOREIGN(from))
+        R_live_fail("cannot copy attributes from a shared reference object");
+#endif
     SET_ATTRIB(CHK(to), shallow_duplicate(CHK(ATTRIB(CHK(from)))));
     SET_OBJECT(CHK(to), OBJECT(from));
     IS_S4_OBJECT(from) ?  SET_S4_OBJECT(to) : UNSET_S4_OBJECT(to);

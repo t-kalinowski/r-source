@@ -27,6 +27,9 @@ typedef struct {
     SEXP (*allocate)(SEXPTYPE, R_xlen_t);
     SEXP (*real_scalar)(double);
     int (*as_integer)(SEXP);
+    Rboolean (*is_numeric)(SEXP);
+    SEXP (*coerce)(SEXP, SEXPTYPE);
+    void (*copy_attributes)(SEXP, SEXP);
     R_xlen_t (*size)(SEXP);
     const double *(*read_real)(SEXP);
     double *(*write_real)(SEXP);

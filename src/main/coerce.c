@@ -1187,6 +1187,9 @@ SEXP coerceVector(SEXP v, SEXPTYPE type)
     if (TYPEOF(v) == type)
 	return v;
 
+#ifdef R_LIVE_OWNER
+    if (R_live) return R_live_api.coerce(v, type);
+#endif
 #ifdef R_LIVE_HEAP
     /* Avoid the session's printer, deparser and deferred string class. */
     if (type == STRSXP && TYPEOF(v) != INTSXP && TYPEOF(v) != LGLSXP &&

@@ -57,6 +57,23 @@ static const R_CMethodDef CEntries[]  = {
 #define CALLDEF_RAND2(name) CALLDEF_DO(name, 3)
 #define CALLDEF_RAND3(name) CALLDEF_DO(name, 4)
 
+/* Reentrant vectorized functions in distn.c. Keep generators and
+   routines with shared workspaces out of the direct worker table. */
+#define SHARED_DPQ(name) CALLDEF_MATH3_1(d##name), CALLDEF_MATH3_2(p##name), CALLDEF_MATH3_2(q##name)
+const R_CallMethodDef attribute_visible R_ThreadSharedMethods_v1[] = {
+    SHARED_DPQ(norm),
+    SHARED_DPQ(unif),
+    SHARED_DPQ(cauchy),
+    SHARED_DPQ(logis),
+    SHARED_DPQ(lnorm),
+    SHARED_DPQ(weibull),
+    CALLDEF_MATH2_1(dexp),
+    CALLDEF_MATH2_2(pexp),
+    CALLDEF_MATH2_2(qexp),
+    {NULL, NULL, 0}
+};
+#undef SHARED_DPQ
+
 static const R_CallMethodDef CallEntries[] = {
     CALLDEF(cutree, 2),
     CALLDEF(isoreg, 1),

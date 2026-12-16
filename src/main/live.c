@@ -62,6 +62,8 @@ attribute_hidden R_THREAD_LOCAL struct RCNTXT *R_thread_pointer_owner;
 attribute_hidden const RLiveAPI R_live_api = {
     .push = Rf_protect, .pop = Rf_unprotect, .allocate = Rf_allocVector,
     .real_scalar = Rf_ScalarReal, .as_integer = Rf_asInteger, .size = XLENGTH,
+    .is_numeric = Rf_isNumeric, .coerce = Rf_coerceVector,
+    .copy_attributes = SHALLOW_DUPLICATE_ATTRIB,
     .read_real = REAL_RO, .write_real = REAL, .set_element = SET_VECTOR_ELT,
     .raise_error = R_live_error, .raise_warning = R_live_warning,
     .interrupt = R_CheckUserInterrupt

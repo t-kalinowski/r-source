@@ -847,6 +847,14 @@ each created 36,000 vectors, collected privately and transferred
 11,232,048 bytes on x86-64. The test also covers native errors, local
 handlers, cooperative cancellation and rejected writes through `REAL`
 and `SET_VECTOR_ELT`. Memcheck and Helgrind reported zero errors.
+The first bundled user is [stats](src/library/stats/src/init.c).
+Its 21 registered density, probability and quantile routines use
+numeric tests, coercion and attribute copying through the same table.
+[live-stats.R](tests/native-thread/live-stats.R) exercises interpreted
+and compiled callers with compact, empty, logical, missing and named
+matrix inputs, and checks errors, warnings, arity and unchanged RNG
+state after denied draws. Both detectors passed.
+
 All 1,256 stock exports keep their symbol types. Both routing symbols
 are hidden. Package authors must audit every transitive R API call.
 Unlisted functions may still enter session code. Mutable exported

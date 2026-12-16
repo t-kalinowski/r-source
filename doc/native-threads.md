@@ -394,12 +394,20 @@ The supported R API is deliberately small.
   `Rf_ScalarLogical` can construct ordinary vectors and lists.
 * Use `XLENGTH`, `Rf_asInteger` and `REAL_RO` for reads. Use `REAL`
   and `SET_VECTOR_ELT` only on private output vectors.
+* `Rf_isNumeric`, `Rf_coerceVector` to double on numeric vectors and
+  `SHALLOW_DUPLICATE_ATTRIB` from one vector to a private vector support
+  vectorized math. Coercion may return the original, read-only input.
 * `Rf_error`, `Rf_errorcall`, `Rf_warning`, `Rf_warningcall` and
   `Rf_warningcall_immediate` run worker condition handlers. The session
   receives any unhandled warnings on first wait, including immediate
   warnings. `R_CheckUserInterrupt` checks cancellation and allows the
   session to park this worker.
 * The constants `R_NilValue` and `NA_INTEGER` have session identity.
+
+The bundled `stats` library opts in the density, distribution and
+quantile functions for normal, uniform, Cauchy, logistic, log-normal,
+Weibull and exponential distributions. Random generation remains
+outside this set. See [the registration table](../src/library/stats/src/init.c).
 
 Audit the entire call tree. Unlisted functions may still use session
 state. Do not retain R pointers beyond the call, hold a borrowed data

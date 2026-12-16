@@ -1004,6 +1004,9 @@ INLINE_FUN int nlevels(SEXP f)
 
 INLINE_FUN Rboolean isNumeric(SEXP s)
 {
+#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
+    if (R_live) return R_live_api.is_numeric(s);
+#endif
     switch(TYPEOF(s)) {
     case INTSXP:
 	if (inherits(s,"factor")) return FALSE;

@@ -1,0 +1,44 @@
+options(threads.direct = TRUE, threads = 3L, warn = 2)
+
+# Load no separate copy of the stats DLL. Start with a cold export.
+p <- structure(c(.1, .5, NA_real_, NaN, .8, .95), dim = c(2L, 3L),
+               dimnames = list(NULL, letters[1:3]))
+first <- background(stats::dnorm(p))
+stopifnot(identical(wait(first), dnorm(p)), thread_info(first)[["native_calls"]] == 1)
+
+probabilities <- function(x) {
+    list(dnorm(x, mean = 1L, log = TRUE), pnorm(x), qnorm(x),
+         dunif(x), punif(x), qunif(x), dexp(x), pexp(x), qexp(x),
+         dcauchy(x), pcauchy(x), qcauchy(x), dlogis(x), plogis(x), qlogis(x),
+         dlnorm(x), plnorm(x), qlnorm(x),
+         dweibull(x, 3), pweibull(x, 3), qweibull(x, 3))
+}
+cases <- list(p, numeric(), c(FALSE, NA, TRUE), rep(.5, 2000L))
+for (fn in list(probabilities, compiler::cmpfun(probabilities))) {
+    jobs <- lapply(cases, function(x) background(fn, x))
+    invisible(gc())
+    for (i in seq_along(cases)) {
+        stopifnot(identical(wait(jobs[[i]]), fn(cases[[i]])),
+                  thread_info(jobs[[i]])[["native_calls"]] == 21)
+    }
+}
+stopifnot(identical(wait(background(dnorm(1:5000))), dnorm(1:5000)),
+          identical(wait(background(suppressWarnings(qnorm(-1)))), suppressWarnings(qnorm(-1))))
+f <- factor("low")
+bad <- tryCatch(wait(background(dnorm(f))), error = identity)
+stopifnot(inherits(bad, "simpleError"), identical(conditionMessage(bad),
+          tryCatch(dnorm(f), error = conditionMessage)))
+
+# Random generation uses the session RNG. An opt-in for a density
+# cannot authorize another routine or a different arity.
+set.seed(52L)
+seed <- .Random.seed
+normal <- getDLLRegisteredRoutines("stats")$.Call$dnorm
+stopifnot(inherits(normal, "NativeSymbolInfo"))
+for (job in list(background(stats::rnorm(10)), background(stats::fft(1:10)),
+                 background(.Call(normal, 1L)))) {
+    bad <- tryCatch(wait(job), error = identity)
+    stopifnot(inherits(bad, "thread_error"), thread_info(job)[["native_calls"]] == 0)
+}
+stopifnot(identical(seed, .Random.seed), thread_info()$snapshot_workers == 0L)
+cat("Shared stats distributions, coercion and native dispatch passed\n")
