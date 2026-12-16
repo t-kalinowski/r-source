@@ -42,6 +42,7 @@ struct RLiveJob {
     size_t capacity;
     int expressions, map; /* a map keeps the caller's dots in roots[[3]] */
     Rboolean partial_args, partial_dollar, partial_attr;
+    MATPROD_TYPE matprod;
 
     /* One outstanding lookup, filled in by the session while the worker
        is asleep. No worker stack or worker-owned node crosses this edge. */
@@ -115,6 +116,7 @@ struct RLiveContext {
 #define R_warn_partial_match_args (R_live->job->partial_args)
 #define R_warn_partial_match_dollar (R_live->job->partial_dollar)
 #define R_warn_partial_match_attr (R_live->job->partial_attr)
+#define R_Matprod (R_live->job->matprod)
 
 /* The debugger belongs to the session. In particular, the session writes
    the debug flag on its calling frame at the end of every loop. */

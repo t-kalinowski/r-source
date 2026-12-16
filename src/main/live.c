@@ -42,7 +42,9 @@ static const CCODE worker_primitives[] =
     do_delayed, do_lockEnv, do_envIsLocked, do_lockBnd, do_bndIsLocked,
     do_mkActiveBnd, do_bndIsActive, do_activeBndFun, do_getOption,
     do_dim, do_dimgets, do_dimnames, do_dimnamesgets, do_attr, do_attrgets,
-    do_class, do_classgets, R_do_set_class, do_namesgets
+    do_class, do_classgets, R_do_set_class, do_namesgets,
+    do_matrix, do_array, do_aperm, do_drop, do_rowscols, do_transpose,
+    do_matprod, do_colsum
 };
 #endif
 

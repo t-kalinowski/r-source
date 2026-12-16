@@ -78,6 +78,20 @@ SEXP GetColNames(SEXP dimnames)
 	return R_NilValue;
 }
 
+#ifndef R_LIVE_HEAP
+/* The session establishes the policy on its first matrix() or before
+   creating pool threads, whichever comes first. */
+attribute_hidden int R_check_matrix_data(void)
+{
+    static int strict = -1;
+    if (strict == -1) {
+        const char *p = getenv("_R_CHECK_MATRIX_DATA_");
+        strict = p && StringTrue(p);
+    }
+    return strict;
+}
+#endif
+
 // .Internal(matrix(data, nrow, ncol, byrow, dimnames, missing(nrow), missing(ncol)))
 attribute_hidden SEXP do_matrix(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
@@ -102,11 +116,7 @@ attribute_hidden SEXP do_matrix(SEXP call, SEXP op, SEXP args, SEXP rho)
     miss_nr = asLogical(CAR(args)); args = CDR(args);
     miss_nc = asLogical(CAR(args));
 
-    static int nowarn = -1;
-    if (nowarn == -1) {
-	char *p = getenv("_R_CHECK_MATRIX_DATA_");
-	nowarn = (p && StringTrue(p)) ? 1 : 0; // if(nowarn) <error>
-    }
+    int nowarn = R_check_matrix_data();
     if (!miss_nr) {
 	if (!isNumeric(snr)) error(_("non-numeric matrix extent"));
 	nr = asInteger(snr);
@@ -1713,8 +1723,8 @@ attribute_hidden SEXP do_aperm(SEXP call, SEXP op, SEXP args, SEXP rho)
 	error(_("invalid first argument, must be %s"), "an array");
 
     SEXP dimsa = PROTECT(getAttrib(a, R_DimSymbol));
-    int n = LENGTH(dimsa),
-	*isa = INTEGER(dimsa);
+    int n = LENGTH(dimsa);
+    const int *isa = INTEGER_RO(dimsa);
 
     /* check the permutation */
 
@@ -1745,7 +1755,7 @@ attribute_hidden SEXP do_aperm(SEXP call, SEXP op, SEXP args, SEXP rho)
 	    }
 	} else {
 	    PROTECT(perm = coerceVector(perm, INTSXP));
-	    for (i = 0; i < n; i++) pp[i] = INTEGER(perm)[i] - 1;
+	    for (i = 0; i < n; i++) pp[i] = INTEGER_ELT(perm, i) - 1;
 	    UNPROTECT(1);
 	}
     }
@@ -1905,7 +1915,8 @@ attribute_hidden SEXP do_colsum(SEXP call, SEXP op, SEXP args, SEXP rho)
     int OP = PRIMVAL(op);
     if (OP == 0 || OP == 1) { /* columns */
 	ans = PROTECT(allocVector((type == CPLXSXP) ? CPLXSXP : REALSXP, p));
-#ifdef _OPENMP
+        /* An OpenMP thread would have no worker interpreter. */
+#if defined(_OPENMP) && !defined(R_LIVE_HEAP)
 	int nthreads;
 	/* This gives a spurious -Wunused-but-set-variable error */
 	if (R_num_math_threads > 0)
@@ -2158,27 +2169,27 @@ attribute_hidden SEXP do_array(SEXP call, SEXP op, SEXP args, SEXP rho)
     switch(TYPEOF(vals)) {
     case LGLSXP:
 	if (nans && lendat)
-	    xcopyLogicalWithRecycle(LOGICAL(ans), LOGICAL(vals), 0, nans,
+	    xcopyLogicalWithRecycle(LOGICAL(ans), LOGICAL_RO(vals), 0, nans,
 				    lendat);
 	else
 	    for (i = 0; i < nans; i++) LOGICAL(ans)[i] = NA_LOGICAL;
 	break;
     case INTSXP:
 	if (nans && lendat)
-	    xcopyIntegerWithRecycle(INTEGER(ans), INTEGER(vals), 0, nans,
+	    xcopyIntegerWithRecycle(INTEGER(ans), INTEGER_RO(vals), 0, nans,
 				    lendat);
 	else
 	    for (i = 0; i < nans; i++) INTEGER(ans)[i] = NA_INTEGER;
 	break;
     case REALSXP:
 	if (nans && lendat)
-	    xcopyRealWithRecycle(REAL(ans), REAL(vals), 0, nans, lendat);
+	    xcopyRealWithRecycle(REAL(ans), REAL_RO(vals), 0, nans, lendat);
 	else
 	    for (i = 0; i < nans; i++) REAL(ans)[i] = NA_REAL;
 	break;
     case CPLXSXP:
 	if (nans && lendat)
-	    xcopyComplexWithRecycle(COMPLEX(ans), COMPLEX(vals), 0, nans,
+	    xcopyComplexWithRecycle(COMPLEX(ans), COMPLEX_RO(vals), 0, nans,
 				    lendat);
 	else {
 	    Rcomplex na_cmplx;
@@ -2189,7 +2200,7 @@ attribute_hidden SEXP do_array(SEXP call, SEXP op, SEXP args, SEXP rho)
 	break;
     case RAWSXP:
 	if (nans && lendat)
-	    xcopyRawWithRecycle(RAW(ans), RAW(vals), 0, nans, lendat);
+	    xcopyRawWithRecycle(RAW(ans), RAW_RO(vals), 0, nans, lendat);
 	else
 	    for (i = 0; i < nans; i++) RAW(ans)[i] = 0;
 	break;

@@ -303,6 +303,17 @@ answers exact queries and provides stable attribute cells for list
 traversal. The test edits attributes during reads, then forces a joint
 collection. Helgrind and Memcheck both passed.
 
+[live-matrices.R](tests/native-thread/live-matrices.R) compares real,
+integer, complex, missing and empty matrix products with serial R using
+three `matprod` policies. Each job takes the caller's policy at
+submission. The pool initializes the matrix data check before starting
+threads. Column summaries run in the calling worker without nested
+OpenMP. By-row construction and array filling use read-only access to
+inputs, including compact ranges. Returning a 4 MiB named input beside
+its eight-column cross product and means adopted 41,520 bytes on this
+build. Both detectors passed. The linked BLAS must itself allow
+concurrent calls.
+
 **S3 dispatch.** `UseMethod` searches private caller frames, registered
 methods and the remaining search path in R's usual order. Direct map
 batches have the same lexical parent as `lapply` (the base namespace).

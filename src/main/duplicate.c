@@ -467,19 +467,19 @@ void copyMatrix(SEXP s, SEXP t, Rboolean byrow)
 	    break;
 	case LGLSXP:
 	    FILL_MATRIX_BYROW_ITERATE(0, nr, nc, nt)
-		LOGICAL(s)[didx] = LOGICAL(t)[sidx];
+		LOGICAL(s)[didx] = LOGICAL_ELT(t, sidx);
 	    break;
 	case INTSXP:
 	    FILL_MATRIX_BYROW_ITERATE(0, nr, nc, nt)
-		INTEGER(s)[didx] = INTEGER(t)[sidx];
+		INTEGER(s)[didx] = INTEGER_ELT(t, sidx);
 	    break;
 	case REALSXP:
 	    FILL_MATRIX_BYROW_ITERATE(0, nr, nc, nt)
-		REAL(s)[didx] = REAL(t)[sidx];
+		REAL(s)[didx] = REAL_ELT(t, sidx);
 	    break;
 	case CPLXSXP:
 	    FILL_MATRIX_BYROW_ITERATE(0, nr, nc, nt)
-		COMPLEX(s)[didx] = COMPLEX(t)[sidx];
+		COMPLEX(s)[didx] = COMPLEX_ELT(t, sidx);
 	    break;
 	case EXPRSXP:
 	case VECSXP:
@@ -488,7 +488,7 @@ void copyMatrix(SEXP s, SEXP t, Rboolean byrow)
 	    break;
 	case RAWSXP:
 	    FILL_MATRIX_BYROW_ITERATE(0, nr, nc, nt)
-		RAW(s)[didx] = RAW(t)[sidx];
+		RAW(s)[didx] = RAW_ELT(t, sidx);
 	    break;
 	default:
 	    UNIMPLEMENTED_TYPE("copyMatrix", s);
