@@ -12,7 +12,7 @@ typedef enum {
     LIVE_FRAME_SIZE, LIVE_FRAME_NAMES, LIVE_ATTRIBUTES, LIVE_S4, LIVE_EXISTS,
     LIVE_SUBSTITUTE, LIVE_ENV_LOCKED, LIVE_BINDING_LOCKED, LIVE_BINDING_ACTIVE,
     LIVE_OPTION, LIVE_ATTRIBUTE_CELLS, LIVE_SAME_POINTER, LIVE_COLLATION,
-    LIVE_COMPARE_LANGUAGE, LIVE_DEPARSE_OP
+    LIVE_COMPARE_LANGUAGE, LIVE_DEPARSE_OP, LIVE_CHECK_COLON
 } RLiveLookup;
 
 #ifdef R_LIVE_OWNER
@@ -83,6 +83,7 @@ struct RLiveContext {
     int browse;
     uintptr_t start, cstack, oldlimit;
     Rboolean visible, suspended;
+    bool warned_sequence;
 };
 
 #ifdef R_LIVE_HEAP

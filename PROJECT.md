@@ -829,6 +829,15 @@ dispatch at publication. Returning a million-element descending range
 adopted two pages (16,384 bytes) for both integer and double results.
 The fixture confirmed both arrived without an expanded buffer.
 
+`seq.int`, `sequence` and the three replication primitives use read-only
+input pointers, including for counts and step sizes. Crossed factors
+build their labels in the interpreter's temporary storage. The session
+answers the length-check setting when either endpoint of `:` has multiple
+elements. [live-sequences.R](tests/native-thread/live-sequences.R) tests
+interpreted and compiled calls, factors, shared environments in lists,
+and compact repetition counts that stay compact in the session. Both
+detectors passed.
+
 **Attribute wrappers.** Adding names to a long vector can make R wrap
 the vector. Even a read-only pointer request can change which vector
 the wrapper holds. The session uses `R_thread_vector_data` to select

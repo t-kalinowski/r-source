@@ -1092,6 +1092,10 @@ attribute_hidden void R_live_resolve(void *data)
         return;
     }
     if (job->mode == LIVE_OPTION) value = GetOption1(symbol);
+    else if (job->mode == LIVE_CHECK_COLON) {
+        const char *check = getenv("_R_CHECK_LENGTH_COLON_");
+        value = check && StringTrue(check) ? R_TrueValue : R_FalseValue;
+    }
     else if (job->mode == LIVE_COMPARE_LANGUAGE)
         value = ScalarInteger(R_language_comparison());
     else if (job->mode == LIVE_DEPARSE_OP) {

@@ -32,9 +32,6 @@
 #include <Rmath.h>
 #include <R_ext/Itermacros.h>
 
-#include "RBufferUtils.h"
-static R_StringBuffer cbuff = {NULL, 0, MAXELTSIZE};
-
 #define _S4_rep_keepClass
 /* ==>  rep(<S4>, .) keeps class e.g., for list-like */
 
@@ -42,7 +39,8 @@ static SEXP cross_colon(SEXP call, SEXP s, SEXP t)
 {
     SEXP a, la, ls, lt, rs, rt;
     int i, j, k, n, nls, nlt;
-    char *cbuf;
+    char *cbuf = NULL;
+    size_t size = 0;
     const void *vmax = vmaxget();
 
     if (length(s) != length(t))
@@ -56,8 +54,8 @@ static SEXP cross_colon(SEXP call, SEXP s, SEXP t)
     PROTECT(rs = coerceVector(s, INTSXP));
     PROTECT(rt = coerceVector(t, INTSXP));
     for (i = 0; i < n; i++) {
-	int vs = INTEGER(rs)[i];
-	int vt = INTEGER(rt)[i];
+	int vs = INTEGER_RO(rs)[i];
+	int vt = INTEGER_RO(rt)[i];
 	if ((vs == NA_INTEGER) || (vt == NA_INTEGER))
 	    INTEGER(a)[i] = NA_INTEGER;
 	else
@@ -74,7 +72,10 @@ static SEXP cross_colon(SEXP call, SEXP s, SEXP t)
 	    for (j = 0; j < nlt; j++) {
 		const char *vj = translateChar(STRING_ELT(lt, j));
 		size_t vt = strlen(vj), len = vs + vt + 2;
-		cbuf = R_AllocStringBuffer(len, &cbuff);
+		if (len > size) {
+		    size = len * 2;
+		    cbuf = R_alloc(size, 1);
+		}
 		snprintf(cbuf, len, "%s:%s", vi, vj);
 		SET_STRING_ELT(la, k, mkChar(cbuf));
 		k++;
@@ -86,7 +87,6 @@ static SEXP cross_colon(SEXP call, SEXP s, SEXP t)
     PROTECT(la = mkString("factor"));
     setAttrib(a, R_ClassSymbol, la);
     UNPROTECT(2);
-    R_FreeStringBufferL(&cbuff);
     vmaxset(vmax);
     return a;
 }
@@ -152,8 +152,13 @@ attribute_hidden SEXP do_colon(SEXP call, SEXP op, SEXP args, SEXP rho)
     if (n1 != 1 || n2 != 1) {
 	if (n1 == 0 || n2 == 0)
 	    errorcall(call, _("argument of length 0"));
+#ifdef R_LIVE_HEAP
+	bool strict = R_live_lookup(R_BaseEnv, R_NilValue, LIVE_CHECK_COLON) == R_TrueValue;
+#else
 	char *check = getenv("_R_CHECK_LENGTH_COLON_");
-	if (check ? StringTrue(check) : false) // warn by default
+	bool strict = check && StringTrue(check);
+#endif
+	if (strict) // warn by default
 	    errorcall(call, _("numerical expression has length > 1"));
 	else
 	    warningcall(call, _("numerical expression has %d elements: only the first used"),
@@ -179,28 +184,28 @@ static SEXP rep2(SEXP s, SEXP ncopy)
 	for (i = 0; i < nc; i++) { \
 /*	    if ((i+1) % ni == 0) R_CheckUserInterrupt();*/ \
 	    for (j = 0; j < (R_xlen_t) it[i]; j++) \
-		LOGICAL(a)[n++] = LOGICAL(s)[i]; \
+		LOGICAL(a)[n++] = LOGICAL_RO(s)[i]; \
 	} \
 	break; \
     case INTSXP: \
 	for (i = 0; i < nc; i++) { \
 /*	    if ((i+1) % ni == 0) R_CheckUserInterrupt();*/ \
 	    for (j = (R_xlen_t) it[i]; j > 0; j--) \
-		INTEGER(a)[n++] = INTEGER(s)[i]; \
+		INTEGER(a)[n++] = INTEGER_RO(s)[i]; \
 	} \
 	break; \
     case REALSXP: \
 	for (i = 0; i < nc; i++) { \
 /*	    if ((i+1) % ni == 0) R_CheckUserInterrupt();*/ \
 	    for (j = (R_xlen_t) it[i]; j > 0; j--) \
-		REAL(a)[n++] = REAL(s)[i]; \
+		REAL(a)[n++] = REAL_RO(s)[i]; \
 	} \
 	break; \
     case CPLXSXP: \
 	for (i = 0; i < nc; i++) { \
 /*	    if ((i+1) % ni == 0) R_CheckUserInterrupt();*/ \
 	    for (j = (R_xlen_t) it[i]; j > 0; j--) \
-		COMPLEX(a)[n++] = COMPLEX(s)[i]; \
+		COMPLEX(a)[n++] = COMPLEX_RO(s)[i]; \
 	} \
 	break; \
     case STRSXP: \
@@ -223,7 +228,7 @@ static SEXP rep2(SEXP s, SEXP ncopy)
 	for (i = 0; i < nc; i++) { \
 /*	    if ((i+1) % ni == 0) R_CheckUserInterrupt();*/ \
 	    for (j = (R_xlen_t) it[i]; j > 0; j--) \
-		RAW(a)[n++] = RAW(s)[i]; \
+		RAW(a)[n++] = RAW_RO(s)[i]; \
 	} \
 	break; \
     default: \
@@ -244,17 +249,17 @@ static SEXP rep2(SEXP s, SEXP ncopy)
     if (TYPEOF(t) == REALSXP)
     for (i = 0; i < nc; i++) {
 //	if ((i+1) % NINTERRUPT == 0) R_CheckUserInterrupt();
-	if (ISNAN(REAL(t)[i]) || REAL(t)[i] <= -1 ||
-	    REAL(t)[i] >= R_XLEN_T_MAX+1.0)
+	if (ISNAN(REAL_RO(t)[i]) || REAL_RO(t)[i] <= -1 ||
+	    REAL_RO(t)[i] >= R_XLEN_T_MAX+1.0)
 	    error(_("invalid '%s' value"), "times");
-	sna += (R_xlen_t) REAL(t)[i];
+	sna += (R_xlen_t) REAL_RO(t)[i];
     }
     else
     for (i = 0; i < nc; i++) {
 //	if ((i+1) % NINTERRUPT == 0) R_CheckUserInterrupt();
-	if (INTEGER(t)[i] == NA_INTEGER || INTEGER(t)[i] < 0)
+	if (INTEGER_RO(t)[i] == NA_INTEGER || INTEGER_RO(t)[i] < 0)
 	    error(_("invalid '%s' value"), "times");
-	sna += INTEGER(t)[i];
+	sna += INTEGER_RO(t)[i];
     }
     if (sna > R_XLEN_T_MAX)
 	error(_("invalid '%s' value"), "times");
@@ -268,9 +273,9 @@ static SEXP rep2(SEXP s, SEXP ncopy)
     PROTECT(a = allocVector(TYPEOF(s), na));
     n = 0;
     if (TYPEOF(t) == REALSXP)
-	R2_SWITCH_LOOP(REAL(t))
+	R2_SWITCH_LOOP(REAL_RO(t))
     else
-	R2_SWITCH_LOOP(INTEGER(t))
+	R2_SWITCH_LOOP(INTEGER_RO(t))
     UNPROTECT(2);
     return a;
 }
@@ -288,31 +293,31 @@ static SEXP rep3(SEXP s, R_xlen_t ns, R_xlen_t na)
     case LGLSXP:
 	MOD_ITERATE1(na, ns, i, j, {
 //	    if ((i+1) % NINTERRUPT == 0) R_CheckUserInterrupt();
-	    LOGICAL(a)[i] = LOGICAL(s)[j];
+	    LOGICAL(a)[i] = LOGICAL_RO(s)[j];
 	});
 	break;
     case INTSXP:
 	MOD_ITERATE1(na, ns, i, j, {
 //	    if ((i+1) % NINTERRUPT == 0) R_CheckUserInterrupt();
-	    INTEGER(a)[i] = INTEGER(s)[j];
+	    INTEGER(a)[i] = INTEGER_RO(s)[j];
 	});
 	break;
     case REALSXP:
 	MOD_ITERATE1(na, ns, i, j,  {
 //	    if ((i+1) % NINTERRUPT == 0) R_CheckUserInterrupt();
-	    REAL(a)[i] = REAL(s)[j];
+	    REAL(a)[i] = REAL_RO(s)[j];
 	});
 	break;
     case CPLXSXP:
 	MOD_ITERATE1(na, ns, i, j, {
 //	    if ((i+1) % NINTERRUPT == 0) R_CheckUserInterrupt();
-	    COMPLEX(a)[i] = COMPLEX(s)[j];
+	    COMPLEX(a)[i] = COMPLEX_RO(s)[j];
 	});
 	break;
     case RAWSXP:
 	MOD_ITERATE1(na, ns, i, j, {
 //	    if ((i+1) % NINTERRUPT == 0) R_CheckUserInterrupt();
-	    RAW(a)[i] = RAW(s)[j];
+	    RAW(a)[i] = RAW_RO(s)[j];
 	});
 	break;
     case STRSXP:
@@ -496,7 +501,7 @@ static SEXP rep4(SEXP x, SEXP times, R_xlen_t len, R_xlen_t each, R_xlen_t nt)
 	    /*		if ((i+1) % NINTERRUPT == 0) R_CheckUserInterrupt();*/ \
 	    for(j = 0, sum = 0; j < each; j++) sum += (R_xlen_t) itimes[k++]; \
 	    for(k3 = 0; k3 < sum; k3++) {				\
-		LOGICAL(a)[k2++] = LOGICAL(x)[i];			\
+		LOGICAL(a)[k2++] = LOGICAL_RO(x)[i];			\
 		if(k2 == len) goto done;				\
 	    }								\
 	}								\
@@ -506,7 +511,7 @@ static SEXP rep4(SEXP x, SEXP times, R_xlen_t len, R_xlen_t each, R_xlen_t nt)
 	    /*		if ((i+1) % NINTERRUPT == 0) R_CheckUserInterrupt();*/ \
 	    for(j = 0, sum = 0; j < each; j++) sum += (R_xlen_t) itimes[k++]; \
 	    for(k3 = 0; k3 < sum; k3++) {				\
-		INTEGER(a)[k2++] = INTEGER(x)[i];			\
+		INTEGER(a)[k2++] = INTEGER_RO(x)[i];			\
 		if(k2 == len) goto done;				\
 	    }								\
 	}								\
@@ -516,7 +521,7 @@ static SEXP rep4(SEXP x, SEXP times, R_xlen_t len, R_xlen_t each, R_xlen_t nt)
 	    /*		if ((i+1) % NINTERRUPT == 0) R_CheckUserInterrupt();*/ \
 	    for(j = 0, sum = 0; j < each; j++) sum += (R_xlen_t) itimes[k++]; \
 	    for(k3 = 0; k3 < sum; k3++) {				\
-		REAL(a)[k2++] = REAL(x)[i];				\
+		REAL(a)[k2++] = REAL_RO(x)[i];				\
 		if(k2 == len) goto done;				\
 	    }								\
 	}								\
@@ -526,7 +531,7 @@ static SEXP rep4(SEXP x, SEXP times, R_xlen_t len, R_xlen_t each, R_xlen_t nt)
 	    /*		if ((i+1) % NINTERRUPT == 0) R_CheckUserInterrupt();*/ \
 	    for(j = 0, sum = 0; j < each; j++) sum += (R_xlen_t) itimes[k++]; \
 	    for(k3 = 0; k3 < sum; k3++) {				\
-		COMPLEX(a)[k2++] = COMPLEX(x)[i];			\
+		COMPLEX(a)[k2++] = COMPLEX_RO(x)[i];			\
 		if(k2 == len) goto done;				\
 	    }								\
 	}								\
@@ -558,7 +563,7 @@ static SEXP rep4(SEXP x, SEXP times, R_xlen_t len, R_xlen_t each, R_xlen_t nt)
 	    /*		if ((i+1) % NINTERRUPT == 0) R_CheckUserInterrupt();*/ \
 	    for(j = 0, sum = 0; j < each; j++) sum += (R_xlen_t) itimes[k++]; \
 	    for(k3 = 0; k3 < sum; k3++) {				\
-		RAW(a)[k2++] = RAW(x)[i];				\
+		RAW(a)[k2++] = RAW_RO(x)[i];				\
 		if(k2 == len) goto done;				\
 	    }								\
 	}								\
@@ -572,25 +577,25 @@ static SEXP rep4(SEXP x, SEXP times, R_xlen_t len, R_xlen_t each, R_xlen_t nt)
 	case LGLSXP:
 	    for(i = 0; i < len; i++) {
 //		if ((i+1) % NINTERRUPT == 0) R_CheckUserInterrupt();
-		LOGICAL(a)[i] = LOGICAL(x)[(i/each) % lx];
+		LOGICAL(a)[i] = LOGICAL_RO(x)[(i/each) % lx];
 	    }
 	    break;
 	case INTSXP:
 	    for(i = 0; i < len; i++) {
 //		if ((i+1) % NINTERRUPT == 0) R_CheckUserInterrupt();
-		INTEGER(a)[i] = INTEGER(x)[(i/each) % lx];
+		INTEGER(a)[i] = INTEGER_RO(x)[(i/each) % lx];
 	    }
 	    break;
 	case REALSXP:
 	    for(i = 0; i < len; i++) {
 //		if ((i+1) % NINTERRUPT == 0) R_CheckUserInterrupt();
-		REAL(a)[i] = REAL(x)[(i/each) % lx];
+		REAL(a)[i] = REAL_RO(x)[(i/each) % lx];
 	    }
 	    break;
 	case CPLXSXP:
 	    for(i = 0; i < len; i++) {
 //		if ((i+1) % NINTERRUPT == 0) R_CheckUserInterrupt();
-		COMPLEX(a)[i] = COMPLEX(x)[(i/each) % lx];
+		COMPLEX(a)[i] = COMPLEX_RO(x)[(i/each) % lx];
 	    }
 	    break;
 	case STRSXP:
@@ -610,16 +615,16 @@ static SEXP rep4(SEXP x, SEXP times, R_xlen_t len, R_xlen_t each, R_xlen_t nt)
 	case RAWSXP:
 	    for(i = 0; i < len; i++) {
 //		if ((i+1) % NINTERRUPT == 0) R_CheckUserInterrupt();
-		RAW(a)[i] = RAW(x)[(i/each) % lx];
+		RAW(a)[i] = RAW_RO(x)[(i/each) % lx];
 	    }
 	    break;
 	default:
 	    UNIMPLEMENTED_TYPE("rep4", x);
 	}
     else if(TYPEOF(times) == REALSXP)
-	R4_SWITCH_LOOP(REAL(times))
+	R4_SWITCH_LOOP(REAL_RO(times))
 	else
-	    R4_SWITCH_LOOP(INTEGER(times))
+	    R4_SWITCH_LOOP(INTEGER_RO(times))
 		done:
 	    UNPROTECT(1);
     return a;
@@ -727,12 +732,12 @@ attribute_hidden SEXP do_rep(SEXP call, SEXP op, SEXP args, SEXP rho)
 	if(nt == 1) {
 	    R_xlen_t it;
 	    if (TYPEOF(times) == REALSXP) {
-		double rt = REAL(times)[0];
+		double rt = REAL_RO(times)[0];
 		if (ISNAN(rt) || rt <= -1 || rt >= R_XLEN_T_MAX+1.0)
 		    errorcall(call, _("invalid '%s' argument"), "times");
 		it = (R_xlen_t) rt;
 	    } else {
-		it = INTEGER(times)[0];
+		it = INTEGER_RO(times)[0];
 		if (it == NA_INTEGER || it < 0)
 		    errorcall(call, _("invalid '%s' argument"), "times");
 	    }
@@ -746,14 +751,14 @@ attribute_hidden SEXP do_rep(SEXP call, SEXP op, SEXP args, SEXP rho)
 	    }
 	    if (TYPEOF(times) == REALSXP)
 		for(i = 0; i < nt; i++) {
-		    double rt = REAL(times)[i];
+		    double rt = REAL_RO(times)[i];
 		    if (ISNAN(rt) || rt <= -1 || rt >= R_XLEN_T_MAX+1.0)
 			errorcall(call, _("invalid '%s' argument"), "times");
 		    sum += (R_xlen_t) rt;
 		}
 	    else
 		for(i = 0; i < nt; i++) {
-		    int it = INTEGER(times)[i];
+		    int it = INTEGER_RO(times)[i];
 		    if (it == NA_INTEGER || it < 0)
 			errorcall(call, _("invalid '%s' argument"), "times");
 		    sum += it;
@@ -1154,18 +1159,23 @@ attribute_hidden SEXP do_sequence(SEXP call, SEXP op, SEXP args, SEXP rho)
 		   (from_len    > by_len ?    from_len : by_len)),
 	i, i1, i2, i3;
     if(!recycle_1st && lengths_len < max_len) {
-	/* warn that this will change, if arg was missing, at most *once* per R session */
-	static bool warn_1st = true;
-	if(warn_1st && maybe_warn) {
+	/* Warn once per interpreter if the argument was missing. */
+#ifdef R_LIVE_HEAP
+	bool *warned = &R_live->context->warned_sequence;
+#else
+	static bool issued;
+	bool *warned = &issued;
+#endif
+	if(!*warned && maybe_warn) {
 	    char msg[99];
 	    snprintf(msg, 99, "length(nvec) %ld < %ld = max(length(from), length(by))",
 		     lengths_len, max_len);
 	    warning(_("%s -- future R`s default 'recycle = TRUE' will recycle 'nvec'"), msg);
-	    warn_1st = false;
+	    *warned = true;
 	}
 	max_len = lengths_len;
     }
-    const int *lengths_elt = INTEGER(lengths);
+    const int *lengths_elt = INTEGER_RO(lengths);
     for (i = i1 = ans_len = 0; i < max_len; i++, i1++) {
 	if (i1 >= lengths_len)
 	    i1 = 0; /* recycle */
@@ -1175,9 +1185,8 @@ attribute_hidden SEXP do_sequence(SEXP call, SEXP op, SEXP args, SEXP rho)
 	ans_len += len;
     }
     SEXP ans = allocVector(INTSXP, ans_len);
-    int *ans_elt = INTEGER(ans),
-	*pfrom   = INTEGER(from),
-	*pby     = INTEGER(by);
+    int *ans_elt = INTEGER(ans);
+    const int *pfrom = INTEGER_RO(from), *pby = INTEGER_RO(by);
     for (i = i1 = i2 = i3 = 0; i < max_len; i++, i1++, i2++, i3++) {
 	if (recycle_1st && i1 >= lengths_len)
 	    i1 = 0; /* recycle */

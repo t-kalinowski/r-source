@@ -45,7 +45,7 @@ static const CCODE worker_primitives[] =
     do_class, do_classgets, R_do_set_class, do_namesgets,
     do_matrix, do_array, do_aperm, do_drop, do_rowscols, do_transpose,
     do_matprod, do_colsum, do_pmatch, do_anyNA, do_identical, do_switch,
-    do_formals, do_body, do_deparse
+    do_formals, do_body, do_deparse, do_rep, do_rep_int, do_rep_len, do_seq, do_sequence
 };
 #endif
 
