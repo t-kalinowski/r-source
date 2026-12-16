@@ -364,8 +364,12 @@ exercises computed names with `get`, `get0`, `mget` and `exists`.
 Default existence checks ask the owner only about presence, so a
 promise or active binding stays untouched. Inherited mode searches
 and `as.environment` follow shared parent links through the owner.
-`assign`, `list2env` and `rm` can change private frames.
-Both detectors passed this test.
+`assign`, `list2env`, `rm`, delayed assignment, active bindings and
+locks all use the same ownership check before changing a frame. Readers
+can inspect lock and active flags through the owner without invoking a
+binding. The test also returns a locked environment with an active
+counter and a delayed value, then uses both after collection in the
+session. Helgrind and Memcheck passed.
 
 [live-frames.R](tests/native-thread/live-frames.R) checks the worker's
 own `sys.*` stack, `match.call`, `rm` with dots and named `vapply`

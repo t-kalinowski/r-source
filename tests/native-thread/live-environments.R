@@ -54,4 +54,51 @@ for (job in list(background(assign("add", 1L, envir = scope)),
 }
 stopifnot(identical(scope$add, 9L), identical(offset, 40L), !called,
           thread_info()$snapshot_workers == 0L)
+
+# Metadata is observable without reading the binding or acquiring a
+# writable location. All operations on locks require a private target.
+lockBinding("later", scope)
+state <- function(e) c(environmentIsLocked(e), bindingIsLocked("later", e),
+                       bindingIsActive("active", e), bindingIsLocked("+", baseenv()),
+                       bindingIsActive("never_defined", baseenv()))
+stopifnot(identical(wait(background(state, scope)), state(scope)), !called)
+for (job in list(background(lockBinding("add", scope)),
+                 background(unlockBinding("later", scope)),
+                 background(lockEnvironment(scope)),
+                 background(makeActiveBinding("read", identity, scope)),
+                 background(delayedAssign("other", 8L, assign.env = scope)))) {
+    problem <- tryCatch(wait(job), error = identity)
+    stopifnot(inherits(problem, "thread_error"),
+              grepl("shared environment", conditionMessage(problem)))
+}
+stopifnot(!environmentIsLocked(scope), !bindingIsLocked("add", scope),
+          bindingIsLocked("later", scope), !called, !exists("read", scope, inherits = FALSE))
+
+# Active reads, active writes and delayed evaluation run on the worker.
+# The published frame retains its bindings, locks and captured state.
+make <- function(initial) {
+    n <- initial
+    e <- new.env(parent = emptyenv())
+    makeActiveBinding("count", function(value) {
+        if (!missing(value)) n <<- value
+        n
+    }, e)
+    delayedAssign("saved", e$count, assign.env = e)
+    e$count <- e$count + 1L
+    lockBinding("count", e)
+    unlockBinding("count", e)
+    e$first <- e$saved
+    e$count <- 42L
+    lockEnvironment(e, bindings = TRUE)
+    list(e, e$saved, e$count, environmentIsLocked(e), bindingIsActive("count", e),
+         bindingIsLocked("count", e), activeBindingFunction("count", e)())
+}
+results <- mtlapply(1:12, make)
+invisible(gc())
+for (i in 1:12) {
+    e <- results[[i]][[1L]]
+    stopifnot(identical(results[[i]][-1L], make(i)[-1L]),
+              e$saved == i + 1L, e$count == 42L, e$first == e$saved,
+              environmentIsLocked(e), bindingIsLocked("count", e))
+}
 cat("Dynamic lookup, existence checks and private frame changes passed\n")

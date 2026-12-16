@@ -79,12 +79,13 @@ reuse a value until its next evaluation checkpoint and a function for
 the duration of an invocation. There is no
 guarantee of a stable view or immediate visibility of later assignments.
 Pass a value as an argument if its binding may change. A worker can modify
-its own frames and return a closure over them. It cannot assign into a
-shared frame. A shared
+its own frames, install active and delayed bindings, lock them and
+return a closure over them. It cannot change a shared frame. A shared
 environment passed as an argument keeps its identity.
 
 This experimental path supports a subset of base operations and requires
-\code{shared = TRUE}. It rejects active bindings, unforced user promises,
+\code{shared = TRUE}. It rejects reads of shared active bindings and
+unforced shared user promises,
 method calls on shared ALTREP objects other than base compact integer
 and double sequences and base attribute wrappers over supported storage,
 and arbitrary native callbacks. A registered \code{.Call} routine

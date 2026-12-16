@@ -193,6 +193,17 @@ static void thread_udb_onAttach(Rdb_onAttach fun, R_ObjectTable *table)
 
 #define IS_USER_DATABASE(rho)  (OBJECT((rho)) && inherits((rho), "UserDefinedDatabase"))
 
+/* A location grants write access, even when the first change is just
+   to a binding flag. Every such operation requires a private frame. */
+#ifdef R_LIVE_HEAP
+static R_INLINE void require_local_frame(SEXP env)
+{
+    if (R_LIVE_FOREIGN(env)) R_live_fail("cannot modify a shared environment");
+}
+#else
+# define require_local_frame(env) ((void)0)
+#endif
+
 /* various definitions of macros/functions in Defn.h */
 
 #define FRAME_LOCK_MASK (1<<14)
@@ -1085,13 +1096,24 @@ attribute_hidden void R_live_resolve(void *data)
         job->value = value;
         return;
     }
-    if (job->mode == LIVE_EXISTS) {
-        /* Existence in mode "any" never invokes a binding. */
+    if (job->mode == LIVE_ENV_LOCKED)
+        value = R_EnvironmentIsLocked(job->env) ? R_TrueValue : R_FalseValue;
+    else if (job->mode == LIVE_EXISTS || job->mode == LIVE_BINDING_LOCKED ||
+             job->mode == LIVE_BINDING_ACTIVE) {
+        /* Metadata queries never invoke a binding. */
         if (IS_USER_DATABASE(job->env)) {
             job->failure = "cannot access user database binding";
             return;
         }
-        value = R_existsVarInFrame(job->env, symbol) ? R_TrueValue : R_FalseValue;
+        if (job->mode == LIVE_EXISTS)
+            value = R_existsVarInFrame(job->env, symbol) ? R_TrueValue : R_FalseValue;
+        /* Every symbol has a base binding slot, even when unbound. */
+        else if (job->env == R_BaseEnv || job->env == R_BaseNamespace ||
+                 R_existsVarInFrame(job->env, symbol)) {
+            int flag = job->mode == LIVE_BINDING_LOCKED ?
+                R_BindingIsLocked(symbol, job->env) : R_BindingIsActive(symbol, job->env);
+            value = flag ? R_TrueValue : R_FalseValue;
+        }
     }
     else if (job->mode == LIVE_FRAME_SIZE || job->mode == LIVE_FRAME_NAMES) {
         if (IS_USER_DATABASE(job->env)) {
@@ -1323,11 +1345,7 @@ static SEXP findVarLocInFrame(SEXP rho, SEXP symbol, Rboolean *canCache)
     int hashcode;
     SEXP frame, c;
 
-#ifdef R_LIVE_HEAP
-    /* A location is writable. Even starting replacement assignment
-       changes its assignment-pending bit. Only values can cross heaps. */
-    if (R_LIVE_FOREIGN(rho)) R_live_fail("cannot modify a shared environment");
-#endif
+    require_local_frame(rho);
     if (rho == R_BaseEnv || rho == R_BaseNamespace)
 	return (SYMVALUE(symbol) == R_UnboundValue) ? R_NilValue : symbol;
 
@@ -2260,9 +2278,7 @@ SEXP findFun(SEXP symbol, SEXP rho)
 
 void defineVar(SEXP symbol, SEXP value, SEXP rho)
 {
-#ifdef R_LIVE_HEAP
-    if (R_LIVE_FOREIGN(rho)) R_live_fail("cannot modify a shared environment");
-#endif
+    require_local_frame(rho);
     int hashcode;
     SEXP frame, c;
 
@@ -2392,9 +2408,7 @@ void addMissingVarsToNewEnv(SEXP env, SEXP addVars)
 
 static SEXP setVarInFrame(SEXP rho, SEXP symbol, SEXP value)
 {
-#ifdef R_LIVE_HEAP
-    if (R_LIVE_FOREIGN(rho)) R_live_fail("cannot modify a shared environment");
-#endif
+    require_local_frame(rho);
     int hashcode;
     SEXP frame, c;
 
@@ -2586,9 +2600,7 @@ static int RemoveVariable(SEXP name, int hashcode, SEXP env)
     int found;
     SEXP list;
 
-#ifdef R_LIVE_HEAP
-    if (R_LIVE_FOREIGN(env)) R_live_fail("cannot modify a shared environment");
-#endif
+    require_local_frame(env);
     if (env == R_BaseNamespace)
 	error(_("cannot remove variables from base namespace"));
     if (env == R_BaseEnv)
@@ -4043,6 +4055,7 @@ void R_LockEnvironment(SEXP env, Rboolean bindings)
 {
     if(IS_S4_OBJECT(env) && (TYPEOF(env) == OBJSXP))
 	env = R_getS4DataSlot(env, ANYSXP); /* better be an ENVSXP */
+    require_local_frame(env);
     if (env == R_BaseEnv || env == R_BaseNamespace) {
 	if (bindings) {
 #ifdef R_LIVE_OWNER
@@ -4096,6 +4109,10 @@ Rboolean R_EnvironmentIsLocked(SEXP env)
     if (TYPEOF(env) != ENVSXP &&
 	TYPEOF((env = simple_as_environment(env))) != ENVSXP)
 	error(_("not an environment"));
+#ifdef R_LIVE_HEAP
+    if (R_LIVE_FOREIGN(env))
+        return R_live_lookup(env, R_NilValue, LIVE_ENV_LOCKED) == R_TrueValue;
+#endif
     return FRAME_IS_LOCKED(env) != 0;
 }
 
@@ -4125,6 +4142,7 @@ void R_LockBinding(SEXP sym, SEXP env)
     if (TYPEOF(env) != ENVSXP &&
 	TYPEOF((env = simple_as_environment(env))) != ENVSXP)
 	error(_("not an environment"));
+    require_local_frame(env);
     if (env == R_BaseEnv || env == R_BaseNamespace)
 	/* It is a symbol, so must have a binding even if it is
 	   R_UnboundSymbol */
@@ -4146,6 +4164,7 @@ void R_unLockBinding(SEXP sym, SEXP env)
     if (TYPEOF(env) != ENVSXP &&
 	TYPEOF((env = simple_as_environment(env))) != ENVSXP)
 	error(_("not an environment"));
+    require_local_frame(env);
     if (env == R_BaseEnv || env == R_BaseNamespace)
 	/* It is a symbol, so must have a binding even if it is
 	   R_UnboundSymbol */
@@ -4195,6 +4214,7 @@ void R_MakeActiveBinding(SEXP sym, SEXP fun, SEXP env)
     if (TYPEOF(env) != ENVSXP &&
 	TYPEOF((env = simple_as_environment(env))) != ENVSXP)
 	error(_("not an environment"));
+    require_local_frame(env);
     if (env == R_BaseEnv || env == R_BaseNamespace) {
 	if (SYMVALUE(sym) != R_UnboundValue && ! IS_ACTIVE_BINDING(sym))
 	    error(_("symbol already has a regular binding"));
@@ -4221,6 +4241,16 @@ void R_MakeActiveBinding(SEXP sym, SEXP fun, SEXP env)
     }
 }
 
+#ifdef R_LIVE_HEAP
+static Rboolean shared_binding_flag(SEXP sym, SEXP env, RLiveLookup mode)
+{
+    SEXP flag = R_live_lookup(env, sym, mode);
+    if (flag == R_UnboundValue)
+        error(_("no binding for \"%s\""), EncodeChar(PRINTNAME(sym)));
+    return flag == R_TrueValue;
+}
+#endif
+
 Rboolean R_BindingIsLocked(SEXP sym, SEXP env)
 {
     if (TYPEOF(sym) != SYMSXP)
@@ -4230,6 +4260,9 @@ Rboolean R_BindingIsLocked(SEXP sym, SEXP env)
     if (TYPEOF(env) != ENVSXP &&
 	TYPEOF((env = simple_as_environment(env))) != ENVSXP)
 	error(_("not an environment"));
+#ifdef R_LIVE_HEAP
+    if (R_LIVE_FOREIGN(env)) return shared_binding_flag(sym, env, LIVE_BINDING_LOCKED);
+#endif
     if (env == R_BaseEnv || env == R_BaseNamespace)
 	/* It is a symbol, so must have a binding even if it is
 	   R_UnboundSymbol */
@@ -4251,6 +4284,9 @@ Rboolean R_BindingIsActive(SEXP sym, SEXP env)
     if (TYPEOF(env) != ENVSXP &&
 	TYPEOF((env = simple_as_environment(env))) != ENVSXP)
 	error(_("not an environment"));
+#ifdef R_LIVE_HEAP
+    if (R_LIVE_FOREIGN(env)) return shared_binding_flag(sym, env, LIVE_BINDING_ACTIVE);
+#endif
     if (env == R_BaseEnv || env == R_BaseNamespace)
 	/* It is a symbol, so must have a binding even if it is
 	   R_UnboundSymbol */
@@ -4370,6 +4406,9 @@ SEXP R_ActiveBindingFunction(SEXP sym, SEXP env)
     if (TYPEOF(env) != ENVSXP &&
 	TYPEOF((env = simple_as_environment(env))) != ENVSXP)
 	error(_("not an environment"));
+#ifdef R_LIVE_HEAP
+    if (R_LIVE_FOREIGN(env)) R_live_fail("cannot read active binding");
+#endif
     if (env == R_BaseEnv || env == R_BaseNamespace) {
 	SEXP val = SYMVALUE(sym);
 	if (val == R_UnboundValue)
