@@ -61,6 +61,10 @@ make -j4 check
 | `live-messages.R` | Direct failures through the base message builder, dots, `lapply` and type names. |
 | `live-dependencies.R` | One-worker direct continuations, shared identity, cancellation and error propagation. |
 | `live-expressions.R` | Live reads before and during execution, expression frames and returned closures. |
+| `live-map.R`, `live-calls.R` | Parallel batches, lazy dots, missing arguments, private frames and dynamic calls. |
+| `live-handlers.R`, `live-warnings.R`, `live-classes.R` | Local handlers, exit actions, typed conditions, restarts and ordered warning delivery. |
+| `live-s3.R`, `live-references.R` | S3 dispatch and inheritance, mutable reference attributes and environment enumeration. |
+| `live-dll.R`, `live-lazy.R`, `live-packages.R` | Registered native routines, DLL lifetime, lazy loading and preinstalled CRAN packages on the session heap. |
 | `live-boundaries.R`, `live-native.R`, `live-conditions.R`, `live-pool.R` | Direct task limits, native pauses, errors and pool capacity. |
 | `startup.R`, `capacity.R`, `width.R` | Launchers, eight workers and configured pool width. |
 | `thread-core.R`, `scheduler.R`, `dependencies.R`, `completion.R` | Concurrent R evaluation, dependency graphs, errors and completion ordering. |
@@ -93,6 +97,30 @@ R -d "valgrind --tool=helgrind --fair-sched=yes --scheduling-quantum=1000 --erro
 
 ## Measurement
 
+For the shared heap, run the following on an otherwise idle Linux host.
+
+```sh
+python3 tests/native-thread/run-shared.py \
+  /path/to/upstream/bin/Rscript /path/to/candidate/bin/Rscript /tmp/r-shared
+```
+
+Each width runs in a fresh process. Width zero uses pristine `lapply`.
+At width one `mtlapply` uses its ordinary serial path and `background`
+uses one worker. Each CSV contains five samples in milliseconds per
+batch. Divide by `units` for the cost per call, map or transfer.
+The parameter and free-variable loops each run 24 calls of 131,072
+additions. The allocation case builds and indexes 393,216 lists.
+The tiny case runs 40 maps of 200 items. JIT is off and the same
+functions are explicitly compiled on both builds.
+
+For individual futures the script checks worker bytecode and records
+the median first request in microseconds, total request and private GC
+time across jobs, and bytes adopted on return. Worker times can overlap.
+The GC case holds a reader on each worker across a native call and a full
+collection. Peak RSS is the process high-water mark up to that sample.
+The final transfer cases borrow a 32 MB vector 100 times and produce
+one new vector of the same size. The script rejects any snapshot worker.
+
 For the fixed-work compiled loop, run `Rscript --vanilla
 tests/native-thread/direct-benchmark.R 0` on both builds. Repeat with
 widths 1, 2, 4 and 6 on the candidate. Each CSV row averages five batches
@@ -110,7 +138,7 @@ python3 tests/native-thread/run-serial-comparison.py \
 The runner warms five ordinary R workloads and records two seven-sample
 batches per build in upstream/candidate/candidate/upstream order.
 
-Run the parallel benchmark with fresh processes for each pool size:
+Run the separate snapshot benchmark with fresh processes for each pool size.
 
 ```sh
 tests/native-thread/run-parallel.sh \

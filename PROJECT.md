@@ -946,6 +946,25 @@ counts towards the enclosing call. Per-job times overlap. These clocks
 are read only during direct work. Helgrind and Memcheck report zero
 errors in the updated generation test.
 
+The [shared benchmark](tests/native-thread/shared-benchmark.R) runs
+the same work as a map and as 24 individual jobs. At `8dc3606a52` a
+first five-sample run gave median milliseconds per map as follows.
+
+| Work | Stock | Width 1 | 2 | 4 | 6 | 8 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Add an argument | 66 | 70 | 33 | 17 | 16 | 17 |
+| Read a free variable | 247 | 247 | 162 | 85 | 77 | 76 |
+| Allocate and index lists | 70 | 79 | 61 | 37 | 35 | 36 |
+| 40 maps of 200 increments | 3 | 4 | 12 | 19 | 34 | 46 |
+
+Width one uses serial `lapply`. The explicit and lexical loops each
+do 3,145,728 additions. The four-worker future versions made 48 and
+3,120 requests respectively. The latter spent 34 ms across all jobs
+waiting for them. At this width the median synchronous identity call
+was 30 microseconds. The 32 MB identity result retained no worker
+pages. A deliberate full GC held readers for about 13 ms.
+Tiny jobs and lookup-heavy loops need attention.
+
 Measure end-to-end time, cold lookup latency, peak memory, adopted
 bytes and time paused for GC or native calls. Compare the same total
 work against stock R and one direct worker. Measure serial performance
