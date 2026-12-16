@@ -18,6 +18,19 @@ defaults <- function(x, extra = x + 1L, ignored) {
 f <- background(defaults, ignored = { calls <<- calls + 1L }, x = 9L)
 stopifnot(calls == 1L, identical(wait(f), 10L))
 
+# A promise inside shared dots belongs to the enclosing interpreter.
+# An unsuccessful worker read must leave it forceable by the caller.
+for (factory in list(function(...) function() list(...),
+                     function(...) function() ..1)) {
+    touched <- FALSE
+    read <- factory({ touched <<- TRUE; 42L })
+    problem <- tryCatch(wait(background(read)), thread_error = identity)
+    stopifnot(inherits(problem, "thread_error"), !touched)
+    expected <- read()
+    stopifnot(touched, grepl("shared promise", conditionMessage(problem), fixed = TRUE),
+              identical(wait(background(read)), expected))
+}
+
 # A closure produced on the worker retains its private frame. Repeated wait
 # returns the very same frame, and the frame outlives the future.
 counter <- function(value) {

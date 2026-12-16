@@ -989,6 +989,18 @@ static void forcePromise(SEXP e)
     }
 }
 
+/* A shared dots list can contain promises even though ordinary shared
+   lookups return their evaluated values. Only the owning interpreter
+   may inspect a foreign promise's mutable state or box its value. */
+static R_INLINE SEXP promiseValue(SEXP e)
+{
+#ifdef R_LIVE_HEAP
+    if (R_LIVE_FOREIGN(e)) return R_live_lookup(e, R_DotsSymbol, LIVE_PROMISE);
+#endif
+    ENSURE_PROMISE_IS_EVALUATED(e);
+    return PRVALUE(e);
+}
+
 
 /*
  * Protecting the Stack During Possibly Mutating Operations
@@ -1191,15 +1203,12 @@ SEXP eval(SEXP e, SEXP rho)
 	       signals a slightly different error (see PR18661) */
 	    R_MissingArgError(e, getLexicalCall(rho), "evalError");
 	}
-	else if (TYPEOF(tmp) == PROMSXP) {
-	    ENSURE_PROMISE_IS_EVALUATED(tmp);
-	    tmp = PRVALUE(tmp);
-	}
+	else if (TYPEOF(tmp) == PROMSXP)
+	    tmp = promiseValue(tmp);
 	else ENSURE_NAMED(tmp); /* needed for .Last.value - LT */
 	break;
     case PROMSXP:
-	ENSURE_PROMISE_IS_EVALUATED(e);
-	tmp = PRVALUE(e);
+	tmp = promiseValue(e);
 	/* This does _not_ change the value of NAMED on the value tmp,
 	   in contrast to the handling of promises bound to symbols in
 	   the SYMSXP case above.  The reason is that one (typically
@@ -5905,6 +5914,9 @@ static R_INLINE SEXP getvar(SEXP symbol, SEXP rho,
 	return R_MissingArg;
     }
     else if (TYPEOF(value) == PROMSXP) {
+#ifdef R_LIVE_HEAP
+        if (R_LIVE_FOREIGN(value)) return promiseValue(value);
+#endif
 	if (PROMISE_IS_EVALUATED(value))
 	    return PRVALUE(value);
 	else {

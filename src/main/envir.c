@@ -1005,8 +1005,6 @@ attribute_hidden void R_live_resolve(void *data)
 {
     RLiveJob *job = data;
     SEXP symbol = job->symbol, value = R_UnboundValue;
-    if (job->mode == LIVE_FRAME || job->mode == LIVE_VALUE ||
-        job->mode == LIVE_FUNCTION) ++job->lookups;
     if (job->mode == LIVE_FORMALS) {
         SEXP formals = PROTECT(allocList(job->length));
         SEXP cell = formals;
@@ -1023,7 +1021,15 @@ attribute_hidden void R_live_resolve(void *data)
         job->value = install(job->text);
         return;
     }
-    if (job->mode == LIVE_STRING)
+    if (job->mode != LIVE_STRING) ++job->lookups;
+    if (job->mode == LIVE_PROMISE) {
+        if (!PROMISE_IS_EVALUATED(job->env)) {
+            job->failure = "cannot force shared promise";
+            return;
+        }
+        value = PRVALUE(job->env);
+    }
+    else if (job->mode == LIVE_STRING)
         value = mkCharLenCE(job->text, job->length, job->encoding);
     else for (SEXP env = job->env; env != R_EmptyEnv; env = ENCLOS(env)) {
         if (IS_USER_DATABASE(env)) {
@@ -1037,6 +1043,14 @@ attribute_hidden void R_live_resolve(void *data)
         }
         if (kind != R_BindingTypeUnbound) {
             value = R_findVarInFrame(env, symbol);
+            if (job->mode == LIVE_DOTS) {
+                if (value == R_MissingArg || TYPEOF(value) == DOTSXP) {
+                    value = env;
+                    break;
+                }
+                value = R_UnboundValue;
+                continue;
+            }
             if (TYPEOF(value) == PROMSXP) {
                 if (PROMISE_IS_EVALUATED(value)) value = PRVALUE(value);
                 else if (env == R_BaseNamespace || env == R_BaseEnv)
@@ -1052,6 +1066,7 @@ attribute_hidden void R_live_resolve(void *data)
         }
         if (job->mode == LIVE_FRAME) break;
     }
+    if (job->mode == LIVE_DOTS && value == R_UnboundValue) value = R_EmptyEnv;
     if (value != R_UnboundValue) {
         PROTECT(value);
         if (job->mode != LIVE_STRING) borrow_value(job, job->env);
@@ -1769,6 +1784,9 @@ static int ddVal(SEXP symbol)
 SEXP R_findDotsEnv(SEXP env)
 {
     while (env != R_EmptyEnv) {
+#ifdef R_LIVE_HEAP
+        if (R_LIVE_FOREIGN(env)) return R_live_lookup(env, R_DotsSymbol, LIVE_DOTS);
+#endif
 	SEXP vl = R_findVarInFrame(env, R_DotsSymbol);
 	if (vl != R_UnboundValue &&
 	    (vl == R_MissingArg || TYPEOF(vl) == DOTSXP))

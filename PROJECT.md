@@ -518,6 +518,15 @@ code on the session thread.
 | Symbol or string interning | Ask the session to look up or create the canonical object. |
 | Package loading, process settings, connections, RNG or finalizers | Keep execution on the session. Reject worker operations that would use or change that state. |
 
+Shared `...` is a list of promises. Looking up the list alone does
+not authorize forcing an element. An enclosing `..1` or a forwarded
+`...` used to reach `forcePromise` and set `PRSEEN` before a later
+write barrier rejected the store. The caller then got a recursive
+promise error on its own read. Now the session resolves the dots
+environment and checks an individual shared promise only on demand.
+[live-ownership.R](tests/native-thread/live-ownership.R) verifies that
+the session can still force it and a later worker can use the value.
+
 **Session native calls.** Preserve the outermost native scope in
 [context.c](src/main/context.c), including nonlocal exits. Parking
 prevents concurrent access, but a native callback can replace a child of

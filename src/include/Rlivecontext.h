@@ -6,7 +6,8 @@
 #include <stdarg.h>
 
 typedef enum {
-    LIVE_FRAME, LIVE_VALUE, LIVE_FUNCTION, LIVE_INSTALL, LIVE_STRING, LIVE_FORMALS
+    LIVE_FRAME, LIVE_VALUE, LIVE_FUNCTION, LIVE_DOTS, LIVE_PROMISE,
+    LIVE_INSTALL, LIVE_STRING, LIVE_FORMALS
 } RLiveLookup;
 
 #ifdef R_LIVE_OWNER
@@ -33,7 +34,7 @@ struct RLiveJob {
     /* One outstanding lookup, filled in by the session while the worker
        is asleep. No worker stack or worker-owned node crosses this edge. */
     RLiveLookup mode;
-    SEXP env, symbol, value;
+    SEXP env, symbol, value; /* LIVE_PROMISE uses the promise as the key */
     SEXP formal_tags[6]; /* allocFormalsList2 through allocFormalsList6 */
     const char *text;
     int length;
