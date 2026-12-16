@@ -1190,7 +1190,16 @@ instead of the minimum `(2, 3)`. Each [driver invocation](src/appl/optim.c)
 now owns its optimizer and line search state. Per-thread storage alone
 would still corrupt nested calls. The nested and unnested results match.
 For 160 unnested fits with varying bounds, dimensions, memory settings
-and gradients, the serial results serialized identically to stock R.
+and gradients, the serial and four-worker results serialized identically
+to stock R.
+
+The shared stats registrations now admit `optim`, `optimHess`, `optimize`,
+`uniroot` and both integration drivers. Optimizers use the calling
+interpreter's protection stack, including the proposal callback in
+simulated annealing. A callback can return a borrowed value. Read
+only the requested scalar and protect the result across access or
+coercion. Memcheck and Helgrind passed the expanded test. A six-job
+run with private `gctorture2(11L)` also passed.
 
 The session [loads LAPACK](src/main/lapack.c) on a worker's first
 request. It checks the installed dispatch table against the audited
@@ -1419,9 +1428,9 @@ The standalone Mathlib build and its test program also passed.
 also runs members, conditions, warnings, lapply compatibility, map,
 local scope, time, distributions, inline bindings, width, visibility,
 completion, scheduler, text, table, LAPACK, linear and generalized
-linear model tests with
+linear model tests, and optimization with
 direct evaluation enabled. Each must start workers and leave the isolated
-pool empty. All 18 passed. The [GLM test](tests/native-thread/glm.R)
+pool empty. All 19 passed. The [GLM test](tests/native-thread/glm.R)
 compares coefficients, predictions and family callbacks, passing a
 fitted model both to the session and on to another worker. The shared
 stats table includes the three logistic link routines and binomial

@@ -21,6 +21,9 @@
 #include <config.h>
 #endif
 
+/* Use the calling interpreter's protection stack and data accessors. */
+#define TESTING_WRITE_BARRIER
+#define NO_RINLINEDFUNS
 #include <Defn.h> // for ENSURE_NAMEDMAX
 #include <R_ext/Applic.h>
 
@@ -86,7 +89,7 @@ static double fminfn(int n, double *p, void *ex)
     if (LENGTH(s) != 1)
 	error(_("objective function in optim evaluates to length %d not 1"),
 	      LENGTH(s));
-    val = REAL(s)[0]/(OS->fnscale);
+    val = REAL_RO(s)[0]/(OS->fnscale);
     UNPROTECT(2);
     return val;
 }
@@ -114,7 +117,7 @@ static void fmingr(int n, double *p, double *df, void *ex)
 	    error(_("gradient in optim evaluated to length %d not %d"),
 		  LENGTH(s), n);
 	for (i = 0; i < n; i++)
-	    df[i] = REAL(s)[i] * (OS->parscale[i])/(OS->fnscale);
+	    df[i] = REAL_RO(s)[i] * (OS->parscale[i])/(OS->fnscale);
 	UNPROTECT(2);
     } else { /* numerical derivatives */
         /* As discussed in PR#15958, the callback might save a copy of
@@ -136,7 +139,7 @@ static void fmingr(int n, double *p, double *df, void *ex)
 		REAL(x)[i] = (p[i] + eps) * (OS->parscale[i]);
 		PROTECT_WITH_INDEX(s = eval(OS->R_fcall, OS->R_env), &ipx_s);
 		REPROTECT(s = coerceVector(s, REALSXP), ipx_s);
-		val1 = REAL(s)[0]/(OS->fnscale);
+		val1 = REAL_RO(s)[0]/(OS->fnscale);
                 if (MAYBE_REFERENCED(x)) {
                     REPROTECT(x = duplicate(x), ipx_x);
                     SETCADR(OS->R_fcall, x);
@@ -144,7 +147,7 @@ static void fmingr(int n, double *p, double *df, void *ex)
 		REAL(x)[i] = (p[i] - eps) * (OS->parscale[i]);
 		REPROTECT(s = eval(OS->R_fcall, OS->R_env), ipx_s);
 		REPROTECT(s = coerceVector(s, REALSXP), ipx_s);
-		val2 = REAL(s)[0]/(OS->fnscale);
+		val2 = REAL_RO(s)[0]/(OS->fnscale);
 		df[i] = (val1 - val2)/(2 * eps);
 		if(!R_FINITE(df[i]))
 		    error(_("non-finite finite-difference value [%d]"), i+1);
@@ -170,7 +173,7 @@ static void fmingr(int n, double *p, double *df, void *ex)
 		REAL(x)[i] = tmp * (OS->parscale[i]);
 		PROTECT_WITH_INDEX(s = eval(OS->R_fcall, OS->R_env), &ipx_s);
 		REPROTECT(s = coerceVector(s, REALSXP), ipx_s);
-		val1 = REAL(s)[0]/(OS->fnscale);
+		val1 = REAL_RO(s)[0]/(OS->fnscale);
 		tmp = p[i] - eps;
 		if (tmp < OS->lower[i]) {
 		    tmp = OS->lower[i];
@@ -183,7 +186,7 @@ static void fmingr(int n, double *p, double *df, void *ex)
 		REAL(x)[i] = tmp * (OS->parscale[i]);
 		REPROTECT(s = eval(OS->R_fcall, OS->R_env), ipx_s);
 		REPROTECT(s = coerceVector(s, REALSXP), ipx_s);
-		val2 = REAL(s)[0]/(OS->fnscale);
+		val2 = REAL_RO(s)[0]/(OS->fnscale);
 		df[i] = (val1 - val2)/(epsused + eps);
 		if(!R_FINITE(df[i]))
 		    error(_("non-finite finite-difference value [%d]"), i+1);
@@ -239,10 +242,10 @@ SEXP optim(SEXP call, SEXP op, SEXP args, SEXP rho)
 	error(_("'parscale' is of the wrong length"));
     PROTECT(tmp = coerceVector(tmp, REALSXP));
     OS->parscale = vect(npar);
-    for (i = 0; i < npar; i++) OS->parscale[i] = REAL(tmp)[i];
+    for (i = 0; i < npar; i++) OS->parscale[i] = REAL_RO(tmp)[i];
     UNPROTECT(1);
     for (i = 0; i < npar; i++)
-	dpar[i] = REAL(par)[i] / (OS->parscale[i]);
+	dpar[i] = REAL_RO(par)[i] / (OS->parscale[i]);
     PROTECT(res = allocVector(VECSXP, 5));
     SEXP names;
     PROTECT(names = allocVector(STRSXP, 5));
@@ -313,7 +316,7 @@ SEXP optim(SEXP call, SEXP op, SEXP args, SEXP rho)
 		error(_("'ndeps' is of the wrong length"));
 	    OS->ndeps = vect(npar);
 	    PROTECT(ndeps = coerceVector(ndeps, REALSXP));
-	    for (i = 0; i < npar; i++) OS->ndeps[i] = REAL(ndeps)[i];
+	    for (i = 0; i < npar; i++) OS->ndeps[i] = REAL_RO(ndeps)[i];
 	    UNPROTECT(1);
 	}
 	mask = (int *) R_alloc(npar, sizeof(int));
@@ -338,7 +341,7 @@ SEXP optim(SEXP call, SEXP op, SEXP args, SEXP rho)
 		error(_("'ndeps' is of the wrong length"));
 	    OS->ndeps = vect(npar);
 	    PROTECT(ndeps = coerceVector(ndeps, REALSXP));
-	    for (i = 0; i < npar; i++) OS->ndeps[i] = REAL(ndeps)[i];
+	    for (i = 0; i < npar; i++) OS->ndeps[i] = REAL_RO(ndeps)[i];
 	    UNPROTECT(1);
 	}
 	cgmin(npar, dpar, opar, &val, fminfn, fmingr, &ifail, abstol,
@@ -368,14 +371,14 @@ SEXP optim(SEXP call, SEXP op, SEXP args, SEXP rho)
 		error(_("'ndeps' is of the wrong length"));
 	    OS->ndeps = vect(npar);
 	    PROTECT(ndeps = coerceVector(ndeps, REALSXP));
-	    for (i = 0; i < npar; i++) OS->ndeps[i] = REAL(ndeps)[i];
+	    for (i = 0; i < npar; i++) OS->ndeps[i] = REAL_RO(ndeps)[i];
 	    UNPROTECT(1);
 	}
 	args = CDR(args); slower = CAR(args); /* coerce in calling code */
 	args = CDR(args); supper = CAR(args);
 	for (i = 0; i < npar; i++) {
-	    lower[i] = REAL(slower)[i] / (OS->parscale[i]);
-	    upper[i] = REAL(supper)[i] / (OS->parscale[i]);
+	    lower[i] = REAL_RO(slower)[i] / (OS->parscale[i]);
+	    upper[i] = REAL_RO(supper)[i] / (OS->parscale[i]);
 	    if (!R_FINITE(lower[i])) {
 		if (!R_FINITE(upper[i])) nbd[i] = 0; else nbd[i] = 3;
 	    } else {
@@ -433,7 +436,7 @@ SEXP optimhess(SEXP call, SEXP op, SEXP args, SEXP rho)
 	error(_("'parscale' is of the wrong length"));
     PROTECT(tmp = coerceVector(tmp, REALSXP));
     OS->parscale = vect(npar);
-    for (i = 0; i < npar; i++) OS->parscale[i] = REAL(tmp)[i];
+    for (i = 0; i < npar; i++) OS->parscale[i] = REAL_RO(tmp)[i];
     UNPROTECT(1);
     PROTECT(OS->R_fcall = lang2(fn, R_NilValue));
     PROTECT(par = coerceVector(par, REALSXP));
@@ -447,12 +450,12 @@ SEXP optimhess(SEXP call, SEXP op, SEXP args, SEXP rho)
     if (LENGTH(ndeps) != npar) error(_("'ndeps' is of the wrong length"));
     OS->ndeps = vect(npar);
     PROTECT(ndeps = coerceVector(ndeps, REALSXP));
-    for (i = 0; i < npar; i++) OS->ndeps[i] = REAL(ndeps)[i];
+    for (i = 0; i < npar; i++) OS->ndeps[i] = REAL_RO(ndeps)[i];
     UNPROTECT(1);
     PROTECT(ans = allocMatrix(REALSXP, npar, npar));
     dpar = vect(npar);
     for (i = 0; i < npar; i++)
-	dpar[i] = REAL(par)[i] / (OS->parscale[i]);
+	dpar[i] = REAL_RO(par)[i] / (OS->parscale[i]);
     df1 = vect(npar);
     df2 = vect(npar);
     for (i = 0; i < npar; i++) {

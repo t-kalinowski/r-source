@@ -346,12 +346,18 @@ static const R_FortranMethodDef FortEntries[] = {
 const R_ExternalMethodDef attribute_visible R_ThreadSharedExternalMethods_v1[] = {
     EXTDEF(compcases, -1),
     EXTDEF(termsform, 5),
+    EXTDEF(call_dqags, 7),
+    EXTDEF(call_dqagi, 7),
     {NULL, NULL, 0}
 };
 
 const R_ExternalMethodDef attribute_visible R_ThreadSharedExternal2Methods_v1[] = {
     EXTDEF(modelframe, 8),
     EXTDEF(modelmatrix, 2),
+    EXTDEF(optim, 7),
+    EXTDEF(optimhess, 4),
+    EXTDEF(do_fmin, 4),
+    EXTDEF(zeroin2, 7),
     {NULL, NULL, 0}
 };
 

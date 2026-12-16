@@ -24,6 +24,8 @@
 #endif
 
 #define NO_NLS
+#define TESTING_WRITE_BARRIER
+#define NO_RINLINEDFUNS
 #include <Defn.h>               // for PrintDefaults
 #include <float.h>		/* for DBL_MAX */
 #include <R_ext/Applic.h>	/* for optif9, fdhess */
@@ -192,49 +194,37 @@ double Brent_fmin(double ax, double bx, double (*f)(double, void *),
  * Brent's "fmin" above */
 
 struct callinfo {
-  SEXP R_fcall;
-  SEXP R_env;
-} ;
+    SEXP R_fcall, R_env;
+    const char *bad_value;
+};
 
-/*static SEXP R_fcall1;
-  static SEXP R_env1; */
-
-static double fcn1(double x, void *arg_info)
+/* The closure can return a borrowed scalar. Even reading an ALTREP
+   result may allocate, so protect it until the scalar has been read. */
+static double eval_scalar(double x, void *arg_info)
 {
     struct callinfo *info = arg_info;
-    SEXP s, sx;
-    PROTECT(sx = ScalarReal(x));
+    SEXP sx = PROTECT(ScalarReal(x));
     SETCADR(info->R_fcall, sx);
-    s = eval(info->R_fcall, info->R_env);
-    UNPROTECT(1);
-    switch(TYPEOF(s)) {
-    case INTSXP:
-	if (length(s) != 1) goto badvalue;
-	if (INTEGER(s)[0] == NA_INTEGER) {
-	    warning(_("NA replaced by maximum positive value"));
-	    return DBL_MAX;
-	}
-	else return INTEGER(s)[0];
-	break;
-    case REALSXP:
-	if (length(s) != 1) goto badvalue;
-	if (!R_FINITE(REAL(s)[0])) {
-	    if(REAL(s)[0] == R_NegInf) { // keep sign for root finding !
-		warning(_("-Inf replaced by maximally negative value"));
-		return -DBL_MAX;
-	    } else {
-		warning(_("%s replaced by maximum positive value"), ISNAN(REAL(s)[0]) ? "NA/NaN" : "Inf");
-		return DBL_MAX;
-	    }
-	}
-	else return REAL(s)[0];
-	break;
-    default:
-	goto badvalue;
+    SEXP s = PROTECT(eval(info->R_fcall, info->R_env));
+    if ((TYPEOF(s) != INTSXP && TYPEOF(s) != REALSXP) || length(s) != 1)
+	error("%s", info->bad_value);
+    if (TYPEOF(s) == INTSXP) {
+	int value = INTEGER_ELT(s, 0);
+	UNPROTECT(2);
+	if (value != NA_INTEGER) return value;
+	warning(_("NA replaced by maximum positive value"));
+	return DBL_MAX;
     }
- badvalue:
-    error(_("invalid function value in 'optimize'"));
-    return 0;/* for -Wall */
+    double value = REAL_ELT(s, 0);
+    UNPROTECT(2);
+    if (R_FINITE(value)) return value;
+    if (value == R_NegInf) {
+	warning(_("-Inf replaced by maximally negative value"));
+	return -DBL_MAX;
+    }
+    warning(_("%s replaced by maximum positive value"),
+	    ISNAN(value) ? "NA/NaN" : "Inf");
+    return DBL_MAX;
 }
 
 /* Called from optimize() as
@@ -243,7 +233,6 @@ static double fcn1(double x, void *arg_info)
 SEXP do_fmin(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     args = CDR(args);
-    PrintDefaults();
 
     /* the function to be minimized */
 
@@ -276,9 +265,10 @@ SEXP do_fmin(SEXP call, SEXP op, SEXP args, SEXP rho)
 
     struct callinfo info;
     info.R_env = rho;
+    info.bad_value = _("invalid function value in 'optimize'");
     PROTECT(info.R_fcall = lang2(v, R_NilValue));
     SEXP res = PROTECT(allocVector(REALSXP, 1));
-    REAL(res)[0] = Brent_fmin(xmin, xmax, fcn1, &info, tol);
+    REAL(res)[0] = Brent_fmin(xmin, xmax, eval_scalar, &info, tol);
     UNPROTECT(2);
     return res;
 }
@@ -288,45 +278,6 @@ SEXP do_fmin(SEXP call, SEXP op, SEXP args, SEXP rho)
 // One Dimensional Root Finding --  just wrapper code for
 // Brent's "zeroin"
 // ---------------
-
-static double fcn2(double x, void *arg_info)
-{
-    struct callinfo *info = arg_info;
-    SEXP s, sx;
-    PROTECT(sx = ScalarReal(x));
-    SETCADR(info->R_fcall, sx);
-    s = eval(info->R_fcall, info->R_env);
-    UNPROTECT(1);
-    switch(TYPEOF(s)) {
-    case INTSXP:
-	if (length(s) != 1) goto badvalue;
-	if (INTEGER(s)[0] == NA_INTEGER) {
-	    warning(_("NA replaced by maximum positive value"));
-	    return	DBL_MAX;
-	}
-	else return INTEGER(s)[0];
-	break;
-    case REALSXP:
-	if (length(s) != 1) goto badvalue;
-	if (!R_FINITE(REAL(s)[0])) {
-	    if(REAL(s)[0] == R_NegInf) { // keep sign for root finding !
-		warning(_("-Inf replaced by maximally negative value"));
-		return -DBL_MAX;
-	    } else {
-		warning(_("%s replaced by maximum positive value"), ISNAN(REAL(s)[0]) ? "NA/NaN" : "Inf");
-		return DBL_MAX;
-	    }
-	}
-	else return REAL(s)[0];
-	break;
-    default:
-	goto badvalue;
-    }
- badvalue:
-    error(_("invalid function value in 'zeroin'"));
-    return 0;/* for -Wall */
-
-}
 
 /* zeroin2(f, ax, bx, f.ax, f.bx, tol, maxiter) */
 SEXP zeroin2(SEXP call, SEXP op, SEXP args, SEXP rho)
@@ -338,7 +289,6 @@ SEXP zeroin2(SEXP call, SEXP op, SEXP args, SEXP rho)
     struct callinfo info;
 
     args = CDR(args);
-    PrintDefaults();
 
     /* the function to be minimized */
     v = CAR(args);
@@ -376,10 +326,11 @@ SEXP zeroin2(SEXP call, SEXP op, SEXP args, SEXP rho)
     if (iter <= 0) error(_("'maxiter' must be positive"));
 
     info.R_env = rho;
-    PROTECT(info.R_fcall = lang2(v, R_NilValue)); /* the info used in fcn2() */
+    info.bad_value = _("invalid function value in 'zeroin'");
+    PROTECT(info.R_fcall = lang2(v, R_NilValue));
     PROTECT(res = allocVector(REALSXP, 3));
     REAL(res)[0] =
-	R_zeroin2(xmin, xmax, f_ax, f_bx, fcn2,
+	R_zeroin2(xmin, xmax, f_ax, f_bx, eval_scalar,
 		 (void *) &info, &tol, &iter);
     REAL(res)[1] = (double)iter;
     REAL(res)[2] = tol;

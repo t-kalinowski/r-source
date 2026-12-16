@@ -49,16 +49,18 @@ static void Rintfn(double *x, int n, void *ex)
     for(i = 0; i < n; i++) REAL(args)[i] = x[i];
 
     PROTECT(tmp = lang2(IS->f , args));
-    PROTECT(resultsxp = eval(tmp, IS->env));
+    PROTECT_INDEX idx;
+    PROTECT_WITH_INDEX(resultsxp = eval(tmp, IS->env), &idx);
 
     if(length(resultsxp) != n)
 	error("evaluation of function gave a result of wrong length");
     if(TYPEOF(resultsxp) == INTSXP) {
-	resultsxp = coerceVector(resultsxp, REALSXP);
+	REPROTECT(resultsxp = coerceVector(resultsxp, REALSXP), idx);
     } else if(TYPEOF(resultsxp) != REALSXP)
 	error("evaluation of function gave a result of wrong type");
+    const double *values = REAL_RO(resultsxp);
     for(i = 0; i < n; i++) {
-	x[i] = REAL(resultsxp)[i];
+	x[i] = values[i];
 	if(!R_FINITE(x[i]))
 	    error("non-finite function value");
     }

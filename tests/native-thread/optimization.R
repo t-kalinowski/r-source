@@ -15,6 +15,7 @@ nested <- function(reenter) {
                  method = "L-BFGS-B")
 }
 stopifnot(identical(nested(TRUE), nested(FALSE)))
+stopifnot(identical(mtlapply(rep(TRUE, 8L), nested), rep(list(nested(FALSE)), 8L)))
 
 offset <- c(x = 2, y = -1)
 loss <- function(p, target) sum((p - target)^2)
@@ -40,7 +41,7 @@ for (fun in list(solve_one, compiler::cmpfun(solve_one))) {
 # Nested evaluation must preserve local state and the captured input
 # through collections and through an error signalled by a callback.
 data <- rep(3, 100000L)
-fit <- background({
+minimum <- function(data) {
     n <- 0L
     fn <- function(p) {
         n <<- n + 1L
@@ -48,7 +49,9 @@ fit <- background({
         sum((data - p)^2)
     }
     list(stats::optimize(fn, c(1, 5)), n)
-})
+}
+fit <- if (isTRUE(getOption("threads.direct"))) background(minimum, data) else
+    background(minimum(data))
 data[1L] <- 10
 answer <- wait(fit)
 stopifnot(abs(answer[[1L]]$minimum - 3) < 1e-5, answer[[2L]] > 2L,
@@ -56,6 +59,14 @@ stopifnot(abs(answer[[1L]]$minimum - 3) < 1e-5, answer[[2L]] > 2L,
 bad <- background(stats::integrate(function(x) stop("integrand"), 0, 1))
 problem <- tryCatch(wait(bad), error = identity)
 stopifnot(inherits(problem, "thread_error"), conditionMessage(problem) == "integrand")
+
+constant <- 3
+callbacks <- function() {
+    list(stats::optimize(function(x) constant, 1:2),
+         stats::uniroot(function(x) as.integer(sign(x)), c(-1, 1)),
+         stats::integrate(function(x) rep.int(2L, length(x)), 0, 1))
+}
+stopifnot(identical(wait(background(callbacks())), callbacks()))
 
 # A callback cannot change captured state or use a forbidden primitive.
 for (fn in list(function(x) { offset <<- x; x },

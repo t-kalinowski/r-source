@@ -21,6 +21,9 @@
 #include <config.h>
 #endif
 
+/* Simulated annealing can call an R generator on a worker. */
+#define TESTING_WRITE_BARRIER
+#define NO_RINLINEDFUNS
 #include <Defn.h>
 #include <R_ext/Random.h>	/* for the random number generation in
 				   samin() */
@@ -67,7 +70,7 @@ static void genptry(int n, double *p, double *ptry, double scale, void *ex)
 	    error(_("candidate point in 'optim' evaluated to length %d not %d"),
 		  LENGTH(s), n);
 	for (i = 0; i < n; i++)
-	    ptry[i] = REAL(s)[i] / (OS->parscale[i]);
+	    ptry[i] = REAL_RO(s)[i] / (OS->parscale[i]);
 	UNPROTECT(2);
     }
     else {  /* default Gaussian Markov kernel */
