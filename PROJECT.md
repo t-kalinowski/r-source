@@ -541,8 +541,14 @@ only the three doubles in `data1`. It never checks `data2` for an
 expansion. Length, indexing, summaries and copying for replacement
 pass [live-boundaries.R](tests/native-thread/live-boundaries.R) on
 increasing and decreasing ranges. The stock-built fixture checks that
-the original remains compact. Helgrind reported zero errors. Arithmetic
-that requests a contiguous input buffer still fails at `Dataptr`.
+the original remains compact. Arithmetic requesting a contiguous read
+buffer expands a shared range once into the job's private storage.
+The job keeps that buffer until it finishes. A private range can cache
+its own expansion. A write requires duplication. The worker constructs
+new ranges with the session's class identity, so the session takes over
+dispatch at publication. Returning a million-element descending range
+adopted two pages (16,384 bytes) for both integer and double results.
+The fixture confirmed both arrived without an expanded buffer.
 
 **Session native calls.** Preserve the outermost native scope in
 [context.c](src/main/context.c), including nonlocal exits. Parking
@@ -640,6 +646,8 @@ runs. Memcheck and Helgrind each reported zero errors on it.
 The publication test, scheduler, dependency, completion, event and
 shutdown tests pass. A three-worker probe with `gctorture2(10)` in the
 session retained nested lists and closures across requests and waits.
+All thirteen direct worker scripts pass with compact worker ranges.
+Memcheck reported zero errors on the expanded `live-boundaries` test.
 The full [native-thread suite](tests/native-thread/run.sh) passed all
 81 checks at `5a226e9b3d`, including the optional CRAN binary and export tests.
 
@@ -666,8 +674,7 @@ path, including compiled code.
 2. Stress the joint visitor during request handling and before adoption.
    Audit the path to a young session object
    before allowing the session to collect while workers run.
-3. Handle compact sequences in arithmetic and worker results. Migrate
-   expressions, maps, dependencies and host loops
+3. Migrate expressions, maps, dependencies and host loops
    with the [existing regression suite](tests/native-thread/README.md).
 
 Measure end-to-end time, cold lookup latency, peak memory, adopted

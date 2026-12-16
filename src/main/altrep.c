@@ -1039,6 +1039,26 @@ static const void *altlist_Dataptr_or_null_default(SEXP x)
    time. Never read it, even to check whether it has been expanded. */
 extern R_altrep_class_t R_compact_intseq_class, R_compact_realseq_class;
 
+/* Publish an ordinary base sequence. Only its allocator and the methods
+   used before publication differ from the session's implementation. */
+attribute_hidden SEXP R_compact_intrange(R_xlen_t from, R_xlen_t to)
+{
+    R_xlen_t step = from <= to ? 1 : -1;
+    R_xlen_t n = (to - from) * step + 1;
+    if (n >= R_XLEN_T_MAX) R_live_fail("result would be too long a vector");
+    int real = from <= INT_MIN || from > INT_MAX || to <= INT_MIN || to > INT_MAX;
+    if (n == 1) return real ? ScalarReal(from) : ScalarInteger((int)from);
+    SEXP info = PROTECT(allocVector(REALSXP, 3));
+    REAL0(info)[0] = n;
+    REAL0(info)[1] = from;
+    REAL0(info)[2] = step;
+    R_altrep_class_t cls = real ? R_compact_realseq_class : R_compact_intseq_class;
+    SEXP x = R_new_altrep(cls, info, R_NilValue);
+    MARK_NOT_MUTABLE(x);
+    UNPROTECT(1);
+    return x;
+}
+
 static R_xlen_t range_length(SEXP x)
 {
     return (R_xlen_t)REAL0(R_altrep_data1(x))[0];
@@ -1064,18 +1084,47 @@ static SEXP range_sum(SEXP x, Rboolean narm)
     return ScalarReal(sum);
 }
 
-static SEXP range_duplicate(SEXP x, Rboolean deep)
+static SEXP expand_range(SEXP x)
 {
     R_xlen_t n = range_length(x);
     SEXP copy = PROTECT(allocVector(TYPEOF(x), n));
-    if (TYPEOF(x) == INTSXP) INTEGER_GET_REGION(x, 0, n, INTEGER0(copy));
-    else REAL_GET_REGION(x, 0, n, REAL0(copy));
+    if (TYPEOF(x) == INTSXP) {
+        int *out = INTEGER0(copy);
+        for (R_xlen_t i = 0; i < n; i++) out[i] = range_integer(x, i);
+    }
+    else {
+        double *out = REAL0(copy);
+        for (R_xlen_t i = 0; i < n; i++) out[i] = range_real(x, i);
+    }
     UNPROTECT(1);
     return copy;
 }
 
+static SEXP range_duplicate(SEXP x, Rboolean deep)
+{
+    return expand_range(x);
+}
+
+static void *range_dataptr(SEXP x, Rboolean writable)
+{
+    if (writable) R_live_fail("cannot write to a compact sequence");
+    SEXP data;
+    if (R_LIVE_FOREIGN(x)) data = R_live_translate(x, expand_range);
+    else {
+        data = R_altrep_data2(x);
+        if (data == R_NilValue) {
+            PROTECT(x);
+            data = expand_range(x);
+            R_set_altrep_data2(x, data);
+            UNPROTECT(1);
+        }
+    }
+    return STDVEC_DATAPTR(data);
+}
+
 #define RANGE_METHODS(prefix, elt)                                 \
     .Length = range_length, .Elt = elt, .Sum = range_sum,           \
+    .Dataptr = range_dataptr,                                      \
     .DuplicateEX = altrep_DuplicateEX_default,                      \
     .Duplicate = range_duplicate, .Coerce = altrep_Coerce_default,  \
     .Dataptr_or_null = altvec_Dataptr_or_null_default,             \

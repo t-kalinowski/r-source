@@ -7295,14 +7295,9 @@ static Rboolean live_instruction(int op)
 }
 
 /* The two copies of bcEval_loop have different label addresses. Keep
-   operands and offsets intact and share the original constant pool.
-   The private list holds alternating source bodies and translated code. */
-static SEXP live_code(SEXP body)
+   operands and offsets intact and share the original constant pool. */
+static SEXP translate_code(SEXP body)
 {
-    RLiveContext *c = R_live->context;
-    for (SEXP p = c->codes; p != R_NilValue; p = CDDR(p))
-        if (CAR(p) == body) return CADR(p);
-
     SEXP source = BCODE_CODE(body);
     int len = LENGTH(source);
     SEXP code = PROTECT(allocVector(INTSXP, len));
@@ -7319,10 +7314,13 @@ static SEXP live_code(SEXP body)
         pc[i].v = opinfo[op].addr;
         i += opinfo[op].argc + 1;
     }
-    SEXP entry = PROTECT(CONS(code, c->codes));
-    c->codes = CONS(body, entry);
-    UNPROTECT(2);
+    UNPROTECT(1);
     return code;
+}
+
+static SEXP live_code(SEXP body)
+{
+    return R_live_translate(body, translate_code);
 }
 
 #undef BCCODE

@@ -77,6 +77,8 @@ method calls on shared ALTREP objects other than base compact integer
 and double sequences, and native callbacks. Warnings
 terminate the invocation. Shared lookups run at session safe points, so
 a long native call in the session can delay progress.
+Indexing a compact range does not expand it in the session. An operation
+requiring contiguous data can allocate a private buffer for the job.
 The session defers automatic compilation of uncompiled closures while
 direct jobs are outstanding. Existing compiled code can still run.
 The worker uses bytecode for supported arithmetic and control flow.

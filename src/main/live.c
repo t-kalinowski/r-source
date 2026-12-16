@@ -60,21 +60,19 @@ attribute_hidden void R_thread_eval_interrupt(struct RCNTXT *owner)
     R_CheckUserInterrupt();
 }
 
-/* Session ALTREP method tables refer to the session allocator. Construct
-   local ranges with the worker allocator until those methods are shared. */
-attribute_hidden SEXP R_compact_intrange(R_xlen_t from, R_xlen_t to)
+/* One private representation per source per invocation. Keys are
+   bytecode bodies or compact ranges requiring a contiguous buffer. */
+attribute_hidden SEXP R_live_translate(SEXP key, SEXP (*translate)(SEXP))
 {
-    R_xlen_t step = from <= to ? 1 : -1;
-    R_xlen_t n = (to - from) * step + 1;
-    if (n >= R_XLEN_T_MAX) R_live_fail("result would be too long a vector");
-    if (from <= INT_MIN || from > INT_MAX || to <= INT_MIN || to > INT_MAX) {
-        SEXP x = allocVector(REALSXP, n);
-        for (R_xlen_t i = 0; i < n; i++) REAL0(x)[i] = from + step * i;
-        return x;
-    }
-    SEXP x = allocVector(INTSXP, n);
-    for (R_xlen_t i = 0; i < n; i++) INTEGER0(x)[i] = (int)(from + step * i);
-    return x;
+    RLiveContext *c = R_live->context;
+    for (SEXP p = c->translations; p != R_NilValue; p = CDDR(p))
+        if (CAR(p) == key) return CADR(p);
+    PROTECT(key);
+    SEXP value = PROTECT(translate(key));
+    SEXP entry = PROTECT(CONS(value, c->translations));
+    c->translations = CONS(key, entry);
+    UNPROTECT(3);
+    return value;
 }
 
 attribute_hidden void R_live_vfail(const char *fmt, va_list ap)
@@ -185,7 +183,7 @@ static void run_closure(RLiveJob *job)
     top.call = top.callfun = top.conexit = top.promargs = R_NilValue;
     c->global = c->toplevel = c->session = &top;
     c->handlers = c->restarts = c->source = R_NilValue;
-    c->returned = c->current = c->bcbody = c->codes = R_NilValue;
+    c->returned = c->current = c->bcbody = c->translations = R_NilValue;
     c->limit = c->keep = job->expressions;
     c->gc_enabled = 1;
     c->visible = TRUE;

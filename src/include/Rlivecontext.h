@@ -55,7 +55,7 @@ struct RLiveContext {
     R_bcstack_t *bcbase, *bctop, *bcend, *bcprotect, *bccommitted;
     R_bcFrame_type *bcframe;
     void *bcpc;
-    SEXP bcbody, codes, current, returned, source, handlers, restarts;
+    SEXP bcbody, translations, current, returned, source, handlers, restarts;
     int bccount;
     int depth, limit, keep, bcactive, gc_enabled, jit;
     RLiveBinding values[32], functions[32];
@@ -143,6 +143,7 @@ attribute_hidden void R_live_vfail(const char *, va_list) __attribute__((noretur
 attribute_hidden void R_live_fail(const char *, ...) __attribute__((noreturn));
 attribute_hidden CCODE R_live_primitive(SEXP);
 attribute_hidden SEXP R_live_lookup(SEXP, SEXP, RLiveLookup);
+attribute_hidden SEXP R_live_translate(SEXP, SEXP (*)(SEXP));
 attribute_hidden SEXP R_live_intern(const char *, int, cetype_t);
 attribute_hidden void R_live_resolve(void *);
 attribute_hidden int R_live_execute(RLiveJob *, char *, size_t);
