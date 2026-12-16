@@ -724,6 +724,10 @@ static int DeleteDLL_raw(const char *path)
     }
     return 0;
 found:
+#ifdef R_LIVE_OWNER
+    if (R_live_jobs && R_live_dll_busy(LoadedDLL[loc]))
+        error("cannot unload '%s' while it is in use by a worker", path);
+#endif
 #ifdef CACHE_DLL_SYM
     if(R_osDynSymbol->deleteCachedSymbols)
 	R_osDynSymbol->deleteCachedSymbols(LoadedDLL[loc]);

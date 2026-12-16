@@ -707,18 +707,22 @@ pending worker requests as needed to reach that boundary. No cache stores
 a raw payload pointer or binding location. Reject a reentrant wait for
 parked work.
 
-**Worker native calls.** Today's direct primitive gate in
-[live.c](src/main/live.c) excludes `.Call`. The existing
-`R_ThreadCallMethods_v1` path in [dotcode.c](src/main/dotcode.c) uses an
-isolated library. It gives no assurance about concurrent use of one DLL.
-An old binary calling `Rf_allocVector` would enter the session allocator.
-Keep unmodified binaries working on the session. For direct calls, start
-with explicitly registered, reentrant routines. Check target and arity,
-pin the DLL and require that every permitted R API entry routes to the
-current interpreter. Put this routing in exported wrappers so internal
-serial calls can remain direct. Exclude access to mutable exported
-globals, retained pointers, callbacks and writes to borrowed inputs.
-No runtime check can make an arbitrary C pointer store safe.
+**Worker native calls.** Direct `.Call` and the `DOTCALL` instruction
+share a check in [dotcode.c](src/main/dotcode.c). The session verifies
+the registered address, name and fixed arity against the same DLL's
+`R_ThreadSharedMethods_v1` table. It retains each DLL until publication.
+`thread_info(f)[["native_calls"]]` counts authorizations. The snapshot
+table `R_ThreadCallMethods_v1` only covers isolated library copies.
+[live-dll.R](tests/native-thread/live-dll.R) verifies identity with a
+stock-built routine, both dispatch paths, denied calls, unloading,
+cancellation and a stale symbol. Both detectors pass.
+
+For now only routines needing no R API calls qualify. An old binary
+calling `Rf_allocVector` would enter the session allocator. Next route
+the permitted R API entries through exported wrappers, keeping internal
+serial calls direct. Exclude access to mutable exported globals, retained
+pointers, callbacks and writes to borrowed inputs. No runtime check can
+make an arbitrary C pointer store safe.
 
 ## One scheduler for the R API
 

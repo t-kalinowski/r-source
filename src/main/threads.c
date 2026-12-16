@@ -520,6 +520,19 @@ static void publish_box(RTTask *task)
     pthread_mutex_unlock(&pool_mutex);
 }
 
+/* The session alone grants calls and releases their libraries. A worker
+   parked for GC can still have return addresses inside an extension. */
+attribute_hidden int R_live_dll_busy(DllInfo *dll)
+{
+    for (RTTask *task = all_tasks; task; task = task->next) {
+        RLiveJob *job = task->live;
+        if (!job || !job->call) continue;
+        for (size_t i = 0; i < job->library_count; ++i)
+            if (job->libraries[i] == dll) return 1;
+    }
+    return 0;
+}
+
 static void publish_live(RTTask *task)
 {
     RLiveJob *job = task->live;
@@ -537,6 +550,8 @@ static void publish_live(RTTask *task)
     SET_VECTOR_ELT(job->roots, 0, R_NilValue);
     if (job->map) SET_VECTOR_ELT(job->roots, 2, R_NilValue);
     job->call = NULL;
+    free(job->libraries);
+    job->libraries = NULL;
     free(job->borrowed);
     job->borrowed = NULL;
     --R_live_jobs;
@@ -2022,7 +2037,7 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
                                "result_shared_bytes", "result_snapshot_bytes",
                                "worker", "worker_copy_bytes", "direct", "lookups",
                                "collections", "adopted_pages", "adopted_bytes",
-                               "peak_roots", "bytecode"};
+                               "peak_roots", "bytecode", "native_calls"};
         int n = (int) (sizeof(labels) / sizeof(*labels));
         SEXP result = PROTECT(allocVector(REALSXP, n));
         SEXP names = PROTECT(allocVector(STRSXP, n));
@@ -2043,6 +2058,7 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
         REAL(result)[10] = published ? (double)job->adopted_bytes : NA_REAL;
         REAL(result)[11] = job ? (double)job->peak_roots : NA_REAL;
         REAL(result)[12] = job && terminal(task->state) ? (double)job->bytecode : NA_REAL;
+        REAL(result)[13] = job ? (double)job->native_calls : NA_REAL;
         pthread_mutex_unlock(&pool_mutex);
         setAttrib(result, R_NamesSymbol, names);
         UNPROTECT(2);

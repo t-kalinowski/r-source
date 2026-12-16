@@ -87,7 +87,11 @@ This experimental path supports a subset of base operations and requires
 \code{shared = TRUE}. It rejects active bindings, unforced user promises,
 method calls on shared ALTREP objects other than base compact integer
 and double sequences and base attribute wrappers over supported storage,
-and native callbacks. Shared lookups run at session safe points, so
+and arbitrary native callbacks. A registered \code{.Call} routine
+may explicitly opt into concurrent use of the loaded DLL through
+\code{R_ThreadSharedMethods_v1}. The session checks the routine and
+its argument count and prevents unloading until publication.
+Shared lookups run at session safe points, so
 a long native call in the session can delay progress.
 Ordinary errors and warnings run worker-local handlers. An uncaught
 error runs exit actions and retains its message and classes at \code{wait}.
@@ -304,6 +308,7 @@ distinct session objects handed to a job as lookup results or cache keys
 between session collections, excluding the initial call. \code{collections}
 counts private garbage collections, excluding the final scan for surviving
 objects. \code{bytecode} counts entries into the worker bytecode evaluator.
+\code{native_calls} counts direct native calls authorized by the session.
 After a successful call, \code{adopted_pages} counts small-object pages
 retained by the session and \code{adopted_bytes} includes these pages and
 the separate allocations for large vectors, including their headers.

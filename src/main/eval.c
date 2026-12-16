@@ -5389,8 +5389,9 @@ static R_INLINE double (*getMath1Fun(int i, SEXP call))(double) {
 #define DO_DOTCALL() do {						\
 	SEXP call = GETCONST(constants, GETOP());			\
 	int nargs = GETOP();						\
-	DL_FUNC ofun = R_dotCallFn(GETSTACK(- nargs - 1), call, nargs);	\
-	if (ofun && nargs <= DOTCALL_MAX) {				\
+	DL_FUNC ofun = nargs <= DOTCALL_MAX				\
+	    ? R_dotCallFn(GETSTACK(- nargs - 1), call, nargs) : NULL;	\
+	if (ofun) {							\
 	    SEXP cargs[DOTCALL_MAX];					\
 	    for (int i = 0; i < nargs; i++)				\
 		cargs[i] = GETSTACK(i - nargs);				\
@@ -7287,7 +7288,7 @@ static Rboolean live_instruction(int op)
     case MAKEPROM_OP: case DOMISSING_OP: case SETTAG_OP: case DODOTS_OP:
     case DDVAL_OP: case PUSHARG_OP: case PUSHCONSTARG_OP: case PUSHNULLARG_OP:
     case PUSHTRUEARG_OP: case PUSHFALSEARG_OP: case CALL_OP:
-    case CALLBUILTIN_OP: case CALLSPECIAL_OP:
+    case CALLBUILTIN_OP: case CALLSPECIAL_OP: case DOTCALL_OP:
         return TRUE;
     default:
         return FALSE;

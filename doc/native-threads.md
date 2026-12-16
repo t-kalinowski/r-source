@@ -381,6 +381,19 @@ individual registered `.Call` routines as described below.
 
 ### Package author opt-in
 
+**Direct workers.** The session's initialized DLL can export a
+`const R_CallMethodDef R_ThreadSharedMethods_v1[]` with default visibility.
+Each entry must match a normal registration by name, address and fixed
+arity. End the table with `{NULL, NULL, 0}`. Pass the registered symbol
+to `.Call`. The session pins the DLL from authorization until the job's
+result or cancellation is published. The package author certifies
+that the routine and its dependencies are reentrant in the same DLL.
+Currently only routines requiring no R API calls qualify. Do not retain
+R pointers, write to inputs or use mutable globals or callbacks.
+See `native_identity` in the stock-built `nativecompat` fixture.
+
+**Snapshot workers.** The following contract covers a private DLL copy.
+
 On Linux/glibc a package can export a second, read-only table from its DLL
 using the standard `R_CallMethodDef` type. It must still register the same
 routines normally in `R_init_<package>`. Existing R releases ignore this

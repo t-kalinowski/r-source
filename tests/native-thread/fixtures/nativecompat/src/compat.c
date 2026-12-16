@@ -90,6 +90,7 @@ static SEXP native_calling_handler(void) {
     return R_tryCatchError(calling_body, &seen, calling_catch, &seen);
 }
 static int initialized = 0;
+static SEXP native_identity(SEXP x) { return x; }
 static SEXP native_worker(SEXP x) {
     const double *data = REAL_RO(x);
     double sum = 0;
@@ -113,7 +114,13 @@ const R_CallMethodDef attribute_visible R_ThreadCallMethods_v1[] = {
     {"native_worker", (DL_FUNC) &native_worker, 1},
     {NULL, NULL, 0}
 };
+/* Reentrant calls in the initialized session DLL. Stock R ignores this. */
+const R_CallMethodDef attribute_visible R_ThreadSharedMethods_v1[] = {
+    {"native_identity", (DL_FUNC) &native_identity, 1},
+    {NULL, NULL, 0}
+};
 static const R_CallMethodDef methods[] = {
+    {"native_identity", (DL_FUNC) &native_identity, 1},
     {"native_ready", (DL_FUNC) &native_ready, 1},
     {"native_hold", (DL_FUNC) &native_hold, 2},
     {"native_make", (DL_FUNC) &native_make, 1},

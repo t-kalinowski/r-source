@@ -1047,6 +1047,10 @@ attribute_hidden void R_live_resolve(void *data)
 {
     RLiveJob *job = data;
     SEXP symbol = job->symbol, value = R_UnboundValue;
+    if (job->mode == LIVE_NATIVE) {
+        R_live_authorize_call(job);
+        return;
+    }
     if (job->mode == LIVE_FORMALS) {
         SEXP formals = PROTECT(allocList(job->length));
         SEXP cell = formals;

@@ -8,7 +8,7 @@
 typedef enum {
     LIVE_FRAME, LIVE_VALUE, LIVE_FUNCTION, LIVE_DOTS, LIVE_PROMISE,
     LIVE_INSTALL, LIVE_STRING, LIVE_FORMALS, LIVE_RESOLVED, LIVE_STATUS, LIVE_WAIT,
-    LIVE_STORAGE, LIVE_MISSING, LIVE_PARENT, LIVE_ATTRIBUTE
+    LIVE_STORAGE, LIVE_MISSING, LIVE_PARENT, LIVE_ATTRIBUTE, LIVE_NATIVE
 } RLiveLookup;
 
 #ifdef R_LIVE_OWNER
@@ -17,6 +17,8 @@ extern attribute_hidden int R_live_jobs;
 /* Outermost operation that may have an in-place write in progress. */
 extern attribute_hidden struct RCNTXT *R_live_writer;
 attribute_hidden int R_thread_host_wait(void (*)(void *), void *);
+attribute_hidden int R_live_dll_busy(DllInfo *);
+attribute_hidden void R_live_authorize_call(RLiveJob *);
 #endif
 
 struct RLiveJob {
@@ -28,6 +30,9 @@ struct RLiveJob {
     SEXP *borrowed;
     size_t count, slots;
     size_t lookups, peak_roots, collections, adopted_pages, adopted_bytes, bytecode;
+    DllInfo **libraries; /* membership and lifetime managed by the session */
+    size_t library_count, native_calls;
+    DL_FUNC routine;
     char *message;
     size_t capacity;
     int expressions, map; /* a map keeps the caller's dots in roots[[3]] */

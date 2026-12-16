@@ -178,11 +178,31 @@ checkValidSymbolId(SEXP op, SEXP call, DL_FUNC *fun,
 
 attribute_hidden
 DL_FUNC R_dotCallFn(SEXP op, SEXP call, int nargs) {
+#ifdef R_LIVE_HEAP
+    /* Only the owner may dereference an external pointer or inspect
+       loader state. The registration record can change on unload. */
+    SEXP address = isNativeSymbolInfo(op) ? VECTOR_ELT(op, 1) : op;
+    if (TYPEOF(address) != EXTPTRSXP || !R_LIVE_FOREIGN(address))
+        R_live_fail("'.Call' is not supported without a registered shared routine");
+    RLiveJob *job = R_live->job;
+    job->mode = LIVE_NATIVE;
+    job->env = address;
+    job->length = nargs;
+    job->failure = NULL;
+    job->routine = NULL;
+    R_live_request(job);
+    R_live_checkpoint();
+    job->env = NULL;
+    if (job->failure || !job->routine)
+        R_live_fail("'.Call' requires a registered shared routine with matching arity");
+    return job->routine;
+#else
     R_RegisteredNativeSymbol symbol = {R_CALL_SYM, {NULL}, NULL};
     DL_FUNC fun = NULL;
     checkValidSymbolId(op, call, &fun, &symbol, NULL);
     /* should check arg count here as well */
     return fun;
+#endif
 }
 
 /*
@@ -831,9 +851,9 @@ typedef struct RTLibrary {
 } RTLibrary;
 static RTLibrary *worker_libraries;
 
-static const R_CallMethodDef *thread_methods(void *handle)
+static const R_CallMethodDef *thread_methods(void *handle, const char *table)
 {
-    const R_CallMethodDef *calls = dlsym(handle, "R_ThreadCallMethods_v1");
+    const R_CallMethodDef *calls = dlsym(handle, table);
     struct link_map *map;
     Dl_info info;
     if (!calls || dlinfo(handle, RTLD_DI_LINKMAP, &map) ||
@@ -849,6 +869,36 @@ static DL_FUNC thread_method(const R_CallMethodDef *calls,
         if (p->numArgs == arity && !strcmp(p->name, name)) return p->fun;
     return NULL;
 }
+
+#ifdef R_LIVE_OWNER
+/* Opting into an isolated copy does not certify reentrancy in the
+   initialized session DLL. Require a second, exact registration. */
+attribute_hidden void R_live_authorize_call(RLiveJob *job)
+{
+    SEXP address = job->env;
+    if (R_ExternalPtrTag(address) != install("registered native symbol")) return;
+    R_RegisteredNativeSymbol *record = R_ExternalPtrAddr(address);
+    if (!record || record->type != R_CALL_SYM || !record->dll) return;
+    DllInfo *dll = record->dll;
+    Rf_DotCallSymbol *call = record->symbol.call;
+    if (!dll->handle || !call || !call->fun || call->numArgs != job->length)
+        return;
+    const R_CallMethodDef *methods = thread_methods(dll->handle, "R_ThreadSharedMethods_v1");
+    if (thread_method(methods, call->name, call->numArgs) != call->fun) return;
+
+    size_t n = job->library_count;
+    size_t i = 0;
+    while (i < n && job->libraries[i] != dll) ++i;
+    if (i == n) {
+        DllInfo **libs = realloc(job->libraries, (n + 1) * sizeof(*libs));
+        if (!libs) error("cannot retain shared worker library");
+        job->libraries = libs;
+        libs[job->library_count++] = dll;
+    }
+    ++job->native_calls;
+    job->routine = call->fun;
+}
+#endif
 #endif
 
 /* Only registration records created by the native loader establish
@@ -864,7 +914,7 @@ attribute_hidden int R_thread_describe_call(SEXP value, const char **path,
     if (!record || record->type != R_CALL_SYM || !record->dll ||
         !record->dll->handle) return -1;
     Rf_DotCallSymbol *call = record->symbol.call;
-    const R_CallMethodDef *methods = thread_methods(record->dll->handle);
+    const R_CallMethodDef *methods = thread_methods(record->dll->handle, "R_ThreadCallMethods_v1");
     if (call->numArgs < 0 || !call->fun ||
         thread_method(methods, call->name, call->numArgs) != call->fun)
         return -1;
@@ -887,7 +937,7 @@ attribute_hidden SEXP R_thread_import_call(const char *path, const char *name,
            resident for this interpreter's lifetime, like libR itself. */
         void *handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
         if (!handle) error("cannot load worker library '%s': %s", path, dlerror());
-        const R_CallMethodDef *methods = thread_methods(handle);
+        const R_CallMethodDef *methods = thread_methods(handle, "R_ThreadCallMethods_v1");
         if (!methods || dlsym(handle, "Rf_allocVector") != (void *)Rf_allocVector)
             error("invalid worker routine table or foreign libR in '%s'", path);
         lib = malloc(sizeof(*lib) + strlen(path) + 1);
@@ -920,9 +970,15 @@ static void check_worker_call(DL_FUNC fun, int nargs)
 attribute_hidden SEXP R_doDotCall(DL_FUNC fun, int nargs, SEXP *cargs,
 				  SEXP call) {
     /* Both .Call and the direct DOTCALL bytecode path enter here. */
+#ifdef R_LIVE_HEAP
+    if (!fun || fun != R_live->job->routine || nargs != R_live->job->length)
+        R_live_fail("unauthorized worker '.Call'");
+    R_live->job->routine = NULL;
+#else
     if (R_thread_worker) check_worker_call(fun, nargs);
     R_thread_native_scope thread_scope;
     R_thread_enter_native(&thread_scope);
+#endif
     SEXP retval = R_NilValue;	/* -Wall */
     switch (nargs) {
     case 0:
@@ -1577,13 +1633,33 @@ attribute_hidden SEXP R_doDotCall(DL_FUNC fun, int nargs, SEXP *cargs,
     default:
 	errorcall(call, _("too many arguments, sorry"));
     }
+#ifdef R_LIVE_HEAP
+    if (!retval) R_live_fail("worker '.Call' returned a null pointer");
+    return retval;
+#else
     R_thread_leave_native(&thread_scope);
     return check_retval(call, retval);
+#endif
 }
 
 /* .Call(name, <args>) */
 attribute_hidden SEXP do_dotcall(SEXP call, SEXP op, SEXP args, SEXP env)
 {
+#ifdef R_LIVE_HEAP
+    if (args == R_NilValue) errorcall(call, _("'.NAME' is missing"));
+    check1arg2(args, call, ".NAME");
+    SEXP cargs[MAX_ARGS];
+    int n = 0;
+    for (SEXP p = CDR(args); p != R_NilValue; p = CDR(p)) {
+        if (n == MAX_ARGS) errorcall(call, _("too many arguments in foreign function call"));
+        cargs[n++] = CAR(p);
+    }
+    DL_FUNC fun = R_dotCallFn(CAR(args), call, n);
+    const void *vmax = vmaxget();
+    SEXP value = R_doDotCall(fun, n, cargs, call);
+    vmaxset(vmax);
+    return value;
+#else
     DL_FUNC ofun = NULL;
     SEXP retval, cargs[MAX_ARGS], pargs;
     R_RegisteredNativeSymbol symbol = {R_CALL_SYM, {NULL}, NULL};
@@ -1656,6 +1732,7 @@ attribute_hidden SEXP do_dotcall(SEXP call, SEXP op, SEXP args, SEXP env)
     }
     vmaxset(vmax);
     return retval;
+#endif
 }
 
 /*  Call dynamically loaded "internal" graphics functions
