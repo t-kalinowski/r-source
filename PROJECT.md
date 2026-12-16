@@ -633,10 +633,15 @@ that want isolation. Never switch execution models on an error.
   failure. [live-map.R](tests/native-thread/live-map.R) first failed on
   environment identity. It passes, including returned closures, unused
   dots and an error while another slot spins.
-  Next allow only the waiting map
-  caller to force one of its own dots on first demand, once for all
-  batches. Keep this separate from arbitrary promise forcing in a
-  lookup callback.
+  Only the waiting caller can force a dot and only if the promise
+  belongs to that map. The original promise caches its value across
+  batches and returned closures. A failing argument unwinds through
+  the caller's handlers. Cleanup wakes the reader and cancellation
+  releases any other readers waiting for dots. A nested blocking wait
+  fails because all slots could be waiting for this argument. Both
+  detectors pass on the expanded test. The direct version of
+  [map.R](tests/native-thread/map.R) still rejects long named sequences
+  wrapped by base ALTREP.
 * **Dependencies.** A direct `then(f, fun, ...)` now evaluates its
   extra arguments in the caller and waits in the scheduler. The parent
   keeps its adopted result rooted until the last consumer finishes.

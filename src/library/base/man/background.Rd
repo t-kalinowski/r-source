@@ -120,10 +120,15 @@ after another job without blocking a worker. For a snapshot result,
 call \code{wait} in the session first to reconstruct it and deliver warnings.
 
 At one thread, \code{mtlapply} uses the ordinary \code{lapply} evaluator on
-the calling thread, including its side effects. At higher settings it takes
-one snapshot of \code{X}, \code{FUN} and \code{...} and divides the indices
-into batches. Calls should be independent. A worker may evaluate a delayed
-argument once per batch.
+the calling thread, including its side effects. At higher settings it
+divides the indices into batches. Calls should be independent.
+With \code{threads.direct = TRUE}, batches read the original \code{X} and
+\code{FUN}. The calling interpreter evaluates each argument in \code{...}
+on first demand, once across all batches. Unused arguments stay lazy.
+An argument cannot block on another job while workers wait for its value.
+Under the default setting the batches share one snapshot of \code{X},
+\code{FUN} and \code{...}. A worker may evaluate a delayed argument once
+per batch.
 
 \strong{Snapshots.} By default, in \code{background(f(x))} and parallel
 \code{mtlapply}, captured bindings are immutable snapshots. Worker-local environments and

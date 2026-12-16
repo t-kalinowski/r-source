@@ -185,7 +185,9 @@ static int live_readers, servicing, pause_depth;
 static int joint_required;
 static size_t young_collections, joint_collections;
 static atomic_int live_paused, requests_pending, publication_pending;
+enum { LIVE_IDLE, LIVE_REQUEST, LIVE_MAP_DOT };
 static RLiveJob *requests;
+static RLiveJob *forcing_dot; /* session only */
 static pthread_cond_t live_wake = PTHREAD_COND_INITIALIZER;
 
 static int terminal(RTState state) { return state >= RT_SUCCESS; }
@@ -345,10 +347,20 @@ static void retire_locked(RTTask **todo, RTTask *task, RTState state)
     *todo = task;
 }
 
+static void signal_cancel_locked(RTTask *task)
+{
+    atomic_store(&task->cancel, 1);
+    /* A map may be unwinding. Nobody will wait for the next dot. */
+    if (task->live && task->live->pending == LIVE_MAP_DOT) {
+        task->live->pending = LIVE_IDLE;
+        pthread_cond_broadcast(&live_wake);
+    }
+}
+
 static void request_cancel_locked(RTTask **todo, RTTask *task)
 {
     if (task->state >= RT_PUBLISHING) return;
-    atomic_store(&task->cancel, 1);
+    signal_cancel_locked(task);
     if (task->state == RT_QUEUED) retire_locked(todo, task, RT_CANCELLED);
 }
 
@@ -402,7 +414,7 @@ static void cancel_task_locked(RTTask *task)
 {
     if (task->state == RT_QUEUED) finish_task_locked(task, RT_CANCELLED);
     else if (task->state == RT_RUNNING)
-        atomic_store(&task->cancel, 1);
+        signal_cancel_locked(task);
 }
 
 static void schedule_task_locked(RTTask *task)
@@ -613,6 +625,14 @@ static int condition_wait(pthread_cond_t *condition)
     return pthread_cond_timedwait(condition, &pool_mutex, &until);
 }
 
+static void finish_request(RLiveJob *job)
+{
+    pthread_mutex_lock(&pool_mutex);
+    job->pending = LIVE_IDLE;
+    pthread_cond_broadcast(&live_wake);
+    pthread_mutex_unlock(&pool_mutex);
+}
+
 attribute_hidden void R_live_service(void)
 {
     if (R_live_writer) return;
@@ -631,10 +651,7 @@ attribute_hidden void R_live_service(void)
         list = job->next;
         if (!R_ToplevelExec(R_live_resolve, job))
             job->failure = "session could not resolve";
-        pthread_mutex_lock(&pool_mutex);
-        job->pending = 0;
-        pthread_cond_broadcast(&live_wake);
-        pthread_mutex_unlock(&pool_mutex);
+        finish_request(job);
     }
     servicing = 0;
 }
@@ -650,13 +667,20 @@ static void park_locked(RLiveJob *job)
 
 attribute_hidden void R_live_request(RLiveJob *job)
 {
+    RTTask *task = job->task;
     pthread_mutex_lock(&pool_mutex);
-    if (!shutting_down) {
-        job->next = requests;
-        requests = job;
-        job->pending = 1;
-        requests_pending = 1;
-        notify_main();
+    if (!shutting_down && !atomic_load(&task->cancel)) {
+        /* Only the map's own wait loop may evaluate its arguments.
+           A generic session checkpoint must never run that user code. */
+        if (job->map && job->mode == LIVE_PROMISE)
+            job->pending = LIVE_MAP_DOT;
+        else {
+            job->next = requests;
+            requests = job;
+            job->pending = LIVE_REQUEST;
+            requests_pending = 1;
+            notify_main();
+        }
         park_locked(job);
     }
     pthread_mutex_unlock(&pool_mutex);
@@ -826,9 +850,10 @@ static void shutdown_pool(void)
        parked workers so they can observe cancellation and exit. */
     live_paused = 0;
     while (requests) {
-        requests->pending = 0;
+        requests->pending = LIVE_IDLE;
         requests = requests->next;
     }
+    if (forcing_dot) forcing_dot->pending = LIVE_IDLE;
     requests_pending = 0;
     pthread_cond_broadcast(&live_wake);
     /* No queued dependency may wait on a handoff during shutdown. */
@@ -1485,6 +1510,7 @@ static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, SEXP dots)
 static SEXP submit_map(SEXP expr, SEXP env, SEXP x, R_xlen_t size)
 {
     if (TYPEOF(env) != ENVSXP) error("'envir' must be an environment");
+    if (forcing_dot) error("cannot block while evaluating a parallel map argument");
     if (R_thread_native_parent)
         error("cannot block on a shared-heap map inside a native callback");
     R_xlen_t n = xlength(x), count = 1 + (n - 1) / size;
@@ -1688,6 +1714,10 @@ attribute_hidden SEXP R_live_future_value(RLiveJob *job)
    returns. A future can depend on a parked reader even indirectly. */
 static void wait_for_progress(void)
 {
+    if (forcing_dot) {
+        pthread_mutex_unlock(&pool_mutex);
+        error("cannot block while evaluating a parallel map argument");
+    }
     if (R_live_writer) {
         pthread_mutex_unlock(&pool_mutex);
         error("cannot block during an in-place replacement");
@@ -1788,6 +1818,31 @@ SEXP attribute_hidden do_thread_cancel(SEXP call, SEXP op, SEXP args, SEXP rho)
     return ScalarLogical(pending);
 }
 
+static SEXP force_map_dot(void *data)
+{
+    RLiveJob *job = data;
+    forcing_dot = job;
+    SEXP dots = VECTOR_ELT(job->roots, 2);
+    for (SEXP p = dots; p != R_MissingArg && p != R_NilValue; p = CDR(p))
+        if (CAR(p) == job->env) {
+            /* The promise itself remembers the caller and caches the
+               value, including for other batches and returned closures. */
+            eval(job->env, R_GlobalEnv);
+            break;
+        }
+    R_live_resolve(job);
+    return R_NilValue;
+}
+
+static void release_map_dot(void *data)
+{
+    RLiveJob *job = data;
+    if (!job->value && !job->failure)
+        job->failure = "interrupted evaluation of map argument";
+    forcing_dot = NULL;
+    finish_request(job);
+}
+
 SEXP attribute_hidden do_thread_wait_any(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
@@ -1802,20 +1857,29 @@ SEXP attribute_hidden do_thread_wait_any(SEXP call, SEXP op, SEXP args, SEXP rho
         tasks[i] = future_task(VECTOR_ELT(futures, i));
     for (;;) {
         R_xlen_t found = -1;
+        RLiveJob *dot = NULL;
         unsigned long sequence = ULONG_MAX;
         pthread_mutex_lock(&pool_mutex);
-        for (R_xlen_t i = 0; i < n; ++i)
+        for (R_xlen_t i = 0; i < n; ++i) {
             if (terminal(tasks[i]->state) && tasks[i]->sequence < sequence) {
                 found = i;
                 sequence = tasks[i]->sequence;
             }
+            if (tasks[i]->live && tasks[i]->live->pending == LIVE_MAP_DOT)
+                dot = tasks[i]->live;
+        }
         if (found >= 0) {
             pthread_mutex_unlock(&pool_mutex);
             reap_main();
             UNPROTECT(1);
             return ScalarReal((double) found + 1);
         }
-        wait_for_progress();
+        if (dot && !forcing_dot) {
+            dot->pending = LIVE_REQUEST;
+            pthread_mutex_unlock(&pool_mutex);
+            R_ExecWithCleanup(force_map_dot, dot, release_map_dot, dot);
+            R_CheckUserInterrupt();
+        } else wait_for_progress();
     }
 }
 

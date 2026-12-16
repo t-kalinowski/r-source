@@ -80,8 +80,7 @@ mtlapply <- function(X, FUN, ...) {
     if (width == 1L) return(.Internal(lapply(X, FUN)))
     n <- length(X)
 
-    # Capture X, FUN and ... together once. Batches share the snapshot
-    # but have their own evaluation frames, promises and cancellation.
+    # Each batch has a private loop frame and can be cancelled independently.
     size <- ceiling(n / (4 * width))
     labels <- names(X)
     pending <- .Internal(threadMap(quote(.Internal(threadLapply(
