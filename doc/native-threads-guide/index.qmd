@@ -318,7 +318,7 @@ Use a snapshot job with its own `set.seed()` for random draws. Load packages, ch
 
 Direct jobs can use functions from loaded namespaces, selected S3 methods, data frames and matrices. For example, `stats::sd()`, `var()`, `cov()`, `cor()` and selected distribution functions run through registered routines in the session's stats library. The session services cold lookups in loaded namespaces. A worker cannot load a missing package.
 
-The snapshot evaluator also supports ordinary linear models and `Sys.time()`. Keep calendar conversion and formatting on the caller because they may change process time-zone state. General S4 dispatch and arbitrary native resources remain outside the worker contract.
+Both paths support `Sys.time()`. Direct calls to `proc.time()` report process-wide CPU usage. Keep calendar conversion and formatting on the caller because they may change process time-zone state. The snapshot evaluator also supports ordinary linear models. General S4 dispatch and arbitrary native resources remain outside the worker contract.
 
 For audited, registered `.Call` routines, `R_ThreadSharedMethods_v1` opts into concurrent calls in the same loaded library. The session checks the routine and arity and prevents unloading during use. The author must use the supported R API subset, avoid mutable shared state and never retain borrowed pointers. The runtime cannot verify arbitrary C code. The separate `R_ThreadCallMethods_v1` contract uses a private library in a snapshot interpreter.
 

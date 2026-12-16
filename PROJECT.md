@@ -1110,8 +1110,12 @@ results. The rendered comparison draws on 345 parallel observations
 and 210 serial observations. Keep the direct and snapshot examples
 explicit while both paths exist.
 The [implementation notes](doc/native-threads.md) now separate
-the shared heap from the isolated loader. Direct probes for
-`Sys.time()`, `set.seed()` and the formula in `lm()` still fail.
+the shared heap from the isolated loader. Direct calls now read
+`Sys.time()` and process-wide `proc.time()` through worker primitives.
+[live-time.R](tests/native-thread/live-time.R) exercises both clocks,
+arithmetic and subsetting through a DST transition. It passed Helgrind
+and Memcheck. Calendar conversion stays on the caller. Direct probes
+for `set.seed()` and the formula in `lm()` still fail.
 
 Keep the detector results for isolated interpreters separate. On this
 host a single snapshot `background(42L)` reproduces Memcheck reports

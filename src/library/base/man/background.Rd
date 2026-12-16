@@ -109,6 +109,10 @@ Unhandled warnings are delivered at the first session wait. Cancellation and
 unsupported runtime operations terminate evaluation directly.
 The worker can format numeric and complex values and deparse ordinary
 expressions. It leaves messages untranslated by default. Calls to
+\code{Sys.time()} read the wall clock. \code{proc.time()} reports
+process-wide CPU usage and elapsed time since R started. Calendar
+conversions that can change the time zone remain on the caller.
+Calls to
 \code{gc()} collect the invocation's private heap and report its usage.
 Both values of \code{full} collect its single generation. Verbose output
 is unsupported. GC torture settings also belong to one invocation.

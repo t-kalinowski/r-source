@@ -51,7 +51,8 @@ static const CCODE worker_primitives[] =
     do_gc, do_gctorture, do_gctorture2, do_shortRowNames, do_copyDFattr,
     do_lengths, do_duplicated, do_which, do_makeunique, do_makenames, do_nzchar,
     do_subset_dflt, do_subset2_dflt, do_levelsgets, do_split, do_storage_mode,
-    do_tabulate, do_bincode, do_findinterval, do_pmin, do_options
+    do_tabulate, do_bincode, do_findinterval, do_pmin, do_options,
+    do_systime, do_proctime
 };
 #endif
 
