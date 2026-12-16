@@ -112,8 +112,12 @@ expressions. It leaves messages untranslated by default. Calls to
 \code{Sys.time()} read the wall clock. \code{proc.time()} reports
 process-wide CPU usage and elapsed time since R started. Calendar
 conversions that can change the time zone remain on the caller.
-Calls to
-\code{gc()} collect the invocation's private heap and report its usage.
+For \code{sample} and \code{sample.int}, call \code{set.seed} in the
+job first. Mersenne-Twister and L'Ecuyer-CMRG are available with the
+default normal and sample kinds. The stream belongs to the invocation.
+Workers cannot read the session's \code{.Random.seed} binding. For a
+reproducible map, seed each call to \code{FUN} using the input index.
+Calls to \code{gc()} collect the invocation's private heap and report its usage.
 Both values of \code{full} collect its single generation. Verbose output
 is unsupported. GC torture settings also belong to one invocation.
 While direct jobs are active, the session cannot change the locale or

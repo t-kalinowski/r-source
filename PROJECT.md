@@ -1114,8 +1114,17 @@ the shared heap from the isolated loader. Direct calls now read
 `Sys.time()` and process-wide `proc.time()` through worker primitives.
 [live-time.R](tests/native-thread/live-time.R) exercises both clocks,
 arithmetic and subsetting through a DST transition. It passed Helgrind
-and Memcheck. Calendar conversion stays on the caller. Direct probes
-for `set.seed()` and the formula in `lm()` still fail.
+and Memcheck. Calendar conversion stays on the caller.
+
+**Random streams.** [live-random.R](tests/native-thread/live-random.R)
+first failed on `set.seed`. The worker build of [RNG.c](src/main/RNG.c)
+now allocates generator state only when a job supplies a seed. MT uses
+an explicit state vector and local cursor. L'Ecuyer-CMRG uses the same
+per-job storage. Error, cancellation and success all release it. The
+session's global `.Random.seed` binding is excluded from shared lookup.
+Both generators matched serial weighted and unweighted draws, including
+large indices. The test passed Helgrind and Memcheck. The remaining
+distribution calls go through stats and need a separate native audit.
 
 Keep the detector results for isolated interpreters separate. On this
 host a single snapshot `background(42L)` reproduces Memcheck reports

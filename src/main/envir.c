@@ -1153,6 +1153,10 @@ attribute_hidden void R_live_resolve(void *data)
     else if (job->mode == LIVE_STRING)
         value = mkCharLenCE(job->text, job->length, job->encoding);
     else for (SEXP env = job->env; env != R_EmptyEnv; env = ENCLOS(env)) {
+        if (env == R_GlobalEnv && symbol == R_SeedsSymbol) {
+            job->failure = "use set.seed() in the job instead of reading the session's";
+            return;
+        }
         if (IS_USER_DATABASE(env)) {
             job->failure = "cannot access user database binding";
             return;

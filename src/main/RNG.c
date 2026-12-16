@@ -58,9 +58,7 @@ static RNGtype RNG_kind = RNG_DEFAULT;
 //extern double BM_norm_keep; /* ../nmath/snorm.c */
 static Sampletype Sample_kind = REJECTION;
 
-/* Each link map owns its RNG tables. A worker job may opt into a stream
-   with an explicit seed. Never read or publish the session's .Random.seed
-   and never let the previous job choose the next generator. */
+/* Snapshot jobs reset the generator in their isolated link map. */
 static bool worker_seeded;
 
 attribute_hidden void R_thread_reset_rng(void)
@@ -90,6 +88,23 @@ typedef struct {
 
 
 static Int32 dummy[628]; // allow for optimizing compilers to read over bound
+
+/* A direct call gets a stream only on explicit seeding. The table below
+   still supplies the generator lengths. Only MT and CMRG are admitted. */
+#ifdef R_LIVE_HEAP
+struct RLiveRNG {
+    RNGtype kind;
+    Int32 state[628];
+};
+#define RNG_JOB true
+#define STREAM_KIND (R_live->context->rng ? R_live->context->rng->kind : RNG_DEFAULT)
+#define STREAM_STATE(kind) (R_live->context->rng->state)
+#else
+#define RNG_JOB R_thread_worker
+#define STREAM_KIND RNG_kind
+#define STREAM_STATE(kind) (RNG_Table[kind].i_seed)
+#endif
+
 static
 RNGTAB RNG_Table[] =
 {
@@ -109,12 +124,12 @@ RNGTAB RNG_Table[] =
 #define i2_32m1 2.328306437080797e-10/* = 1/(2^32 - 1) */
 #define KT      9.31322574615479e-10 /* = 2^-30 */
 
-#define I1 (RNG_Table[RNG_kind].i_seed[0])
-#define I2 (RNG_Table[RNG_kind].i_seed[1])
-#define I3 (RNG_Table[RNG_kind].i_seed[2])
+#define I1 (STREAM_STATE(RNG_kind)[0])
+#define I2 (STREAM_STATE(RNG_kind)[1])
+#define I3 (STREAM_STATE(RNG_kind)[2])
 
 static void Randomize(RNGtype kind);
-static double MT_genrand(void);
+static double MT_genrand(Int32 *);
 static Int32 KT_next(void);
 static void RNG_Init_R_KT(Int32);
 static void RNG_Init_KT2(Int32);
@@ -133,7 +148,7 @@ double unif_rand(void)
 {
     double value;
 
-    switch(RNG_kind) {
+    switch(STREAM_KIND) {
 
     case WICHMANN_HILL:
 	I1 = I1 * 171 % 30269;
@@ -157,7 +172,7 @@ double unif_rand(void)
 	return fixup((I1^I2) * i2_32m1); /* in [0,1) */
 
     case MERSENNE_TWISTER:
-	return fixup(MT_genrand());
+	return fixup(MT_genrand(STREAM_STATE(MERSENNE_TWISTER)));
 
     case KNUTH_TAOCP:
     case KNUTH_TAOCP2:
@@ -181,7 +196,7 @@ double unif_rand(void)
 	int k;
 	int_least64_t p1, p2;
 
-#define II(i) (RNG_Table[RNG_kind].i_seed[i])
+#define II(i) (STREAM_STATE(LECUYER_CMRG)[i])
 #define m1    4294967087
 #define m2    4294944443
 #define normc  2.328306549295727688e-10
@@ -250,7 +265,7 @@ static void FixupSeeds(RNGtype RNG_kind, int initial)
 	if(I1 <= 0) I1 = 624;
 	/* check for all zeroes */
 	for (j = 1; j <= 624; j++)
-	    if(RNG_Table[RNG_kind].i_seed[j] != 0) {
+	    if(STREAM_STATE(RNG_kind)[j] != 0) {
 		notallzero = 1;
 		break;
 	    }
@@ -299,7 +314,7 @@ static void RNG_Init(RNGtype kind, Int32 seed)
 {
     int j;
 
-    BM_norm_keep = 0.0; /* zap Box-Muller history */
+    if (!RNG_JOB) BM_norm_keep = 0.0; /* zap Box-Muller history */
 
     /* Initial scrambling */
     for(j = 0; j < 50; j++)
@@ -312,7 +327,7 @@ static void RNG_Init(RNGtype kind, Int32 seed)
 	/* i_seed[0] is mti, *but* this is needed for historical consistency */
 	for(j = 0; j < RNG_Table[kind].n_seed; j++) {
 	    seed = (69069 * seed + 1);
-	    RNG_Table[kind].i_seed[j] = seed;
+	    STREAM_STATE(kind)[j] = seed;
 	}
 	FixupSeeds(kind, 1);
 	break;
@@ -326,7 +341,7 @@ static void RNG_Init(RNGtype kind, Int32 seed)
 	for(j = 0; j < RNG_Table[kind].n_seed; j++) {
 	    seed = (69069 * seed + 1);
 	    while(seed >= m2) seed = (69069 * seed + 1);
-	    RNG_Table[kind].i_seed[j] = seed;
+	    STREAM_STATE(kind)[j] = seed;
 	}
 	break;
     case USER_UNIF:
@@ -444,8 +459,12 @@ static void copy_seeds_in(Int32 *i_seed, SEXP seeds, int len_seed)
 
 void GetRNGstate(void)
 {
-    if (R_thread_worker) {
+    if (RNG_JOB) {
+#ifdef R_LIVE_HEAP
+	if (!R_live->context->rng)
+#else
 	if (!worker_seeded)
+#endif
 	    error("call set.seed() in this background job before drawing random numbers");
 	return;
     }
@@ -480,7 +499,7 @@ static R_INLINE void copy_seeds_out(SEXP seeds, Int32 *i_seed, int len_seed)
 
 void PutRNGstate(void)
 {
-    if (R_thread_worker) return;
+    if (RNG_JOB) return;
     if (RNG_kind > LECUYER_CMRG || N01_kind > KINDERMAN_RAMAGE ||
 	Sample_kind > REJECTION) {
 	warning("Internal .Random.seed is corrupt: not saving");
@@ -587,15 +606,15 @@ attribute_hidden SEXP do_RNGkind (SEXP call, SEXP op, SEXP args, SEXP env)
     SEXP ans, rng, norm, sample;
 
     checkArity(op,args);
-    if (!R_thread_worker) GetRNGstate();
+    if (!RNG_JOB) GetRNGstate();
     PROTECT(ans = allocVector(INTSXP, 3));
-    INTEGER(ans)[0] = RNG_kind;
-    INTEGER(ans)[1] = N01_kind;
-    INTEGER(ans)[2] = Sample_kind;
+    INTEGER(ans)[0] = STREAM_KIND;
+    INTEGER(ans)[1] = RNG_JOB ? N01_DEFAULT : N01_kind;
+    INTEGER(ans)[2] = RNG_JOB ? Sample_DEFAULT : Sample_kind;
     rng = CAR(args);
     norm = CADR(args);
     sample = CADDR(args);
-    if (R_thread_worker) {
+    if (RNG_JOB) {
 	if (!isNull(rng) || !isNull(norm) || !isNull(sample))
 	    error("use set.seed() to select the background generator");
 	UNPROTECT(1);
@@ -622,7 +641,7 @@ attribute_hidden SEXP do_setseed (SEXP call, SEXP op, SEXP args, SEXP env)
     int seed;
 
     checkArity(op, args);
-    if (R_thread_worker && isNull(CAR(args)))
+    if (RNG_JOB && isNull(CAR(args)))
 	error("set.seed() requires an explicit seed in a background job");
     if(!isNull(CAR(args))) {
 	seed = asInteger(CAR(args));
@@ -632,15 +651,23 @@ attribute_hidden SEXP do_setseed (SEXP call, SEXP op, SEXP args, SEXP env)
     skind = CADR(args);
     nkind = CADDR(args);
     sampkind = CADDDR(args);
-    if (R_thread_worker) {
-	int kind = isNull(skind) ? (int)RNG_kind : asInteger(skind);
+    if (RNG_JOB) {
+	int kind = isNull(skind) ? (int)STREAM_KIND : asInteger(skind);
 	if (kind == -1) kind = RNG_DEFAULT;
 	if ((kind != MERSENNE_TWISTER && kind != LECUYER_CMRG) ||
 	    !isNull(nkind) || !isNull(sampkind))
 	    error("background set.seed() supports Mersenne-Twister and L'Ecuyer-CMRG with default normal and sample kinds");
+#ifdef R_LIVE_HEAP
+	if (!R_live->context->rng) {
+	    R_live->context->rng = malloc(sizeof(struct RLiveRNG));
+	    if (!R_live->context->rng) R_live_fail("cannot allocate random stream");
+	}
+	R_live->context->rng->kind = (RNGtype)kind;
+#else
 	RNG_kind = (RNGtype)kind;
-	RNG_Init(RNG_kind, (Int32)seed);
 	worker_seeded = true;
+#endif
+	RNG_Init((RNGtype)kind, (Int32)seed);
 	return R_NilValue;
     }
     GetRNGkind(R_NilValue); /* pull RNG_kind, N01_kind from
@@ -721,12 +748,9 @@ void seed_out(long *ignored)
 #define TEMPERING_SHIFT_T(y)  (y << 15)
 #define TEMPERING_SHIFT_L(y)  (y >> 18)
 
-static Int32 *mt = dummy+1; /* the array for the state vector  */
-static int mti=N+1; /* mti==N+1 means mt[N] is not initialized */
-
 /* Initializing the array with a seed */
 static void
-MT_sgenrand(Int32 seed)
+MT_sgenrand(Int32 *mt, Int32 seed)
 {
     int i;
 
@@ -736,7 +760,6 @@ MT_sgenrand(Int32 seed)
 	mt[i] |= (seed & 0xffff0000) >> 16;
 	seed = 69069 * seed + 1;
     }
-    mti = N;
 }
 
 /* Initialization by "sgenrand()" is an example. Theoretically,
@@ -748,19 +771,20 @@ MT_sgenrand(Int32 seed)
     (seed_array[0]&UPPER_MASK), seed_array[1], ..., seed_array[N-1]
    can take any values except all zeros.                             */
 
-static double MT_genrand(void)
+static double MT_genrand(Int32 *state)
 {
     Int32 y;
-    static Int32 mag01[2]={0x0, MATRIX_A};
+    static const Int32 mag01[2]={0x0, MATRIX_A};
     /* mag01[x] = x * MATRIX_A  for x=0,1 */
 
-    mti = dummy[0];
+    Int32 *mt = state + 1;
+    int mti = state[0];
 
     if (mti >= N) { /* generate N words at one time */
 	int kk;
 
 	if (mti == N+1)   /* if sgenrand() has not been called, */
-	    MT_sgenrand(4357); /* a default initial seed is used   */
+	    MT_sgenrand(mt, 4357); /* a default initial seed is used   */
 
 	for (kk = 0; kk < N - M; kk++) {
 	    y = (mt[kk] & UPPER_MASK) | (mt[kk+1] & LOWER_MASK);
@@ -781,7 +805,7 @@ static double MT_genrand(void)
     y ^= TEMPERING_SHIFT_S(y) & TEMPERING_MASK_B;
     y ^= TEMPERING_SHIFT_T(y) & TEMPERING_MASK_C;
     y ^= TEMPERING_SHIFT_L(y);
-    dummy[0] = mti;
+    state[0] = mti;
 
     return ( (double)y * 2.3283064365386963e-10 ); /* reals: [0,1)-interval */
 }

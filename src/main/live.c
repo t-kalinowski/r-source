@@ -52,7 +52,7 @@ static const CCODE worker_primitives[] =
     do_lengths, do_duplicated, do_which, do_makeunique, do_makenames, do_nzchar,
     do_subset_dflt, do_subset2_dflt, do_levelsgets, do_split, do_storage_mode,
     do_tabulate, do_bincode, do_findinterval, do_pmin, do_options,
-    do_systime, do_proctime
+    do_systime, do_proctime, do_setseed, do_RNGkind, do_sample, do_sample2
 };
 #endif
 
@@ -408,6 +408,7 @@ attribute_hidden int R_live_execute(RLiveJob *job, char *message, size_t capacit
     job->message = message;
     job->capacity = capacity;
     evaluate_job(job);
+    free(ctx.rng);
     R_live_free_encoder();
     invalidate_cached_recodings();
     job->interpreter = NULL;
