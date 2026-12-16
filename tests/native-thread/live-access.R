@@ -1,4 +1,65 @@
-options(threads = 2L, warn = 2)
+options(threads = 1L, warn = 2)
+
+# VectorAssign can warn after deciding to write in place. Even the first
+# submission in the process must not lend the old value to a new reader.
+echo <- function(v) v
+x <- c(1, 2, 3)
+problem <- tryCatch(withCallingHandlers(
+    x[1:3] <- c(7, 8),
+    warning = function(w) {
+        stopifnot(identical(x, c(1, 2, 3)))
+        background(echo, x)
+        invokeRestart("muffleWarning")
+    }
+), error = identity)
+stopifnot(inherits(problem, "error"),
+          grepl("in-place", conditionMessage(problem), fixed = TRUE),
+          thread_info()$workers == 0L,
+          identical(wait(background(echo, 4L)), 4L))
+
+# A handler that catches an inner error is still inside the write.
+# Neither waiting for queued work nor granting another borrow is safe.
+spin <- function() repeat {}
+block <- background(spin)
+while (thread_status(block) == "queued") {}
+queued <- background(echo, 5L)
+x <- c(1, 2, 3)
+withCallingHandlers(x[1:3] <- c(7, 8), warning = function(w) {
+    for (action in list(function() wait(queued),
+                        function() wait_any(list(queued)),
+                        function() background({ x }),
+                        function() background(echo, x))) {
+        problem <- tryCatch(action(), error = identity)
+        stopifnot(inherits(problem, "error"),
+                  grepl("in-place", conditionMessage(problem), fixed = TRUE))
+    }
+    invokeRestart("muffleWarning")
+})
+stopifnot(cancel(block), identical(wait(queued), 5L),
+          identical(wait(background(echo, x)), c(7, 8, 7)))
+
+# Warnings from the other default replacement paths can re-enter R too.
+options(check.bounds = TRUE)
+for (op in c("[[", "$")) {
+    x <- c(1, 2)
+    problem <- tryCatch(withCallingHandlers({
+        if (op == "[[") x[[3L]] <- 3 else x$y <- 3
+    }, warning = function(w) {
+        background(echo, x)
+        invokeRestart("muffleWarning")
+    }), error = identity)
+    stopifnot(inherits(problem, "error"),
+              grepl("in-place", conditionMessage(problem), fixed = TRUE))
+}
+options(check.bounds = FALSE)
+
+# An active binding writes through a function, outside the vector store.
+e <- new.env()
+makeActiveBinding("item", function(value) job <<- background(echo, value), e)
+e$item <- 11L
+stopifnot(identical(wait(job), 11L))
+
+options(threads = 2L)
 
 # A non-local replacement must fail before the evaluator takes a writable
 # binding cell, even if evaluation of the index would itself have failed.

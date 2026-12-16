@@ -9,6 +9,11 @@ typedef enum {
     LIVE_FRAME, LIVE_VALUE, LIVE_FUNCTION, LIVE_INSTALL, LIVE_STRING, LIVE_FORMALS
 } RLiveLookup;
 
+#ifdef R_LIVE_OWNER
+/* Outermost operation that may have an in-place write in progress. */
+extern attribute_hidden struct RCNTXT *R_live_writer;
+#endif
+
 struct RLiveJob {
     void *task;
     SEXP roots, call, box, result;

@@ -1,9 +1,9 @@
 # Native threads in R
 
-**Design only.** On `native-threads-r-4.6.2`, edit and commit only this
-file for now. Runtime reviewed at `9fb85ed36c`, based on R 4.6.2 at
-`e85781e32c`. See [current implementation](#what-exists-at-the-review-commit)
-and [next steps](#where-to-resume).
+**Implementation in progress** on `native-threads-r-4.6.2`, based on
+R 4.6.2 at `e85781e32c`. The [review baseline](#what-exists-at-the-review-commit)
+is `9fb85ed36c`. See [where to resume](#where-to-resume) for the current
+status. Commit the public tests, implementation and handoff together.
 
 ## Start here
 
@@ -19,7 +19,7 @@ its own pages and gives the session those containing its result.
 
 | Priority | What drives it |
 | --- | --- |
-| [Close a gap in copy-on-modify](#a-counterexample-to-checking-uniqueness-only-once) | R can grant a new borrow after deciding to modify the object in place. |
+| [Protect in-place replacement](#a-counterexample-to-checking-uniqueness-only-once) | Implemented for the three default replacement operators. Other write paths still need auditing. |
 | [Reduce shared lookup costs](#lookup-design) | Reading one free variable in a loop added a session round trip and a retained cell per iteration. |
 | [Trace worker roots during shared GC](#collect-at-the-owner) | The collector needs the values still held by workers, including ones no longer bound to names. |
 | [Run worker bytecode](#bytecode-is-a-separate-execution-path) | Six workers took 77 ms on a loop stock R completed serially in 33 ms. |
@@ -320,44 +320,34 @@ target, including the implicit global target if no binding exists.
 
 ### A counterexample to checking uniqueness only once
 
-I ran this in a fresh session. One occupied worker makes the observation
-deterministic. The submitted job cannot run until after the replacement.
+At the review baseline a warning handler saw `1 2 3`, yet a call it
+queued with that argument later returned **`7 8 7`**. One occupied worker
+kept the call queued until the replacement finished. Stock R also changed
+an alias saved with `held <<- x` in that handler. The current build rejects
+the submission even before a pool exists.
 
 ```r
-options(threads = 1L)
-spin <- function() repeat {}
-block <- background(spin)
-while (thread_status(block) == "queued") {}
 echo <- function(v) v
-job <- NULL
 x <- c(1, 2, 3)
-withCallingHandlers(
+problem <- tryCatch(withCallingHandlers(
     x[1:3] <- c(7, 8),
     warning = function(w) {
         stopifnot(identical(x, c(1, 2, 3)))
-        job <<- background(echo, x)
+        background(echo, x)
         invokeRestart("muffleWarning")
     }
-)
-stopifnot(thread_status(job) == "queued", cancel(block))
-wait(job)
+), error = identity)
+stopifnot(inherits(problem, "error"),
+          grepl("in-place", conditionMessage(problem), fixed = TRUE))
 ```
 
-The handler saw `1 2 3`. The queued call returned **`7 8 7`**. Stock R
-also changed an alias saved with `held <<- x` in that handler.
-[`do_subassign_dflt`](src/main/subassign.c#L1642) checks `MAYBE_SHARED`
-before [`VectorAssign`](src/main/subassign.c#L698) warns about the
-replacement length.
-The handler creates a new reader after that decision. This demonstrates
-a late alias, without needing to provoke a concurrent data race.
-
-**First safety change.** From an in-place decision through the last
-store, defer granting new lookup requests and reject reentrant direct
-submissions or blocking waits. Restore this state on every unwind.
-Record the region even before the first pool exists. Existing readers
-can keep evaluating because their borrows preceded the uniqueness check.
-Cover reentrant paths in R primitives as well as native calls. Operations
-with no possible handoff between check and store need no extra machinery.
+[`VectorAssign`](src/main/subassign.c) warns after the uniqueness check.
+The session now records the outermost `R_live_writer` context around
+default `[<-`, `[[<-` and `$<-` value replacement. It defers lookup
+requests and rejects shared submissions and blocking waits. Existing
+readers continue. A normal return or a jump past the owning context
+clears the marker. Assigning to an environment still allows an active
+binding to run R code. See [live-access.R](tests/native-thread/live-access.R).
 
 ### Header access
 
@@ -573,7 +563,7 @@ descriptor alone cannot release a native pause.
 
 ## Where to resume
 
-I ran both R examples in this file and all nine
+During the design review I ran both R examples and all nine
 [`live-*.R` scripts](tests/native-thread) on the existing Linux/glibc
 build. All nine passed. Helgrind reported zero errors on
 `live-concurrent.R`, as did Memcheck on `live-publication.R` (leak checks
@@ -582,13 +572,16 @@ all 1,256 stock dynamic symbols with unchanged symbol types and three
 additions. This checks neither structure layouts nor behavior. There
 was no rebuild or full suite in this review.
 
-**When implementation is authorized**, start each change with a failing
-public R example. Keep the commits small and check the execution path.
+**Current validation.** Fresh branch and stock builds use the same
+Linux/glibc shared-library configuration. The two fixture packages were
+built by stock R. The first submission inside the warning handler was
+accepted before the fix. `live-access`, `live-ownership`, `live-native`,
+`live-conditions` and `live-publication` pass after it.
 
-1. Add the warning-handler case above to
-   [live-access.R](tests/native-thread/live-access.R). Require a clear
-   rejection inside the write, normal submission afterwards and release
-   after an error. Audit other paths between uniqueness checks and stores.
+Start each change with a failing public R example. Check the execution
+path, including compiled code.
+
+1. Audit other paths between uniqueness checks and stores.
    Verify the header split, shared flags and writable C statics under a
    race detector with [live-concurrent.R](tests/native-thread/live-concurrent.R).
 2. Extend [live-lookup.R](tests/native-thread/live-lookup.R) with private

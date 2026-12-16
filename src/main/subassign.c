@@ -84,6 +84,7 @@
 #include <config.h>
 #endif
 
+#define R_USE_SIGNALS 1
 #include <Defn.h>
 #include <Internal.h>
 #include <R_ext/RS.h> /* for test of S4 objects */
@@ -1614,7 +1615,25 @@ NORET static void errorMissingSubscript(SEXP x)
     UNPROTECT(1); /* cond; not reached */
 }
 
-attribute_hidden SEXP do_subassign_dflt(SEXP call, SEXP op, SEXP args, SEXP rho)
+/* Index coercion, warnings and allocation can re-enter R between the
+   uniqueness check and the final store. Keep existing readers running,
+   but do not grant new borrows during this interval. R_jumpctxt clears
+   the outermost marker on a nonlocal exit. */
+static R_INLINE SEXP replace_value(CCODE replace, SEXP call, SEXP op,
+                                  SEXP args, SEXP rho, SEXP target)
+{
+#ifdef R_LIVE_OWNER
+    if (!R_live_writer && TYPEOF(target) != ENVSXP) {
+        R_live_writer = R_GlobalContext;
+        SEXP value = replace(call, op, args, rho);
+        R_live_writer = NULL;
+        return value;
+    }
+#endif
+    return replace(call, op, args, rho);
+}
+
+static SEXP subassign(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     PROTECT(args);
 
@@ -1713,6 +1732,11 @@ attribute_hidden SEXP do_subassign_dflt(SEXP call, SEXP op, SEXP args, SEXP rho)
     return x;
 }
 
+attribute_hidden SEXP do_subassign_dflt(SEXP call, SEXP op, SEXP args, SEXP rho)
+{
+    return replace_value(subassign, call, op, args, rho, CAR(args));
+}
+
 static SEXP DeleteOneVectorListItem(SEXP x, R_xlen_t which)
 {
     SEXP y, xnames, ynames;
@@ -1768,8 +1792,7 @@ NORET static void errorOutOfBoundsSEXP(SEXP x, int subscript, SEXP sindex)
     UNPROTECT(1); /* cond; not reached */
 }
 
-attribute_hidden SEXP
-do_subassign2_dflt(SEXP call, SEXP op, SEXP args, SEXP rho)
+static SEXP subassign2(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     SEXP dims, indx, names, newname, subs, x, xtop, xup, y, thesub = R_NilValue, xOrig = R_NilValue;
     int i, ndims, which, len = 0 /* -Wall */;
@@ -2128,6 +2151,11 @@ do_subassign2_dflt(SEXP call, SEXP op, SEXP args, SEXP rho)
     return xtop;
 }
 
+attribute_hidden SEXP do_subassign2_dflt(SEXP call, SEXP op, SEXP args, SEXP rho)
+{
+    return replace_value(subassign2, call, op, args, rho, CAR(args));
+}
+
 /* $<-(x, elt, val), and elt does not get evaluated it gets matched.
    to get DispatchOrEval to work we need to first translate it
    to a string
@@ -2154,8 +2182,7 @@ attribute_hidden SEXP do_subassign3(SEXP call, SEXP op, SEXP args, SEXP env)
     return ans;
 }
 
-/* used in "$<-" (above) and methods_list_dispatch.c */
-SEXP R_subassign3_dflt(SEXP call, SEXP x, SEXP nlist, SEXP val)
+static SEXP subassign3(SEXP call, SEXP x, SEXP nlist, SEXP val)
 {
     SEXP t;
     PROTECT_INDEX pvalidx, pxidx;
@@ -2337,4 +2364,10 @@ SEXP R_subassign3_dflt(SEXP call, SEXP x, SEXP nlist, SEXP val)
     SETTER_CLEAR_NAMED(x);
     if(S4) SET_S4_OBJECT(x);
     return x;
+}
+
+/* used in "$<-" (above) and methods_list_dispatch.c */
+SEXP R_subassign3_dflt(SEXP call, SEXP x, SEXP nlist, SEXP val)
+{
+    return replace_value(subassign3, call, x, nlist, val, x);
 }

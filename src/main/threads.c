@@ -538,6 +538,8 @@ static void reap_main(void)
 static void drain_notifications(void *unused)
 {
     if (pool_started && pool_pid != getpid()) return;
+    /* Leave the pipe readable until deferred lookups can be serviced. */
+    if (R_live_writer) return;
     unsigned char bytes[256];
     (void) unused;
     if (notification_pipe[0] >= 0)
@@ -562,7 +564,7 @@ attribute_hidden void R_live_service(void)
     if (atomic_load_explicit(&publication_pending, memory_order_acquire) &&
         !reaping) reap_main();
     if (!atomic_load_explicit(&requests_pending, memory_order_acquire) ||
-        servicing || pool_pid != getpid()) return;
+        servicing || R_live_writer || pool_pid != getpid()) return;
     servicing = 1;
     pthread_mutex_lock(&pool_mutex);
     RLiveJob *list = requests;
@@ -1311,6 +1313,8 @@ static SEXP named_closure(SEXP expr, SEXP env)
 static SEXP submit_closure(SEXP fun, SEXP values)
 {
     if (TYPEOF(fun) != CLOSXP) error("expected a closure for background evaluation");
+    if (R_live_writer)
+        error("cannot share values during an in-place replacement");
     if (R_thread_native_parent)
         error("cannot start a shared-heap worker inside a native callback");
     initialize_pool(R_thread_width(), 0);
@@ -1367,6 +1371,8 @@ static SEXP submit_closure(SEXP fun, SEXP values)
 static SEXP submit(SEXP expr, SEXP env, int shared, SEXP values, R_xlen_t size)
 {
     if (TYPEOF(env) != ENVSXP) error("'envir' must be an environment");
+    if (shared && R_live_writer)
+        error("cannot share values during an in-place replacement");
     R_xlen_t n = xlength(values);
     R_xlen_t count = size ? 1 + (n - 1) / size : 1;
     RTTask *tasks[4 * RT_MAX_WORKERS];
@@ -1475,6 +1481,10 @@ static SEXP thread_value(SEXP box)
    returns. A future can depend on a parked reader even indirectly. */
 static void wait_for_progress(void)
 {
+    if (R_live_writer) {
+        pthread_mutex_unlock(&pool_mutex);
+        error("cannot block during an in-place replacement");
+    }
     if (live_paused && R_thread_native_parent) {
         pthread_mutex_unlock(&pool_mutex);
         error("cannot block inside a native callback while shared-heap workers are paused");

@@ -114,6 +114,9 @@
 /* Only the outermost call needs a main-heap barrier. Keep the enclosing
    R context of each native activation for nonlocal exits on either heap. */
 attribute_hidden R_THREAD_LOCAL R_thread_native_scope *R_thread_native_parent;
+#ifdef R_LIVE_OWNER
+attribute_hidden RCNTXT *R_live_writer;
+#endif
 
 attribute_hidden void R_thread_enter_native(R_thread_native_scope *scope)
 {
@@ -256,8 +259,15 @@ NORET attribute_hidden void R_jumpctxt(RCNTXT * targetcptr, int mask, SEXP val)
     R_run_onexits(cptr);
     R_Visible = savevis;
 
-    if (R_thread_native_parent || R_thread_pointer_owner) {
+    if (R_thread_native_parent || R_thread_pointer_owner
+#ifdef R_LIVE_OWNER
+        || R_live_writer
+#endif
+        ) {
         for (RCNTXT *c = R_GlobalContext; c; c = c->nextcontext) {
+#ifdef R_LIVE_OWNER
+            if (c == R_live_writer) R_live_writer = NULL;
+#endif
             if (c == R_thread_pointer_owner) R_thread_pointer_owner = NULL;
             while (R_thread_native_parent && c == R_thread_native_parent->context)
                 R_thread_leave_native(R_thread_native_parent);
