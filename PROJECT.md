@@ -582,8 +582,15 @@ and `na.action` through the worker's `Rf_eval`. Reference queries report
 borrowed objects as shared. Attribute transfer after row selection
 uses the private allocator. [live-model-frame.R](tests/native-thread/live-model-frame.R)
 checks a locally captured `<<-` in the callback, column metadata,
-private GC torture and errors. It passed both detectors. The full table workload, including
-`xtabs()`, passes directly too.
+private GC torture and errors. It passed both detectors. The full table
+workload, including `xtabs()`, passes directly too.
+
+Model matrices borrow numeric columns, factor codes and contrasts
+through read-only pointers. The factor pattern matrix stays private
+for no-intercept models. [live-model-matrix.R](tests/native-thread/live-model-matrix.R)
+covers shared frames and terms, contrast evaluation, interactions and
+matrix-valued predictors. Both detectors passed. A cold `summary.lm`
+lookup still encounters a delayed package S3 registration.
 
 An explicit `environment<-` call in the session retargeted a formula
 already passed to a job. The replacement now copies a borrowed formula

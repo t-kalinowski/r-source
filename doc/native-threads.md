@@ -497,6 +497,8 @@ worker and reads the original columns.
 The formula method for `terms` expands interactions and `.` with
 call-local state, including when the caller uses the same formula.
 `model.frame` calls R for row selection and missing-value handling.
+`model.matrix` reads the original columns and evaluates contrasts in
+the worker.
 After `set.seed()` in the job, the registered generators draw from a
 private stream. This includes normal, uniform, Poisson, binomial,
 gamma and multinomial draws. `GetRNGstate`, `unif_rand`, `norm_rand` and

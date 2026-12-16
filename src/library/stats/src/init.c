@@ -347,6 +347,7 @@ const R_ExternalMethodDef attribute_visible R_ThreadSharedExternalMethods_v1[] =
 
 const R_ExternalMethodDef attribute_visible R_ThreadSharedExternal2Methods_v1[] = {
     EXTDEF(modelframe, 8),
+    EXTDEF(modelmatrix, 2),
     {NULL, NULL, 0}
 };
 

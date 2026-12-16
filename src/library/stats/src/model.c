@@ -247,9 +247,10 @@ SEXP modelframe(SEXP call, SEXP op, SEXP args, SEXP rho)
 	/* and is ultimately called by modelmatrix. */
 
 static void firstfactor(double *x, int nrx, int ncx,
-			double *c, int nrc, int ncc, int *v, int adj)
+			const double *c, int nrc, int ncc, const int *v, int adj)
 {
-    double *cj, *xj;
+    const double *cj;
+    double *xj;
 
     for (int j = 0; j < ncc; j++) {
 	xj = &x[j * (R_xlen_t)nrx];
@@ -261,9 +262,10 @@ static void firstfactor(double *x, int nrx, int ncx,
 }
 
 static void addfactor(double *x, int nrx, int ncx,
-		      double *c, int nrc, int ncc, int *v, int adj)
+		      const double *c, int nrc, int ncc, const int *v, int adj)
 {
-    double *ck, *xj, *yj;
+    const double *ck;
+    double *xj, *yj;
 
     for (int k = ncc - 1; k >= 0; k--) {
 	for (int j = 0; j < ncx; j++) {
@@ -277,9 +279,10 @@ static void addfactor(double *x, int nrx, int ncx,
     }
 }
 
-static void firstvar(double *x, int nrx, int ncx, double *c, int nrc, int ncc)
+static void firstvar(double *x, int nrx, int ncx, const double *c, int nrc, int ncc)
 {
-    double *cj, *xj;
+    const double *cj;
+    double *xj;
 
     for (int j = 0; j < ncc; j++) {
 	xj = &x[j * (R_xlen_t)nrx];
@@ -289,9 +292,10 @@ static void firstvar(double *x, int nrx, int ncx, double *c, int nrc, int ncc)
     }
 }
 
-static void addvar(double *x, int nrx, int ncx, double *c, int nrc, int ncc)
+static void addvar(double *x, int nrx, int ncx, const double *c, int nrc, int ncc)
 {
-    double *ck, *xj, *yj;
+    const double *ck;
+    double *xj, *yj;
 
     for (int k = ncc - 1; k >= 0; k--) {
 	for (int j = 0; j < ncx; j++) {
@@ -726,13 +730,13 @@ SEXP modelmatrix(SEXP call, SEXP op, SEXP args, SEXP rho)
 			int adj = isLogical(var_i)?1:0;
 			// avoid overflow of jstart * nn PR#15578
 			firstfactor(&rx[jstart * nn], n, jnext - jstart,
-				    REAL(contrast), nrows(contrast),
-				    ncols(contrast), INTEGER(var_i), adj);
+				    REAL_RO(contrast), nrows(contrast),
+				    ncols(contrast), INTEGER_RO(var_i), adj);
 			jnext = jnext + ncols(contrast);
 		    }
 		    else {
 			firstvar(&rx[jstart * nn], n, jnext - jstart,
-				 REAL(var_i), n, ncols(var_i));
+				 REAL_RO(var_i), n, ncols(var_i));
 			jnext = jnext + ncols(var_i);
 		    }
 		}
@@ -740,13 +744,13 @@ SEXP modelmatrix(SEXP call, SEXP op, SEXP args, SEXP rho)
 		    if (INTEGER(nlevs)[i] > 0) {
 			int adj = isLogical(var_i)?1:0;
 			addfactor(&rx[jstart * nn], n, jnext - jstart,
-				  REAL(contrast), nrows(contrast),
-				  ncols(contrast), INTEGER(var_i), adj);
+				  REAL_RO(contrast), nrows(contrast),
+				  ncols(contrast), INTEGER_RO(var_i), adj);
 			jnext = jnext + (jnext - jstart)*(ncols(contrast) - 1);
 		    }
 		    else {
 			addvar(&rx[jstart * nn], n, jnext - jstart,
-			       REAL(var_i), n, ncols(var_i));
+			       REAL_RO(var_i), n, ncols(var_i));
 			jnext = jnext + (jnext - jstart) * (ncols(var_i) - 1);
 		    }
 		}
