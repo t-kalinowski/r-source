@@ -3,10 +3,11 @@
 Open `_site/index.html` in a browser after rendering. The page contains
 the diagrams, benchmark data and code examples. It works offline without
 an R process or a web server. Move a rebinding across two direct calls
-and compare explicit arguments with lexical lookup. Switch to the
-snapshot examples to follow a vector or a dependent job. Diagrams
-show possible execution orders. The benchmarks show measured times,
-sample ranges, CPU use, collection times and resident memory.
+and compare explicit arguments with lexical lookup. Follow a vector
+from submission to adoption, change which thread writes it, or step
+through a continuation. Diagrams show possible execution orders. The
+benchmarks compare stock R, serial R with and without a pool, direct
+maps and individual futures on the same machine.
 
 ## Render
 
@@ -16,11 +17,12 @@ Run from the source root with Quarto and Python 3.9 or newer.
 quarto render doc/native-threads-guide
 ```
 
-The pre-render script reads the [matched stock and candidate measurements](../../tests/native-thread/evidence/2026-12-15-5b762a2d2c/README.md).
+The pre-render script reads the [matched stock and candidate measurements](../../tests/native-thread/evidence/2026-12-16-c084f8b954/README.md).
 Keep that directory when moving the project. To use a new run, change
-`RUN` in `prepare.py` after recording both summaries and the raw
-`runtime-*.csv` files. Rendering checks the medians and speedups against
-the five timed samples at each width.
+`RUN` in `prepare.py` after recording the serial summary and raw CSVs.
+Rendering checks the serial medians and computes the parallel medians,
+ranges and speedups from the five timed samples at each width. Update
+the benchmark text and the browser's expected measurements together.
 
 ## Verify
 

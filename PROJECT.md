@@ -1104,8 +1104,11 @@ retained nested lists and closures across requests and waits.
 The [interactive guide](doc/native-threads-guide/README.md) now starts
 with direct calls, maps, copy-on-modify on either thread and one-parent
 continuations. The offline browser check ran all 16 copied examples
-with the candidate and checked layout at four widths. Keep the direct
-and snapshot examples explicit while both paths exist.
+with the candidate and checked layout at four widths. It also checks
+the 69-row median download against selected stock, direct and tiny-map
+results. The rendered comparison draws on 345 parallel observations
+and 210 serial observations. Keep the direct and snapshot examples
+explicit while both paths exist.
 
 Keep the detector results for isolated interpreters separate. On this
 host a single snapshot `background(42L)` reproduces Memcheck reports

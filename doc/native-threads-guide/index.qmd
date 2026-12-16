@@ -213,18 +213,25 @@ In the snapshot path all captured futures are prerequisites, even in an unused b
 ```{=html}
 <section id="performance" class="chapter">
   <h2><span class="idx">04</span> What do extra workers buy?</h2>
-  <p class="intro">These measurements compare the snapshot backend with an unmodified build of R 4.6.2 on the same machine. They predate the direct evaluator. Switch workloads to explore how scheduling and allocation affect the results.</p>
+  <p class="intro">On a six-core machine, four workers cut a compiled R loop from 67 to 18 ms. Tiny maps took longer in parallel. Compare the same work on stock R 4.6.2 and the shared heap.</p>
   <div class="results">
-    <div class="switch" role="group" aria-label="Benchmark workload" data-controls="workload">
-      <button data-value="loop" aria-pressed="true">R loops</button>
-      <button data-value="allocate" aria-pressed="false">Allocation</button>
-      <button data-value="allocate_and_collect" aria-pressed="false">Explicit GC</button>
-      <button data-value="map_200" aria-pressed="false">Tiny maps</button>
+    <div class="sched-controls">
+      <div class="switch" role="group" aria-label="Benchmark workload" data-controls="workload">
+        <button data-value="argument" aria-pressed="true">R loops</button>
+        <button data-value="lexical" aria-pressed="false">Lexical lookup</button>
+        <button data-value="allocate" aria-pressed="false">Allocation</button>
+        <button data-value="tiny" aria-pressed="false">Tiny maps</button>
+        <button data-value="gc" aria-pressed="false">Explicit GC</button>
+      </div>
+      <div class="switch" id="submission" role="group" aria-label="How to submit work" data-controls="submission">
+        <button data-value="map" aria-pressed="true">One map</button>
+        <button data-value="jobs" aria-pressed="false">24 futures</button>
+      </div>
     </div>
     <p id="workload" aria-live="polite"></p>
     <table class="speed">
-      <caption class="visually-hidden">Speedup, elapsed time and process resident memory by worker count</caption>
-      <thead><tr><th>Workers</th><th>Speedup vs stock</th><th>Elapsed</th><th>RSS</th></tr></thead>
+      <caption class="visually-hidden">Elapsed time and process resident memory by worker count</caption>
+      <thead><tr><th>Workers</th><th id="bar-label">Speedup vs stock</th><th>Elapsed</th><th>RSS</th></tr></thead>
       <tbody id="parallel"></tbody>
     </table>
     <p id="finding"></p>
@@ -233,36 +240,38 @@ In the snapshot path all captured futures are prerequisites, even in an unused b
   <div class="reading">
     <details>
       <summary>CPU time and sample ranges</summary>
-      <p id="cpu-note"></p>
+      <p>Each range spans five elapsed times in milliseconds. Median process CPU time adds user and system time across all threads. It can exceed elapsed time when work overlaps.</p>
       <table class="samples">
         <caption class="visually-hidden">Warmed elapsed ranges and median process CPU time by worker count</caption>
         <thead id="sample-head"><tr><th>Workers</th><th>Elapsed range</th><th>CPU</th></tr></thead>
         <tbody id="samples"></tbody>
       </table>
-      <p id="gc-note"></p>
+      <p id="gc-note">Summed GC is the median total time spent in private collection across the 24 jobs. Collections can overlap. Select Explicit GC to see how long the session stopped readers during a full collection.</p>
     </details>
     <details>
       <summary>Serial overhead</summary>
-      <p>These tests start fresh processes without initializing a worker pool. Each row compares 14 warmed samples per build in stock, candidate, candidate, stock order. Elapsed time is the median in milliseconds. Small differences can be noise.</p>
+      <p>Each workload ran in six fresh processes. We ran stock, the candidate with no pool and the candidate with four idle workers, then repeated in reverse order. The table gives the median of 14 warmed samples per mode, in milliseconds. Small differences can be noise.</p>
       <table class="serial">
         <caption class="visually-hidden">Serial performance in milliseconds</caption>
-        <thead><tr><th>Workload</th><th>Stock</th><th>Candidate</th><th>Ratio</th></tr></thead>
+        <thead><tr><th>Workload</th><th>Stock</th><th>No pool</th><th>Four idle</th></tr></thead>
         <tbody id="serial"></tbody>
       </table>
     </details>
     <details>
-      <summary>Startup, scheduling and data movement</summary>
+      <summary>Scheduling and data movement</summary>
       <p id="startup"></p>
       <p id="transfer"></p>
     </details>
     <details>
       <summary>How to reproduce the comparison</summary>
-      <p id="experiment"></p>
-      <p>Both builds use GCC, a shared libR and R's reference BLAS. The serial comparison uses one logical CPU. The parallel benchmark launches a fresh process at each width on a six-core Intel i7-8700K with twelve hardware threads. The timings describe this host and workload.</p>
+      <p>Set STOCK and BUILD to the stock and experimental build directories. Both builds used GCC 13.3, a shared libR and R's reference BLAS. All twelve hardware threads of an Intel i7-8700K were available. Each width ran in a fresh process, in ascending order. These timings describe this host and workload.</p>
       <pre><code>cd tests/native-thread
-taskset -c 4 python3 run-serial-comparison.py &#92;
-  "$STOCK/bin/Rscript" "$BUILD/bin/Rscript" --output serial
-./run-parallel.sh "$BUILD/bin/Rscript" "$STOCK/bin/Rscript" parallel</code></pre>
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+python3 run-serial-comparison.py "$STOCK/bin/Rscript" &#92;
+  "$BUILD/bin/Rscript" --idle-workers 4 --output serial
+python3 run-shared.py "$STOCK/bin/Rscript" &#92;
+  "$BUILD/bin/Rscript" parallel</code></pre>
+      <p>The CSV includes all 69 parallel workload and width combinations. Zero workers denotes stock R. Blank fields mean that counter was not measured. Times below the clock resolution can round to zero.</p>
       <button class="download" id="download">Save benchmark medians as CSV</button>
     </details>
   </div>
