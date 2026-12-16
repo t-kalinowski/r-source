@@ -611,6 +611,16 @@ runs. Memcheck and Helgrind each reported zero errors on it.
 The publication test, scheduler, dependency, completion, event and
 shutdown tests pass. A three-worker probe with `gctorture2(10)` in the
 session retained nested lists and closures across requests and waits.
+The full [native-thread suite](tests/native-thread/run.sh) passed all
+81 checks at `5a226e9b3d`, including the optional CRAN binary and export tests.
+
+**Build both sides together.** Changing `RLiveJob` exposed an incremental
+build bug. The worker objects knew about `Rlivecontext.h` but the session
+resolver still read the old offsets and crashed on its first request.
+The Linux make rules now share header dependencies. A dry run with
+`make -n -W /absolute/path/to/src/include/Rlivecontext.h libR` in the
+build's `src/main` verifies that both copies rebuild. Replace a loaded
+test library by renaming a new file or finish the tests before installing it.
 
 The tighter Helgrind schedule (`--fair-sched=yes --scheduling-quantum=1000`)
 now reports zero errors on `live-strings` and `live-concurrent`. The latter
