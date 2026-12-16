@@ -28,6 +28,20 @@ stopifnot(cancel(loop))
 rejects(loop, "cancelled")
 
 add <- function(x) x + 1L
+# Compatibility mode captures expression bindings at submission. It
+# cannot change the semantics of an explicit function invocation.
+options(threads = 1L, threads.direct = FALSE)
+gate <- background(spin)
+while (thread_status(gate) == "queued") {}
+x <- 5L
+read <- function() x
+snap <- background(add(x))
+direct <- background(read)
+x <- 9L
+stopifnot(cancel(gate), identical(wait(snap), 6L), identical(wait(direct), 9L),
+          thread_info(snap)[["direct"]] == 0, thread_info(direct)[["direct"]] == 1)
+
+options(threads = 2L)
 job <- background(add, 20L)
 stopifnot(identical(wait(job), 21L))
 stopifnot(identical(wait(then(job, add)), 22L),

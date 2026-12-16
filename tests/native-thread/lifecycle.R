@@ -1,4 +1,4 @@
-options(warn = 2, threads = 2L)
+options(warn = 2, threads = 2L, threads.direct = FALSE)
 scenario <- commandArgs(trailingOnly = TRUE)[[1L]]
 
 expect_error <- function(expr, text) {

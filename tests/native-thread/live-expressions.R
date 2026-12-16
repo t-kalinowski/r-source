@@ -1,4 +1,4 @@
-options(threads = 1L, threads.direct = TRUE, warn = 2)
+options(threads = 1L, warn = 2)
 
 # Keep the only worker occupied until after submission. A supplied
 # argument is eager. A symbol in an expression is a later lexical read.

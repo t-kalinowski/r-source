@@ -1708,12 +1708,12 @@ static SEXP submit(SEXP expr, SEXP env, int shared, SEXP values, R_xlen_t size)
     return futures;
 }
 
-/* During migration the caller chooses the evaluator before submission.
-   A direct error must never re-execute the expression as a snapshot. */
+/* Select the evaluator once, before submission. An error must never
+   re-execute the expression as a snapshot. */
 static int direct_evaluation(void)
 {
     SEXP mode = GetOption1(install("threads.direct"));
-    if (mode == R_NilValue) return 0;
+    if (mode == R_NilValue) return 1;
     if (TYPEOF(mode) != LGLSXP || XLENGTH(mode) != 1 ||
         LOGICAL_ELT(mode, 0) == NA_LOGICAL)
         error("options(threads.direct=) must be TRUE or FALSE");

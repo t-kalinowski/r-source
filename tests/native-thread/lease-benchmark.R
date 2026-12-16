@@ -1,7 +1,7 @@
 # Run with the threadpolicy fixture installed by the stock R build.
 # Keep the only worker busy so the caller controls every release point.
 library(threadpolicy)
-options(threads = 1L, warn = 2)
+options(threads = 1L, threads.direct = FALSE, warn = 2)
 invisible(compiler::enableJIT(0L))
 busy <- background(repeat {}, shared = FALSE)
 while (thread_status(busy) == "queued") {}

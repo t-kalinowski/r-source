@@ -1,6 +1,6 @@
 # A deliberately small loader budget can leave only part of the requested
 # pool available. The actual capacity depends on glibc and the linked DSOs.
-options(threads = 8L, warn = 2)
+options(threads = 8L, threads.direct = FALSE, warn = 2)
 setting <- Sys.getenv("GLIBC_TUNABLES")
 result <- tryCatch(wait(background(1L)), error = identity)
 n <- thread_info()$workers

@@ -1,6 +1,6 @@
 # Run in a fresh Rscript on Linux. Each width is measured in its own
 # process so RSS is independent of previously requested pool sizes.
-options(warn = 2)
+options(warn = 2, threads.direct = FALSE)
 args <- commandArgs(trailingOnly = TRUE)
 iterations <- if (length(args)) as.integer(args[[1L]]) else 500000L
 width <- if (length(args) > 1L) as.integer(args[[2L]]) else 4L

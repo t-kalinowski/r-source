@@ -65,13 +65,14 @@ A bare name bound to a closure, as in
 \code{background(g)}, calls it with no arguments. To return the closure
 itself as an expression, use \code{background(\{ g \})}.
 
-\strong{Direct expressions.} Set \code{options(threads.direct = TRUE)}
-to evaluate expressions such as \code{background(f(x))} on the session
-heap too. Each expression gets a fresh local frame with \code{envir} as
-its parent. Both names are looked up when the worker runs. By default
-expressions still use snapshots. Explicit \code{shared = FALSE} requests
-a detached snapshot even with this option set. An error never causes the
-expression to run again in another interpreter.
+\strong{Direct expressions.} Expressions and parallel maps use the shared
+heap by default. In \code{background(f(x))}, the worker looks up both
+names when it runs. Each expression gets a fresh frame with \code{envir}
+as its parent. Use \code{shared = FALSE} to take a detached snapshot of
+an expression. The compatibility option \code{options(threads.direct = FALSE)}
+selects snapshot evaluation for expressions and parallel maps. Explicit
+function invocations always use the shared heap. An error never causes
+the expression to run again in another interpreter.
 
 These calls use the session heap. Free variables are resolved through the
 actual enclosing environments when execution reaches them. A worker can
@@ -93,12 +94,17 @@ matching warning settings are copied at submission.
 This experimental path supports a subset of base operations and requires
 \code{shared = TRUE}. It rejects reads of shared active bindings and
 unforced shared user promises,
-method calls on shared ALTREP objects other than base compact integer
-and double sequences and base attribute wrappers over supported storage,
+method calls on shared ALTREP objects other than base compact sequences,
+deferred numeric strings and base attribute wrappers over supported storage,
 and arbitrary native callbacks. A registered \code{.Call} routine
 may explicitly opt into concurrent use of the loaded DLL through
-\code{R_ThreadSharedMethods_v1}. The session checks the routine and
-its argument count and prevents unloading until publication.
+\code{R_ThreadSharedMethods_v1}. The corresponding tables for
+\code{.External} and \code{.External2} are \code{R_ThreadSharedExternalMethods_v1}
+and \code{R_ThreadSharedExternal2Methods_v1}. The session checks the
+routine and its argument count and prevents unloading until publication.
+Supported \pkg{stats} operations include linear models, binomial and
+Poisson regression, optimization and numerical integration. R callbacks
+run on the worker performing the computation.
 The session can fetch lazy exports and their private helpers from
 namespaces that are already loaded. Load a package in the caller
 before referring to it on a worker. Shared lookups run at session safe points, so
@@ -158,16 +164,16 @@ call \code{wait} in the session first to reconstruct it and deliver warnings.
 At one thread, \code{mtlapply} uses the ordinary \code{lapply} evaluator on
 the calling thread, including its side effects. At higher settings it
 divides the indices into batches. Calls should be independent.
-With \code{threads.direct = TRUE}, batches read the original \code{X} and
+By default, batches read the original \code{X} and
 \code{FUN}. The calling interpreter evaluates each argument in \code{...}
 on first demand, once across all batches. Unused arguments stay lazy.
 An argument cannot block on another job while workers wait for its value.
-Under the default setting the batches share one snapshot of \code{X},
+With \code{threads.direct = FALSE} the batches share one snapshot of \code{X},
 \code{FUN} and \code{...}. A worker may evaluate a delayed argument once
 per batch.
 
-\strong{Snapshots.} By default, in \code{background(f(x))} and parallel
-\code{mtlapply}, captured bindings are immutable snapshots. Worker-local environments and
+\strong{Snapshots.} In the isolated evaluator captured bindings are
+immutable snapshots. Worker-local environments and
 ordinary local mutation are supported. Large materialized atomic vector payloads
 are shared through local headers. Large ordinary character vectors share an
 index of string bytes and encodings. Workers intern requested strings locally.
@@ -270,13 +276,15 @@ same set or in independent sets. Keep the set alive while watching its
 descriptor and never read or close the descriptor directly.
 
 Before unaudited main-thread native callbacks, readers of main-interpreter
-memory pause at evaluator checkpoints. The runtime copies each retained
+memory pause at evaluator checkpoints. For snapshots, R copies each retained
 buffer once and redirects readers to the copy before allowing the native
 call to proceed. A long primitive or a native routine holding a raw pointer
 across an R callback can delay this step until it returns.
 With \code{shared = FALSE}, the worker can keep running during these callbacks.
-A submission from a native callback takes a detached snapshot automatically,
-including a call to \code{mtlapply}. Live custom
+In snapshot mode a submission from a native callback takes a detached snapshot
+automatically, including a call to \code{mtlapply}. In direct mode
+a parallel map inside such a callback fails because it would block.
+Live custom
 connections or custom-allocated vectors still prevent submission.
 
 The pool cannot be reused after a fork. Loader namespaces live until process
@@ -378,8 +386,8 @@ later::later_fd(function(ready) {
 }, readfds = thread_event_fd(f))
 
 events <- thread_events()
-events$add(background(1L))
-events$add(background(2L))
+events$add(background(1L, shared = FALSE))
+events$add(background(2L, shared = FALSE))
 on_ready <- function(ready) {
     stopifnot(isTRUE(ready))
     for (job in events$poll()) print(wait(job))

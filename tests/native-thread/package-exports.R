@@ -1,6 +1,6 @@
 # Use the same installed R code as the serial interpreter. Capturing
 # qualified calls must not load the packages or their DLLs in the workers.
-options(threads = 2L, warn = 2)
+options(threads = 2L, threads.direct = FALSE, warn = 2)
 use <- function(x) {
     list(os = xfun::is_windows(),
          number = assertthat::is.number(x),

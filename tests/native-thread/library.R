@@ -3,7 +3,7 @@
 options(warn = 2)
 concurrent <- identical(commandArgs(trailingOnly = TRUE), "concurrent")
 if (concurrent) {
-    options(threads = 2L)
+    options(threads = 2L, threads.direct = FALSE)
     busy <- background(repeat {}, shared = FALSE)
     while (thread_status(busy) == "queued") {}
 }

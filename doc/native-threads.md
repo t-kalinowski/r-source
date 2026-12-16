@@ -81,7 +81,7 @@ starting R. This setting also limits BLAS parallelism on the main thread.
 ## R API
 
 ```r
-options(threads = 4L, threads.direct = TRUE)
+options(threads = 4L)
 mtlapply(1:8, function(i) {
     s <- 0
     for (j in seq_len(100000L)) s <- s + (j %% 97L)
@@ -120,10 +120,12 @@ wait(left) + wait(right)
 In `background(f, x)` the caller evaluates `x` before submission.
 In `background(g)` a closure `g` is invoked without arguments. Its body
 looks up free variables in its original enclosing environment. Both
-forms use the shared heap. To use it for expressions such as
-`background(f(x))` and parallel maps too, set `threads.direct = TRUE`.
-By default those use snapshots. For an explicitly detached expression
-use `shared = FALSE`. An unsupported operation fails on the selected path.
+forms use the shared heap. Expressions such as `background(f(x))` and
+parallel maps use it by default too. In an expression, the worker looks
+up both `f` and `x` when needed. To capture an expression as a detached
+snapshot, use `shared = FALSE`. To use the isolated evaluator for
+expressions and parallel maps, set `options(threads.direct = FALSE)`.
+An unsupported operation fails on the selected path.
 
 Waiting preserves the expression's visibility, including on repeated
 waits and when a dependent job reads the result. Waiting on a cancelled
@@ -188,7 +190,8 @@ Older generations and possible native mutations require a joint trace.
 A worker hands off its surviving pages and large vectors. The caller
 publishes completion after adopting those objects. Ordinary native
 callbacks on the caller park direct readers. They may submit more work,
-but must leave the pause before waiting on unfinished jobs.
+but must leave the pause before waiting on unfinished jobs. Parallel
+direct maps fail inside these callbacks.
 
 See [the native call contract](#package-author-opt-in) and
 [event notification](#event-notification) below for both paths.
@@ -592,7 +595,7 @@ The gate includes native calls, custom ALTREP methods, C finalizers, user databa
 callbacks, S4 method-provider callbacks, and nonstandard host/event callbacks.
 Known core/bridge ALTREP classes and finalizers are trusted by identity so normal
 main-thread loops and GC do not wait for workers. Native reentry is tracked across
-nonlocal exits. A submission from inside a native callback takes a detached
+nonlocal exits. In snapshot mode a submission from a native callback takes a detached
 snapshot even if shared inputs were requested. This also applies to
 `mtlapply()`. It copies even previously imported views at capture time.
 A continuation inherits the effective policy. Native callbacks wait only for jobs that may borrow main-heap
@@ -654,9 +657,8 @@ the dependency even if the dataset is still being prepared.
 
 ## Known limits and next work
 
-1. Complete direct evaluation for more workloads before changing the
-   expression and map defaults. Snapshot jobs still depend on glibc
-   loader capacity. The experimental build targets Linux.
+1. Extend direct evaluation to more workloads. Snapshot jobs still depend
+   on glibc loader capacity. The experimental build targets Linux.
 2. Audit primitives that cache, mutate or retain state. Expand class
    dispatch, namespace support and dynamic evaluation on the shared heap.
 3. Extend the audited native-routine set and test more third-party binaries.

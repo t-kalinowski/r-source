@@ -50,7 +50,7 @@ minimum <- function(data) {
     }
     list(stats::optimize(fn, c(1, 5)), n)
 }
-fit <- if (isTRUE(getOption("threads.direct"))) background(minimum, data) else
+fit <- if (isTRUE(getOption("threads.direct", TRUE))) background(minimum, data) else
     background(minimum(data))
 data[1L] <- 10
 answer <- wait(fit)

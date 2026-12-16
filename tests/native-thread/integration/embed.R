@@ -2,7 +2,7 @@
 result_file <- Sys.getenv("R_NATIVE_TEST_OUTPUT")
 tryCatch({
     stopifnot(nzchar(result_file), grepl("r-native-threads", R.home(), fixed = TRUE))
-    options(threads = 8L, warn = 2L)
+    options(threads = 8L, threads.direct = FALSE, warn = 2L)
     x <- rep(2, 100000L)
     first <- background(x)
     memory <- thread_info(first)

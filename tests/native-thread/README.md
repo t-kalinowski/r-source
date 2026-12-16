@@ -24,6 +24,13 @@ The lifecycle driver sends SIGINT only to its own subprocess and kills its own
 process group on timeout. Its notification test observes the completion pipe
 through `/proc` and `select()`.
 
+Expressions and parallel maps use the shared heap by default. The
+runner also exercises the isolated evaluator with `threads.direct = FALSE`.
+To run a snapshot case independently, start a fresh session and use
+`options(threads.direct = FALSE)` before sourcing its script. The runner
+repeats 19 compatible scripts with direct evaluation enabled and checks
+that no isolated worker was started.
+
 If `digest`, `jsonlite`, and `data.table` are available in `R_LIBS`, the runner
 also checks serial use of them. To reproduce the binary-compatibility test,
 compile/install those packages using pristine R, then run the candidate against
@@ -58,6 +65,7 @@ make -j4 check
 | `live-idle.R` | Stock-built host waiting for a direct lookup, and protection of an enclosing native scope. |
 | `live-completion.R` | FIFO publication, cancelled calls and readiness while the session defers handoffs. |
 | `live-bytecode.R` | Direct opcode execution, compiled arithmetic, stack roots and operator restrictions. |
+| `live-bytecode-replacement.R` | Local and enclosing assignments, nested replacements and shared call constants. |
 | `live-messages.R` | Direct failures through the base message builder, dots, `lapply` and type names. |
 | `live-dependencies.R` | One-worker direct continuations, shared identity, cancellation and error propagation. |
 | `live-expressions.R` | Live reads before and during execution, expression frames and returned closures. |

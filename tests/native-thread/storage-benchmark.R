@@ -1,7 +1,7 @@
 # Compare two native-thread builds in fresh processes on a 64-bit host.
 # The caller and worker collectors report local vector cells. The pool
 # counters report bridge storage separately, including main-owned copies.
-options(threads = 1L, warn = 2)
+options(threads = 1L, threads.direct = FALSE, warn = 2)
 stopifnot(.Machine$sizeof.pointer == 8L)
 used <- function() gc()[2L, "used"]
 reap <- function() {

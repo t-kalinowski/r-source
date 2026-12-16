@@ -44,13 +44,22 @@ for test in live-lookup live-ownership live-boundaries live-conditions live-conc
             live-calls live-environments live-frames live-eval live-options live-attributes live-matrices live-matching \
             live-formula live-terms live-model-frame live-model-matrix live-cases \
             live-sequences live-sort live-radix live-dataframes live-groups live-time live-random live-math live-lapack live-character live-regex \
-            live-handlers live-warnings live-classes live-s3 live-dll live-references live-lazy live-stats live-regression live-locale live-format live-sprintf \
-            width inline-bindings members thread-core conditions warnings visibility completion scheduler dependencies lapply-compat map map-capture jit bridge-semantics methods s3-lookup stats utils lazy lazy-list isolation job-state shared-payload compact \
-            text characters matrices lapack reductions radix tables random random-overflow distributions regression models glm optimization local-scope lookups dots environment-attributes gc-torture nativecompat native-workers exports threadpolicy policy detached queued \
-            events event-sets event-load checkpoints retained-snapshot buffers task-storage lease-roots metadata scalar-lists batch-results times worker-copies custom-resource-gates; do
+            live-handlers live-warnings live-classes live-s3 live-dll live-references live-lazy live-stats live-regression live-locale live-format live-sprintf; do
   timeout 90 "$thread_rscript" --vanilla "$thread_tests/$test.R" \
     > "$thread_results/$test.log" 2>&1
   echo "PASS $test"
+done
+
+# Exercise the isolated evaluator explicitly, including its distinct
+# capture, dependency, storage and native-code contracts.
+for test in width inline-bindings members thread-core conditions warnings visibility completion scheduler dependencies lapply-compat map map-capture jit bridge-semantics methods s3-lookup stats utils lazy lazy-list isolation job-state shared-payload compact \
+            text characters matrices lapack reductions radix tables random random-overflow distributions regression models glm optimization local-scope lookups dots environment-attributes gc-torture nativecompat native-workers exports threadpolicy policy detached queued \
+            events event-sets event-load checkpoints retained-snapshot buffers task-storage lease-roots metadata scalar-lists batch-results times worker-copies custom-resource-gates; do
+  timeout 90 "$thread_rscript" --vanilla -e '
+    options(threads.direct = FALSE)
+    source(commandArgs(TRUE)[[1L]])
+  ' "$thread_tests/$test.R" > "$thread_results/$test.log" 2>&1
+  echo "PASS snapshot $test"
 done
 
 # Exercise the same public behavior through the shared heap. Each

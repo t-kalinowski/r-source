@@ -1,4 +1,4 @@
-options(threads.direct = TRUE, threads = 1L, warn = 2)
+options(threads = 1L, warn = 2)
 
 calls <- 0L
 visit <- function(i) calls <<- calls + 1L

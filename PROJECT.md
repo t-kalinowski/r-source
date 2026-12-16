@@ -18,12 +18,12 @@ selected object directly, without a lock around evaluation. It collects
 its own pages and gives the session those containing its result.
 
 **Try it.** Use the Linux/glibc shared build and set
-`options(threads = 4L, threads.direct = TRUE)`. Explicit function calls,
-bare closure names and their continuations already use the session heap.
-The migration option brings expressions and parallel maps onto it too.
-Both default to the snapshot evaluator while the two paths support
-different operations. `shared = FALSE` explicitly requests detached
-expression evaluation. Check `thread_info(job)[["direct"]]`.
+`options(threads = 4L)`. Functions, expressions and parallel maps
+use the session heap by default. A continuation inherits its parent's
+evaluator. Use `shared = FALSE` for a detached expression. The
+compatibility option `options(threads.direct = FALSE)` selects
+snapshot evaluation for expressions and parallel maps. It leaves
+explicit calls alone. Check `thread_info(job)[["direct"]]`.
 
 | Priority | What drives it |
 | --- | --- |
@@ -1235,7 +1235,7 @@ Keep [threads.R](src/library/base/R/threads.R) small. Migrate one
 operation at a time, preserving an explicit detached path for callers
 that want isolation. Never switch execution models on an error.
 
-* **Expressions.** With `threads.direct = TRUE` the session wraps the
+* **Expressions.** By default the session wraps the
   expression in a closure with no formals and `envir` as its enclosing
   environment. Existing call machinery creates the private frame.
   `background({ g })` returns the closure as data. There is no free-variable
@@ -1243,7 +1243,7 @@ that want isolation. Never switch execution models on an error.
   demonstrates that `background(add(x))` can look up `x` later than
   `background(add, x)` and checks a first lookup after execution begins.
   It passes under both Helgrind and Memcheck.
-* **Maps.** Width one keeps `do_lapply`. With `threads.direct = TRUE`
+* **Maps.** Width one keeps `do_lapply`. By default
   each batch calls the range version in [apply.c](src/main/apply.c)
   in a private frame with the original `X` and `FUN`. The session combines
   lists in input order, restores names and cancels only sibling jobs on
@@ -1344,7 +1344,11 @@ snapshot requests, reactive rendering, cancellation and error responses.
 ## Where to resume
 
 **Current validation.** [The native-thread suite](tests/native-thread/run.sh)
-passed 146 checks at `322c70ac22`. Fresh branch and stock builds use the same
+passed 148 checks after switching the default. The expression and map
+tests failed on the old default for a late read and environment identity.
+The compatibility tests explicitly select snapshots and still assert
+submission-time capture, storage costs and dependency scheduling.
+Fresh branch and stock builds use the same
 Linux/glibc shared-library configuration. The two fixture packages were
 built by stock R. Upstream `make check` passed on both builds at
 `a9a11e278a` with the same `tools` example note about `grid.Rnw`.
