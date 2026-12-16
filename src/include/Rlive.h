@@ -23,6 +23,8 @@ typedef struct {
    calls to inline functions remain local to their own build. */
 typedef struct {
     SEXP (*push)(SEXP);
+    SEXP (*evaluate)(SEXP, SEXP);
+    int (*references)(SEXP);
     void (*pop)(int);
     void (*push_index)(SEXP, PROTECT_INDEX *);
     void (*replace_index)(SEXP, PROTECT_INDEX);
@@ -54,6 +56,7 @@ typedef struct {
     SEXP (*copy_object)(SEXP);
     SEXP (*copy_shallow)(SEXP);
     void (*copy_attributes)(SEXP, SEXP);
+    void (*copy_no_ts)(SEXP, SEXP);
     SEXP (*get_attribute)(SEXP, SEXP);
     SEXP (*set_attribute)(SEXP, SEXP, SEXP);
     void (*set_attributes)(SEXP, SEXP);

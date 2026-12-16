@@ -1097,6 +1097,10 @@ static void handle_eval_depth_overflow(void)
 /* some places, e.g. deparse2buff, call this with a promise and rho = NULL */
 SEXP eval(SEXP e, SEXP rho)
 {
+#ifdef R_LIVE_OWNER
+    /* A registered native routine can call back into its own worker. */
+    if (R_live) return R_live_api.evaluate(e, rho);
+#endif
     SEXP op, tmp;
     static R_THREAD_LOCAL int evalcount = 0;
 

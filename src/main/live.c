@@ -99,6 +99,7 @@ static void *private_data(SEXP x)
    only selects one of the session's immutable constants. */
 attribute_hidden const RLiveAPI R_live_api = {
     .push = Rf_protect, .pop = Rf_unprotect, .allocate = Rf_allocVector,
+    .evaluate = Rf_eval, .references = REFCNT, .copy_no_ts = Rf_copyMostAttribNoTs,
     .scratch = R_alloc, .named = Rf_mkNamed, .integer_scalar = Rf_ScalarInteger,
     .scratch_top = vmaxget, .scratch_reset = vmaxset,
     .intern_string = Rf_installTrChar, .native_string = Rf_translateChar,

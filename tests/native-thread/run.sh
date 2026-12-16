@@ -41,7 +41,8 @@ done
 for test in live-lookup live-ownership live-boundaries live-conditions live-concurrent live-native \
             live-access live-publication live-strings live-roots live-completion live-bytecode \
             live-generations live-gc live-messages live-dependencies live-wait live-idle live-expressions live-map \
-            live-calls live-environments live-frames live-eval live-options live-attributes live-matrices live-matching live-formula live-terms live-cases \
+            live-calls live-environments live-frames live-eval live-options live-attributes live-matrices live-matching \
+            live-formula live-terms live-model-frame live-cases \
             live-sequences live-sort live-radix live-dataframes live-groups live-time live-random live-math live-lapack live-character live-regex \
             live-handlers live-warnings live-classes live-s3 live-dll live-references live-lazy live-stats live-regression live-locale live-format live-sprintf \
             width inline-bindings members thread-core conditions warnings visibility completion scheduler dependencies lapply-compat map map-capture jit bridge-semantics methods s3-lookup stats utils lazy lazy-list isolation job-state shared-payload compact \
@@ -55,7 +56,7 @@ done
 # Exercise the same public behavior through the shared heap. Each
 # script starts with a fresh session and may only start direct workers.
 for test in members conditions warnings lapply-compat map local-scope times distributions \
-            inline-bindings width visibility completion scheduler text; do
+            inline-bindings width visibility completion scheduler text tables; do
   timeout 90 "$thread_rscript" --vanilla -e '
     options(threads.direct = TRUE)
     source(commandArgs(TRUE)[[1L]])

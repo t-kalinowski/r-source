@@ -477,6 +477,9 @@ The supported R API is deliberately small.
   have a shared tail.
   Direct writes to the session's console through `Rprintf` and
   `REprintf` terminate the job. Use a condition or return a value.
+* `Rf_eval` re-enters the same worker. Keep arguments and intermediate
+  results protected across the call. R errors and cancellation can
+  unwind the native routine. Worker restrictions apply to callbacks.
 
 The bundled `stats` library opts in vectorized density, distribution and
 quantile calls except the signed-rank and Wilcoxon families, which
@@ -488,6 +491,7 @@ The variadic `complete.cases` routine traverses its argument list in the
 worker and reads the original columns.
 The formula method for `terms` expands interactions and `.` with
 call-local state, including when the caller uses the same formula.
+`model.frame` calls R for row selection and missing-value handling.
 After `set.seed()` in the job, the registered generators draw from a
 private stream. This includes normal, uniform, Poisson, binomial,
 gamma and multinomial draws. `GetRNGstate`, `unif_rand`, `norm_rand` and
@@ -504,8 +508,8 @@ thread counts separately when linking other implementations.
 
 Audit the entire call tree. Unlisted functions may still use session
 state. Do not retain R pointers beyond the call, hold a borrowed data
-pointer across a checkpoint, write to inputs, use mutable exported
-globals or call back into R. Cancellation can exit a routine directly.
+pointer across a checkpoint, write to inputs or use mutable exported
+globals. Cancellation can exit a routine directly.
 See `native_worker` and `native_make` in the stock-built `nativecompat`
 fixture. Registration requires trusting the package's native code.
 

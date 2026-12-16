@@ -576,7 +576,14 @@ attributes and duplicate detection use the caller's interpreter.
 Memcheck, including 70 columns and private GC torture. A separate
 comparison of 303 formulas in both term orders produced identical
 serialized results on stock R, the serial branch and four workers.
-Model frames next require callbacks from `.External2` into worker R.
+
+The registered `.External2` model frame routine evaluates row selection
+and `na.action` through the worker's `Rf_eval`. Reference queries report
+borrowed objects as shared. Attribute transfer after row selection
+uses the private allocator. [live-model-frame.R](tests/native-thread/live-model-frame.R)
+checks a locally captured `<<-` in the callback, column metadata,
+private GC torture and errors. It passed both detectors. The full table workload, including
+`xtabs()`, passes directly too.
 
 An explicit `environment<-` call in the session retargeted a formula
 already passed to a job. The replacement now copies a borrowed formula
@@ -1333,8 +1340,8 @@ The standalone Mathlib build and its test program also passed.
 **Same public tests on both paths.** [run.sh](tests/native-thread/run.sh)
 also runs members, conditions, warnings, lapply compatibility, map,
 local scope, time, distributions, inline bindings, width, visibility,
-completion, scheduler and text tests with direct evaluation enabled.
-Each must start workers and leave the isolated pool empty. All 14
+completion, scheduler, text and table tests with direct evaluation enabled.
+Each must start workers and leave the isolated pool empty. All 15
 passed. The direct stats table covers the two-, three- and four-argument
 math families except signed ranks and Wilcoxon, which have mutable
 tables. Multinomial draws normalize private probabilities. The stats

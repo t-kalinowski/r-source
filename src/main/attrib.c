@@ -358,6 +358,11 @@ void copyMostAttrib(SEXP inp, SEXP ans)
 /* version that does not preserve ts information, for subsetting */
 void copyMostAttribNoTs(SEXP inp, SEXP ans)
 {
+#ifdef R_LIVE_OWNER
+    if (R_live) { R_live_api.copy_no_ts(inp, ans); return; }
+#elif defined(R_LIVE_HEAP)
+    if (R_LIVE_FOREIGN(ans)) R_live_fail("cannot modify shared attributes");
+#endif
     SEXP s;
     int is_object = OBJECT(inp);
     int is_s4_object = IS_S4_OBJECT(inp);

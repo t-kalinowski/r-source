@@ -345,6 +345,11 @@ const R_ExternalMethodDef attribute_visible R_ThreadSharedExternalMethods_v1[] =
     {NULL, NULL, 0}
 };
 
+const R_ExternalMethodDef attribute_visible R_ThreadSharedExternal2Methods_v1[] = {
+    EXTDEF(modelframe, 8),
+    {NULL, NULL, 0}
+};
+
 // These argument counts are not checked
 static const R_ExternalMethodDef ExtEntries[] = {
     EXTDEF(compcases, -1),

@@ -192,7 +192,7 @@ SEXP modelframe(SEXP call, SEXP op, SEXP args, SEXP rho)
 
     if (subset != R_NilValue) {
 	PROTECT(tmp=install("[.data.frame"));
-	PROTECT(tmp=LCONS(tmp,list4(data,subset,R_MissingArg,mkFalse())));
+	PROTECT(tmp=LCONS(tmp,list4(data,subset,R_MissingArg,ScalarLogical(FALSE))));
 	data = eval(tmp, rho);
 	UNPROTECT(2);
     }
