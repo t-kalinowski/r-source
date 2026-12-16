@@ -1021,6 +1021,13 @@ With the base representation, 8,192 and 1,000,000 labels each took
 13 requests and adopted 24,576 bytes on this build. The expanded
 boundary test passed both detectors.
 
+Subsets with missing or reordered indices retain the numeric source
+subset and original print settings. One representation difference in
+the 60-fit comparison comes from `drop` on a matrix product. The same
+small expression produces ordinary labels interpreted and deferred
+labels compiled on **both** builds. The direct evaluator currently
+interprets `predict.lm` because of its assignment and branch opcodes.
+
 `seq.int`, `sequence` and the three replication primitives use read-only
 input pointers, including for counts and step sizes. Crossed factors
 build their labels in the interpreter's temporary storage. The session

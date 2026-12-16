@@ -53,6 +53,9 @@ answer <- wait(job)
 expected <- as.character(numbers)
 options(saved)
 stopifnot(!native_materialized(answer), identical(answer, expected))
+slice <- function(x) x[c(4L, 2L, NA_integer_, 1L)]
+subset <- wait(background(slice, answer))
+stopifnot(!native_materialized(subset), identical(subset, slice(expected)))
 
 # Integer and double ranges have immutable descriptors. Reading them does
 # not populate the session's expansion cache. Writes use a private copy.

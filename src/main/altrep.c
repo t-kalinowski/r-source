@@ -1215,6 +1215,21 @@ static void wrapped_set_string(SEXP x, R_xlen_t i, SEXP v)
     SET_STRING_ELT(expand_private_strings(x), i, v);
 }
 
+static SEXP wrapped_subset(SEXP x, SEXP index, SEXP call)
+{
+    if (TYPEOF(x) != STRSXP || OBJECT(x) || ATTRIB(x) != R_NilValue)
+        return NULL;
+    SEXP state = wrapped_data(x);
+    if (TYPEOF(state) != LISTSXP) return NULL;
+    /* Match base's deferred_string_Extract_subset. The stored print
+       settings apply even if the caller has changed them since. */
+    PROTECT(state);
+    SEXP source = PROTECT(ExtractSubset(CAR(state), index, call));
+    SEXP result = R_deferred_coerceToString(source, CDR(state));
+    UNPROTECT(2);
+    return result;
+}
+
 static void *wrapped_dataptr(SEXP x, Rboolean writable)
 {
     if (!R_LIVE_FOREIGN(x)) return STDVEC_DATAPTR(expand_private_strings(x));
@@ -1238,7 +1253,7 @@ WRAPPED_ELT(SEXP, VECTOR)
     .Length = wrapped_length, .Elt = wrapped_##name,                \
     .Dataptr = wrapped_dataptr, .Dataptr_or_null = altvec_Dataptr_or_null_default, \
     .DuplicateEX = altrep_DuplicateEX_default, .Duplicate = altrep_Duplicate_default, \
-    .Coerce = altrep_Coerce_default, .Extract_subset = altvec_Extract_subset_default
+    .Coerce = altrep_Coerce_default, .Extract_subset = wrapped_subset
 #define WRAPPED_ORDER(prefix)                                      \
     .Is_sorted = prefix##_Is_sorted_default, .No_NA = prefix##_No_NA_default
 #define WRAPPED_NUMERIC(name, prefix)                              \
