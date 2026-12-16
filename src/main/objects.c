@@ -682,6 +682,9 @@ Rboolean equalS3Signature(const char *signature, const char *left,
 
 static R_INLINE SEXP getPrimitive(SEXP symbol)
 {
+#ifdef R_LIVE_HEAP
+    SEXP value = R_live_lookup(R_BaseEnv, symbol, LIVE_FRAME);
+#else
     SEXP value = SYMVALUE(symbol);
     if (TYPEOF(value) == PROMSXP) {
 	PROTECT(value);
@@ -689,6 +692,7 @@ static R_INLINE SEXP getPrimitive(SEXP symbol)
 	UNPROTECT(1);
 	ENSURE_NAMEDMAX(value);
     }
+#endif
     if (TYPEOF(value) == BUILTINSXP || TYPEOF(value) == SPECIALSXP)
         return value;
 

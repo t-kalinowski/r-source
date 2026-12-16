@@ -306,9 +306,13 @@ delayed methods installed by `baseloader.R`. Replacing a table entry
 with another promise never authorizes the new expression.
 [live-s3.R](tests/native-thread/live-s3.R) covers method precedence,
 implicit classes, cold base methods, delayed replacements and changing
-parents. Helgrind and Memcheck reported zero errors. `NextMethod`,
-nondefault `R_USEMETHOD_FORWARD_LOCALS` and S4 dispatch remain outside
-this path.
+parents. `NextMethod` uses the worker's arguments and contexts. It can
+pass changed formals and named additions down a chain and end at a
+primitive. `InitNames` populates every primitive slot at startup. Reuse
+those permanent objects for `.Primitive` and method dispatch, keeping the
+same gate on calls. `unclass` and factor conversion operate on private
+results. Helgrind and Memcheck reported zero errors. Nondefault
+`R_USEMETHOD_FORWARD_LOCALS` and S4 dispatch remain outside this path.
 
 **Typed conditions.** `stop` and `warning` now pass the original
 condition to their internal default handlers after signalling it.
@@ -895,8 +899,9 @@ Both Helgrind and Memcheck reported zero errors on `live-dependencies`.
 Both Helgrind and Memcheck reported zero errors on `live-generations`.
 Memcheck reported zero errors on the expanded `live-boundaries` test.
 The full [native-thread suite](tests/native-thread/run.sh) passed all
-93 checks with typed signalling and shared symbol caches, including
-the optional CRAN binary and export tests.
+97 checks at `279238d573`, including the optional CRAN binary and export
+tests. Both detectors reported zero errors on concurrent cold package
+lookups and on the expanded S3 test.
 
 Keep the detector results for isolated interpreters separate. On this
 host a single snapshot `background(42L)` reproduces Memcheck reports

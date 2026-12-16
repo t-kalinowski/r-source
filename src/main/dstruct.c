@@ -34,6 +34,9 @@
     reconstructed after a package has clobbered the value assigned to
     a symbol in the base package. */
 
+/* InitNames fills every cache slot before workers start. All interpreters
+   read the same permanent objects, including during NextMethod dispatch. */
+#ifndef R_LIVE_HEAP
 attribute_hidden SEXP mkPRIMSXP(int offset, int eval)
 {
     SEXP result;
@@ -66,6 +69,7 @@ attribute_hidden SEXP mkPRIMSXP(int offset, int eval)
 
     return result;
 }
+#endif
 
 /* This is called by function() {}, where an invalid
    body should be impossible. When called from

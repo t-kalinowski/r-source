@@ -8,6 +8,37 @@ item <- structure(list(value = 7L), class = c("child", "item"))
 items <- rep(list(item, 17L, TRUE, "hello", matrix(1:4, 2)), 8L)
 stopifnot(identical(mtlapply(items, label), lapply(items, label)))
 
+# NextMethod must see the changed formal in the current method, as
+# well as named additions and the original unevaluated dots.
+score <- function(x, scale = 1L, ...) UseMethod("score")
+score.child <- function(x, scale, ...) {
+    scale <- scale + 1L
+    NextMethod(extra = 4L)
+}
+score.item <- function(x, scale, extra, ...) {
+    list(x$value * scale + extra, .Generic, .Method, .Class, NextMethod())
+}
+score.default <- function(x, ...) unclass(x)
+chain <- function(x) score(x, 2L, ignored = stop("unused"))
+for (fn in list(chain, compiler::cmpfun(chain)))
+    stopifnot(identical(mtlapply(rep(list(item), 12L), fn),
+                        rep(list(fn(item)), 12L)))
+stopifnot(identical(class(item), c("child", "item")))
+
+# The final step can be the primitive itself.
+`[.sample` <- function(x, ...) NextMethod()
+y <- structure(11:16, class = "sample")
+f <- factor(c("red", NA, "blue", "red"))
+stopifnot(identical(wait(background(y[c(4L, 1L)])), y[c(4L, 1L)]),
+          identical(wait(background(as.character, f)), as.character(f)),
+          identical(wait(background(unclass, f)), unclass(f)), is.factor(f),
+          identical(wait(background(.Primitive("sum"))), sum))
+old <- getOption("digits")
+denied <- tryCatch(wait(background(.Primitive(".Internal")(options(digits = 3L)))),
+                   error = identity)
+stopifnot(inherits(denied, "thread_error"), grepl("options", denied$message),
+          identical(getOption("digits"), old))
+
 syntax <- list(quote(if (ok) x), quote(while (ok) x), quote(for (i in x) i),
                call("=", quote(x), 1), quote(x <- 1), quote((x)), quote({ x }), quote(f(x)))
 stopifnot(identical(mtlapply(syntax, class), lapply(syntax, class)))
