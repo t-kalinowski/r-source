@@ -7,10 +7,12 @@ through memory ownership, job dependencies, measurements and limits.
 
 This branch starts at the unmodified **R 4.6.2 release** in `wch/r-source`,
 commit `e85781e32cde2aa7021b921ee183972bd7988448`, SVN revision 90785.
-It runs ordinary R expressions on pthreads in the same process. Each worker
-uses the upstream evaluator and garbage collector. There is no interpreter
-lock around ordinary evaluation. Workers share large, immutable vector
-payloads and reconstruct the lexical bindings needed for each task.
+It runs ordinary R expressions on pthreads in the same process. There
+is no interpreter lock around ordinary evaluation. Direct workers read
+the session's R objects and resolve lexical names when needed. They
+allocate on private pages and hand surviving storage back to the session.
+The [implementation plan](../PROJECT.md) tracks the transition from
+isolated snapshots to this shared heap.
 
 **The backend is experimental and requires Linux, glibc and a shared libR.**
 Try it first in a separate installation. The calling thread can use its
@@ -52,6 +54,8 @@ GLIBC_TUNABLES=glibc.rtld.optional_static_tls=16384:glibc.rtld.nns=16 \
   ../r-thread-build/bin/R --vanilla
 ```
 
+Only snapshot jobs require those isolated interpreters. Direct jobs
+run inside the session's original `libR`.
 These are **process-startup settings**. `Sys.setenv()` after R starts cannot
 increase loader capacity. With stock glibc defaults the seventh worker
 failed with a static-TLS allocation error on the development host.
@@ -77,7 +81,7 @@ starting R. This setting also limits BLAS parallelism on the main thread.
 ## R API
 
 ```r
-options(threads = 4L)
+options(threads = 4L, threads.direct = TRUE)
 mtlapply(1:8, function(i) {
     s <- 0
     for (j in seq_len(100000L)) s <- s + (j %% 97L)
@@ -85,7 +89,7 @@ mtlapply(1:8, function(i) {
 })
 
 x <- rep(1, 1000000L)   # ordinary materialized numeric vector
-f <- background(sum(x))
+f <- background(sum, x)
 x[1] <- 10             # main interpreter continues; R copy-on-modify applies
 wait(f)                # 1000000
 
@@ -95,24 +99,31 @@ wait(g)                # 43
 
 left <- background(sum(x[1:500000]))
 right <- background(sum(x[500001:1000000]))
-both <- background(wait(left) + wait(right))
-wait(both)
+wait(left) + wait(right)
 ```
 
 | Primitive | Behavior |
 | --- | --- |
-| `background(expr, envir = parent.frame(), shared = TRUE)` | Capture lexical dependencies, enqueue work, return a future. Native callbacks cause an automatic input snapshot. Initial pool creation is synchronous. |
-| `wait(future)` | Block for the result and cache the reconstructed value. Signal a `thread_error` on failure. Ordinary list-based conditions retain their classes, message, call and supported fields. |
+| `background(expr, ..., envir = parent.frame(), shared = TRUE)` | Submit a direct function call or an expression and return a future. Initial pool creation is synchronous. |
+| `wait(future)` | Block for the result and cache the value. Deliver unhandled warnings once. Signal a `thread_error` on failure. Ordinary list-based conditions retain their classes, message, call and supported fields. |
 | `resolved(future)` | Nonblocking terminal-state check; true for success, failure, or cancellation. |
 | `wait_any(futures)` | Return the one-based position of the earliest completed member of a list. An empty list returns `NULL`. Remove handled members before waiting again. |
 | `cancel(future)` | Request cooperative cancellation. Return false if already terminal. |
 | `then(future, FUN, ...)` | Schedule a dependency without occupying a worker while its predecessor runs. A failed or cancelled predecessor gives the dependent future a `thread_dependency_error`. |
-| `mtlapply(X, FUN, ...)` | Run ordinary `lapply` on the calling thread at width one. Otherwise capture the inputs once, schedule contiguous batches and preserve order, names and list results. Each batch has its own promises for `...`. |
+| `mtlapply(X, FUN, ...)` | Run ordinary `lapply` on the calling thread at width one. Parallel batches preserve order, names and list results. Direct batches force additional arguments on demand once in the caller. Each snapshot batch has its own promises. |
 | `thread_status(future)` | Report queued, running, succeeded, failed, or cancelled. |
 | `thread_info(future = NULL)` | Report backend/pool state, or capture/result memory counters for one future. |
 | `thread_event_fd(future = NULL)` | Borrow a descriptor for one future or for the whole pool. Do not read or close it. |
 | `thread_events()` | Watch multiple futures on one descriptor. Add a future and optional data with `add()`, retrieve completed registrations with `poll()`, and count remaining futures with `pending()`. |
-| `thread_poll()` | Drain notifications and release completed origin-owned resources on the main interpreter. |
+| `thread_poll()` | Service shared lookups, publish completed jobs, drain notifications and release resources in the session. |
+
+In `background(f, x)` the caller evaluates `x` before submission.
+In `background(g)` a closure `g` is invoked without arguments. Its body
+looks up free variables in its original enclosing environment. Both
+forms use the shared heap. To use it for expressions such as
+`background(f(x))` and parallel maps too, set `threads.direct = TRUE`.
+By default those use snapshots. For an explicitly detached expression
+use `shared = FALSE`. An unsupported operation fails on the selected path.
 
 Waiting preserves the expression's visibility, including on repeated
 waits and when a dependent job reads the result. Waiting on a cancelled
@@ -127,7 +138,14 @@ Code that deliberately suspends interrupts or repeatedly catches cancellation er
 cancellation and shutdown indefinitely. The backend does not forcibly kill a
 worker inside the process.
 
-Each future in the captured graph is a dependency, including a reference
+**Direct jobs.** A continuation inherits the parent's execution path.
+For a direct parent, the scheduler passes its adopted result to the
+continuation. Additional arguments are eager. A direct worker can
+inspect a future with `resolved()` and `thread_status()` or read a
+published direct result with `wait()`. Waiting on unfinished work
+fails immediately. Build dependencies on the caller with `then()`.
+
+**Snapshot jobs.** Each future in the captured graph is a dependency, including a reference
 inside a closure, list or conditional branch. All must succeed before the
 job runs. `wait()`, `resolved()` and `thread_status()` see local, successful
 futures on the worker. Status checks need only an index into the job's
@@ -137,7 +155,36 @@ The first failed or cancelled input fails the child even if another input
 never finishes. Nested submission, cancellation from a worker and returning
 a future handle (including inside a closure) are unsupported.
 
-## Architecture and invariants
+## Direct evaluation
+
+The build compiles a second copy of selected runtime files. Worker
+code uses an interpreter-local context, protection stack, error state,
+bytecode stack, lookup caches and allocation pages. The session keeps
+its usual exported symbols. A worker can read original object headers,
+including those of ordinary large inputs. Writes must target private
+storage. A worker can change a private environment and return a closure
+over it. Assigning into a shared frame fails.
+
+Workers evaluate a supported compiled body as bytecode. They select
+the stored expression before execution if a body contains other
+instructions. They ask the session to service shared binding lookups,
+including cold lazy loads in already loaded namespaces. This can stall
+while the caller is in native code. A worker can reuse a value through
+its next checkpoint and a function for the invocation. Pass stable
+inputs explicitly when ordering matters.
+
+The worker traces private pages independently. The session can collect
+young objects concurrently using temporary roots for new loans.
+Older generations and possible native mutations require a joint trace.
+A worker hands off its surviving pages and large vectors. The caller
+publishes completion after adopting those objects. Ordinary native
+callbacks on the caller park direct readers. They may submit more work,
+but must leave the pause before waiting on unfinished jobs.
+
+See [the native call contract](#package-author-opt-in) and
+[event notification](#event-notification) below for both paths.
+
+## Snapshot evaluation
 
 ### Isolated interpreter state
 
@@ -202,7 +249,7 @@ no individual scalar headers. A subsequent detached submission copies the
 batches into one private buffer. Mixed batches contribute references
 to an ordinary list, including any `NULL` elements.
 
-### No shared R object headers
+### Snapshot object headers
 
 **A worker never reads another interpreter's SEXP header.** Ordinary R reads can
 write promises, binding caches, reference counts, and ALTREP state; the GC also
@@ -514,7 +561,10 @@ supported contract.
 
 ### Event notification
 
-A nonblocking close-on-exec pipe signals completions and origin-release work.
+A nonblocking close-on-exec pipe signals shared requests, completed work
+and releases. For direct calls, watch `thread_event_fd()` in addition
+to any per-future or set descriptor and run `thread_poll()` on wakeup.
+The session must be able to service the worker before it finishes.
 It coalesces notifications when full and retries interrupted writes. R's ordinary
 input-handler loop drains the pipe; `thread_poll()` also services it. No busy
 polling is needed to detect completion.
@@ -540,7 +590,9 @@ The [Shiny and Plumber spike](../tests/native-thread/integration/README.md)
 uses `later::later_fd()` to resolve promises in the main event loop.
 Return a future from a Shiny `ExtendedTask`, a renderer such as
 `renderText()`, or a Plumber handler or hook. Read
-reactive values and request objects on the main thread first. Use
+reactive values and request objects on the main thread first. Direct
+jobs can use `background(f, x)` with the patch for later 1.4.8, which
+releases the pause during its native wait. Use
 `background(expr, shared = FALSE)` to permit progress alongside native
 callbacks. This explicitly pays the snapshot cost at submission. For
 repeated requests, store `dataset <- background(rows, shared = FALSE)`
@@ -550,18 +602,18 @@ the dependency even if the dataset is still being prepared.
 
 ## Known limits and next work
 
-1. Replace loader namespaces with explicit portable interpreter/heap state while
-   retaining the no-foreign-header and origin-release invariants. The current
-   backend is Linux/glibc only and has loader/TLS limits.
-2. Implement complete dynamic-binding and method snapshots, then widen support
-   for S3/S4, classed objects, namespace/package code, and dynamic evaluation.
+1. Complete direct evaluation for more workloads before changing the
+   expression and map defaults. Snapshot jobs still depend on glibc
+   loader capacity. The experimental build targets Linux.
+2. Audit primitives that cache, mutate or retain state. Expand class
+   dispatch, namespace support and dynamic evaluation on the shared heap.
 3. Extend the audited native-routine set and test more third-party binaries.
    Compatibility on the calling thread does not establish worker safety.
 4. Validate the event-loop adapters under sustained application traffic and
    test more embedding hosts. Measure when the native barrier stalls the caller.
-5. Improve whole-arena/result adoption and memory reclamation. Metadata is
-   reconstructed and some boundaries intentionally copy. Loader instances are
-   never unloaded during the session.
+5. Measure fragmented adopted pages and short-job overhead. Snapshot
+   metadata is reconstructed and some boundaries intentionally copy.
+   Loader instances stay resident until process exit.
 6. Extend platform, stress, sanitizer, package, and performance coverage. Current
    tests cannot prove absence of all races, and serial overhead remains a
    measured engineering target.

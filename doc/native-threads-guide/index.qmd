@@ -288,11 +288,16 @@ Use ordinary R values as inputs and results. Unsupported captures can fail at su
 <details>
 <summary>Local writes and shared bindings</summary>
 
-A direct job runs in a fresh call frame over the closure's actual environment. It supports control flow, arithmetic, local closures, several vector operations and `Sys.sleep()`. It rejects active bindings, unforced user promises in shared frames, method calls on shared ALTREP objects, and native callbacks. A warning terminates the direct job. Compiled closures use their source expressions. Workers cannot start direct calls from a native callback.
+A direct job runs in a fresh call frame over the closure's actual environment. Workers can create active and delayed bindings locally. They reject reads of shared active bindings and unforced shared user promises. They support compact integer and double sequences and base attribute wrappers over supported storage. Other shared ALTREP methods require separate review.
+
+The worker executes supported bytecode for arithmetic, control flow, calls and indexing. If the body contains other instructions, the worker chooses its stored R expression before executing the body. A failure never causes the body to be retried. The session defers automatic compilation while direct jobs are outstanding.
+
+Ordinary errors and warnings run local handlers. An uncaught error runs exit actions and reaches the caller with its message and classes. Direct jobs start with `warn = 0L` and can change that option locally. Cancellation and unsupported runtime operations end evaluation directly.
 
 A snapshot job has a new mutable frame above locked captured bindings. An ordinary captured promise is reconstructed and forced privately. Both paths allow `<<-` into a worker's own enclosing frame and reject writing to shared frames.
 
 ```r
+options(threads = 2L, threads.direct = TRUE)
 counter <- 0L
 f <- background({
     n <- 0L
@@ -304,38 +309,39 @@ wait(f)  # 1
 # background(counter <<- 1L) fails when evaluated
 ```
 
-Each job needs its own `set.seed()` before drawing random numbers. New packages, changes to global options and working-directory changes belong on the caller.
+Use a snapshot job with its own `set.seed()` for random draws. Load packages, change session options and set the working directory on the caller.
 
 </details>
 
 <details>
 <summary>Packages, classes and native calls</summary>
 
-Existing packages can run in the main interpreter. Worker calls have a narrower contract. Base and selected `stats` operations, including ordinary linear models, run in workers. Resolved exports of loaded packages can be captured with their lexical dependencies. A worker cannot load an arbitrary package to obtain missing bindings.
+Direct jobs can use functions from loaded namespaces, selected S3 methods, data frames and matrices. For example, `stats::sd()`, `var()`, `cov()`, `cor()` and selected distribution functions run through registered routines in the session's stats library. The session services cold lookups in loaded namespaces. A worker cannot load a missing package.
 
-Some S3 methods and classes cross the bridge, including data frames with timestamp and duration columns. Workers can call `Sys.time()`. Calendar conversion and formatting stay on the caller because they may change process time-zone state. General S4 dispatch, external pointers and application-specific reference objects remain outside the supported contract.
+The snapshot evaluator also supports ordinary linear models and `Sys.time()`. Keep calendar conversion and formatting on the caller because they may change process time-zone state. General S4 dispatch and arbitrary native resources remain outside the worker contract.
 
-Package authors can opt in audited, registered `.Call` routines through `R_ThreadCallMethods_v1`. The worker loads a private copy of the library and checks the routine and arity. Unsupported calls fail in the worker. There is no automatic retry on the caller. A native routine that retains a pointer during nested evaluation can delay a checkpoint.
+For audited, registered `.Call` routines, `R_ThreadSharedMethods_v1` opts into concurrent calls in the same loaded library. The session checks the routine and arity and prevents unloading during use. The author must use the supported R API subset, avoid mutable shared state and never retain borrowed pointers. The runtime cannot verify arbitrary C code. The separate `R_ThreadCallMethods_v1` contract uses a private library in a snapshot interpreter.
+
+Ordinary native callbacks on the caller pause direct readers. They can submit direct jobs, but cannot block on unfinished jobs during the pause. Direct work resumes after the outer callback returns or unwinds.
 
 </details>
 
 <details>
 <summary>Shiny and Plumber</summary>
 
-The experimental forks let a Shiny `ExtendedTask` or a Plumber handler return a future. Each adapter registers one `later_fd()` watcher per active event loop. A `thread_events()` set signals completions through a file descriptor, so the loop can serve requests while the workers run. Promise resolution, HTTP responses and reactive updates stay on the caller.
+The experimental forks let a Shiny `ExtendedTask` or a Plumber handler return a future. Promise resolution, HTTP responses and reactive updates stay on the caller. Extract plain values from the request or session before submitting a job.
 
 ```r
-task <- shiny::ExtendedTask$new(function(n) {
-    background(n * n, shared = FALSE)
-})
+square <- function(n) n * n
+task <- shiny::ExtendedTask$new(function(n) background(square, n))
 
 api <- plumber::pr() |>
     plumber::pr_get("/square", function(n) {
-        background(as.integer(n)^2, shared = FALSE)
+        background(square, as.numeric(n))
     })
 ```
 
-Extract plain values from the request or session first. A detached submission pays the copy cost up front. The fork patches and the concurrent HTTP test live under `tests/native-thread/integration/`.
+Direct calls require the experimental patch to later 1.4.8. It releases the reader pause while the loop sleeps in a native wait. Each adapter registers one `later_fd()` watcher per active loop for two descriptors. A wakeup on `thread_event_fd()` lets the caller service shared lookups with `thread_poll()`. A `thread_events()` set identifies completed futures. The patches and concurrent HTTP test live under `tests/native-thread/integration/`.
 
 </details>
 
@@ -344,7 +350,7 @@ Extract plain values from the request or session first. A detached submission pa
 
 **ALTREP** is R's alternative representation interface. It lets ordinary code read a vector through methods that can obtain elements on demand.
 
-**Root** means an object the collector must keep alive. Each interpreter tracks the vectors it lends through its own table of roots.
+**Root** means a starting point from which the collector traces reachable objects. Job arguments and protected values on a worker's stack are examples.
 
 **Checkpoint** means a place in evaluation where a worker can pause without leaving a borrowed data pointer in use.
 
@@ -354,7 +360,7 @@ Extract plain values from the request or session first. A detached submission pa
 
 ### Where the design is headed
 
-The target is one shared object space for closures, maps and expressions. The remaining work includes reducing the cost of shared lookup, auditing primitives that cache or mutate state, running bytecode directly and covering more package calls. The snapshot implementation provides a working comparison for those changes. Portability, full package compatibility and linear speedup remain open goals.
+The shared heap now runs closures, expressions, maps and continuations. Before using it by default for every workload, the remaining work includes reducing the cost of short jobs, auditing primitives that cache or mutate state, and extending package coverage. Portability, full package compatibility and linear speedup remain open goals.
 :::
 
 ```{=html}

@@ -7,10 +7,26 @@ starts at the unmodified R 4.6.2 release, Git commit
 [CRAN lists R 4.6.2 as the latest stable release](https://cran.r-project.org/sources.html)
 as of 2026-12-15.
 
-## Builds and correctness
+## Direct workers
 
-The [interactive guide](native-threads-guide/README.md) uses a matched
-benchmark run at `5b762a2d2c`. The pristine and candidate measurements use separate out-of-tree builds of
+The [interactive guide](native-threads-guide/README.md) uses the
+[matched direct measurements](../tests/native-thread/evidence/2026-12-16-c084f8b954/README.md)
+at `c084f8b954`. The 113 native-thread checks passed at this revision.
+At four workers, a compiled loop over supplied arguments took 18 ms
+versus 67 ms for stock R. Forty tiny maps took 14 ms versus 3 ms.
+Serial arithmetic was about 4% slower than stock with or without an
+idle pool. The other serial timings varied by workload.
+
+Targeted direct runs under Helgrind and Memcheck covered shared
+lookups, collection and transfer, namespace loading, class dispatch
+and selected DLL calls. Mixing in the isolated loader reproduces
+Memcheck diagnostics during libc initialization on this host. See
+[current validation](../PROJECT.md#where-to-resume) for details.
+
+## Earlier snapshot builds and correctness
+
+The remaining sections describe the isolated implementation. The
+benchmark run at `5b762a2d2c` used separate out-of-tree builds of
 that release with GCC/GFortran 13.3.0, the same minimal configure flags,
 `-g -O2`, shared `libR` and R's reference BLAS. They run on the same Linux
 host. The installed candidate uses a separate prefix with X11, readline and

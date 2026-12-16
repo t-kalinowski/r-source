@@ -1109,6 +1109,9 @@ the 69-row median download against selected stock, direct and tiny-map
 results. The rendered comparison draws on 345 parallel observations
 and 210 serial observations. Keep the direct and snapshot examples
 explicit while both paths exist.
+The [implementation notes](doc/native-threads.md) now separate
+the shared heap from the isolated loader. Direct probes for
+`Sys.time()`, `set.seed()` and the formula in `lm()` still fail.
 
 Keep the detector results for isolated interpreters separate. On this
 host a single snapshot `background(42L)` reproduces Memcheck reports
