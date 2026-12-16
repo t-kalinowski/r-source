@@ -4,8 +4,10 @@ Open `_site/index.html` in a browser after rendering. The page contains
 the diagrams, benchmark data and code examples. It works offline without
 an R process or a web server. Move a rebinding across two direct calls
 and compare explicit arguments with lexical lookup. Follow a vector
-from submission to adoption, change which thread writes it, or step
-through a continuation. Diagrams show possible execution orders. The
+from submission to adoption, change which thread writes it, or compare a
+continuation with a worker waiting for another job. Switch to isolated
+snapshots to see how their dependencies differ. Diagrams show possible
+execution orders. The
 benchmarks compare stock R, serial R with and without a pool, direct
 maps and individual futures on the same machine.
 

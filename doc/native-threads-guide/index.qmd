@@ -78,7 +78,9 @@ description: An interactive guide to the experimental Linux native-thread implem
 3. **Separate allocation pages.** A worker collects its own pages and stops tracing at shared objects. Shared values count as already referenced for copy-on-modify. Writes into shared environments fail. The session can collect young objects while workers run. Older generations and unaudited native writes require coordination.
 4. **Return by adoption.** The worker traces from its result. The caller takes ownership of surviving storage, links it into R's generation lists and releases temporary roots. Pointers to returned vectors and environments stay valid. No serialization, proxy header or ALTREP view is needed for this transfer.
 
-**Try the shared heap.** Direct calls such as `background(f, x)` and `background(g)` already use it. Set `options(threads.direct = TRUE)` to use it for expressions and parallel maps too. These still default to isolated interpreters that capture bindings at submission. The snapshot path supports some additional operations. The two paths share a queue and future API. Check `thread_info(job)[["direct"]]` to see which ran.
+**Choose when to read.** Functions, expressions and parallel maps use the shared heap by default. In `background(f(x))` the worker looks up both names as it evaluates the call. Use `background(f, x)` to supply the current values. Use `background(f(x), shared = FALSE)` to detach an expression from the session at submission.
+
+The compatibility option `options(threads.direct = FALSE)` selects isolated snapshot interpreters for expressions and parallel maps. Explicit function calls still use the shared heap. Both paths use one queue and future API. Check `thread_info(job)[["direct"]]` to see which ran.
 
 <details>
 <summary>Build and run the examples</summary>
@@ -164,10 +166,11 @@ Small numeric constants travel with the snapshot. Compact sequences such as `1:1
     <h2><span class="idx">03</span> When does a future run?</h2>
     <div class="switch" data-controls="dependency" role="group" aria-label="Dependency type">
       <button data-value="direct" aria-pressed="true">Direct continuation</button>
+      <button data-value="wait" aria-pressed="false">Dynamic wait</button>
       <button data-value="snapshot" aria-pressed="false">Snapshot dependencies</button>
     </div>
   </div>
-  <p class="intro">The scheduler holds dependent jobs until their prerequisites succeed. The worker stays free to run another job. Try a single worker or make one parent fail.</p>
+  <p class="intro">A continuation enters the queue when its input is ready. A job that calls <code>wait()</code> can occupy a worker while its input is still running. Change the pool size or make one parent fail.</p>
   <div class="lab scheduler">
     <div class="lab-stage">
       <div class="sched-controls">
@@ -199,7 +202,7 @@ Small numeric constants travel with the snapshot. Compact sequences such as `1:1
 Use `mtlapply(X, FUN, ...)` for independent calls. In parallel it schedules up to four batches per worker and restores names and order. Direct batches ask the caller to evaluate each extra argument on first use. At width one, or for empty input, the caller uses the ordinary `lapply` implementation.
 
 ```r
-options(threads = 4L, threads.direct = TRUE)
+options(threads = 4L)
 mtlapply(1:8, function(i) sum(sqrt(seq_len(i * 100000L))))
 ```
 
@@ -292,14 +295,14 @@ Use ordinary R values as inputs and results. Unsupported captures can fail at su
 
 A direct job runs in a fresh call frame over the closure's actual environment. Workers can create active and delayed bindings locally. They reject reads of shared active bindings and unforced shared user promises. They support compact integer and double sequences, deferred numeric-to-string conversions and base attribute wrappers over supported storage. Other shared ALTREP methods require separate review.
 
-The worker executes supported bytecode for arithmetic, control flow, calls and indexing. If the body contains other instructions, the worker chooses its stored R expression before executing the body. A failure never causes the body to be retried. The session defers automatic compilation while direct jobs are outstanding.
+The worker executes supported bytecode for arithmetic, control flow, calls, indexing and replacement, including `<<-` within private frames. If the body contains other instructions, the worker chooses its stored R expression before executing the body. A failure never causes the body to be retried. The session defers automatic compilation while direct jobs are outstanding.
 
 Ordinary errors and warnings run local handlers. An uncaught error runs exit actions and reaches the caller with its message and classes. Direct jobs start with `warn = 0L` and can change that option locally. Cancellation and unsupported runtime operations end evaluation directly.
 
 A snapshot job has a new mutable frame above locked captured bindings. An ordinary captured promise is reconstructed and forced privately. Both paths allow `<<-` into a worker's own enclosing frame and reject writing to shared frames.
 
 ```r
-options(threads = 2L, threads.direct = TRUE)
+options(threads = 2L)
 counter <- 0L
 f <- background({
     n <- 0L
@@ -320,7 +323,7 @@ For sampling and supported random draws such as `rnorm()`, call `set.seed()` ins
 
 Direct jobs can use functions from loaded namespaces, selected S3 methods, data frames and matrices. For example, `stats::sd()`, `var()`, `cov()`, `cor()` and selected distribution functions run through registered routines in the session's stats library. The session services cold lookups in loaded namespaces. A worker cannot load a missing package.
 
-Both paths support `Sys.time()`. Direct calls to `proc.time()` report process-wide CPU usage. Keep calendar conversion and formatting on the caller because they may change process time-zone state. The snapshot evaluator also supports ordinary linear models. General S4 dispatch and arbitrary native resources remain outside the worker contract.
+Both paths can fit ordinary linear models, run binomial and Poisson regressions and evaluate R callbacks in `optim()`, `uniroot()` and `integrate()`. Both support `Sys.time()`. Direct calls to `proc.time()` report process-wide CPU usage. Keep calendar conversion and formatting on the caller because they may change process time-zone state. General S4 dispatch and arbitrary native resources remain outside the worker contract.
 
 For audited, registered `.Call` routines, `R_ThreadSharedMethods_v1` opts into concurrent calls in the same loaded library. The session checks the routine and arity and prevents unloading during use. The author must use the supported R API subset, avoid mutable shared state and never retain borrowed pointers. The runtime cannot verify arbitrary C code. The separate `R_ThreadCallMethods_v1` contract uses a private library in a snapshot interpreter.
 
@@ -362,7 +365,7 @@ Direct calls require the experimental patch to later 1.4.8. It releases the read
 
 ### Where the design is headed
 
-The shared heap now runs closures, expressions, maps and continuations. Before using it by default for every workload, the remaining work includes reducing the cost of short jobs, auditing primitives that cache or mutate state, and extending package coverage. Portability, full package compatibility and linear speedup remain open goals.
+The shared heap is now the default for closures, expressions, maps and continuations. The remaining work includes reducing the cost of short jobs, auditing primitives that cache or mutate state, and extending package coverage. Portability, full package compatibility and linear speedup remain open goals.
 :::
 
 ```{=html}

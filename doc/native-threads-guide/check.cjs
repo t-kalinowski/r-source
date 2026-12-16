@@ -93,6 +93,14 @@ async function main() {
             await visible(/other work here/);
             await click("Snapshot dependencies");
             await visible(/both results/);
+            await click("Dynamic wait");
+            await visible(/holds its slot/);
+            await click("One worker");
+            await visible(/already published/);
+            await click("Parent fails");
+            await visible(/wait\(b\) fails/);
+            await click("Two workers");
+            await click("Both succeed");
             await click("Direct continuation");
             await visible(/as soon as b/);
             await screenshot("schedule-" + width);
@@ -148,16 +156,18 @@ async function main() {
         await click("Worker update");
         await example(1, "stopifnot(identical(answer, c(8e6, 2, 9)), " +
             'thread_info(b)[["adopted_bytes"]] >= 32e6)');
-        for (const kind of ["Direct continuation", "Snapshot dependencies"]) {
+        for (const kind of ["Direct continuation", "Dynamic wait", "Snapshot dependencies"]) {
             await click(kind);
             await click("Both succeed");
             for (const workers of ["One worker", "Two workers"]) {
                 await click(workers);
                 await example(2, "stopifnot(answer == 97L, " +
-                    'thread_info(total)[["direct"]] == ' + Number(kind.startsWith("Direct")) + ")");
+                    'thread_info(total)[["direct"]] == ' + Number(!kind.startsWith("Snapshot")) + ")");
             }
             await click("Parent fails");
-            await example(2, 'stopifnot(inherits(answer, "thread_dependency_error"))');
+            await example(2, kind === "Dynamic wait" ?
+                'stopifnot(identical(class(answer)[[1L]], "thread_error"), grepl("failed", conditionMessage(answer)))' :
+                'stopifnot(inherits(answer, "thread_dependency_error"))');
         }
         await page.getByText("How to reproduce the comparison", {exact: true}).click();
         const saved = page.waitForEvent("download");

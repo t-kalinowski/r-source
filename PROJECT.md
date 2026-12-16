@@ -1375,8 +1375,9 @@ dispatch. A three-worker probe with `gctorture2(10)` in the session
 retained nested lists and closures across requests and waits.
 
 The [interactive guide](doc/native-threads-guide/README.md) now starts
-with direct calls, maps, copy-on-modify on either thread and one-parent
-continuations. The offline browser check ran all 16 copied examples
+with direct calls, maps and copy-on-modify on either thread. Compare
+a one-parent continuation with a dynamic wait and a snapshot join.
+The offline browser check ran all 19 copied examples
 with the candidate and checked layout at four widths. It also checks
 the 69-row median download against selected stock, direct and tiny-map
 results. The rendered comparison draws on 345 parallel observations
