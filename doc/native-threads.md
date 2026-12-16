@@ -453,7 +453,8 @@ The supported R API is deliberately small.
   `Rf_warningcall_immediate` run worker condition handlers. The session
   receives any unhandled warnings on first wait, including immediate
   warnings. `R_CheckUserInterrupt` checks cancellation and allows the
-  session to park this worker.
+  session to park this worker. `R_CheckStack` and `R_CheckStack2`
+  use the current worker's stack bounds.
 * The constants `R_NilValue` and `NA_INTEGER` have session identity.
   Direct writes to the session's console through `Rprintf` and
   `REprintf` terminate the job. Use a condition or return a value.

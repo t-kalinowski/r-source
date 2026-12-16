@@ -772,13 +772,13 @@ attribute_hidden SEXP do_complex(SEXP call, SEXP op, SEXP args, SEXP rho)
     na = (nr > na) ? nr : na;
     na = (ni > na) ? ni : na;
     /* }*/
-    ans = allocVector(CPLXSXP, na);
+    PROTECT(ans = allocVector(CPLXSXP, na));
     Rcomplex *pans = COMPLEX(ans);
     for(i=0 ; i<na ; i++) {
 	pans[i].r = 0;
 	pans[i].i = 0;
     }
-    UNPROTECT(2);
+    /* Either input can allocate while materializing its read pointer. */
     if(na > 0 && nr > 0) {
 	const double *p_re = REAL_RO(re);
 	for(i=0 ; i<na ; i++)
@@ -789,6 +789,7 @@ attribute_hidden SEXP do_complex(SEXP call, SEXP op, SEXP args, SEXP rho)
 	for(i=0 ; i<na ; i++)
 	    pans[i].i = p_im[i%ni];
     }
+    UNPROTECT(3);
     return ans;
 }
 

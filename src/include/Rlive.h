@@ -56,6 +56,7 @@ typedef struct {
     void (*raise_warning)(SEXP, const char *, va_list);
     void (*fail)(const char *, ...) __attribute__((noreturn));
     void (*interrupt)(void);
+    void (*check_stack)(size_t);
 } RLiveAPI;
 extern attribute_hidden const RLiveAPI R_live_api;
 extern attribute_hidden _Thread_local RLiveInterpreter *R_live

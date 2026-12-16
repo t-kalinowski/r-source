@@ -26,6 +26,7 @@ static const CCODE worker_primitives[] =
     do_function, do_return, do_invisible, do_internal, do_quote, do_arith,
     do_relop, do_logic, do_logic2, do_colon, do_seq_len, do_seq_along,
     do_length, do_math1, do_log, do_log1arg, do_summary, do_abs, do_makelist,
+    do_Math2, do_math2, do_math3, do_cum, do_complex, do_cmathfuns,
     do_subset, do_subset2, do_subset3, do_subassign, do_subassign2,
     do_subassign3, do_is, do_isna, do_isfinite, do_makevector, do_newenv,
     do_envir, do_stop, do_dotsLength, do_dotsNames, do_dotsElt, do_lapply,
@@ -88,7 +89,8 @@ attribute_hidden const RLiveAPI R_live_api = {
     .read_real = REAL_RO, .write_real = REAL, .write_integer = INTEGER,
     .write_logical = LOGICAL, .element = VECTOR_ELT, .set_element = SET_VECTOR_ELT,
     .raise_error = R_live_error, .raise_warning = R_live_warning,
-    .fail = R_live_fail, .interrupt = R_CheckUserInterrupt
+    .fail = R_live_fail, .interrupt = R_CheckUserInterrupt,
+    .check_stack = R_CheckStack2
 };
 
 /* The parser's constructors allocate on the session heap. The worker
@@ -187,6 +189,10 @@ static CCODE worker_entry(const FUNTAB *op)
         if (f == op->cfun) return unsupported; /* no worker implementation */
         if (f == do_attrgets && op->code != 0) return unsupported; /* @<- */
         if (f == R_do_data_class && op->code == 1) return unsupported; /* .cache_class */
+        /* Rank distributions keep process-wide work tables. Only the
+           Bessel functions need the three-argument entry point here. */
+        if (f == do_math2 && op->code >= 21 && op->code <= 23) return unsupported;
+        if (f == do_math3 && op->code != 43 && op->code != 44) return unsupported;
         return f;
     }
     return unsupported;

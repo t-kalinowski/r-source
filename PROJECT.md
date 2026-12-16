@@ -314,6 +314,15 @@ its eight-column cross product and means adopted 41,520 bytes on this
 build. Both detectors passed. The linked BLAS must itself allow
 concurrent calls.
 
+[live-math.R](tests/native-thread/live-math.R) exercises cumulative
+functions, complex numbers, rounding and special functions. The
+exported stack checks now use the worker stack bounds. Otherwise
+Mathlib's `choose` compared a pthread address with the session stack
+and tried to signal a spurious stack overflow through the session.
+Keep both inputs and the result protected in `complex` when a
+read-only data pointer can allocate. The new test passed with
+private GC torture, Memcheck and Helgrind.
+
 **S3 dispatch.** `UseMethod` searches private caller frames, registered
 methods and the remaining search path in R's usual order. Direct map
 batches have the same lexical parent as `lapply` (the base namespace).

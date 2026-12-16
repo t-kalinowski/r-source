@@ -113,6 +113,10 @@ NORET void R_SignalCStackOverflow(intptr_t usage)
 
 void attribute_no_sanitizer_instrumentation (R_CheckStack)(void)
 {
+#ifdef R_LIVE_OWNER
+    /* Mathlib and package code share the exported stack checks. */
+    if (R_live) { R_live_api.check_stack(0); return; }
+#endif
     int dummy;
     intptr_t usage = R_CStackDir * (R_CStackStart - (uintptr_t)&dummy);
 
@@ -123,6 +127,9 @@ void attribute_no_sanitizer_instrumentation (R_CheckStack)(void)
 
 void attribute_no_sanitizer_instrumentation R_CheckStack2(size_t extra)
 {
+#ifdef R_LIVE_OWNER
+    if (R_live) { R_live_api.check_stack(extra); return; }
+#endif
     int dummy;
     intptr_t usage = R_CStackDir * (R_CStackStart - (uintptr_t)&dummy);
 
