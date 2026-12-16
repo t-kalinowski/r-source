@@ -2,7 +2,7 @@
 "use strict";
 {
 const $ = id => document.getElementById(id);
-const state = { api: "direct", timing: "queued", mode: "r", step: "2", workers: "2", outcome: "ok", workload: "loop" };
+const state = { api: "direct", timing: "queued", mode: "r", step: "2", workers: "2", outcome: "ok", dependency: "direct", workload: "loop" };
 const data = JSON.parse($("measurements").textContent);
 const fmt = n => n.toLocaleString("en-US", {maximumFractionDigits: 1});
 const ms = seconds => fmt(seconds * 1000);
@@ -16,7 +16,7 @@ function code(id, lines, current) {
         line.className = step === current ? "line current" : "line";
         const highlighted = escape(text)
             .replace(/\b([A-Za-z_.]+)(?=\()/g, '<span class="fn">$1</span>')
-            .replace(/\b(\d+(?:e\d+)?L?|FALSE)\b/g, '<span class="literal">$1</span>');
+            .replace(/\b(\d+(?:e\d+)?L?|TRUE|FALSE)\b/g, '<span class="literal">$1</span>');
         line.innerHTML = text.startsWith("#") ? '<span class="comment">' + highlighted + '</span>' : highlighted;
         pre.append(line);
     }
@@ -72,23 +72,23 @@ function runtime() {
     const serial = state.api === "serial";
     const background = state.api === "async";
     code("api-example", [
-        [0, "options(threads = " + (serial ? 1 : 2) + "L)"],
+        [0, "options(threads = " + (serial ? 1 : 2) + "L, threads.direct = TRUE)"],
         [0, "x <- rep(1:4, 250000L)"],
-        [0, "count <- function(i) sum(x >= i)"],
+        [0, "count <- function(i, values) sum(values >= i)"],
         [0, ""],
         ...(background ? [
-            [1, "a <- background(count(2L))"],
-            [1, "b <- background(count(4L))"],
+            [1, "a <- background(count, 2L, x)"],
+            [1, "b <- background(count, 4L, x)"],
             [0, "x <- NULL"],
             [0, "c(wait(a), wait(b))"]
-        ] : [[1, "mtlapply(1:4, count)"]])
+        ] : [[1, "mtlapply(1:4, count, x)"]])
     ], 1);
-    $("pool-size").textContent = serial ? "1 thread · 1 heap" : "Caller + 2 workers · 3 heaps";
+    $("pool-size").textContent = serial ? "1 thread · 1 heap" : "Caller + 2 workers · shared objects";
     const lane = (label, tone, items) => '<div class="flow-line" data-tone="' + tone +
         '"><b>' + label + '</b>' + items.map(s => '<span>' + s + '</span>').join("") + '</div>';
-    const call = i => '<code>count(' + i + ')</code>';
+    const call = i => '<code>count(' + i + ', x)</code>';
     const caller = lane("Caller", "main", serial ? [1,2,3,4].map(call) : background ?
-        ["Submit", "Other R code", "Wait"] : ["Capture", "Wait for batches", "Join"]);
+        ["Submit", "Other R code", "Wait"] : ["Submit", "Wait for batches", "Join"]);
     const workers = background ?
         lane("Worker 1", "worker", [call(2)]) + lane("Worker 2", "worker", [call(4)]) :
         lane("Worker 1", "worker", [call(1), call(3)]) + lane("Worker 2", "worker", [call(2), call(4)]);
@@ -99,7 +99,7 @@ function runtime() {
         "No worker starts. At width one the caller runs all four calls in sequence using R’s lapply loop." :
         background ?
         "The caller gets two futures. Even after it drops x, both jobs can finish reading the original data. Each wait retrieves one count." :
-        "The caller captures x and count once. Two workers take four batches from one queue. The caller waits and returns the counts in input order.";
+        "Two workers take four batches from one queue. The caller evaluates x on first demand and returns the counts in input order.";
     $("api-answer").innerHTML = background ?
         "Returned vector<code>c(750000L, 250000L)</code>" :
         "Returned list<code>list(1000000L, 750000L, 500000L, 250000L)</code>";
@@ -109,25 +109,33 @@ function memory() {
     const step = Number(state.step);
     const native = state.mode === "native";
     const copy = state.mode === "copy";
+    const edit = state.mode === "edit";
+    const direct = !native && !copy;
     const active = step > 1;
     const changed = step > 2;
     const done = step === 4;
     const policy = copy ? ", shared = FALSE" : "";
     const lines = [
-        [1, "options(threads = 2L)"],
+        [1, "options(threads = 2L, threads.direct = " + (direct ? "TRUE" : "FALSE") + ")"],
         ...(native ? [[1, "# Requires the threadpolicy test fixture"]] : []),
         [1, "x <- rep(2, 4e6)"],
-        [2, "a <- background(sum(x)" + policy + ")"],
-        [2, "b <- background(x" + policy + ")"],
-        [3, native ? "threadpolicy::native_mutate(x, 9)" : "x[1] <- 9"],
+        ...(edit ? [
+            [1, "edit <- function(z) {"],
+            [3, "    z[1] <- 9"],
+            [1, "    z"],
+            [1, "}"]
+        ] : []),
+        [2, direct ? "a <- background(sum, x)" : "a <- background(sum(x)" + policy + ")"],
+        [2, direct ? "b <- background(" + (edit ? "edit" : "identity") + ", x)" : "b <- background(x" + policy + ")"],
+        ...(edit ? [] : [[3, native ? "threadpolicy::native_mutate(x, 9)" : "x[1] <- 9"]]),
         [4, "y <- wait(b)"],
         [4, "c(wait(a), x[1], y[1])"]
     ];
     code("r-example", lines, step);
     const heads = [
-        ["main", "Caller", changed ? "x[1] = 9" : "x[1] = 2"],
-        [active ? "worker" : "idle", "Worker 1", !active ? "idle" : done ? "a ready" : "sum(x)"],
-        [active ? "worker" : "idle", "Worker 2", !active ? "idle" : done ? "b ready" : "return x"]
+        ["main", "Caller", changed && !edit ? "x[1] = 9" : "x[1] = 2"],
+        [active ? "worker" : "idle", "Worker 1", !active ? "idle" : "sum(x)"],
+        [active ? "worker" : "idle", "Worker 2", !active ? "idle" : edit ? "edit(x)" : "return x"]
     ];
     let buffers = [["main", "Original · 32 MB", "[2, 2, …, 2]"]];
     let routes = [[96, 300, "var(--blue)"]];
@@ -135,6 +143,9 @@ function memory() {
         buffers = [["main", "x · 32 MB", changed ? "[9, 2, …]" : "[2, 2, …]"],
             ["copy", "a · 32 MB", "[2, 2, …]"], ["copy", "b · 32 MB", "[2, 2, …]"]];
         routes = [[96, 96, "var(--blue)"], [300, 300, "var(--gold)"], [504, 504, "var(--gold)"]];
+    } else if (changed && edit) {
+        buffers = [["main", "Original · 32 MB", "[2, 2, …, 2]"], ["worker", "Private z · 32 MB", "[9, 2, …, 2]"]];
+        routes = [[96, 96, "var(--blue)"], [300, 200, "var(--teal)"], [504, 452, "var(--teal)"]];
     } else if (changed) {
         buffers = [["main", native ? "Original · 32 MB" : "New x · 32 MB", "[9, 2, …, 2]"],
                    [native ? "copy" : "worker", native ? "Snapshot · 32 MB" : "Original · 32 MB", "[2, 2, …, 2]"]];
@@ -144,11 +155,10 @@ function memory() {
         routes = [[96, 210, "var(--blue)"], [300, 300, "var(--teal)"], [504, 390, "var(--teal)"]];
     }
     if (done) {
-        // y keeps the second job's immutable payload alive on the caller.
-        heads[0][2] = "x[1]=9 y[1]=2";
+        heads[0][2] = edit ? "x[1]=2 y[1]=9" : "x[1]=9 y[1]=2";
         heads[1] = ["idle", "Worker 1", "finished"];
         heads[2] = ["idle", "Worker 2", "finished"];
-        buffers = [buffers[0], [buffers.at(-1)[0], "y · 32 MB", "[2, 2, …, 2]"]];
+        buffers = [buffers[0], [buffers.at(-1)[0], "y · 32 MB", buffers.at(-1)[2]]];
         routes = [[72, 147, "var(--blue)"], [120, 452, "var(--teal)"]];
     }
     const row = (items, cls) => '<div class="row">' + items.map(([tone, title, detail]) =>
@@ -167,11 +177,20 @@ function memory() {
         heading = "Each submission takes a private snapshot";
         detail = "Two submissions copy 64 MB in total. Each worker can read its own copy while the caller keeps the original.";
     } else if (step === 2) {
-        heading = "Three local headers, one data buffer";
-        detail = "Both workers read the same vector data. The caller keeps the vector alive while its own garbage collector continues to run.";
+        heading = direct ? "One header and one buffer" : "Three local headers, one data buffer";
+        detail = direct ? "Both jobs receive the original R vector. The collector traces the queued arguments and the workers’ live references." :
+            "The snapshot evaluator creates a local view for each job. The caller keeps the backing vector alive.";
+    } else if (done && edit) {
+        heading = "The result is 8,000,000 · 2 · 9";
+        detail = "The session adopts the worker’s new vector. Its address stays the same. The caller now has both the original x and the modified y.";
     } else if (done) {
         heading = "The result is 8,000,000 · 9 · 2";
-        detail = "The sum uses the original values. The caller sees 9 in x and 2 in y. Returning y adds a local view, so the 32 MB payload stays in place.";
+        detail = "The sum uses the original values. " + (direct ?
+            "Worker 2 returns the original vector itself. The result needs no new storage for its elements." :
+            "The snapshot path returns a view. The caller sees 9 in x and 2 in y.");
+    } else if (edit) {
+        heading = "Worker 2 changes its local z";
+        detail = "Copy-on-modify gives the worker a private vector. Worker 1 still sums the original values and the caller’s x stays unchanged.";
     } else if (copy) {
         heading = "The caller can change x independently";
         detail = "The bridge has already copied both inputs. No additional snapshot or worker checkpoint is needed for this assignment.";
@@ -180,7 +199,7 @@ function memory() {
         detail = "Before the test package writes through a pointer, active readers pause at a safe checkpoint. The bridge redirects them to one copy. This example uses the threadpolicy test fixture.";
     } else {
         heading = "R makes a private copy for the caller";
-        detail = "The bridge marked the original vector as shared. Ordinary copy-on-modify gives the caller a new x. Both workers keep reading the original storage.";
+        detail = "Direct submission marks the original vector as shared. Ordinary copy-on-modify gives the caller a new x. Both jobs keep the original storage.";
     }
     $("memory-state").innerHTML = "<strong>" + heading + "</strong>" + detail;
 }
@@ -188,18 +207,24 @@ function memory() {
 function scheduling() {
     const two = state.workers === "2";
     const fail = state.outcome === "fail";
+    const direct = state.dependency === "direct";
     const startB = two ? 1 : 4;
-    const startJoin = two ? 4 : 6;
+    const startJoin = two ? (direct ? 3 : 4) : 6;
     code("dag-example", [
-        [0, "options(threads = " + state.workers + "L)"],
+        [0, "options(threads = " + state.workers + "L, threads.direct = " + (direct ? "TRUE" : "FALSE") + ")"],
         [1, "a <- background(sum(1:10))"],
-        [2, fail ? 'b <- background(stop("failed"))' : "b <- background(6L * 7L)"],
-        [3, "total <- background({"],
-        [3, "    wait(a) + wait(b)"],
-        [3, "})"],
+        [2, fail ? 'b <- background(stop("failed"))' : direct ? "b <- background(41L)" : "b <- background(6L * 7L)"],
+        ...(direct ? [[3, "total <- then(b, `+`, 1L)"]] : [
+            [3, "total <- background({"],
+            [3, "    wait(a) + wait(b)"],
+            [3, "})"]
+        ]),
         [0, "# Do other work here before waiting."],
-        [4, "wait(total)"]
+        [4, direct ? "wait(a) + wait(total)" : "wait(total)"]
     ], fail ? 2 : 3);
+    $("dag-note").textContent = direct ?
+        "then() declares one dependency. The caller adds the two results." :
+        "The snapshot evaluator records both captured futures as dependencies.";
     const block = (name, start, span, style) =>
         '<b data-tone="worker" class="' + style + '" style="grid-column:' +
         start + ' / span ' + span + '">' + name + '</b>';
@@ -207,14 +232,17 @@ function scheduling() {
         '</div><div class="track">' + work + '</div></div>';
     const a = block("a", 1, 3, "");
     const b = block(fail ? "b fails" : "b", startB, 2, fail ? "failure" : "");
-    const join = fail ? "" : block("join", startJoin, 1, "join");
+    const join = fail ? "" : block(direct ? "+1" : "join", startJoin, 1, "join");
     $("lanes").innerHTML = lane("Caller", block("Available for other work", 1, 6, "free")) +
-        lane("Worker 1", a + (two ? "" : b) + join) + (two ? lane("Worker 2", b) : "");
+        lane("Worker 1", a + (two ? "" : b) + (two && direct ? "" : join)) +
+        (two ? lane("Worker 2", b + (direct ? join : "")) : "");
     $("schedule-state").innerHTML = fail ?
         "<strong>The dependent job never runs</strong>Waiting for total signals a <code>thread_dependency_error</code>. The independent job a can still finish." :
         "<strong>The result is 97</strong>" +
-        (two ? "The two parents can overlap. The join becomes runnable when the slower parent finishes." :
-               "The parents run in sequence. The join uses the same worker after both results are ready.");
+        (direct ? "The continuation can add 1 as soon as b succeeds. " +
+            (two ? "It can overlap with a." : "Here the same worker runs a, b and the addition in sequence.") :
+            "The join needs both results. " + (two ? "It runs after the slower parent finishes." :
+            "The same worker runs both parents and then the join."));
 }
 
 const parallel = data.parallel;
@@ -309,7 +337,7 @@ function download() {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-const render = {api: runtime, timing: runtime, mode: memory, step: memory, workers: scheduling, outcome: scheduling, workload: performanceChart};
+const render = {api: runtime, timing: runtime, mode: memory, step: memory, workers: scheduling, outcome: scheduling, dependency: scheduling, workload: performanceChart};
 for (const group of document.querySelectorAll("[data-controls]")) {
     const key = group.dataset.controls;
     group.addEventListener("click", event => {

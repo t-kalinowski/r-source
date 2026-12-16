@@ -67,18 +67,18 @@ description: An interactive guide to the experimental Linux native-thread implem
 
 **Pass a value.** In `background(f, x)`, the caller evaluates the supplied arguments once. The job holds the function and its arguments alive. Rebinding `x` cannot change which object was passed. An environment passed this way keeps its identity and may still change.
 
-**Read a name.** In `background(g)`, the worker calls `g()`. If its body reaches `x`, R starts at the call frame and follows the closure's enclosing environments. An untaken branch has no lookup cost. If the caller changed the binding before that lookup, the worker can see the new value. Code that needs a stable input should pass it explicitly.
+**Read a name.** In `background(g)`, the worker calls `g()`. If its body reaches `x`, R starts at the call frame and follows the closure's enclosing environments. An untaken branch has no lookup cost. If the caller changes the binding before the first lookup, the worker sees the new value. Workers can reuse a lookup. Pass a value explicitly when its timing matters.
 
-**Keep the object alive.** A closure holds its environment alive. That alone cannot protect an old value after the caller removes its last binding. The session keeps a root for each value it hands out until the job finishes. A weak reference could disappear just as the worker starts using the value.
+**Keep the object alive.** A closure keeps its environment alive. If the caller removes the last binding to a vector, a worker may still be reading it. The session temporarily roots the values it hands out. Its collector can then promote them or trace the references workers still hold. A weak reference alone could disappear during a read.
 
 ### How the shared heap works
 
 1. **One object space.** Direct calls share the session's symbols, environments and object headers. The build compiles the evaluator twice inside one `libR`. The serial evaluator and existing packages keep their usual global variables. Worker code uses thread-local state for evaluation, protection, contexts, stack limits and error recovery.
-2. **Independent evaluation.** The queue lock is released before R runs. Local frames are private. For now, a worker asks the session to read a shared binding at a safe point. This coordinates access to mutable environment tables. It can delay a worker while the caller is busy. Function lookups can be cached after first use.
-3. **Separate allocation pages.** A worker allocates ordinary R objects on its own pages. Its collector traces local objects and stops at shared edges. Shared objects count as already referenced for copy-on-modify. Writes into shared environments fail. A session collection briefly parks direct readers.
+2. **Independent evaluation.** The queue lock is released before R runs. Each worker runs R expressions or bytecode in private call frames. For a shared binding, it asks the session to do the lookup at a safe point. This coordinates access to mutable environment tables. It can delay a worker while the caller is busy.
+3. **Separate allocation pages.** A worker collects its own pages and stops tracing at shared objects. Shared values count as already referenced for copy-on-modify. Writes into shared environments fail. The session can collect young objects while workers run. Older generations and unaudited native writes require coordination.
 4. **Return by adoption.** The worker traces from its result. The caller takes ownership of surviving storage, links it into R's generation lists and releases temporary roots. Pointers to returned vectors and environments stay valid. No serialization, proxy header or ALTREP view is needed for this transfer.
 
-**Two paths currently coexist.** The direct path is available for closure calls. The older expression form `background(f(x))` and parallel `mtlapply()` still use isolated interpreters with a snapshot of the bindings. They support more operations today. Both paths share the queue, cancellation, completion notifications and future API. The next diagram follows the snapshot path.
+**Try the shared heap.** Direct calls such as `background(f, x)` and `background(g)` already use it. Set `options(threads.direct = TRUE)` to use it for expressions and parallel maps too. These still default to isolated interpreters that capture bindings at submission. The snapshot path supports some additional operations. The two paths share a queue and future API. Check `thread_info(job)[["direct"]]` to see which ran.
 
 <details>
 <summary>Build and run the examples</summary>
@@ -103,9 +103,10 @@ Run `thread_info()` to inspect the pool. The default width is two and the limit 
 ```{=html}
 <section id="ownership" class="chapter">
   <div class="section-head">
-    <h2><span class="idx">02</span> A 32 MB snapshot input</h2>
-    <div class="switch" role="group" aria-label="How the caller handles the input" data-controls="mode">
+    <h2><span class="idx">02</span> Who copies 32 MB?</h2>
+    <div class="switch" role="group" aria-label="How to handle the vector" data-controls="mode">
       <button data-value="r" aria-pressed="true">R assignment</button>
+      <button data-value="edit" aria-pressed="false">Worker update</button>
       <button data-value="native" aria-pressed="false">Native write</button>
       <button data-value="copy" aria-pressed="false">Copy at submission</button>
     </div>
@@ -127,21 +128,28 @@ Run `thread_info()` to inspect the pool. The default width is two and the limit 
       </div>
     </div>
   </div>
-  <p class="note">Choose a step or switch the write policy. Counts cover the illustrated vector payloads only. The native example requires the threadpolicy test package.</p>
+  <p class="note">The first two examples use the shared heap. The other two show snapshots. Counts cover the illustrated vector payloads only. The native example requires the threadpolicy test package.</p>
 </section>
 ```
 
 ::: {.reading}
-### How do expression snapshots share data?
+### What moves when a worker finishes?
+
+A direct call can return an existing input with zero bytes of worker storage adopted. A new 32 MB vector changes owners in place. The session links its storage into the collector before reporting completion. If a result points to small objects spread across several pages, those pages can cost more than the result alone. Compare `peak_heap_bytes` and `adopted_bytes` in `thread_info(job)`.
+
+<details>
+<summary>How do expression snapshots share data?</summary>
 
 Each snapshot worker loads an isolated instance of `libR.so` using glibc's `dlmopen()`. The extra copy of R has its own symbol table, package namespaces and collector. Even a read can change a reference count, force a promise or populate a cache. Isolating those operations costs time and memory.
 
 The bridge reconstructs bindings, closures and object headers in the worker. For an ordinary numeric vector longer than 16 elements it can keep the original storage alive in the owner's heap. A local [ALTREP](#glossary) view lets R read that storage. A worker that writes gets a private copy. When the last reference goes away, the owner can release its root and eventually collect the vector.
 
-A worker can also return a newly allocated vector this way. The caller receives a view, so the worker's heap can keep the payload alive without serializing or copying it back. A cached future result or another view can extend that lifetime beyond `wait()`.
+A snapshot worker can also return a newly allocated vector this way. The caller receives a view, so the worker's heap can keep the payload alive without serializing or copying it back. A cached future result or another view can extend that lifetime beyond `wait()`.
+
+</details>
 
 <details>
-<summary>Which objects need a copy?</summary>
+<summary>Which snapshot inputs need a copy?</summary>
 
 Small numeric constants travel with the snapshot. Compact sequences such as `1:1000000` can travel as a start, length and step. A large ordinary character vector needs an index of distinct strings. Workers intern the strings they read in their own caches. General lists need an entry per element. Homogeneous lists of plain numeric, logical, complex or raw scalars can travel in a packed buffer after an initial copy.
 
@@ -152,8 +160,14 @@ Small numeric constants travel with the snapshot. Compact sequences such as `1:1
 
 ```{=html}
 <section id="scheduling" class="chapter">
-  <h2><span class="idx">03</span> When does a future run?</h2>
-  <p class="intro">The caller can keep working after submission. A job that uses two other futures enters the runnable queue only when both have succeeded. No worker waits for a dependency.</p>
+  <div class="section-head">
+    <h2><span class="idx">03</span> When does a future run?</h2>
+    <div class="switch" data-controls="dependency" role="group" aria-label="Dependency type">
+      <button data-value="direct" aria-pressed="true">Direct continuation</button>
+      <button data-value="snapshot" aria-pressed="false">Snapshot dependencies</button>
+    </div>
+  </div>
+  <p class="intro">The scheduler holds dependent jobs until their prerequisites succeed. The worker stays free to run another job. Try a single worker or make one parent fail.</p>
   <div class="lab scheduler">
     <div class="lab-stage">
       <div class="sched-controls">
@@ -172,7 +186,7 @@ Small numeric constants travel with the snapshot. Compact sequences such as `1:1
     <div class="lab-code">
       <div class="code-top"><span>R console</span><button class="copy" data-copy="dag-example">Copy code</button></div>
       <pre id="dag-example" class="code-steps"></pre>
-      <div class="code-foot">The scheduler discovers references to futures when it captures the expression.</div>
+      <div class="code-foot" id="dag-note"></div>
     </div>
   </div>
   <p class="note">The timeline shows dependency order using illustrative durations. For measured wall times, see <a href="#performance">benchmarks</a>.</p>
@@ -182,14 +196,16 @@ Small numeric constants travel with the snapshot. Compact sequences such as `1:1
 ::: {.reading}
 ### Choosing an API
 
-Use `mtlapply(X, FUN, ...)` for independent calls. In parallel it captures the inputs once, schedules up to four batches per worker and restores names and order. Each batch has its own promises for `...`. At width one, or for empty input, the caller uses the ordinary `lapply` implementation.
+Use `mtlapply(X, FUN, ...)` for independent calls. In parallel it schedules up to four batches per worker and restores names and order. Direct batches ask the caller to evaluate each extra argument on first use. At width one, or for empty input, the caller uses the ordinary `lapply` implementation.
 
 ```r
-options(threads = 4L)
+options(threads = 4L, threads.direct = TRUE)
 mtlapply(1:8, function(i) sum(sqrt(seq_len(i * 100000L))))
 ```
 
-Use `background(f, x)` for a direct call or `background(f(x))` for a snapshot expression. `resolved(f)` counts success, failure and cancellation as complete. `wait(f)` returns the cached value or signals an error. The snapshot path delivers unhandled warnings on the first wait. `wait_any(list(a, b))` returns the index of the earliest completion. Remove handled futures before calling it again. `cancel(f)` requests cooperative cancellation. `then(f, fun)` schedules a one-parent job.
+Use `background()` for a single task. `resolved(f)` counts success, failure and cancellation as complete. `wait(f)` returns the cached value or signals an error. The first wait also delivers unhandled warnings. `wait_any(list(a, b))` returns the index of the earliest completion. Remove handled futures before calling it again. `cancel(f)` requests cooperative cancellation.
+
+Use `then(f, fun, ...)` to pass the result of a direct call to another direct job. The caller evaluates extra arguments at submission. A direct worker can use `wait(f)` on an already published direct result. A dynamic wait on unfinished work fails so the job cannot block the pool.
 
 In the snapshot path all captured futures are prerequisites, even in an unused branch. A snapshot consumer of a direct call gets a snapshot of its result. Waiting on the direct future still returns the adopted object. A worker cannot submit another job. Build the dependency graph on the caller.
 :::

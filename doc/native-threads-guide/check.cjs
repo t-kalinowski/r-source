@@ -68,6 +68,12 @@ async function main() {
             await screenshot("share-" + width);
             await click("3 Write");
             await visible(/copy-on-modify/);
+            await click("Worker update");
+            await visible(/Worker 2 changes/);
+            await click("4 Wait");
+            await visible(/adopts/);
+            await screenshot("adopt-" + width);
+            await click("3 Write");
             await click("Native write");
             await visible(/checkpoint/);
             await screenshot("native-" + width);
@@ -78,12 +84,17 @@ async function main() {
             await click("1 Allocate");
             await click("R assignment");
             await click("2 Share");
+            await visible(/One header/);
             await click("One worker");
             await click("Parent fails");
             await visible(/thread_dependency_error/);
             await click("Both succeed");
             await click("Two workers");
             await visible(/other work here/);
+            await click("Snapshot dependencies");
+            await visible(/both results/);
+            await click("Direct continuation");
+            await visible(/as soon as b/);
             await screenshot("schedule-" + width);
             await click("Tiny maps");
             await visible(/100 batches/);
@@ -124,12 +135,20 @@ async function main() {
             await click(mode);
             await example(1, "stopifnot(identical(answer, c(8e6, 9, 2)))");
         }
-        for (const workers of ["One worker", "Two workers"]) {
-            await click(workers);
-            await example(2, "stopifnot(answer == 97L)");
+        await click("Worker update");
+        await example(1, "stopifnot(identical(answer, c(8e6, 2, 9)), " +
+            'thread_info(b)[["adopted_bytes"]] >= 32e6)');
+        for (const kind of ["Direct continuation", "Snapshot dependencies"]) {
+            await click(kind);
+            await click("Both succeed");
+            for (const workers of ["One worker", "Two workers"]) {
+                await click(workers);
+                await example(2, "stopifnot(answer == 97L, " +
+                    'thread_info(total)[["direct"]] == ' + Number(kind.startsWith("Direct")) + ")");
+            }
+            await click("Parent fails");
+            await example(2, 'stopifnot(inherits(answer, "thread_dependency_error"))');
         }
-        await click("Parent fails");
-        await example(2, 'stopifnot(inherits(answer, "thread_dependency_error"))');
         await page.getByText("How to reproduce the comparison", {exact: true}).click();
         const saved = page.waitForEvent("download");
         await click("Save benchmark medians as CSV");

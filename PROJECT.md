@@ -1101,6 +1101,12 @@ dependencies, generations, concurrent cold package lookups and S3
 dispatch. A three-worker probe with `gctorture2(10)` in the session
 retained nested lists and closures across requests and waits.
 
+The [interactive guide](doc/native-threads-guide/README.md) now starts
+with direct calls, maps, copy-on-modify on either thread and one-parent
+continuations. The offline browser check ran all 16 copied examples
+with the candidate and checked layout at four widths. Keep the direct
+and snapshot examples explicit while both paths exist.
+
 Keep the detector results for isolated interpreters separate. On this
 host a single snapshot `background(42L)` reproduces Memcheck reports
 in 150 contexts on both the review build and the current build, starting
