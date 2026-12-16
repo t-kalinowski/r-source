@@ -75,6 +75,17 @@ static R_INLINE R_xlen_t resultLength(SEXP lengthArgument) {
     return n;
 }
 
+/* A draw outside the range of integers promotes the result. Only the
+   prefix preceding this draw has been initialized. */
+static SEXP promoteDraws(const int *values, R_xlen_t filled, R_xlen_t n)
+{
+    SEXP result = allocVector(REALSXP, n);
+    double *out = REAL(result);
+    for (R_xlen_t i = 0; i < filled; i++)
+	out[i] = values[i] == NA_INTEGER ? NA_REAL : (double) values[i];
+    return result;
+}
+
 /* random sampling from 1 parameter families. */
 
 static R_INLINE SEXP random1(SEXP sn, SEXP sa, ran1 fn, SEXPTYPE type)
@@ -109,13 +120,9 @@ static R_INLINE SEXP random1(SEXP sn, SEXP sa, ran1 fn, SEXPTYPE type)
 		    naflag = true;
 		    ix[i] = NA_INTEGER;
 		} else if (rx > INT_MAX || rx <= INT_MIN) { // (incl. rx = Inf)
-		    /* integer overflow --> use REAL result
-		     * 1. copy result so far from integer to real: coerceVector()
-		     * 2. work "real case" (below) from i0+1 to n
-		     */
 		    i0 = i;
 		    use_type = REALSXP;
-		    REPROTECT(x = coerceVector(x, use_type), pxi);
+		    REPROTECT(x = promoteDraws(ix, i, n), pxi);
 		    REAL(x)[i0++] = rx;
 		    break; // out of this for(.) loop and enter the for() loop below
 		}
@@ -195,7 +202,7 @@ static R_INLINE SEXP random2(SEXP sn, SEXP sa, SEXP sb, ran2 fn, SEXPTYPE type)
 		} else if (rx > INT_MAX || rx <= INT_MIN) {
 		    i0 = i;
 		    use_type = REALSXP;
-		    REPROTECT(x = coerceVector(x, use_type), pxi);
+		    REPROTECT(x = promoteDraws(ix, i, n), pxi);
 		    REAL(x)[i0++] = rx;
 		    break; // out of this for(.) loop and enter the for() loop below
 		}
@@ -286,7 +293,7 @@ static R_INLINE SEXP random3(SEXP sn, SEXP sa, SEXP sb, SEXP sc, ran3 fn,
 		} else if (rx > INT_MAX || rx <= INT_MIN) {
 		    i0 = i;
 		    use_type = REALSXP;
-		    REPROTECT(x = coerceVector(x, use_type), pxi);
+		    REPROTECT(x = promoteDraws(ix, i, n), pxi);
 		    REAL(x)[i0++] = rx;
 		    break; // out of this for(.) loop and enter the for() loop below
 		} else ix[i] = (int) rx;

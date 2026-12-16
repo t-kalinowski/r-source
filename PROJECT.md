@@ -1130,6 +1130,14 @@ active interpreter. With a cached Box-Muller variate in the caller,
 direct jobs produced the expected inversion draws and the next 30
 caller draws were unchanged. Both detectors passed the expanded test.
 
+**Integer overflow in stats.** A large Poisson draw exposed an
+uninitialized read in the conversion of an unfinished integer vector.
+[random-overflow.R](tests/native-thread/random-overflow.R) reproduced
+nine Memcheck errors in three contexts in stock R and in the branch.
+The one-, two- and three-parameter samplers now convert only the
+initialized prefix, including missing values, then continue filling
+the double vector. Memcheck reports zero errors on the corrected build.
+
 Keep the detector results for isolated interpreters separate. On this
 host a single snapshot `background(42L)` reproduces Memcheck reports
 in 150 contexts on both the review build and the current build, starting
