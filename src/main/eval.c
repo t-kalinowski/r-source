@@ -1609,6 +1609,11 @@ static R_INLINE Rboolean R_CheckJIT(SEXP fun)
     if (R_jit_enabled > 0 && TYPEOF(body) != BCODESXP &&
 	! R_disable_bytecode && ! NOJIT(fun)) {
 
+#ifdef R_LIVE_OWNER
+        /* Both the JIT flags and BODY belong to the original closure.
+           A worker can reach it through another closure or a list. */
+        if (R_live_jobs) return FALSE;
+#endif
 	if (MAYBEJIT(fun)) {
 	    /* function marked as MAYBEJIT the first time now seen
 	       twice, so go ahead and compile */
@@ -1914,6 +1919,10 @@ static void R_cmpfun(SEXP fun)
 
     SEXP val = R_cmpfun1(fun);
 
+#ifdef R_LIVE_OWNER
+    /* Compilation evaluates R and can itself submit work. */
+    if (R_live_jobs) return;
+#endif
     if (TYPEOF(BODY(val)) != BCODESXP)
 	SET_NOJIT(fun);
     else {

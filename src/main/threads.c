@@ -174,7 +174,8 @@ static void future_finalizer(SEXP);
 /* A running direct evaluator is either reading session objects, parked
    for GC, or waiting for a session operation. Only the first counts as
    a reader. Never hold pool_mutex over a call into the R evaluator. */
-static int live_roots, live_readers, servicing, pause_depth;
+attribute_hidden int R_live_jobs;
+static int live_readers, servicing, pause_depth;
 static unsigned long native_epoch;
 static atomic_int live_paused, requests_pending, publication_pending;
 static RLiveJob *requests;
@@ -520,7 +521,7 @@ static void reap_main(void)
                 }
                 SET_VECTOR_ELT(job->roots, 0, R_NilValue);
                 SET_VECTOR_ELT(job->roots, 2, R_NilValue);
-                --live_roots;
+                --R_live_jobs;
             }
             if (publish) publish_box(publish);
             if (input) R_thread_graph_drop(input);
@@ -629,7 +630,7 @@ attribute_hidden void R_live_pause(void)
         ++pause_depth;
         return;
     }
-    if (!live_roots || pool_pid != getpid()) return;
+    if (!R_live_jobs || pool_pid != getpid()) return;
     ++pause_depth;
     pthread_mutex_lock(&pool_mutex);
     live_paused = 1;
@@ -1363,7 +1364,7 @@ static SEXP submit_closure(SEXP fun, SEXP values)
     task->event_fd = -1;
     atomic_init(&task->cancel, 0);
     R_SetExternalPtrAddr(future, task);
-    ++live_roots;
+    ++R_live_jobs;
     pthread_mutex_lock(&pool_mutex);
     task->previous = &all_tasks;
     task->next = all_tasks;

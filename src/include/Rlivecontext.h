@@ -10,6 +10,8 @@ typedef enum {
 } RLiveLookup;
 
 #ifdef R_LIVE_OWNER
+/* Session-thread count, including queued and unpublished invocations. */
+extern attribute_hidden int R_live_jobs;
 /* Outermost operation that may have an in-place write in progress. */
 extern attribute_hidden struct RCNTXT *R_live_writer;
 #endif

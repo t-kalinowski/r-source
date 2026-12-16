@@ -76,6 +76,8 @@ This experimental path supports a subset of base operations and requires
 method calls on shared ALTREP objects and native callbacks. Warnings
 terminate the invocation. Shared lookups run at session safe points, so
 a long native call in the session can delay progress.
+The session defers automatic compilation of uncompiled closures while
+direct jobs are outstanding. Existing compiled code can still run.
 During a native callback the runtime parks direct readers. A callback
 can inspect completion and request cancellation. It cannot start a direct
 job or block on unfinished work while readers are paused. A non-local

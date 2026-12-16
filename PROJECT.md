@@ -379,8 +379,12 @@ For each remaining mutation, fix it where the write originates.
 * [names.c](src/main/names.c) can populate a hash in the `gp` bits and
   `TRUELENGTH` of an existing string. Either compute it before sharing
   or skip memoization while readers run. Encoding tests also read `gp`.
-* Defer session JIT replacement of a shared closure's `BODY` while
-  readers run. A worker may still be executing the old body.
+* The session now defers automatic compilation of uncompiled closures
+  while any direct job is outstanding. Both JIT flags and `BODY` are
+  mutable. Checking only the submitted function would miss closures
+  reached through a list or environment. Already compiled session code
+  runs as usual. [live-concurrent.R](tests/native-thread/live-concurrent.R)
+  checks that compilation resumes after the last job is reaped.
 * Pause readers during session collection, including writes to the GC
   lists. Audit writes through macros, bytecode fast paths and raw data
   pointers in addition to the ordinary pointer-store barrier.
