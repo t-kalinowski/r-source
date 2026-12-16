@@ -70,4 +70,16 @@ invisible(gc())
 thread_poll()
 invisible(gc())
 stopifnot("child" %in% finalized)
+
+# Losing the last future cancels the job. The ordinary evaluator must
+# release its arguments even if no one ever waits or pumps the event fd.
+spin <- function(value) repeat {}
+abandoned <- background(spin, watched("orphan"))
+while (thread_status(abandoned) == "queued") {}
+rm(abandoned)
+invisible(gc())
+while (thread_info()$pending) {}
+for (i in seq_len(10000L)) invisible(NULL)
+invisible(gc())
+stopifnot("orphan" %in% finalized)
 cat("Session collection follows live worker references through publication\n")

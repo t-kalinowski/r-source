@@ -287,10 +287,12 @@ static void schedule_reap_locked(RTTask *task)
     if (!terminal(task->state)) return;
     int publish = task->live && task->state == RT_SUCCESS &&
         !task->result && task->consumers;
-    if (publish) publication_pending = 1;
     if (task->reap_queued) return;
     if (!publish && !task->input && !(task->live && task->live->call) &&
         (task->handle || task->consumers)) return;
+    /* The main evaluator may be the only consumer of the wakeup. This
+       includes cancellation after the last R handle was collected. */
+    if (task->live) publication_pending = 1;
     task->reap_queued = 1;
     task->reap_next = reap_tasks;
     reap_tasks = task;
@@ -496,7 +498,8 @@ static void reap_main(void)
             task->input = NULL;
             if (task->live && task->live->call) {
                 job = task->live;
-                if (task->state != RT_SUCCESS) job->box = NULL;
+                if (task->state != RT_SUCCESS || (!task->handle && !task->consumers))
+                    job->box = NULL;
                 job->call = NULL;
             }
             if (task->live && !task->result && task->state == RT_SUCCESS &&
@@ -564,10 +567,11 @@ static int condition_wait(pthread_cond_t *condition)
 
 attribute_hidden void R_live_service(void)
 {
+    if (R_live_writer) return;
     if (atomic_load_explicit(&publication_pending, memory_order_acquire) &&
         !reaping) reap_main();
     if (!atomic_load_explicit(&requests_pending, memory_order_acquire) ||
-        servicing || R_live_writer || pool_pid != getpid()) return;
+        servicing || pool_pid != getpid()) return;
     servicing = 1;
     pthread_mutex_lock(&pool_mutex);
     RLiveJob *list = requests;

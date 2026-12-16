@@ -444,6 +444,14 @@ child to finalize while a worker still had it in a local variable. The
 same test now observes both lifetimes, including a closure retaining a
 private list and a session environment after the future is collected.
 
+An abandoned direct job used to hold its arguments until a subsequent
+pool operation drained the cleanup queue. Its finalizer still requests
+cancellation. The session now reaps completed direct jobs at evaluator
+checkpoints, including jobs with no consumers. If the last handle and
+consumer are both gone, discard the private pages. The orphan test runs
+ordinary R after cancellation and observes finalization without a wait
+or an event loop.
+
 **Independent session collections.** Aim to reserve the joint protocol
 for collections that touch old generations. R already promotes survivors
 of a young collection. Immediately afterwards, every object a worker
@@ -611,7 +619,7 @@ path, including compiled code.
    Verify the header split, shared flags and writable C statics under a
    race detector with [live-concurrent.R](tests/native-thread/live-concurrent.R).
 2. Stress the joint visitor during request handling and before adoption.
-   Check orphaned futures. Audit the path to a young session object
+   Audit the path to a young session object
    before allowing the session to collect while workers run.
 3. Enable worker bytecode for the measured loop. Keep native calls and
    writes behind the same gates in both evaluators. Rerun against stock
