@@ -516,7 +516,7 @@ attribute_hidden R_len_t dispatch_length(SEXP x, SEXP call, SEXP rho) {
 }
 
 attribute_hidden R_xlen_t dispatch_xlength(SEXP x, SEXP call, SEXP rho) {
-    static SEXP length_op = NULL;
+    static R_THREAD_LOCAL SEXP length_op = NULL;
     if (isObject(x)) {
         SEXP len, args;
         if (length_op == NULL)
@@ -526,7 +526,7 @@ attribute_hidden R_xlen_t dispatch_xlength(SEXP x, SEXP call, SEXP rho) {
         if (DispatchOrEval(call, length_op, "length", args, rho, &len, 0, 1)) {
             UNPROTECT(1);
             return (R_xlen_t)
-                (TYPEOF(len) == REALSXP ? REAL(len)[0] : asInteger(len));
+                (TYPEOF(len) == REALSXP ? REAL_ELT(len, 0) : asInteger(len));
         }
         UNPROTECT(1);
     }

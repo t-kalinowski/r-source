@@ -877,6 +877,16 @@ NA and NaN, integer limits, mixed directions and long strings. A separate
 seeded comparison of 600 three-column orders matched stock R. Both
 sort tests passed Helgrind and Memcheck.
 
+**Data frames.** Read the compact row count directly. Row selection
+can copy data-frame attributes only to a private destination, including
+when called through `.subset2`. The tests in
+[live-dataframes.R](tests/native-thread/live-dataframes.R) build frames,
+select duplicate rows and columns, modify one of the resulting columns
+and check that the input is unchanged. They exercise automatic and
+explicit row names, `head`, `tail`, `subset`, `transform`, `lengths` and
+factors in concurrent compiled and interpreted calls. Both detectors
+passed.
+
 **Attribute wrappers.** Adding names to a long vector can make R wrap
 the vector. Even a read-only pointer request can change which vector
 the wrapper holds. The session uses `R_thread_vector_data` to select

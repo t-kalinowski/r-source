@@ -207,8 +207,8 @@ SEXP getAttrib(SEXP vec, SEXP name)
 	if (ALTREP(s))
 	    // to allow for special row.names attributes in packages
 	    return s;
-	if(isInteger(s) && LENGTH(s) == 2 && INTEGER(s)[0] == NA_INTEGER) {
-	    int n = abs(INTEGER(s)[1]);
+	if(isInteger(s) && LENGTH(s) == 2 && INTEGER_ELT(s, 0) == NA_INTEGER) {
+	    int n = abs(INTEGER_ELT(s, 1));
 	    if (n > 0)
 		s = R_compact_intrange(1, n);
 	    else
@@ -236,8 +236,8 @@ SEXP do_shortRowNames(SEXP call, SEXP op, SEXP args, SEXP env)
 	error(_("invalid '%s' argument"), "type");
 
     if(type >= 1) {
-	int n = (isInteger(s) && LENGTH(s) == 2 && INTEGER(s)[0] == NA_INTEGER)
-	    ? INTEGER(s)[1] : (isNull(s) ? 0 : LENGTH(s));
+	int n = (isInteger(s) && LENGTH(s) == 2 && INTEGER_ELT(s, 0) == NA_INTEGER)
+	    ? INTEGER_ELT(s, 1) : (isNull(s) ? 0 : LENGTH(s));
 	ans = ScalarInteger((type == 1) ? n : abs(n));
     }
     return ans;
@@ -249,6 +249,9 @@ SEXP do_copyDFattr(SEXP call, SEXP op, SEXP args, SEXP env)
 {
     checkArity(op, args);
     SEXP in = CAR(args), out = CADR(args);
+#ifdef R_LIVE_HEAP
+    if (R_LIVE_FOREIGN(out)) R_live_fail("cannot overwrite a shared data frame");
+#endif
     SET_ATTRIB(out, shallow_duplicate(ATTRIB(in)));
     IS_S4_OBJECT(in) ?  SET_S4_OBJECT(out) : UNSET_S4_OBJECT(out);
     SET_OBJECT(out, OBJECT(in));

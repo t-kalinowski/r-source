@@ -1154,7 +1154,7 @@ attribute_hidden SEXP do_subset2_dflt(SEXP call, SEXP op, SEXP args, SEXP rho)
 
 attribute_hidden SEXP dispatch_subset2(SEXP x, R_xlen_t i, SEXP call, SEXP rho)
 {
-    static SEXP bracket_op = NULL;
+    static R_THREAD_LOCAL SEXP bracket_op = NULL;
     SEXP args, x_elt;
     if (isObject(x)) {
         if (bracket_op == NULL)
