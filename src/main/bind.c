@@ -1119,8 +1119,12 @@ attribute_hidden SEXP do_bind(SEXP call, SEXP op, SEXP args, SEXP env)
 
     tryS4 = anyS4 && (method == R_NilValue);
     if (tryS4) {
+#ifdef R_LIVE_HEAP
+        R_live_fail("cannot dispatch S4 binding in a shared-heap worker");
+#else
 	/* use methods:::cbind / rbind */
 	method = findFun(install(generic), R_MethodsNamespace);
+#endif
     }
     if (method != R_NilValue) { // found an S3 or S4 method
 	PROTECT(method);
@@ -1243,11 +1247,11 @@ static SEXP cbind(SEXP call, SEXP args, SEXPTYPE mode, SEXP rho,
 	dims = getAttrib(u, R_DimSymbol);
 	if (length(dims) == 2) {
 	    if (mrows == -1)
-		mrows = INTEGER(dims)[0];
-	    else if (mrows != INTEGER(dims)[0])
+		mrows = INTEGER_ELT(dims, 0);
+	    else if (mrows != INTEGER_ELT(dims, 0))
 		error(_("number of rows of matrices must match (see arg %d)"),
 		      na + 1);
-	    cols += INTEGER(dims)[1];
+	    cols += INTEGER_ELT(dims, 1);
 	}
 	else if (length(u) >= lenmin) {
 	    rows = imax2(rows, length(u));
@@ -1295,11 +1299,12 @@ static SEXP cbind(SEXP call, SEXP args, SEXPTYPE mode, SEXP rho,
 	for (t = args; t != R_NilValue; t = CDR(t)) {
 	    u = PRVALUE(CAR(t));
 	    if (isMatrix(u) || length(u) >= lenmin) {
-		u = coerceVector(u, STRSXP);
+		PROTECT(u = coerceVector(u, STRSXP));
 		R_xlen_t k = XLENGTH(u);
 		R_xlen_t idx = (!isMatrix(u)) ? rows : k;
 		xcopyStringWithRecycle(result, u, n, idx, k);
 		n += idx;
+		UNPROTECT(1);
 	    }
 	}
     }
@@ -1343,11 +1348,12 @@ static SEXP cbind(SEXP call, SEXP args, SEXPTYPE mode, SEXP rho,
 	for (t = args; t != R_NilValue; t = CDR(t)) {
 	    u = PRVALUE(CAR(t));
 	    if (isMatrix(u) || length(u) >= lenmin) {
-		u = coerceVector(u, CPLXSXP);
+		PROTECT(u = coerceVector(u, CPLXSXP));
 		R_xlen_t k = XLENGTH(u);
 		R_xlen_t idx = (!isMatrix(u)) ? rows : k;
-		xcopyComplexWithRecycle(COMPLEX(result), COMPLEX(u), n, idx, k);
+		xcopyComplexWithRecycle(COMPLEX(result), COMPLEX_RO(u), n, idx, k);
 		n += idx;
+		UNPROTECT(1);
 	    }
 	}
     }
@@ -1355,11 +1361,12 @@ static SEXP cbind(SEXP call, SEXP args, SEXPTYPE mode, SEXP rho,
 	for (t = args; t != R_NilValue; t = CDR(t)) {
 	    u = PRVALUE(CAR(t));
 	    if (isMatrix(u) || length(u) >= lenmin) {
-		u = coerceVector(u, RAWSXP);
+		PROTECT(u = coerceVector(u, RAWSXP));
 		R_xlen_t k = XLENGTH(u);
 		R_xlen_t idx = (!isMatrix(u)) ? rows : k;
-		xcopyRawWithRecycle(RAW(result), RAW(u), n, idx, k);
+		xcopyRawWithRecycle(RAW(result), RAW_RO(u), n, idx, k);
 		n += idx;
+		UNPROTECT(1);
 	    }
 	}
     }
@@ -1369,13 +1376,11 @@ static SEXP cbind(SEXP call, SEXP args, SEXPTYPE mode, SEXP rho,
 	    if (isMatrix(u) || length(u) >= lenmin) {
 		R_xlen_t k = xlength(u); /* use xlength since u can be NULL */
 		R_xlen_t idx = (!isMatrix(u)) ? rows : k;
-		if (idx > 0 && TYPEOF(u) <= INTSXP) {
-		    /* NILSXP or INT or LGL
-		     * taking INTERER(NILSXP) should segfault, and
-		     * sometimes does.  But if cbind-ing a NULL, there
-		     * are zero rows and u is not a matrix, so nothing to do. */
+		if (idx == 0) continue;
+		if (TYPEOF(u) <= INTSXP) {
+		    const int *values = INTEGER_RO(u);
 		    if (mode <= INTSXP) {
-			xcopyIntegerWithRecycle(INTEGER(result), INTEGER(u),
+			xcopyIntegerWithRecycle(INTEGER(result), values,
 						n, idx, k);
 			n += idx;
 		    }
@@ -1383,12 +1388,12 @@ static SEXP cbind(SEXP call, SEXP args, SEXPTYPE mode, SEXP rho,
 			R_xlen_t i, i1;
 			MOD_ITERATE1(idx, k, i, i1, {
 			    REAL(result)[n++] =
-				(INTEGER(u)[i1]) == NA_INTEGER ? NA_REAL : INTEGER(u)[i1];
+				values[i1] == NA_INTEGER ? NA_REAL : values[i1];
 			});
 		    }
 		}
 		else if (TYPEOF(u) == REALSXP) {
-		    xcopyRealWithRecycle(REAL(result), REAL(u), n, idx, k);
+		    xcopyRealWithRecycle(REAL(result), REAL_RO(u), n, idx, k);
 		    n += idx;
 		}
 		else { /* u is a RAWSXP */
@@ -1398,20 +1403,21 @@ static SEXP cbind(SEXP call, SEXP args, SEXPTYPE mode, SEXP rho,
 		       defined the raw -> logical conversion is bound to be lossy .. 
 		       But it is not: logicals include NAs, raws do not.
 */
+		    const Rbyte *values = RAW_RO(u);
 		    if (mode == LGLSXP) {
 			R_xlen_t i, i1;
 			MOD_ITERATE1(idx, k, i, i1, {
-			    LOGICAL(result)[n++] = RAW(u)[i1] ? TRUE : FALSE;
+			    LOGICAL(result)[n++] = values[i1] ? TRUE : FALSE;
 			});
 		    } else if (mode == INTSXP) {
 			R_xlen_t i, i1;
 			MOD_ITERATE1(idx, k, i, i1, {
-			    INTEGER(result)[n++] = (unsigned char) RAW(u)[i1];
+			    INTEGER(result)[n++] = values[i1];
 			});
 		    } else if (mode == REALSXP) {
 			R_xlen_t i, i1;
 			MOD_ITERATE1(idx, k, i, i1, {
-			    REAL(result)[n++] = (unsigned char) RAW(u)[i1];
+			    REAL(result)[n++] = values[i1];
 			});
 		    } else
 			/* not sure this can be reached, but to be safe: */
@@ -1517,11 +1523,11 @@ static SEXP rbind(SEXP call, SEXP args, SEXPTYPE mode, SEXP rho,
 	dims = getAttrib(u, R_DimSymbol);
 	if (length(dims) == 2) {
 	    if (mcols == -1)
-		mcols = INTEGER(dims)[1];
-	    else if (mcols != INTEGER(dims)[1])
+		mcols = INTEGER_ELT(dims, 1);
+	    else if (mcols != INTEGER_ELT(dims, 1))
 		error(_("number of columns of matrices must match (see arg %d)"),
 		      na + 1);
-	    rows += INTEGER(dims)[0];
+	    rows += INTEGER_ELT(dims, 0);
 	}
 	else if (length(u) >= lenmin){
 	    cols = imax2(cols, length(u));
@@ -1572,11 +1578,12 @@ static SEXP rbind(SEXP call, SEXP args, SEXPTYPE mode, SEXP rho,
 	for (t = args; t != R_NilValue; t = CDR(t)) {
 	    u = PRVALUE(CAR(t));
 	    if (isMatrix(u) || length(u) >= lenmin) {
-		u = coerceVector(u, STRSXP);
+		PROTECT(u = coerceVector(u, STRSXP));
 		R_xlen_t k = XLENGTH(u);
 		R_xlen_t idx = (isMatrix(u)) ? nrows(u) : (k > 0);
 		xfillStringMatrixWithRecycle(result, u, n, rows, idx, cols, k);
 		n += idx;
+		UNPROTECT(1);
 	    }
 	}
     }
@@ -1600,12 +1607,13 @@ static SEXP rbind(SEXP call, SEXP args, SEXPTYPE mode, SEXP rho,
 	for (t = args; t != R_NilValue; t = CDR(t)) {
 	    u = PRVALUE(CAR(t));
 	    if (isMatrix(u) || length(u) >= lenmin) {
-		u = coerceVector(u, RAWSXP);
+		PROTECT(u = coerceVector(u, RAWSXP));
 		R_xlen_t k = XLENGTH(u);
 		R_xlen_t idx = (isMatrix(u)) ? nrows(u) : (k > 0);
-		xfillRawMatrixWithRecycle(RAW(result), RAW(u), n, rows, idx,
+		xfillRawMatrixWithRecycle(RAW(result), RAW_RO(u), n, rows, idx,
 					  cols, k);
 		n += idx;
+		UNPROTECT(1);
 	    }
 	}
     }
@@ -1613,12 +1621,13 @@ static SEXP rbind(SEXP call, SEXP args, SEXPTYPE mode, SEXP rho,
 	for (t = args; t != R_NilValue; t = CDR(t)) {
 	    u = PRVALUE(CAR(t));
 	    if (isMatrix(u) || length(u) >= lenmin) {
-		u = coerceVector(u, CPLXSXP);
+		PROTECT(u = coerceVector(u, CPLXSXP));
 		R_xlen_t k = XLENGTH(u);
 		R_xlen_t idx = (isMatrix(u)) ? nrows(u) : (k > 0);
-		xfillComplexMatrixWithRecycle(COMPLEX(result), COMPLEX(u), n,
+		xfillComplexMatrixWithRecycle(COMPLEX(result), COMPLEX_RO(u), n,
 					      rows, idx, cols, k);
 		n += idx;
+		UNPROTECT(1);
 	    }
 	}
     }
@@ -1626,12 +1635,13 @@ static SEXP rbind(SEXP call, SEXP args, SEXPTYPE mode, SEXP rho,
 	for (t = args; t != R_NilValue; t = CDR(t)) {
 	    u = PRVALUE(CAR(t));
 	    if (isMatrix(u) || length(u) >= lenmin) {
-		u = coerceVector(u, INTSXP);
+		PROTECT(u = coerceVector(u, INTSXP));
 		R_xlen_t k = XLENGTH(u);
 		R_xlen_t idx = (isMatrix(u)) ? nrows(u) : (k > 0);
-		xfillIntegerMatrixWithRecycle(INTEGER(result), INTEGER(u), n, rows, idx,
+		xfillIntegerMatrixWithRecycle(INTEGER(result), INTEGER_RO(u), n, rows, idx,
 					  cols, k);
 		n += idx;
+		UNPROTECT(1);
 	    }
 	}
     }
@@ -1639,12 +1649,13 @@ static SEXP rbind(SEXP call, SEXP args, SEXPTYPE mode, SEXP rho,
 	for (t = args; t != R_NilValue; t = CDR(t)) {
 	    u = PRVALUE(CAR(t));
 	    if (isMatrix(u) || length(u) >= lenmin) {
-		u = coerceVector(u, LGLSXP);
+		PROTECT(u = coerceVector(u, LGLSXP));
 		R_xlen_t k = XLENGTH(u);
 		R_xlen_t idx = (isMatrix(u)) ? nrows(u) : (k > 0);
-		xfillLogicalMatrixWithRecycle(LOGICAL(result), LOGICAL(u), n, rows, idx,
+		xfillLogicalMatrixWithRecycle(LOGICAL(result), LOGICAL_RO(u), n, rows, idx,
 					  cols, k);
 		n += idx;
+		UNPROTECT(1);
 	    }
 	}
      }
@@ -1652,12 +1663,13 @@ static SEXP rbind(SEXP call, SEXP args, SEXPTYPE mode, SEXP rho,
 	 for (t = args; t != R_NilValue; t = CDR(t)) {
 	     u = PRVALUE(CAR(t));
 	     if (isMatrix(u) || length(u) >= lenmin) {
-		 u = coerceVector(u, REALSXP);
+		 PROTECT(u = coerceVector(u, REALSXP));
 		 R_xlen_t k = XLENGTH(u);
 		 R_xlen_t idx = (isMatrix(u)) ? nrows(u) : (k > 0);
-		 xfillRealMatrixWithRecycle(REAL(result), REAL(u), n, rows, idx,
+		 xfillRealMatrixWithRecycle(REAL(result), REAL_RO(u), n, rows, idx,
 					  cols, k);
 		 n += idx;
+		 UNPROTECT(1);
 	     }
 	 }
      }

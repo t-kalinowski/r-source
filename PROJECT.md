@@ -593,7 +593,13 @@ through read-only pointers. The factor pattern matrix stays private
 for no-intercept models. [live-model-matrix.R](tests/native-thread/live-model-matrix.R)
 covers shared frames and terms, contrast evaluation, interactions and
 matrix-valued predictors. Both detectors passed. Cold `summary.lm`
-dispatch now reaches column binding.
+dispatch now works, including the final column binding step.
+
+`cbind` and `rbind` protect coerced arguments while reading them.
+The recycling loops take read-only inputs. Both detectors passed
+the expanded matrix test with data-frame dispatch, proxy labels,
+list columns, recycling and private GC torture. The entire LAPACK
+workload, including the subsetted model summaries, passes directly.
 
 An explicit `environment<-` call in the session retargeted a formula
 already passed to a job. The replacement now copies a borrowed formula
@@ -1359,8 +1365,8 @@ The standalone Mathlib build and its test program also passed.
 **Same public tests on both paths.** [run.sh](tests/native-thread/run.sh)
 also runs members, conditions, warnings, lapply compatibility, map,
 local scope, time, distributions, inline bindings, width, visibility,
-completion, scheduler, text and table tests with direct evaluation enabled.
-Each must start workers and leave the isolated pool empty. All 15
+completion, scheduler, text, table and LAPACK tests with direct evaluation enabled.
+Each must start workers and leave the isolated pool empty. All 16
 passed. The direct stats table covers the two-, three- and four-argument
 math families except signed ranks and Wilcoxon, which have mutable
 tables. Multinomial draws normalize private probabilities. The stats

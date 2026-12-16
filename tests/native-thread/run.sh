@@ -56,7 +56,7 @@ done
 # Exercise the same public behavior through the shared heap. Each
 # script starts with a fresh session and may only start direct workers.
 for test in members conditions warnings lapply-compat map local-scope times distributions \
-            inline-bindings width visibility completion scheduler text tables; do
+            inline-bindings width visibility completion scheduler text tables lapack; do
   timeout 90 "$thread_rscript" --vanilla -e '
     options(threads.direct = TRUE)
     source(commandArgs(TRUE)[[1L]])

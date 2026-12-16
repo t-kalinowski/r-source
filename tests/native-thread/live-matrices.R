@@ -26,6 +26,23 @@ reshape <- function(values) {
 vectors <- list(rep(c(TRUE, FALSE, NA), 16L), 1:48, rep(c(.5, NA_real_), 24L),
                 rep(1 + 3i, 48L), as.raw(1:48), rep(letters[1:4], 12L))
 stopifnot(identical(mtlapply(vectors, reshape), lapply(vectors, reshape)))
+bind <- function(x) {
+    m <- matrix(x, ncol = 4L)
+    list(cbind(x, y = x, deparse.level = 2L),
+         rbind(x, x[1:2]), cbind(m, x[1:12]), rbind(m, x[1:4]))
+}
+cols <- c(vectors, list(as.character(1:48), as.list(1:48)))
+for (f in list(bind, compiler::cmpfun(bind)))
+    stopifnot(identical(mtlapply(cols, f), lapply(cols, bind)))
+df <- data.frame(i = 1:5, x = letters[1:5])
+combine <- function(d) list(cbind(d, y = 1:5), rbind(d, d))
+stopifnot(identical(wait(background(combine, df)), combine(df)))
+recycle <- function() {
+    gctorture(TRUE)
+    on.exit(gctorture(FALSE))
+    list(cbind(1:4, c(TRUE, NA), 5:8 / 2), rbind(1:4, "x"), cbind(1:4, 1i))
+}
+stopifnot(identical(wait(background(recycle)), recycle()))
 problem <- tryCatch(wait(background(x %*% x)), error = identity)
 stopifnot(inherits(problem, "thread_error"),
           grepl("non-conformable arguments", conditionMessage(problem), fixed = TRUE))
