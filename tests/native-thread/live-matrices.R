@@ -30,6 +30,11 @@ problem <- tryCatch(wait(background(x %*% x)), error = identity)
 stopifnot(inherits(problem, "thread_error"),
           grepl("non-conformable arguments", conditionMessage(problem), fixed = TRUE))
 
+checks <- function(x) list(diag(x, 4L, 4L), is.nan(x), is.infinite(x))
+inputs <- list(1:4, as.double(1:4), c(1, Inf, NA, NaN), c(1, NaN, Inf, 2 + 3i),
+               c(TRUE, NA, FALSE, TRUE), as.raw(1:4))
+stopifnot(identical(mtlapply(inputs, checks), lapply(inputs, checks)))
+
 # Borrow a large named matrix. Returning it alongside a small product
 # should keep the original payload, even if the caller replaces a cell.
 large <- matrix(rep(3.5, 2^19), ncol = 8L)

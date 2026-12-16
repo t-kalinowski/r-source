@@ -2294,7 +2294,8 @@ attribute_hidden SEXP do_diag(SEXP call, SEXP op, SEXP args, SEXP rho)
    {
 #define mk_REAL_DIAG					\
        PROTECT(ans = allocMatrix(REALSXP, nr, nc));	\
-       double *rx = REAL(x), *ra = REAL(ans);		\
+       const double *rx = REAL_RO(x);			\
+       double *ra = REAL(ans);				\
        mk_DIAG(0.0)
 
        mk_REAL_DIAG;
@@ -2305,7 +2306,8 @@ attribute_hidden SEXP do_diag(SEXP call, SEXP op, SEXP args, SEXP rho)
        PROTECT(ans = allocMatrix(CPLXSXP, nr, nc));
        int nx = LENGTH(x);
        R_xlen_t NR = nr;
-       Rcomplex *rx = COMPLEX(x), *ra = COMPLEX(ans), zero;
+       const Rcomplex *rx = COMPLEX_RO(x);
+       Rcomplex *ra = COMPLEX(ans), zero;
        zero.r = zero.i = 0.0;
        mk_DIAG(zero);
        break;
@@ -2313,21 +2315,24 @@ attribute_hidden SEXP do_diag(SEXP call, SEXP op, SEXP args, SEXP rho)
    case INTSXP:
    {
        PROTECT(ans = allocMatrix(INTSXP, nr, nc));
-       int *rx = INTEGER(x), *ra = INTEGER(ans);
+       const int *rx = INTEGER_RO(x);
+       int *ra = INTEGER(ans);
        mk_DIAG(0);
        break;
    }
    case LGLSXP:
    {
        PROTECT(ans = allocMatrix(LGLSXP, nr, nc));
-       int *rx = LOGICAL(x), *ra = LOGICAL(ans);
+       const int *rx = LOGICAL_RO(x);
+       int *ra = LOGICAL(ans);
        mk_DIAG(0);
        break;
    }
    case RAWSXP:
    {
        PROTECT(ans = allocMatrix(RAWSXP, nr, nc));
-       Rbyte *rx = RAW(x), *ra = RAW(ans);
+       const Rbyte *rx = RAW_RO(x);
+       Rbyte *ra = RAW(ans);
        mk_DIAG((Rbyte) 0);
        break;
    }

@@ -313,6 +313,9 @@ inputs, including compact ranges. Returning a 4 MiB named input beside
 its eight-column cross product and means adopted 41,520 bytes on this
 build. Both detectors passed. The linked BLAS must itself allow
 concurrent calls.
+Diagonal construction uses read-only input pointers for all five
+atomic types. Both detectors passed the expanded matrix test with
+diagonal, NaN and infinite-value checks.
 
 [live-math.R](tests/native-thread/live-math.R) exercises cumulative
 functions, complex numbers, rounding and special functions. The
