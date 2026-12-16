@@ -274,6 +274,15 @@ worker. Deliver uncaught errors and unhandled warnings to the future.
 Today even a warning can go straight to `R_live_fail` and end the job.
 Full R unwinding is still work.
 
+**Call frames.** [live-calls.R](tests/native-thread/live-calls.R)
+checks `parent.frame()`, `withVisible()`, vector assembly with `c()`
+and the identities of the empty, base and global environments.
+The caller of a nested function is another worker frame. Returning
+a session environment confers no write access. Both detectors pass.
+In direct mode all six function cases in `thread-core.R` now pass.
+Its subsequent assertion about a snapshot of a rebound variable
+intentionally belongs to the snapshot evaluator.
+
 Keep the two builds of the same evaluator sources for now.
 [Makefile.in](src/main/Makefile.in) binds worker calls locally on Linux.
 [Rlive.h](src/include/Rlive.h) and
