@@ -175,6 +175,7 @@ static void future_finalizer(SEXP);
    for GC, or waiting for a session operation. Only the first counts as
    a reader. Never hold pool_mutex over a call into the R evaluator. */
 static int live_roots, live_readers, servicing, pause_depth;
+static unsigned long native_epoch;
 static atomic_int live_paused, requests_pending, publication_pending;
 static RLiveJob *requests;
 static pthread_cond_t live_wake = PTHREAD_COND_INITIALIZER;
@@ -517,8 +518,8 @@ static void reap_main(void)
                     SET_VECTOR_ELT(job->box, 0, job->result);
                     SET_VECTOR_ELT(job->box, 2, ScalarLogical(job->visible));
                 }
-                SETCAR(job->roots, job->box ? job->box : R_NilValue);
-                SETCDR(job->roots, R_NilValue);
+                SET_VECTOR_ELT(job->roots, 0, R_NilValue);
+                SET_VECTOR_ELT(job->roots, 2, R_NilValue);
                 --live_roots;
             }
             if (publish) publish_box(publish);
@@ -586,10 +587,12 @@ attribute_hidden void R_live_service(void)
 
 static void park_locked(RLiveJob *job)
 {
+    unsigned long before = native_epoch;
     --live_readers;
     pthread_cond_signal(&main_wake);
     while (job->pending || live_paused)
         pthread_cond_wait(&live_wake, &pool_mutex);
+    if (native_epoch != before) job->refresh = 1;
     ++live_readers;
 }
 
@@ -634,10 +637,13 @@ attribute_hidden void R_live_pause(void)
     pthread_mutex_unlock(&pool_mutex);
 }
 
-attribute_hidden void R_live_resume(void)
+attribute_hidden void R_live_resume(Rboolean mutated)
 {
     if (!pause_depth || --pause_depth) return;
     pthread_mutex_lock(&pool_mutex);
+    /* GC preserves addresses and bindings. Reentrant native code can
+       change them while a reader waits for a lookup response. */
+    if (mutated) ++native_epoch;
     live_paused = 0;
     pthread_cond_broadcast(&live_wake);
     dispatch_locked();
@@ -1334,7 +1340,10 @@ static SEXP submit_closure(SEXP fun, SEXP values)
     /* Allocate the bookkeeping on this side. Returning an argument then
        needs no pages from the worker, even for a reference object. */
     SEXP box = PROTECT(allocVector(VECSXP, 3));
-    SEXP roots = PROTECT(CONS(call, CONS(box, R_NilValue)));
+    SEXP roots = PROTECT(allocVector(VECSXP, 3));
+    SET_VECTOR_ELT(roots, 0, call);
+    SET_VECTOR_ELT(roots, 1, box);
+    /* Slot 2 holds the job's set of borrowed values until publication. */
     R_PreserveObject(roots);
     RTTask *task = calloc(1, sizeof(*task));
     RLiveJob *job = calloc(1, sizeof(*job));
@@ -1737,7 +1746,8 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
         const char *labels[] = {"input_shared_bytes", "input_snapshot_bytes",
                                "result_shared_bytes", "result_snapshot_bytes",
                                "worker", "worker_copy_bytes", "direct", "lookups",
-                               "collections", "adopted_pages", "adopted_bytes"};
+                               "collections", "adopted_pages", "adopted_bytes",
+                               "peak_roots"};
         int n = (int) (sizeof(labels) / sizeof(*labels));
         SEXP result = PROTECT(allocVector(REALSXP, n));
         SEXP names = PROTECT(allocVector(STRSXP, n));
@@ -1756,6 +1766,7 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
         int published = job && task->state == RT_SUCCESS;
         REAL(result)[9] = published ? (double)job->adopted_pages : NA_REAL;
         REAL(result)[10] = published ? (double)job->adopted_bytes : NA_REAL;
+        REAL(result)[11] = job ? (double)job->peak_roots : NA_REAL;
         pthread_mutex_unlock(&pool_mutex);
         setAttrib(result, R_NamesSymbol, names);
         UNPROTECT(2);

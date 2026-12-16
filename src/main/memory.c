@@ -3666,7 +3666,7 @@ static void R_gc_internal(R_size_t size_needed)
 	gc_end_timing();
 	R_in_gc = FALSE;
 #ifdef R_LIVE_OWNER
-        R_live_resume();
+        R_live_resume(FALSE);
 #endif
     } END_SUSPEND_INTERRUPTS;
 

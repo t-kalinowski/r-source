@@ -20,7 +20,7 @@ its own pages and gives the session those containing its result.
 | Priority | What drives it |
 | --- | --- |
 | [Protect in-place replacement](#a-counterexample-to-checking-uniqueness-only-once) | Implemented for the three default replacement operators. Other write paths still need auditing. |
-| [Reduce shared lookup costs](#lookup-design) | Reading one free variable in a loop added a session round trip and a retained cell per iteration. |
+| [Reduce shared lookup costs](#lookup-design) | Implemented. The 4,096-iteration loop went from 4,101 to 22 requests and retained seven distinct roots. |
 | [Trace worker roots during shared GC](#collect-at-the-owner) | The collector needs the values still held by workers, including ones no longer bound to names. |
 | [Run worker bytecode](#bytecode-is-a-separate-execution-path) | Six workers took 77 ms on a loop stock R completed serially in 33 ms. |
 
@@ -136,29 +136,28 @@ The direct path rejects `shared = FALSE` and submission inside a native
 callback. A direct result only needs conversion to a graph if a snapshot
 consumer needs it. Prior snapshot benchmarks say little about direct calls.
 
-Follow a direct call at the review commit.
+Follow a direct call in the current implementation.
 
-1. [`submit_closure`](src/main/threads.c#L1311) preserves a call and result
-   box. [`run_closure`](src/main/live.c#L161) passes supplied values as
+1. [`submit_closure`](src/main/threads.c#L1319) preserves a call and result
+   box. [`run_closure`](src/main/live.c#L175) passes supplied values as
    already evaluated promises to `applyClosure`. This also handles a
    symbol passed as data.
 2. Lookup starts in private R frames. At a shared frame,
-   [`R_live_lookup`](src/main/live.c#L123) parks the worker and asks the
-   session to run [`R_live_resolve`](src/main/envir.c#L979). The session
-   traverses the real environments, marks the result non-mutable and
-   prepends a root to the job. A 64-slot worker cache covers function
-   lookup. Each shared **value** lookup takes another round trip.
+   [`R_live_lookup`](src/main/live.c#L131) checks the worker's cache.
+   On a miss it parks and asks the session to run
+   [`R_live_resolve`](src/main/envir.c#L1015). The session traverses
+   the actual environments and roots the result before waking the worker.
 3. [`R_live_collect`](src/main/memory.c#L1320) traces worker allocations
-   only. The session [parks direct workers](src/main/threads.c#L619)
+   only. The session [parks direct workers](src/main/threads.c#L624)
    around generational collection and unaudited native calls.
 4. [`R_live_finish_heap`](src/main/memory.c#L1352) traces the result.
-   [`reap_main`](src/main/threads.c#L470) calls
+   [`reap_main`](src/main/threads.c#L471) calls
    [`R_live_adopt`](src/main/memory.c#L1375) to link surviving allocations
    into the session heap. A session result needs no worker pages.
 
 ### Cost of a free variable in a loop
 
-I ran the following loop three ways on the existing Linux R 4.6.2 build.
+I ran the following loop three ways on the review build.
 The body was `s <- 0`, then `for (i in seq_len(n)) s <- s + weight`,
 then `s`. Each call returned 10,240 for `n = 4096L` and `weight = 2.5`.
 
@@ -183,8 +182,7 @@ of how frequently a lookup cache expires.
 
 ## Lookup design
 
-**Resolve on demand. Cache successful shared reads for a short interval.**
-Keep the existing session resolver for the first implementation. That
+**Resolve on demand.** Keep the session resolver on cache misses. That
 avoids adding locks to every serial assignment and avoids teaching a
 second thread to walk hash chains while R can resize them.
 
@@ -206,18 +204,25 @@ if a previous call found the same name in the shared cache.
 3. Cache ordinary successful reads only. Keep misses, errors, active
    bindings and unforced promises out of the cache. Reject unsupported
    bindings only if reached. Treat `...` and `..n` as R argument mechanisms.
-4. Expire entries at the worker's periodic `R_thread_eval_interrupt`,
-   on return from a park for session mutation and at job exit. The
-   evaluator already polls after a bounded number of evaluations. Do
-   **not** expire entries after each individual lookup response. Repeated
-   reads may see the earlier value until a refresh. This gives no wall
-   clock bound and makes polling an R variable unsuitable for coordination.
+4. Expire value and frame entries at the worker's periodic
+   `R_thread_eval_interrupt`. Function entries can last for the invocation
+   so loops over local arguments keep their operators. Invalidate both
+   caches after a native pause. A session GC alone preserves the selected
+   pointers. The two 32-entry caches are private to one invocation.
+   Polling an R variable is unsuitable for application synchronization.
 
 Cache eviction only drops the cache's own reference. A worker may still
-have the old value on its stack or inside a local list. For a first cache
-change, keep the existing root list and deduplicate repeated values.
-The collection protocol below can bound retention by the time to the
-next collection.
+have the old value on its stack or inside a local list. The session keeps
+a set of distinct borrowed objects in the job's preserved root vector
+until adoption or discard. `thread_info(job)[["peak_roots"]]` measures
+its size. The proposed joint collector can bound retention further.
+
+On fresh builds the same free-variable loop took 31.0 ms before caching
+and 1.6 ms after it (five warm batches, one job). Four jobs took 80.8 ms
+and 2.9 ms respectively. Doubling the loop from 4,096 to 8,192 iterations
+increased median requests from 22 to 39 and left the peak at seven
+roots. [live-lookup.R](tests/native-thread/live-lookup.R) checks the
+counts, shadowing and retention over removal and GC without timing tests.
 
 **Why keep a session request on a miss?** `R_HashResize` relinks the
 chains. `BINDING_VALUE` can expand an immediate scalar. Symbol hash
@@ -574,9 +579,9 @@ was no rebuild or full suite in this review.
 
 **Current validation.** Fresh branch and stock builds use the same
 Linux/glibc shared-library configuration. The two fixture packages were
-built by stock R. The first submission inside the warning handler was
-accepted before the fix. `live-access`, `live-ownership`, `live-native`,
-`live-conditions` and `live-publication` pass after it.
+built by stock R. All nine `live-*.R` scripts pass after the replacement
+and lookup changes. `live-lookup` and `live-ownership` passed three
+consecutive runs with the same library.
 
 Start each change with a failing public R example. Check the execution
 path, including compiled code.
@@ -584,18 +589,13 @@ path, including compiled code.
 1. Audit other paths between uniqueness checks and stores.
    Verify the header split, shared flags and writable C statics under a
    race detector with [live-concurrent.R](tests/native-thread/live-concurrent.R).
-2. Extend [live-lookup.R](tests/native-thread/live-lookup.R) with private
-   shadowing after a shared hit, a non-function masking a function,
-   removal plus GC, and the repeated-weight loop. Compare lookup counts
-   and retained cells against the supplied-argument control. Doubling
-   the loop length must no longer add one session request per iteration.
-3. Exercise the same root visitor across local and joint GC. Test a
+2. Exercise the same root visitor across local and joint GC. Test a
    parked worker, an outstanding response, an orphaned future and a
    completed result before adoption. Extend
    [live-publication.R](tests/native-thread/live-publication.R) with a
    closure retaining both worker and session values. Only then attempt
    independent young collections.
-4. Enable worker bytecode for the measured loop. Keep native calls and
+3. Enable worker bytecode for the measured loop. Keep native calls and
    writes behind the same gates in both evaluators. Rerun against stock
    bytecode, then migrate expressions, maps, dependencies and host loops
    with the [existing regression suite](tests/native-thread/README.md).

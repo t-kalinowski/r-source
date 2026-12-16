@@ -974,6 +974,42 @@ R_BindingType_t R_GetBindingType(SEXP sym, SEXP env) {
 }
 
 #ifdef R_LIVE_OWNER
+/* One strong reference per distinct borrow, including the starting
+   environment used as a cache key. The owner alone grows this table. */
+static size_t borrow_slot(SEXP table, size_t n, SEXP x)
+{
+    uintptr_t key = (uintptr_t)x >> 4;
+    size_t i = (key ^ (key >> 12)) & (n - 1);
+    while (VECTOR_ELT(table, i) != R_NilValue && VECTOR_ELT(table, i) != x)
+        i = (i + 1) & (n - 1);
+    return i;
+}
+
+static void borrow_value(RLiveJob *job, SEXP x)
+{
+    if (x == R_NilValue) return;
+    SEXP table = VECTOR_ELT(job->roots, 2);
+    size_t n = table == R_NilValue ? 0 : XLENGTH(table);
+    size_t i = n ? borrow_slot(table, n, x) : 0;
+    if (n && VECTOR_ELT(table, i) == x) return;
+    if (job->peak_roots == n / 2) {
+        size_t size = n ? 2 * n : 16;
+        SEXP next = PROTECT(allocVector(VECSXP, size));
+        for (size_t j = 0; j < n; ++j) {
+            SEXP v = VECTOR_ELT(table, j);
+            if (v != R_NilValue)
+                SET_VECTOR_ELT(next, borrow_slot(next, size, v), v);
+        }
+        SET_VECTOR_ELT(job->roots, 2, next);
+        table = next;
+        i = borrow_slot(table, size, x);
+        UNPROTECT(1);
+    }
+    MARK_NOT_MUTABLE(x);
+    SET_VECTOR_ELT(table, i, x);
+    ++job->peak_roots;
+}
+
 /* Only the session follows mutable hash chains. Keep the value itself
    alive after lookup even if its last binding is subsequently removed. */
 attribute_hidden void R_live_resolve(void *data)
@@ -1029,8 +1065,8 @@ attribute_hidden void R_live_resolve(void *data)
     }
     if (value != R_UnboundValue) {
         PROTECT(value);
-        MARK_NOT_MUTABLE(value);
-        SETCDR(job->roots, CONS(value, CDR(job->roots)));
+        if (job->mode != LIVE_STRING) borrow_value(job, job->env);
+        borrow_value(job, value);
         UNPROTECT(1);
     }
     job->value = value;

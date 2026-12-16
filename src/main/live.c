@@ -44,10 +44,19 @@ attribute_hidden void R_live_checkpoint(void)
 {
     if (R_live_cancelled(R_live->job))
         R_live_fail("background computation cancelled");
+    if (R_live->job->refresh) {
+        RLiveContext *c = R_live->context;
+        memset(c->functions, 0, sizeof(c->functions));
+        memset(c->values, 0, sizeof(c->values));
+        R_live->job->refresh = 0;
+    }
 }
 
 attribute_hidden void R_thread_eval_interrupt(struct RCNTXT *owner)
 {
+    /* A loop over local data can keep its operators for this invocation. */
+    RLiveContext *c = R_live->context;
+    memset(c->values, 0, sizeof(c->values));
     R_CheckUserInterrupt();
 }
 
@@ -117,30 +126,35 @@ attribute_hidden CCODE R_live_primitive(SEXP op)
     R_live_fail("'%s' is not supported in a shared-heap worker", PRIMNAME(op));
 }
 
-/* Local bindings have already been checked by the ordinary evaluator.
-   Cache function lookups only after the first use, keyed by the actual
-   enclosing environment. A branch that is never taken does no lookup. */
+/* Private bindings have already been checked. Only cache the session's
+   answer, never a location in its mutable hash chains. */
 attribute_hidden SEXP R_live_lookup(SEXP env, SEXP symbol, RLiveLookup mode)
 {
     RLiveContext *c = R_live->context;
-    size_t i = ((uintptr_t)symbol >> 4) % 64;
-    if (mode == LIVE_FUNCTION && c->cache[i].symbol == symbol &&
-        c->cache[i].env == env) return c->cache[i].function;
+    RLiveBinding *cache = mode == LIVE_FUNCTION ? c->functions : c->values;
+    size_t n = sizeof(c->values) / sizeof(*c->values);
+    size_t first = (((uintptr_t)symbol >> 4) ^ ((uintptr_t)env >> 4) ^ mode) % n;
+    size_t i = first;
+    do {
+        RLiveBinding *entry = &cache[i];
+        if (!entry->symbol) break;
+        if (entry->symbol == symbol && entry->env == env && entry->mode == mode)
+            return entry->value;
+        i = (i + 1) % n;
+    } while (i != first);
     RLiveJob *job = R_live->job;
     job->env = env;
     job->symbol = symbol;
     job->mode = mode;
     job->failure = NULL;
     R_live_request(job);
+    if (!job->failure && job->value != R_UnboundValue && job->value != R_MissingArg)
+        cache[i] = (RLiveBinding){env, symbol, job->value, mode};
+    /* A native pause during the request invalidates this answer too. */
     R_live_checkpoint();
     if (job->failure)
         R_live_fail("%s '%s' in a shared-heap worker", job->failure,
                     CHAR(PRINTNAME(symbol)));
-    if (mode == LIVE_FUNCTION) {
-        c->cache[i].symbol = symbol;
-        c->cache[i].env = env;
-        c->cache[i].function = job->value;
-    }
     return job->value;
 }
 

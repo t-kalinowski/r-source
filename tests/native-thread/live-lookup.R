@@ -36,6 +36,77 @@ rm(read_local)
 invisible(gc())
 stopifnot(identical(wait(answer), 44L))
 
+# The starting environment and lookup mode matter. A new private binding
+# takes precedence even when this invocation already read the shared name.
+weight <- 2.5
+shadow <- function() {
+    first <- weight
+    weight <- 7
+    list(first, weight)
+}
+masked <- local({
+    sum <- 11L
+    function() list(sum, sum(1L, 2L), sum)
+})
+other <- local({ weight <- 9; function() weight })
+pair <- function() list(weight, other(), weight)
+stopifnot(identical(wait(background(shadow)), list(2.5, 7)),
+          identical(wait(background(masked)), list(11L, 3L, 11L)),
+          identical(wait(background(pair)), list(2.5, 9, 2.5)))
+
+# A shared read costs a lookup on first use and after a refresh, never
+# one request and one additional session root per loop iteration.
+repeat_read <- function(n) {
+    total <- 0
+    for (i in seq_len(n)) total <- total + weight
+    total
+}
+supplied <- function(n, weight) {
+    total <- 0
+    for (i in seq_len(n)) total <- total + weight
+    total
+}
+read_cost <- function(n, local = FALSE) {
+    job <- if (local) background(supplied, n, weight) else background(repeat_read, n)
+    stopifnot(identical(wait(job), n * weight))
+    thread_info(job)
+}
+short <- read_cost(4096L)
+long <- read_cost(8192L)
+stopifnot(short[["direct"]] == 1, long[["direct"]] == 1,
+          long[["lookups"]] < 8192L / 8,
+          long[["peak_roots"]] == short[["peak_roots"]])
+
+# A loop over arguments alone does not need to ask the session to
+# rediscover its operators at every interrupt check.
+stopifnot(read_cost(4096L, TRUE)[["lookups"]] == read_cost(8192L, TRUE)[["lookups"]])
+
+# Wait for a refresh in a running invocation, then break the only
+# session binding to the saved value. No elapsed-time assumptions.
+gate <- TRUE
+save_value <- function() {
+    held <- x
+    while (!gate) {}
+    list(held, x)
+}
+control <- background(save_value)
+stopifnot(identical(wait(control), list(x, x)))
+gate <- FALSE
+x <- rep(3.5, 65536L)
+job <- background(save_value)
+while (!resolved(job) && thread_info(job)[["lookups"]] <= thread_info(control)[["lookups"]])
+    thread_poll()
+stopifnot(!resolved(job))
+rm(x)
+invisible(gc())
+x <- rep(7.5, 65536L)
+gate <- TRUE
+saved <- wait(job)
+rm(job)
+invisible(gc())
+stopifnot(identical(saved, list(rep(3.5, 65536L), x)))
+x <- 2
+
 # Exercise the public sleep operation without using it for synchronization.
 delayed <- function() {
     Sys.sleep(0.01)

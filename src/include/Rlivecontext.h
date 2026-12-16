@@ -19,7 +19,8 @@ struct RLiveJob {
     SEXP roots, call, box, result;
     Rboolean visible;
     RLiveHeap *heap;
-    size_t lookups, collections, adopted_pages, adopted_bytes;
+    size_t lookups, peak_roots, collections, adopted_pages, adopted_bytes;
+    int refresh;
     char *message;
     size_t capacity;
     int expressions;
@@ -38,6 +39,11 @@ struct RLiveJob {
 };
 
 #ifdef R_LIVE_HEAP
+typedef struct {
+    SEXP env, symbol, value;
+    RLiveLookup mode;
+} RLiveBinding;
+
 struct RLiveContext {
     struct RCNTXT *global, *toplevel, *session, *exit;
     struct RPRSTACK *pending;
@@ -46,7 +52,7 @@ struct RLiveContext {
     void *bcpc;
     SEXP bcbody, current, returned, source, handlers, restarts;
     int depth, limit, keep, bcactive, gc_enabled, jit;
-    struct { SEXP env, symbol, function; } cache[64];
+    RLiveBinding values[32], functions[32];
     uintptr_t start, cstack, oldlimit;
     Rboolean visible, suspended;
 };
@@ -120,7 +126,7 @@ attribute_hidden void R_live_checkpoint(void);
 attribute_hidden int R_live_cancelled(RLiveJob *);
 attribute_hidden void R_live_service(void);
 attribute_hidden void R_live_pause(void);
-attribute_hidden void R_live_resume(void);
+attribute_hidden void R_live_resume(Rboolean mutated);
 attribute_hidden void R_live_request(RLiveJob *);
 attribute_hidden void R_live_vfail(const char *, va_list) __attribute__((noreturn));
 attribute_hidden void R_live_fail(const char *, ...) __attribute__((noreturn));

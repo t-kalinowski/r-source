@@ -139,7 +139,7 @@ attribute_hidden void R_thread_leave_native(R_thread_native_scope *scope)
     if (R_thread_native_parent != scope) return;
     R_thread_native_parent = scope->previous;
 #ifdef R_LIVE_OWNER
-    if (!R_thread_native_parent) R_live_resume();
+    if (!R_thread_native_parent) R_live_resume(TRUE);
 #endif
 }
 

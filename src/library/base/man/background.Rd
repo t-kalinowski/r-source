@@ -62,10 +62,13 @@ the closure using those values. A bare name bound to a closure, as in
 itself as an expression, use \code{background(\{ g \})}.
 
 These calls use the session heap. Free variables are resolved through the
-actual enclosing environments when execution reaches them. No stable view
-of a binding is guaranteed across lookups. Pass a value as an argument if
-its binding may change. A worker can modify its own frames and return a
-closure over them. It cannot assign into a shared frame. A shared
+actual enclosing environments when execution reaches them. A worker can
+reuse a value until its next evaluation checkpoint and a function for
+the duration of an invocation. There is no
+guarantee of a stable view or immediate visibility of later assignments.
+Pass a value as an argument if its binding may change. A worker can modify
+its own frames and return a closure over them. It cannot assign into a
+shared frame. A shared
 environment passed as an argument keeps its identity.
 
 This experimental path supports a subset of base operations and requires
@@ -77,7 +80,9 @@ During a native callback the runtime parks direct readers. A callback
 can inspect completion and request cancellation. It cannot start a direct
 job or block on unfinished work while readers are paused. A non-local
 exit from the callback releases the pause. The debugger runs only in
-the session.
+the session. During in-place vector or list replacement, a handler cannot
+submit shared work or block on an unfinished job. The session defers
+requests for new bindings until the replacement ends.
 When a snapshot expression or a \code{then} continuation depends on a
 function call, the session prepares a snapshot of its result for those
 consumers. Direct calls to \code{wait} still return the original object.
@@ -244,12 +249,14 @@ in more than one job.
 
 For a direct closure invocation, \code{direct} is 1. \code{lookups}
 counts requests to resolve bindings in session environments. Local reads
-and cache hits require no such request. \code{collections} counts private
+and cache hits require no such request. \code{peak_roots} counts the peak
+number of distinct session objects kept alive for lookup results and cache
+keys, excluding the initial call. \code{collections} counts private
 garbage collections, excluding the final scan for surviving objects.
 After a successful call, \code{adopted_pages} counts small-object pages
 retained by the session and \code{adopted_bytes} includes these pages and
 the separate allocations for large vectors, including their headers.
-Borrowed objects contribute zero bytes. These four counters are
+Borrowed objects contribute zero bytes. These five counters are
 \code{NA} for snapshot jobs.
 }
 \examples{
