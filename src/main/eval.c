@@ -2649,6 +2649,21 @@ static R_INLINE SEXP assignment_copy(SEXP x, bool attributes)
     return attributes ? R_shallow_duplicate_attr(x) : shallow_duplicate(x);
 }
 
+/* A missing location is NULL in the evaluator and R_NilValue on the
+   bytecode stack. Neither can carry a pending assignment flag. */
+static R_INLINE int begin_assignment(SEXP cell)
+{
+    if (!cell || cell == R_NilValue) return FALSE;
+    int pending = ASSIGNMENT_PENDING(cell);
+    SET_ASSIGNMENT_PENDING(cell, TRUE);
+    return pending;
+}
+
+static R_INLINE void end_assignment(SEXP cell)
+{
+    if (cell && cell != R_NilValue) SET_ASSIGNMENT_PENDING(cell, FALSE);
+}
+
 static SEXP EnsureLocal(SEXP symbol, SEXP rho, R_varloc_t *ploc)
 {
     SEXP vl;
@@ -3274,10 +3289,7 @@ static SEXP evalseq(SEXP expr, SEXP rho, int forcelocal,  R_varloc_t tmploc,
 	    *ploc = R_findVarLoc(expr, ENCLOS(rho));
 	    UNPROTECT(1);
 	}
-	int maybe_in_assign = ploc->cell ?
-	    ASSIGNMENT_PENDING(ploc->cell) : FALSE;
-	if (ploc->cell)
-	    SET_ASSIGNMENT_PENDING(ploc->cell, TRUE);
+	int maybe_in_assign = begin_assignment(ploc->cell);
 	if (maybe_in_assign || MAYBE_SHARED(nval))
 	    nval = assignment_copy(nval, false);
 	UNPROTECT(1);
@@ -3619,7 +3631,7 @@ static SEXP applydefine(SEXP call, SEXP op, SEXP args, SEXP rho)
     PROTECT(expr = replaceCall(afun, R_TmpvalSymbol, CDDR(expr), rhsprom));
     SEXP value = eval(expr, rho);
 
-    SET_ASSIGNMENT_PENDING(lhsloc.cell, FALSE);
+    end_assignment(lhsloc.cell);
     if (PRIMVAL(op) == 2)                       /* <<- */
 	setVar(lhsSym, value, ENCLOS(rho));
     else {                                      /* <-, = */
@@ -7356,6 +7368,7 @@ static Rboolean live_instruction(int op)
     case VECSUBSET_OP: case VECSUBSET2_OP: case MATSUBSET_OP: case MATSUBSET2_OP:
     case SUBSET_N_OP: case SUBSET2_N_OP: case DOLLAR_OP:
     case STARTASSIGN_OP: case ENDASSIGN_OP: case SETTER_CALL_OP:
+    case STARTASSIGN2_OP: case ENDASSIGN2_OP:
     case GETTER_CALL_OP: case DUP2ND_OP: case SWAP_OP: case DOLLARGETS_OP:
     case STARTSUBASSIGN_OP: case STARTSUBASSIGN_N_OP: case DFLTSUBASSIGN_OP:
     case STARTSUBASSIGN2_OP: case STARTSUBASSIGN2_N_OP: case DFLTSUBASSIGN2_OP:
@@ -8470,8 +8483,7 @@ static SEXP bcEval_loop(struct bcEval_locals *ploc)
 	}
 	else loc.cell = cell;
 
-	int maybe_in_assign = loc.cell != R_NilValue && ASSIGNMENT_PENDING(loc.cell);
-	if (loc.cell != R_NilValue) SET_ASSIGNMENT_PENDING(loc.cell, TRUE);
+	int maybe_in_assign = begin_assignment(loc.cell);
 	BCNPUSH(loc.cell);
 
 	if (maybe_in_assign || MAYBE_SHARED(value))
@@ -8486,7 +8498,7 @@ static SEXP bcEval_loop(struct bcEval_locals *ploc)
     OP(ENDASSIGN, 1):
       {
 	SEXP lhscell = GETSTACK(-2);
-	if (lhscell != R_NilValue) SET_ASSIGNMENT_PENDING(lhscell, FALSE);
+	end_assignment(lhscell);
 
 	int sidx = GETOP();
 	SEXP symbol = GETCONST(constants, sidx);
@@ -8665,17 +8677,16 @@ static SEXP bcEval_loop(struct bcEval_locals *ploc)
       {
 	INCLNK_stack_commit();
 	SEXP symbol = GETCONST(constants, GETOP());
-	R_varloc_t loc = R_findVarLoc(symbol, rho);
+	R_varloc_t loc = R_findVarLoc(symbol, ENCLOS(rho));
 
 	if (loc.cell == NULL)
 	    loc.cell = R_NilValue;
-	int maybe_in_assign = ASSIGNMENT_PENDING(loc.cell);
-	SET_ASSIGNMENT_PENDING(loc.cell, TRUE);
+	int maybe_in_assign = begin_assignment(loc.cell);
 	BCNPUSH(loc.cell);
 
 	SEXP value = getvar(symbol, ENCLOS(rho), FALSE, FALSE, NULL, 0);
 	if (maybe_in_assign || MAYBE_SHARED(value))
-	    value = shallow_duplicate(value);
+	    value = assignment_copy(value, false);
 	BCNPUSH(value);
 
 	BCNDUP3RD();
@@ -8690,7 +8701,7 @@ static SEXP bcEval_loop(struct bcEval_locals *ploc)
     OP(ENDASSIGN2, 1):
       {
 	SEXP lhscell = GETSTACK(-2);
-	SET_ASSIGNMENT_PENDING(lhscell, FALSE);
+	end_assignment(lhscell);
 
 	SEXP symbol = GETCONST(constants, GETOP());
 	SEXP value = GETSTACK(-1); /* leave on stack for GC protection */

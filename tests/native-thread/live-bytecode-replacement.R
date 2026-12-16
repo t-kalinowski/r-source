@@ -38,4 +38,23 @@ cut <- compiler::cmpfun(function(x) { length(x) <- 2L; x })
 job <- background(cut, 1:1000000)
 stopifnot(identical(wait(job), 1:2), thread_info(job)[["bytecode"]] == 1L,
           thread_info(job)[["peak_heap_bytes"]] < 1e6)
+
+# A superassignment skips the current frame, even when it has its own x.
+outer <- compiler::cmpfun(function(x) {
+    old <- x
+    modify <- function(x) {
+        x[[2L]] <<- 99L
+        x
+    }
+    local <- modify(7L)
+    list(x, old, local)
+})
+job <- background(outer, x)
+stopifnot(identical(wait(job), list(c(1L, 99L, 3L, 4L), 1:4, 7L)),
+          thread_info(job)[["bytecode"]] == 2L, identical(x, 1:4))
+
+forbidden <- compiler::cmpfun(function(x) { x[1L] <<- 0L })
+job <- background(forbidden, 7L)
+stopifnot(inherits(tryCatch(wait(job), error = identity), "thread_error"),
+          thread_info(job)[["bytecode"]] == 1L, identical(x, 1:4))
 cat("Compiled private replacements and shared constants passed\n")

@@ -647,7 +647,7 @@ only private cells. Misses use the ordinary lexical resolver. The
 interrupt counter belongs to the invocation. Each nested body enters
 the same check, including a compiled promise. Compiled `.Call` uses
 the same registration check as expression evaluation. Inline frames
-and nonlocal replacement still use the expression path.
+still use the expression path.
 
 [live-bytecode.R](tests/native-thread/live-bytecode.R) verifies actual
 entries via `thread_info(job)[["bytecode"]]`, checks local collections
@@ -669,7 +669,12 @@ on private binding cells. A setter such as `length<-` can choose how
 much of a shared input it needs. [live-bytecode-replacement.R](tests/native-thread/live-bytecode-replacement.R)
 checks actual execution, nested updates, unchanged inputs, concurrent
 use of the same compiled body, rejected shared writes and shortening
-a million-element range. It passed both detectors.
+a million-element range. For `x[i] <<- value`, search from the enclosing
+frame for both the value and the cell to flag. Previously the bytecode
+could flag an unrelated local `x`. The worker refuses to acquire a
+writable location in a session frame. The compiled test covers both
+destinations with a local variable of the same name and passed both
+detectors.
 
 **Fixed-work comparison.** [direct-benchmark.R](tests/native-thread/direct-benchmark.R)
 runs twelve calls of 131,072 additions with an explicit weight. It uses
@@ -1317,7 +1322,8 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-**Current validation.** Fresh branch and stock builds use the same
+**Current validation.** [The native-thread suite](tests/native-thread/run.sh)
+passed 146 checks at `322c70ac22`. Fresh branch and stock builds use the same
 Linux/glibc shared-library configuration. The two fixture packages were
 built by stock R. Upstream `make check` passed on both builds at
 `a9a11e278a` with the same `tools` example note about `grid.Rnw`.
