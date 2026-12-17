@@ -86,31 +86,53 @@ gate <- TRUE
 stopifnot(thread_info()$young_collections > before$young_collections,
           identical(wait(job), expected), !any(expected))
 
-# Both bindings have been read when the worker parks. Keep the values
-# and their names across collections after removing the bindings.
-apply_frame <- function(e) eapply(e, function(x) { wait(producer); x })
-read_frame <- function(e) {
-    values <- mget(c("b", "a"), e)
-    wait(producer)
-    values
-}
-for (fn in list(apply_frame, read_frame)) {
+collect_frame <- function(fn, change) {
     gate <- FALSE
     producer <- background({ while (!gate) {} })
     while (thread_status(producer) == "queued") thread_poll()
     frame <- new.env(hash = FALSE, parent = emptyenv())
     frame$a <- rep(3.5, 65536L)
     frame$b <- list(42L)
-    reader <- background(fn, frame)
+    reader <- background(fn, frame, producer)
     while (!resolved(reader) && !thread_info(reader)[["waiting"]]) thread_poll()
     stopifnot(thread_info(reader)[["waiting"]] == 1)
-    rm(a, b, envir = frame)
+    change(frame)
     before <- thread_info()
     invisible(gc(full = FALSE))
     invisible(gc())
     gate <- TRUE
     stopifnot(thread_info()$young_collections > before$young_collections,
-              thread_info()$joint_collections > before$joint_collections,
-              identical(wait(reader), list(b = list(42L), a = rep(3.5, 65536L))))
+              thread_info()$joint_collections > before$joint_collections)
+    wait(reader)
+}
+
+# Both bindings have been read when the worker parks. Keep the values
+# and their names across collections after removing the bindings.
+apply_frame <- function(e, producer) eapply(e, function(x) { wait(producer); x })
+read_frame <- function(e, producer) {
+    values <- mget(c("b", "a"), e)
+    wait(producer)
+    values
+}
+resume_frame <- function(e, producer) {
+    values <- mget(c("b", "none", "a"), e, ifnotfound = list(identity))
+    wait(producer)
+    values[c("b", "a")]
+}
+for (fn in list(apply_frame, read_frame, resume_frame, compiler::cmpfun(resume_frame))) {
+    result <- collect_frame(fn, function(e) rm(a, b, envir = e))
+    stopifnot(identical(result, list(b = list(42L), a = rep(3.5, 65536L))))
+}
+
+# The same key on each side of a callback must be read in order.
+# Collect with the first value unbound and the callback still waiting.
+across_wait <- function(e, producer) {
+    missing <- function(key) { wait(producer); gc(); key }
+    mget(c("a", "none", "a", "b"), e, ifnotfound = list(missing))
+}
+for (fn in list(across_wait, compiler::cmpfun(across_wait))) {
+    result <- collect_frame(fn, function(e) { e$a <- 42L; e$b <- NULL })
+    stopifnot(identical(result, list(a = rep(3.5, 65536L), none = "none",
+                                     a = 42L, b = NULL)))
 }
 cat("Young session collections, promotion and joint collection after native writes passed\n")

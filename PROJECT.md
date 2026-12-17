@@ -462,6 +462,19 @@ which defaults require evaluation and keeps grouping past ordinary
 defaults. The worker supplies the defaults at the original positions.
 The same call used two requests and four roots.
 
+At `de2a92d93f`, a callback that returned normally ended grouping for
+the rest of the call. With `identity` as the default for a missing name
+on either side of 4,096 keys, the interpreted wrapper in
+[live-environments.R](tests/native-thread/live-environments.R) made
+8,217 requests and the compiled wrapper made 8,218. Both peaked at
+4,119 roots. The worker now resumes at the next key. The session fills
+only the unread slots of one list while the worker is parked. The
+worker builds the R result separately, so callback values stay private.
+The two wrappers made 24 and 25 requests and peaked at 23 roots each
+at 256, 512 and 4,096 keys. A callback that waited through a rebinding
+and collection saw the original value before the wait and the new
+value on the next read of the same name.
+
 **Listing names.** Direct workers can now use `ls()` and `objects()`.
 The session returns the selected names without reading any values.
 Sorting uses a private copy. The first unsorted result keeps the
@@ -1630,9 +1643,10 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-**Next change.** Check `mget()` after a missing-key callback returns.
-Measure the remaining requests and roots as the number of later keys
-grows. Keep callback order and check a binding changed during a wait.
+**Next change.** Check `vapply()` with compact ranges returned by a
+callback. Direct jobs fail on a request for a writable data pointer.
+Check both borrowed and worker-created results, including scalar and
+multi-element vectors with only an ALTREP element reader.
 
 Start each change with a failing public R example. Check which evaluator
 runs the example, including the byte-compiled version. Follow the
@@ -1660,6 +1674,11 @@ together with `PROJECT.md`.
    to check both direct and snapshot evaluation.
 
 ### Current validation
+
+After resuming grouped reads, all 157 checks passed. The environment
+and generation tests each passed 12 times at JIT levels zero and
+three. Memcheck and Helgrind reported zero errors on both tests and
+on concurrent evaluation.
 
 All 157 checks passed after each `mget()` change. The environment and
 generation tests each passed 15 times at JIT levels zero and three.
