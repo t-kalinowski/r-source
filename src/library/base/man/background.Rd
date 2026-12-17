@@ -91,6 +91,9 @@ without reading the bindings. They can also use \code{eapply} and
 environment the session reads the selected bindings under the same
 rules as a lookup by name.
 Hidden bindings are skipped unless \code{all.names = TRUE}.
+With \code{mget}, the worker can request several named values from a
+shared frame together. A function supplied in \code{ifnotfound} runs
+on the worker before the next lookup.
 \code{getOption} reads the session's values with the same caching rules
 as a free variable, except for \code{warn}. Each direct invocation starts
 with \code{warn = 0L}. The worker may set this option locally. Negative

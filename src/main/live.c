@@ -329,7 +329,9 @@ attribute_hidden SEXP R_live_lookup(SEXP env, SEXP symbol, RLiveLookup mode)
     job->mode = mode;
     job->failure = NULL;
     R_live_request(job);
-    if (!job->failure && job->value != R_UnboundValue && job->value != R_MissingArg)
+    /* The worker may edit a private vector of mget keys in place. */
+    if (mode != LIVE_MGET && !job->failure &&
+        job->value != R_UnboundValue && job->value != R_MissingArg)
         cache[i] = (RLiveBinding){env, symbol, job->value, mode};
     R_live_checkpoint();
     if (job->failure && !isSymbol(symbol))

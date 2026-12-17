@@ -1048,7 +1048,11 @@ static SEXP live_frame_values(RLiveJob *job, SEXP env, SEXP names)
         SEXP value = live_binding(job, env, key);
         if (job->failure) break;
         if (value == R_UnboundValue) {
-            job->failure = "shared binding removed during enumeration";
+            /* mget must run its missing-value callback in the worker
+               before attempting to read any subsequent bindings. */
+            if (job->mode == LIVE_MGET)
+                SET_VECTOR_ELT(values, i, R_UnboundValue);
+            else job->failure = "shared binding removed during enumeration";
             break;
         }
         value = live_value(job, env, value);
@@ -1209,7 +1213,7 @@ attribute_hidden void R_live_resolve(void *data)
         value = job->mode == LIVE_FRAME_SIZE ? ScalarReal((double) xlength(job->env)) :
             R_lsInternal3(job->env, symbol == R_TrueValue, FALSE);
     }
-    else if (job->mode == LIVE_FRAME_VALUES) {
+    else if (job->mode == LIVE_FRAME_VALUES || job->mode == LIVE_MGET) {
         value = live_frame_values(job, job->env, symbol);
         if (job->failure) return;
     }
@@ -2901,21 +2905,13 @@ attribute_hidden SEXP do_get(SEXP call, SEXP op, SEXP args, SEXP rho)
 }
 #undef GET_VALUE
 
-static SEXP gfind(const char *name, SEXP env,
-		  SEXPTYPE mode, Rboolean wants_S4,
-		  SEXP ifnotfound, int inherits, SEXP enclos)
+static SEXP mget_value(SEXP rval, const char *name, SEXP env,
+		       SEXP ifnotfound, SEXP enclos)
 {
-    SEXP rval, t1, R_fcall, var;
-
-    t1 = install(name);
-
-    /* Search for the object - last arg is 1 to 'get' */
-    rval = findVar1mode(t1, env, mode, wants_S4, inherits, 1);
-
     if (rval == R_UnboundValue) {
 	if( isFunction(ifnotfound) ) {
-	    PROTECT(var = mkString(name));
-	    PROTECT(R_fcall = LCONS(ifnotfound, LCONS(var, R_NilValue)));
+	    SEXP var = PROTECT(mkString(name));
+	    SEXP R_fcall = PROTECT(lang2(ifnotfound, var));
 	    rval = eval(R_fcall, enclos);
 	    UNPROTECT(2);
 	} else
@@ -2986,18 +2982,37 @@ attribute_hidden SEXP do_mget(SEXP call, SEXP op, SEXP args, SEXP rho)
 
     PROTECT(ans = allocVector(VECSXP, nvals));
 
+    int nprotect = 2;
+    SEXP group = NULL;
+#ifdef R_LIVE_HEAP
+    /* Group ordinary name reads in one shared frame. A mode filter,
+       inherited search or computed element needs the usual evaluation
+       order on the worker. */
+    if (nvals > 1 && R_LIVE_FOREIGN(env) && !ginherits && nmode == 1 &&
+	!ALTREP(x) && !ALTREP(mode) && !ALTREP(ifnotfound) &&
+	!strcmp(CHAR(STRING_ELT(mode, 0)), "any")) {
+	group = PROTECT(R_live_lookup(env, x, LIVE_MGET));
+	nprotect++;
+    }
+#endif
     for(int i = 0; i < nvals; i++) {
 	Rboolean wants_S4 = FALSE;
 	const char *modestr = CHAR(STRING_ELT(CADDR(args), i % nmode));
 	SEXPTYPE gmode = str2mode(modestr, &wants_S4);
 	SEXP nf = VECTOR_ELT(ifnotfound, i % nifnfnd);
-	SEXP ans_i = gfind(translateChar(STRING_ELT(x, i % nvals)), env,
-			   gmode, wants_S4, nf, ginherits, rho);
+	const char *name = translateChar(STRING_ELT(x, i));
+	SEXP value;
+	if (group) {
+	    value = VECTOR_ELT(group, i);
+	    if (value == R_UnboundValue) group = NULL;
+	}
+	else value = findVar1mode(install(name), env, gmode, wants_S4, ginherits, 1);
+	SEXP ans_i = mget_value(value, name, env, nf, rho);
 	SET_VECTOR_ELT(ans, i, lazy_duplicate(ans_i));
     }
 
     setAttrib(ans, R_NamesSymbol, lazy_duplicate(x));
-    UNPROTECT(2);
+    UNPROTECT(nprotect);
     return(ans);
 }
 

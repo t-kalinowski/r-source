@@ -174,12 +174,40 @@ for (kind in c("active", "promise")) {
     stopifnot(identical(wait(background(eapply(frame, identity))), list(a = 1L)),
               identical(wait(background(as.list(frame))), list(a = 1L)))
     for (job in list(background(eapply(frame, identity, all.names = TRUE)),
-                     background(as.list(frame, all.names = TRUE)))) {
+                     background(as.list(frame, all.names = TRUE)),
+                     background(mget(c("a", ".hidden"), frame)))) {
         problem <- tryCatch(wait(job), error = identity)
         stopifnot(inherits(problem, "thread_error"), !called,
                   grepl(kind, conditionMessage(problem), fixed = TRUE))
     }
+    # An earlier missing name must reach its callback before any
+    # attempt to read the active binding or promise.
+    job <- background(mget(c("absent", ".hidden"), frame,
+                           ifnotfound = list(function(name) stop(name))))
+    problem <- tryCatch(wait(job), error = identity)
+    stopifnot(inherits(problem, "thread_error"), !called,
+              identical(conditionMessage(problem), "absent"))
 }
+
+# Reuse a private key vector after changing it. Keep duplicate names,
+# NULL values and the position of each missing-value callback.
+frame <- list2env(list(a = 42L, b = NULL, ref = scope), parent = emptyenv())
+select <- function(e) {
+    keys <- c("ref", "a", "b", "ref")
+    first <- mget(keys, e)
+    keys[2L] <- "b"
+    second <- mget(keys, e)
+    seen <- character()
+    absent <- function(key) {
+        seen <<- c(seen, key)
+        length(seen)
+    }
+    mixed <- mget(c("a", "missing", "b", "other", "ref"), e,
+                  ifnotfound = list(absent))
+    list(first, second, mixed, seen)
+}
+for (fn in list(select, compiler::cmpfun(select)))
+    stopifnot(identical(wait(background(fn, frame)), fn(frame)))
 
 # Reading a whole frame should hand over the selected values together.
 # Doubling its size needs no more session requests or separate roots.
@@ -190,6 +218,7 @@ frame_cost <- function(fn, n) {
     stopifnot(identical(wait(job), fn(frame)))
     thread_info(job)[c("requests", "peak_roots")]
 }
-for (fn in list(function(x) as.list(x), function(x) eapply(x, identity)))
+for (fn in list(function(x) as.list(x), function(x) eapply(x, identity),
+                function(x) mget(ls(x, sorted = FALSE), x)))
     stopifnot(identical(frame_cost(fn, 256L), frame_cost(fn, 512L)))
 cat("Dynamic lookup, private frame changes and environment mapping passed\n")

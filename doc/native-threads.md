@@ -169,6 +169,11 @@ by default. A selected active binding or unforced user promise in
 a shared frame raises a worker error. The names and values are in
 place before `eapply()` calls the function.
 
+For `mget(keys, env)` a direct worker can ask the session for several
+names in one shared frame at once. The result keeps the requested
+order and duplicate names. Any `ifnotfound` callback runs on the
+worker before looking up the next name.
+
 Both the session and a direct worker keep the handles read from the
 input list until `wait_any()` returns. Positions still refer to those
 handles if a native callback later replaces a list element.
