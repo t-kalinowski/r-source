@@ -91,6 +91,32 @@ held <- wait(background(retain, list(first = list(ref = e), last = 42L)))
 invisible(gc())
 stopifnot(identical(held$first$ref(), e), identical(held$last(), 42L))
 
+# The outer list computes each branch on demand. Keep the whole branch
+# alive while the callback on the first leaf collects and submits work.
+branches <- threadpolicy::native_lazy_list(1L, function(i) {
+    ref <- new.env(parent = emptyenv())
+    ref$id <- i
+    reg.finalizer(ref, function(e) released <<- TRUE)
+    list(first = i, last = ref)
+})
+submit <- function(value) {
+    if (is.integer(value)) {
+        invisible(gc())
+        stopifnot(!released)
+    }
+    background(identity, value)
+}
+for (depth in 1:2) {
+    released <- FALSE
+    x <- if (depth == 1L) branches else list(branches)
+    jobs <- rapply(x, submit, how = "list")[[rep(1L, depth)]]
+    stopifnot(identical(wait(jobs$first), 1L), identical(wait(jobs$last)$id, 1L))
+    rm(jobs)
+    invisible(gc())
+    thread_poll()
+    stopifnot(released)
+}
+
 # The fixed input name is common to every leaf.
 tree_cost <- function(n) {
     x <- as.list(seq_len(n))

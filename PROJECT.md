@@ -460,6 +460,14 @@ zero at all three sizes. `eapply()` uses the same symbol. The test
 checks all three return modes, edits to a borrowed vector and closures
 that keep individual leaves across worker and session collections.
 
+When a session callback submitted jobs at the leaves of a computed
+list, collecting at the first leaf ran the finalizer of the second.
+An ALTREP list need not retain the branch it returns. `rapply()` now
+uses the same traversal at every depth and protects each branch
+until the recursive call returns. The environment reached the second
+job and was released after dropping both handles. The test covers
+an outer and a nested computed list.
+
 [live-options.R](tests/native-thread/live-options.R) caught a separate
 in-place writer. Passing `.Options` to a queued call exposed later edits
 to its cells. While direct jobs exist, option updates now copy the
@@ -1599,9 +1607,9 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-**Next change.** Check recursive mapping over a list that computes
-each element on demand. A callback that collects or submits a job at
-the first leaf must leave the other leaves available.
+**Next change.** Check the number of visits in `rapply()` replacement
+mode. The shallow copy has already fetched each computed element.
+Avoid computing the original branch again for the callback.
 
 Start each change with a failing public R example. Check which evaluator
 runs the example, including the byte-compiled version. Follow the
@@ -1629,6 +1637,10 @@ together with `PROJECT.md`.
    to check both direct and snapshot evaluation.
 
 ### Current validation
+
+The protected recursive traversal passed all 157 checks. The map
+test passed 12 times at each of JIT levels zero and three, with
+zero errors under Helgrind and Memcheck.
 
 All 157 checks passed. The blocking host test passed 20 times at
 each of JIT levels zero and three. Helgrind and Memcheck each

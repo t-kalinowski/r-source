@@ -317,9 +317,13 @@ static SEXP do_one(SEXP X, SEXP FUN, SEXP classes, SEXP deflt,
 	    names = getAttrib(X, R_NamesSymbol);
 	    if(!isNull(names)) setAttrib(ans, R_NamesSymbol, names);
 	}
-	for(R_xlen_t i = 0; i < n; i++)
-	    SET_VECTOR_ELT(ans, i, do_one(VECTOR_ELT(X, i), FUN, classes,
-					  deflt, replace, rho));
+	for (R_xlen_t i = 0; i < n; i++) {
+	    /* An ALTREP list need not retain its element. Keep the whole
+	       branch reachable while a callback visits one of its leaves. */
+	    SEXP elt = PROTECT(VECTOR_ELT(X, i));
+	    SET_VECTOR_ELT(ans, i, do_one(elt, FUN, classes, deflt, replace, rho));
+	    UNPROTECT(1);
+	}
 	UNPROTECT(1);
 	return ans;
     }
@@ -354,7 +358,7 @@ static SEXP do_one(SEXP X, SEXP FUN, SEXP classes, SEXP deflt,
 
 attribute_hidden SEXP do_rapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
-    SEXP X, FUN, classes, deflt, how, ans;
+    SEXP X, FUN, classes, deflt, how;
 
     checkArity(op, args);
     X = CAR(args); args = CDR(args);
@@ -368,19 +372,7 @@ attribute_hidden SEXP do_rapply(SEXP call, SEXP op, SEXP args, SEXP rho)
     how = CAR(args);
     if(!isString(how)) error(_("invalid '%s' argument"), "how");
     bool replace = strcmp(CHAR(STRING_ELT(how, 0)), "replace") == 0; /* ASCII */
-    R_xlen_t n = xlength(X);
-    if (replace) {
-      PROTECT(ans = shallow_duplicate(X));
-    } else {
-      PROTECT(ans = allocVector(VECSXP, n));
-      SEXP names = getAttrib(X, R_NamesSymbol);
-      if(!isNull(names)) setAttrib(ans, R_NamesSymbol, names);
-    }
-    for(R_xlen_t i = 0; i < n; i++)
-	SET_VECTOR_ELT(ans, i, do_one(VECTOR_ELT(X, i), FUN, classes, deflt,
-				      replace, rho));
-    UNPROTECT(1);
-    return ans;
+    return do_one(X, FUN, classes, deflt, replace, rho);
 }
 
 /**
