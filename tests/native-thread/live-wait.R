@@ -1,4 +1,6 @@
+library(threadpolicy)
 options(threads = 3L, threads.direct = TRUE, warn = 2)
+invisible(compiler::enableJIT(0))
 
 parked <- function(f) {
     while (!resolved(f) && !thread_info(f)[["waiting"]]) thread_poll()
@@ -44,6 +46,68 @@ invisible(gc())
 gate <- TRUE
 stopifnot(identical(wait(last), 42L))
 
+# wait_any uses completion order and keeps the first occurrence of a
+# repeated handle. Selecting a failure must not signal it.
+select_first <- function(x) wait_any(x)
+failed <- background(stop("early failure"))
+stopifnot(wait_any(list(failed)) == 1)
+done <- background(12L)
+stopifnot(identical(wait(done), 12L))
+for (compiled in c(FALSE, TRUE)) {
+    fn <- if (compiled) compiler::cmpfun(select_first) else select_first
+    selected <- background(fn, list(done, failed, failed))
+    stopifnot(is.null(wait(background(fn, list()))), identical(wait(selected), 2))
+    # The base wait_any wrapper itself is compiled in both cases.
+    if (compiled) stopifnot(thread_info(selected)[["bytecode"]] > baseline)
+    else baseline <- thread_info(selected)[["bytecode"]]
+    bad <- tryCatch(wait(background(fn, list(done, 1L))), error = identity)
+    stopifnot(inherits(bad, "thread_error"),
+              grepl("expected a live native thread future", conditionMessage(bad), fixed = TRUE))
+}
+
+# A suspended worker may hold the last reference to a future. Collect
+# its local list and both producer frames together, then release only one.
+one <- two <- FALSE
+slow <- background({ while (!one) {} ; 21L })
+fast <- background({ while (!two) {} ; 42L })
+reader <- background(wait_any(list(slow, fast, fast)))
+parked(reader)
+rm(fast)
+invisible(gc())
+two <- TRUE
+stopifnot(identical(wait(reader), 2), !resolved(slow),
+          thread_info(reader)[["waiting"]] == 0)
+one <- TRUE
+stopifnot(identical(wait(slow), 21L))
+
+# A native caller can replace the element of the original list while
+# the reader is parked. The reader still needs the handle it selected.
+gate <- FALSE
+handles <- list(background({ while (!gate) {} ; 7L }))
+released <- FALSE
+invisible(reg.finalizer(handles[[1L]], function(x) released <<- TRUE))
+reader <- background(select_first, handles)
+parked(reader)
+native_clear_first(handles)
+invisible(gc())
+stopifnot(is.null(handles[[1L]]), !released, !resolved(reader))
+gate <- TRUE
+stopifnot(identical(wait(reader), 1))
+invisible(gc())
+stopifnot(released)
+
+# Cancelling a selection releases the slot. Cancelling a producer
+# completes the selection, without raising that producer's condition.
+gate <- FALSE
+parent <- background({ while (!gate) {} ; 10L })
+drop <- background(wait_any(list(parent)))
+keep <- background(wait_any(list(parent)))
+parked(drop)
+parked(keep)
+stopifnot(cancel(drop), inherits(tryCatch(wait(drop), error = identity), "thread_cancelled"),
+          !resolved(parent), !resolved(keep), cancel(parent),
+          identical(wait(keep), 1))
+
 # Cancelling one waiter must not cancel its producer or a sibling.
 gate <- FALSE
 parent <- background({ while (!gate) {} ; stop("producer failed") })
@@ -69,7 +133,28 @@ for (f in list(older, newer)) {
     stopifnot(inherits(err, "thread_error"), grepl("unresolved", conditionMessage(err)))
 }
 
+# One earlier producer is sufficient for progress. A queued member
+# that is cancelled first can still win the selection.
+options(threads = 2L)
+start <- gate <- FALSE
+producer <- background({ while (!gate) {} ; 5L })
+reader <- background({ while (!start) {} ; wait_any(list(producer, queued)) })
+queued <- background(99L)
+start <- TRUE
+parked(reader)
+stopifnot(thread_status(queued) == "queued", cancel(queued),
+          identical(wait(reader), 2), !resolved(producer))
+gate <- TRUE
+stopifnot(identical(wait(producer), 5L))
+
 options(threads = 1L)
+gate <- FALSE
+reader <- background({ while (!gate) {} ; wait_any(list(later)) })
+later <- background(3L)
+gate <- TRUE
+err <- tryCatch(wait(reader), error = identity)
+stopifnot(inherits(err, "thread_error"), grepl("unresolved", conditionMessage(err)),
+          identical(wait(later), 3L))
 a <- background(15L)
 b <- background(27L)
 stopifnot(identical(wait(background(wait(a) + wait(b))), 42L),

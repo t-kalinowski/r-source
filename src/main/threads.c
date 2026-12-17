@@ -184,7 +184,7 @@ static void future_finalizer(SEXP);
    for GC, or waiting for a session operation. Only the first counts as
    a reader. Never hold pool_mutex over a call into the R evaluator. */
 attribute_hidden int R_live_jobs;
-static int live_readers, servicing, pause_depth;
+static int live_readers, servicing, pause_depth, any_waiters;
 static int joint_required;
 static size_t young_collections, joint_collections;
 static RLivePause pause_reason;
@@ -416,6 +416,7 @@ static void finish_task_locked(RTTask *first, RTState state)
         for (RTWatch *w = task->watches; w; w = w->sibling)
             ready_watch_locked(w);
     }
+    if (any_waiters) pthread_cond_broadcast(&live_wake);
     dispatch_locked();
     pthread_cond_signal(&main_wake);
 }
@@ -681,20 +682,22 @@ static void finish_request(RLiveJob *job)
     pthread_mutex_unlock(&pool_mutex);
 }
 
-/* Called on the session thread while the caller is parked. A running
-   producer must already have its own slot and precede the caller in
-   start order. Every chain therefore ends at a runnable producer or
-   at publication. Never occupy a slot waiting for a queued task. */
+/* Every chain must lead to a runnable producer or to publication.
+   A queued task may need the very slot held by the caller. */
+static int can_wait_locked(RTWorker *worker, RTTask *target)
+{
+    return target->live && (target->state == RT_PUBLISHING ||
+        (target->state == RT_RUNNING && target->worker->started < worker->started));
+}
+
 static int defer_wait(RLiveJob *job)
 {
     RTTask *target = R_thread_future(job->env);
-    if (!target || !target->live) return 0;
+    if (!target) return 0;
     RTTask *caller = job->task;
     RTWorker *worker = caller->worker;
     pthread_mutex_lock(&pool_mutex);
-    int defer = !atomic_load(&caller->cancel) &&
-        (target->state == RT_PUBLISHING ||
-         (target->state == RT_RUNNING && target->worker->started < worker->started));
+    int defer = !atomic_load(&caller->cancel) && can_wait_locked(worker, target);
     if (defer) {
         worker->waiting_for = target;
         worker->waiter = job;
@@ -728,11 +731,14 @@ attribute_hidden void R_live_service(void)
     servicing = 0;
 }
 
-static void park_locked(RLiveJob *job)
+/* A selector rechecks its list only after a new completion. All
+   parked readers, including cancelled ones, must wait out a GC. */
+static void park_locked(RLiveJob *job, int any)
 {
+    unsigned long before = completed_sequence;
     --live_readers;
     pthread_cond_signal(&main_wake);
-    while (job->pending || live_paused)
+    while (live_paused || (job->pending && (!any || before == completed_sequence)))
         pthread_cond_wait(&live_wake, &pool_mutex);
     ++live_readers;
 }
@@ -755,7 +761,7 @@ attribute_hidden void R_live_request(RLiveJob *job)
         if (job->map && job->mode == LIVE_PROMISE)
             job->pending = LIVE_MAP_DOT;
         else enqueue_request_locked(job);
-        park_locked(job);
+        park_locked(job, 0);
         double elapsed = R_live_time() - start;
         if (!job->requests++) job->first_request_seconds = elapsed;
         job->request_seconds += elapsed;
@@ -768,7 +774,7 @@ attribute_hidden int R_live_cancelled(RLiveJob *job)
     RTTask *task = job->task;
     if (atomic_load_explicit(&live_paused, memory_order_relaxed)) {
         pthread_mutex_lock(&pool_mutex);
-        if (live_paused) park_locked(job);
+        if (live_paused) park_locked(job, 0);
         pthread_mutex_unlock(&pool_mutex);
     }
     return atomic_load(&task->cancel);
@@ -1945,6 +1951,45 @@ static void release_map_dot(void *data)
     finish_request(job);
 }
 
+static R_xlen_t first_completed_locked(RTTask **tasks, R_xlen_t n, RLiveJob **dot)
+{
+    R_xlen_t first = -1;
+    for (R_xlen_t i = 0; i < n; ++i) {
+        if (terminal(tasks[i]->state) &&
+            (first < 0 || tasks[i]->sequence < tasks[first]->sequence))
+            first = i;
+        if (dot && tasks[i]->live && tasks[i]->live->pending == LIVE_MAP_DOT)
+            *dot = tasks[i]->live;
+    }
+    return first;
+}
+
+/* A worker needs only the index, never the producers' R results. At
+   least one earlier producer must be able to finish independently.
+   Once parked, any member of the list can win, including cancellation. */
+attribute_hidden R_xlen_t R_live_wait_any(RLiveJob *job, RTTask **tasks, R_xlen_t n)
+{
+    RTTask *caller = job->task;
+    pthread_mutex_lock(&pool_mutex);
+    R_xlen_t first = first_completed_locked(tasks, n, NULL);
+    if (first < 0 && !atomic_load(&caller->cancel)) {
+        for (R_xlen_t i = 0; i < n; ++i) {
+            if (!can_wait_locked(caller->worker, tasks[i])) continue;
+            job->pending = LIVE_RESULT;
+            ++any_waiters;
+            do {
+                park_locked(job, 1);
+                first = first_completed_locked(tasks, n, NULL);
+            } while (first < 0 && job->pending);
+            --any_waiters;
+            job->pending = LIVE_IDLE;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&pool_mutex);
+    return first;
+}
+
 SEXP attribute_hidden do_thread_wait_any(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
@@ -1958,18 +2003,9 @@ SEXP attribute_hidden do_thread_wait_any(SEXP call, SEXP op, SEXP args, SEXP rho
     for (R_xlen_t i = 0; i < n; ++i)
         tasks[i] = future_task(VECTOR_ELT(futures, i));
     for (;;) {
-        R_xlen_t found = -1;
         RLiveJob *dot = NULL;
-        unsigned long sequence = ULONG_MAX;
         pthread_mutex_lock(&pool_mutex);
-        for (R_xlen_t i = 0; i < n; ++i) {
-            if (terminal(tasks[i]->state) && tasks[i]->sequence < sequence) {
-                found = i;
-                sequence = tasks[i]->sequence;
-            }
-            if (tasks[i]->live && tasks[i]->live->pending == LIVE_MAP_DOT)
-                dot = tasks[i]->live;
-        }
+        R_xlen_t found = first_completed_locked(tasks, n, &dot);
         if (found >= 0) {
             pthread_mutex_unlock(&pool_mutex);
             reap_main();

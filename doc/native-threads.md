@@ -147,9 +147,15 @@ inspect a future with `resolved()` and `thread_status()` or read a
 published direct result with `wait()`. A worker can also wait for
 an earlier running direct producer or a result awaiting publication.
 It holds its slot until it resumes. `thread_info(f)[["waiting"]]` is
-1 while `f` is parked on another future. Waiting on a queued job,
+1 while `f` is parked in `wait()` or `wait_any()`. Calling `wait()` on a queued job,
 the current job or a later running job fails. With `then()` the
 continuation uses a slot only once its input is ready.
+
+In a direct worker, `wait_any(list(a, b))` returns the position of the
+first future to finish, including failure or cancellation. If both are
+unfinished, at least one must be an earlier running direct job or a
+direct result awaiting publication. Either can finish first. Selection
+leaves values, warnings and errors for `wait()`.
 
 **Snapshot jobs.** Each future in the captured graph is a dependency, including a reference
 inside a closure, list or conditional branch. All must succeed before the

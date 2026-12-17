@@ -1302,15 +1302,25 @@ that want isolation. Never switch execution models on an error.
   While parked, the reader holds its slot and contributes roots to a
   joint GC. It does no polling. The session requeues its request at
   publication or unlinks it on cancellation. Running waits strictly
-  decrease in start order, so one producer can always run. Reject waits
-  on queued or later running jobs. Use `then` to avoid occupying a slot.
+  decrease in start order, so one producer can always run. Reject
+  `wait()` on queued or later running jobs. Use `then` to avoid occupying a slot.
   A snapshot needs one session wait first for reconstruction and warning
   delivery. Snapshot expressions retain their scheduler edges.
+* **Selecting a future.** A direct worker can call `wait_any()` on a
+  list. The worker and session use the same completion order, including
+  errors and cancellation. The first occurrence of a repeated handle
+  wins. If none has completed, at least one must satisfy the progress
+  rule for `wait()`. Any member can then finish first. Park the reader
+  with its own list of handles so a native writer can replace elements
+  of the original list. Check the list again only when the completion
+  sequence changes. Selecting an index leaves the results untouched.
   [live-wait.R](tests/native-thread/live-wait.R) exercises a two-input
   expression, a chain retained only by suspended frames, sibling
-  cancellation and cycle rejection. It passed 80 times and under both
-  detectors. The shutdown test exits from a native callback with one
-  producer and one parked reader.
+  cancellation and cycle rejection. The direct evaluator first rejected
+  `threadWaitAny`. The expanded test passed 80 times with interpreted
+  and compiled callers. Memcheck and Helgrind reported zero errors.
+  The shutdown test exits from a native callback with one producer
+  and readers parked in both `wait()` and `wait_any()`.
 * **Completion.** Direct jobs now enter a FIFO in `RT_PUBLISHING` on
   worker exit or queued cancellation. The session adopts or drops the
   heap and releases the call before `finish_task_locked` signals readiness,
@@ -1319,6 +1329,8 @@ that want isolation. Never switch execution models on an error.
   wakes it for requests and handoffs. [live-completion.R](tests/native-thread/live-completion.R)
   holds publication at a replacement callback, waits for the next task
   to start, then checks readiness before and after a session poll.
+  The session and direct worker selected the same cancelled snapshot
+  ahead of two unpublished direct jobs in 19 runs.
 
 ### The event loop has to service requests too
 
@@ -1376,9 +1388,9 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-**Next change.** Let a direct worker use `wait_any()` to select the
-first completed future in a list. Keep the session's completion order
-and the progress rule for [dynamic waits](#one-scheduler-for-the-r-api).
+**Next change.** Run the descriptor and event set tests with both
+evaluators. A direct expression retains its enclosing frame. Check
+which references that frame keeps when the host drops its event set.
 
 Start each change with a failing public R example. Check which evaluator
 runs the example, including the byte-compiled version. Follow the
@@ -1408,7 +1420,8 @@ together with `PROJECT.md`.
 ### Current validation
 
 The [native-thread suite](tests/native-thread/run.sh) passed 148 checks
-after the loop change. Empty polling loops in `live-access.R` could
+after the loop change and again with direct `wait_any()`. Empty polling
+loops in `live-access.R` could
 starve either thread under Memcheck. Queue the reader behind a job
 that requests status from the session. The revised test passed 12
 times. Memcheck and Helgrind reported zero errors for it and

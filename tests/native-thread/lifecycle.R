@@ -83,12 +83,16 @@ if (scenario == "environment") {
     quit(save = "no", status = 0L, runLast = FALSE)
 } else if (scenario == "live_shutdown") {
     library(threadpolicy)
+    options(threads = 3L)
     spin <- function() repeat {}
     future <- background(spin)
     while (thread_status(future) == "queued") {}
     reader <- background(function(f) wait(f), future)
     while (!resolved(reader) && !thread_info(reader)[["waiting"]]) thread_poll()
     stopifnot(thread_info(reader)[["waiting"]] == 1)
+    selector <- background(function(f) wait_any(f), list(reader, future))
+    while (!resolved(selector) && !thread_info(selector)[["waiting"]]) thread_poll()
+    stopifnot(thread_info(selector)[["waiting"]] == 1)
     native_callback(function() {
         cat("PASS live_shutdown\n")
         quit(save = "no", status = 0L, runLast = FALSE)

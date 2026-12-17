@@ -37,7 +37,8 @@ static const CCODE worker_primitives[] =
     do_subassign3, do_is, do_isna, do_isfinite, do_makevector, do_newenv,
     do_envir, do_stop, do_dotsLength, do_dotsNames, do_dotsElt, do_lapply,
     do_isvector, do_typeof, do_inherits, do_asatomic, do_islistfactor,
-    do_unlist, do_paste, do_sprintf, do_gettext, do_thread_wait, do_thread_status, do_names,
+    do_unlist, do_paste, do_sprintf, do_gettext, do_names,
+    do_thread_wait, do_thread_wait_any, do_thread_status,
     do_format, do_formatinfo, do_nchar, do_diag, do_isnan, do_isinfinite, do_lapack,
     do_substr, do_substrgets, do_startsWith, do_tolower, do_chartr,
     do_strtoi, do_strtrim, do_strrep,
@@ -76,6 +77,7 @@ static const CCODE worker_primitives[] =
 
 #ifdef R_LIVE_HEAP
 #include "RBufferUtils.h"
+#include <Rthreadbridge.h>
 #include <pthread.h>
 #include <math.h>
 #include <errno.h>
@@ -376,6 +378,31 @@ attribute_hidden SEXP do_thread_wait(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
     return inspect_future(CAR(args), LIVE_WAIT);
+}
+
+attribute_hidden SEXP do_thread_wait_any(SEXP call, SEXP op, SEXP args, SEXP rho)
+{
+    checkArity(op, args);
+    SEXP futures = CAR(args);
+    if (TYPEOF(futures) != VECSXP) error("'futures' must be a list");
+    R_xlen_t n = XLENGTH(futures);
+    if (!n) return R_NilValue;
+    /* A native call can replace elements of the original list while we
+       are parked. Keep the selected handles on the worker's own heap. */
+    SEXP held = PROTECT(allocVector(VECSXP, n));
+    RTTask **tasks = (RTTask **) R_alloc(n, sizeof(*tasks));
+    for (R_xlen_t i = 0; i < n; i++) {
+        SEXP future = VECTOR_ELT(futures, i);
+        tasks[i] = R_LIVE_FOREIGN(future) ? R_thread_future(future) : NULL;
+        if (!tasks[i]) R_live_fail("expected a live native thread future");
+        SET_VECTOR_ELT(held, i, future);
+    }
+    R_xlen_t first = R_live_wait_any(R_live->job, tasks, n);
+    R_live_checkpoint();
+    UNPROTECT(1);
+    if (first < 0)
+        R_live_fail("unresolved futures require an earlier running direct job, use then()");
+    return ScalarReal((double) first + 1);
 }
 
 attribute_hidden SEXP do_thread_status(SEXP call, SEXP op, SEXP args, SEXP rho)

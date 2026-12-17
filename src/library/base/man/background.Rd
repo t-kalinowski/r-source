@@ -156,10 +156,16 @@ an earlier running direct job or a result awaiting publication.
 This occupies one worker until the result is published. For example,
 after submitting two direct calls, a direct expression can combine
 their values with \code{background(wait(a) + wait(b))}.
-Waiting on a queued job, the current job or a later running job fails.
+Calling \code{wait} on a queued job, the current job or a later
+running job fails.
 Use \code{then} to schedule work after another job without occupying
 a worker. For a snapshot result,
 call \code{wait} in the session first to reconstruct it and deliver warnings.
+
+A direct worker can use \code{wait_any} to select a completed future.
+If all are unfinished, at least one must be an earlier running direct
+job or a direct result awaiting publication. Any member can then finish
+first. Selection leaves the value, warnings and errors for \code{wait}.
 
 At one thread, \code{mtlapply} uses the ordinary \code{lapply} evaluator on
 the calling thread, including its side effects. At higher settings it
@@ -310,7 +316,8 @@ remain available to the first caller-side wait on each original future.
 \code{resolved} returns whether the future is terminal, and \code{cancel}
 returns whether a request was accepted for a nonterminal future.
 \code{wait_any} returns the one-based position of the earliest completed future
-in the supplied list, or \code{NULL} for an empty list.
+in the supplied list, or \code{NULL} for an empty list. Failed and cancelled
+futures count as completed. A repeated future uses its first position.
 \code{mtlapply} returns an ordered list with input names preserved.
 \code{thread_events} returns a list containing the borrowed descriptor
 \code{fd} and functions \code{add}, \code{poll} and \code{pending}.
@@ -342,7 +349,7 @@ Per-future totals can count the same buffer
 in more than one job.
 
 For a direct invocation, \code{direct} is 1. \code{waiting} is 1
-while the worker is suspended on a future. \code{lookups}
+while the worker is suspended in \code{wait} or \code{wait_any}. \code{lookups}
 counts requests to resolve bindings in session environments. Local reads
 and cache hits require no such request. \code{peak_roots} counts the most
 distinct session objects handed to a job as lookup results or cache keys

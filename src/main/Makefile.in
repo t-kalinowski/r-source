@@ -140,7 +140,8 @@ ifneq (,$(WORKER_OBJECTS))
 LIVE_HEADERS = $(top_srcdir)/src/include/Defn.h \
   $(top_srcdir)/src/include/Print.h \
   $(top_srcdir)/src/include/Rlive.h $(top_srcdir)/src/include/Rlivecontext.h \
-  $(top_srcdir)/src/include/Rinlinedfuns.h $(top_srcdir)/src/include/Rthread.h
+  $(top_srcdir)/src/include/Rinlinedfuns.h $(top_srcdir)/src/include/Rthread.h \
+  $(top_srcdir)/src/include/Rthreadbridge.h
 $(SOURCES_C:.c=.o): $(LIVE_HEADERS)
 qsort.o qsort.worker.o: $(srcdir)/qsort-body.c
 split.o split.worker.o: $(srcdir)/split-incl.c
