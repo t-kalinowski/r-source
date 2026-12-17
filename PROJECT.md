@@ -424,6 +424,17 @@ binding. The test also returns a locked environment with an active
 counter and a delayed value, then uses both after collection in the
 session. Helgrind and Memcheck passed.
 
+**Mapping environments.** An `eapply()` callback that replaced one
+binding could relabel the results. Read the names and values before
+calling the function. Direct workers now support `eapply()` and
+`as.list()` on environments. Only the owner traverses shared frames.
+It filters hidden names before reading bindings. The tests check
+private edits, shared references, both frame layouts, empty frames,
+and rejection of active bindings and unforced user promises.
+[live-generations.R](tests/native-thread/live-generations.R) parks
+the first callback, removes both original bindings and runs a young
+and a joint collection. The worker still returns both names and values.
+
 [live-options.R](tests/native-thread/live-options.R) caught a separate
 in-place writer. Passing `.Options` to a queued call exposed later edits
 to its cells. While direct jobs exist, option updates now copy the
@@ -1532,10 +1543,10 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-**Next change.** Check `eapply()` in a direct job. Support private
-frames and have the session read shared frames under the normal
-binding rules. Keep each name with the value it described when a
-callback edits the original environment.
+**Next change.** Read the selected bindings of a shared frame in one
+session operation. With 512 bindings the direct `as.list()` job made
+1,035 requests and `eapply()` made 1,032. Keep the ordinary lookup
+rules and test the number of requests and roots as the frame grows.
 
 Start each change with a failing public R example. Check which evaluator
 runs the example, including the byte-compiled version. Follow the
@@ -1563,6 +1574,10 @@ together with `PROJECT.md`.
    to check both direct and snapshot evaluation.
 
 ### Current validation
+
+All 156 checks passed with direct environment mapping. The environment
+and generation tests each passed 16 times. Helgrind and Memcheck
+reported zero errors on both tests and the concurrent evaluation test.
 
 After installing fixed apply symbols at `9b363fda48`, all 156 checks
 and upstream `make check` passed with the existing `grid.Rnw` note.

@@ -101,4 +101,60 @@ for (i in 1:12) {
               e$saved == i + 1L, e$count == 42L, e$first == e$saved,
               environmentIsLocked(e), bindingIsLocked("count", e))
 }
-cat("Dynamic lookup, existence checks and private frame changes passed\n")
+
+# eapply takes the values before calling FUN. A change to the original
+# frame in FUN must leave those values paired with their original names.
+rename <- function() {
+    frame <- new.env(hash = FALSE, parent = emptyenv())
+    frame$a <- 1L
+    frame$b <- 2L
+    eapply(frame, function(x) {
+        if (x == 2L) {
+            rm(a, envir = frame)
+            frame$c <- 3L
+        }
+        x
+    })
+}
+for (fn in list(rename, compiler::cmpfun(rename))) {
+    expected <- list(b = 2L, a = 1L)
+    stopifnot(identical(fn(), expected), identical(wait(background(fn)), expected))
+}
+
+# Shared frames can contain references, hidden names and NULL. Default
+# enumeration must skip hidden bindings before trying to read them.
+enumerate <- function(x) {
+    list(eapply(x, identity), eapply(x, list, tag = 1L, USE.NAMES = FALSE),
+         eapply(x, identity, all.names = TRUE),
+         as.list(x), as.list(x, all.names = TRUE, sorted = TRUE))
+}
+for (hash in c(FALSE, TRUE)) {
+    frame <- new.env(hash = hash, parent = emptyenv())
+    stopifnot(identical(wait(background(enumerate, frame)), enumerate(frame)))
+    frame$z <- scope
+    frame$.private <- 7L
+    frame$a <- NULL
+    frame$b <- 1:4
+    for (fn in list(enumerate, compiler::cmpfun(enumerate))) {
+        expected <- fn(frame)
+        jobs <- lapply(1:6, function(i) background(fn, frame))
+        invisible(gc())
+        for (job in jobs) stopifnot(identical(wait(job), expected))
+    }
+}
+for (kind in c("active", "promise")) {
+    frame <- new.env(parent = emptyenv())
+    frame$a <- 1L
+    if (kind == "active")
+        makeActiveBinding(".hidden", function() {called <<- TRUE; 2L}, frame)
+    else delayedAssign(".hidden", {called <<- TRUE; 2L}, assign.env = frame)
+    stopifnot(identical(wait(background(eapply(frame, identity))), list(a = 1L)),
+              identical(wait(background(as.list(frame))), list(a = 1L)))
+    for (job in list(background(eapply(frame, identity, all.names = TRUE)),
+                     background(as.list(frame, all.names = TRUE)))) {
+        problem <- tryCatch(wait(job), error = identity)
+        stopifnot(inherits(problem, "thread_error"), !called,
+                  grepl(kind, conditionMessage(problem), fixed = TRUE))
+    }
+}
+cat("Dynamic lookup, private frame changes and environment mapping passed\n")

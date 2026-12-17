@@ -156,6 +156,13 @@ keeps that result alive if the caller drops the parent handle. If the
 result is an environment containing the future, R can collect the
 cycle once there are no other references or pending consumers.
 
+Direct workers support `eapply()` and `as.list()` on environments.
+The session selects the names in a shared frame and resolves their
+values under the ordinary lookup rules. Hidden bindings are skipped
+by default. A selected active binding or unforced user promise in
+a shared frame raises a worker error. The names and values are in
+place before `eapply()` calls the function.
+
 Both the session and a direct worker keep the handles read from the
 input list until `wait_any()` returns. Positions still refer to those
 handles if a native callback later replaces a list element.

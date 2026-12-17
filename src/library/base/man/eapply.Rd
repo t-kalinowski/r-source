@@ -27,6 +27,9 @@ eapply(env, FUN, \dots, all.names = FALSE, USE.NAMES = TRUE)
   can request that all named objects are used (normally names that begin
   with a dot are not).  The output is not sorted and no enclosing
   environments are searched.
+  The function reads the values and their names before calling
+  \code{FUN}. Changes to the environment made by \code{FUN} do not
+  change the names of the results.
 }
 \value{
   A named (unless \code{USE.NAMES = FALSE}) list.  Note that the order of

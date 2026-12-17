@@ -1171,7 +1171,7 @@ attribute_hidden void R_live_resolve(void *data)
             return;
         }
         value = job->mode == LIVE_FRAME_SIZE ? ScalarReal((double) xlength(job->env)) :
-            R_lsInternal3(job->env, TRUE, FALSE);
+            R_lsInternal3(job->env, symbol == R_TrueValue, FALSE);
     }
     else if (job->mode == LIVE_S4)
         value = IS_S4_OBJECT(job->env) ? R_TrueValue : R_FalseValue;
@@ -3656,9 +3656,9 @@ SEXP R_lsInternal3(SEXP env, Rboolean all, Rboolean sorted)
 {
 #ifdef R_LIVE_HEAP
     if (R_LIVE_FOREIGN(env)) {
-        if (TYPEOF(env) != ENVSXP || !all || sorted)
+        if (TYPEOF(env) != ENVSXP || sorted)
             R_live_fail("unsupported shared frame enumeration");
-        return R_live_lookup(env, R_NilValue, LIVE_FRAME_NAMES);
+        return R_live_lookup(env, all ? R_TrueValue : R_FalseValue, LIVE_FRAME_NAMES);
     }
 #endif
     if(IS_USER_DATABASE(env)) {
@@ -3718,6 +3718,43 @@ SEXP R_envSymbols(SEXP env)
     return val;			 
 }
 
+/* A shared frame can change between requests. Ask the session to
+   resolve each of its bindings by name under the usual lookup rules. */
+static SEXP environmentValues(SEXP env, int all, SEXP names)
+{
+    int n;
+    if (names != R_NilValue)
+	n = LENGTH(names);
+    else if (env == R_BaseEnv || env == R_BaseNamespace)
+	n = BuiltinSize(all, 0);
+    else if (HASHTAB(env) != R_NilValue)
+	n = HashTableSize(HASHTAB(env), all);
+    else
+	n = FrameSize(FRAME(env), all);
+
+    SEXP values = PROTECT(allocVector(VECSXP, n));
+    int k = 0;
+#ifdef R_LIVE_HEAP
+    if (R_LIVE_FOREIGN(env)) {
+	for (int i = 0; i < n; i++) {
+	    SEXP key = installTrChar(STRING_ELT(names, i));
+	    SEXP value = R_findVarInFrame(env, key);
+	    if (value == R_UnboundValue)
+		error(_("object '%s' not found"), CHAR(PRINTNAME(key)));
+	    SET_VECTOR_ELT(values, i, value);
+	}
+    } else
+#endif
+    if (env == R_BaseEnv || env == R_BaseNamespace)
+	BuiltinValues(all, 0, values, &k);
+    else if (HASHTAB(env) != R_NilValue)
+	HashTableValues(HASHTAB(env), all, values, &k);
+    else
+	FrameValues(FRAME(env), all, values, &k);
+    UNPROTECT(1);
+    return values;
+}
+
 /* transform an environment into a named list: as.list.environment(.) */
 
 attribute_hidden SEXP do_env2list(SEXP call, SEXP op, SEXP args, SEXP rho)
@@ -3745,32 +3782,9 @@ attribute_hidden SEXP do_env2list(SEXP call, SEXP op, SEXP args, SEXP rho)
     int sort_nms = asLogical(CADDR(args)); /* sorted = TRUE/FALSE */
     if (sort_nms == NA_LOGICAL) sort_nms = 0;
 
-    // k := length(env) = envxlength(env) :
-    if (env == R_BaseEnv || env == R_BaseNamespace)
-	k = BuiltinSize(all, 0);
-    else if (HASHTAB(env) != R_NilValue)
-	k = HashTableSize(HASHTAB(env), all);
-    else
-	k = FrameSize(FRAME(env), all);
-
-    PROTECT(names = allocVector(STRSXP, k));
-    PROTECT(ans = allocVector(VECSXP, k));
-
-    k = 0;
-    if (env == R_BaseEnv || env == R_BaseNamespace)
-	BuiltinValues(all, 0, ans, &k);
-    else if (HASHTAB(env) != R_NilValue)
-	HashTableValues(HASHTAB(env), all, ans, &k);
-    else
-	FrameValues(FRAME(env), all, ans, &k);
-
-    k = 0;
-    if (env == R_BaseEnv || env == R_BaseNamespace)
-	BuiltinNames(all, 0, names, &k);
-    else if (HASHTAB(env) != R_NilValue)
-	HashTableNames(HASHTAB(env), all, names, &k);
-    else
-	FrameNames(FRAME(env), all, names, &k);
+    PROTECT(names = R_lsInternal3(env, all, FALSE));
+    PROTECT(ans = environmentValues(env, all, names));
+    k = LENGTH(names);
 
     if(k == 0) { // no sorting, keep NULL names
 	UNPROTECT(2);
@@ -3809,7 +3823,7 @@ attribute_hidden SEXP do_env2list(SEXP call, SEXP op, SEXP args, SEXP rho)
 attribute_hidden SEXP do_eapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     SEXP env, ans, R_fcall, FUN, tmp, tmp2, ind;
-    int i, k, k2;
+    int i;
     int /* boolean */ all, useNms;
 
     checkArity(op, args);
@@ -3834,23 +3848,15 @@ attribute_hidden SEXP do_eapply(SEXP call, SEXP op, SEXP args, SEXP rho)
     UNPROTECT(1);
     if (useNms == NA_LOGICAL) useNms = 0;
 
-    if (env == R_BaseEnv || env == R_BaseNamespace)
-	k = BuiltinSize(all, 0);
-    else if (HASHTAB(env) != R_NilValue)
-	k = HashTableSize(HASHTAB(env), all);
-    else
-	k = FrameSize(FRAME(env), all);
-
-    PROTECT(ans  = allocVector(VECSXP, k));
-    PROTECT(tmp2 = allocVector(VECSXP, k));
-
-    k2 = 0;
-    if (env == R_BaseEnv || env == R_BaseNamespace)
-	BuiltinValues(all, 0, tmp2, &k2);
-    else if (HASHTAB(env) != R_NilValue)
-	HashTableValues(HASHTAB(env), all, tmp2, &k2);
-    else
-	FrameValues(FRAME(env), all, tmp2, &k2);
+    /* FUN may change the environment after we have read its values. */
+    bool needNames = useNms;
+#ifdef R_LIVE_HEAP
+    needNames = needNames || R_LIVE_FOREIGN(env);
+#endif
+    SEXP names = PROTECT(needNames ? R_lsInternal3(env, all, FALSE) : R_NilValue);
+    PROTECT(tmp2 = environmentValues(env, all, names));
+    int n = LENGTH(tmp2);
+    PROTECT(ans = allocVector(VECSXP, n));
 
     SEXP Xsym = install("X");
     SEXP isym = R_ApplyIndexSymbol;
@@ -3865,7 +3871,7 @@ attribute_hidden SEXP do_eapply(SEXP call, SEXP op, SEXP args, SEXP rho)
     defineVar(Xsym, tmp2, rho);
     INCREMENT_NAMED(tmp2);
 
-    for(i = 0; i < k2; i++) {
+    for(i = 0; i < n; i++) {
 	/* FUN may have retained the previous subscript. */
 	if (!i || MAYBE_SHARED(ind)) {
 	    REPROTECT(ind = ScalarInteger(i + 1), pidx);
@@ -3878,21 +3884,8 @@ attribute_hidden SEXP do_eapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 	SET_VECTOR_ELT(ans, i, tmp);
     }
 
-    if (useNms) {
-	SEXP names;
-	PROTECT(names = allocVector(STRSXP, k));
-	k = 0;
-	if (env == R_BaseEnv || env == R_BaseNamespace)
-	    BuiltinNames(all, 0, names, &k);
-	else if(HASHTAB(env) != R_NilValue)
-	    HashTableNames(HASHTAB(env), all, names, &k);
-	else
-	    FrameNames(FRAME(env), all, names, &k);
-
-	setAttrib(ans, R_NamesSymbol, names);
-	UNPROTECT(1);
-    }
-    UNPROTECT(6);
+    if (useNms) setAttrib(ans, R_NamesSymbol, names);
+    UNPROTECT(7);
     return(ans);
 }
 

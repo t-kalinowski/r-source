@@ -85,4 +85,24 @@ for (i in 1:8) {
 gate <- TRUE
 stopifnot(thread_info()$young_collections > before$young_collections,
           identical(wait(job), expected), !any(expected))
+
+# eapply has read both bindings when its first callback parks. Keep the
+# values and their names across collections after removing the bindings.
+gate <- FALSE
+producer <- background({ while (!gate) {} })
+while (thread_status(producer) == "queued") thread_poll()
+frame <- new.env(hash = FALSE, parent = emptyenv())
+frame$a <- rep(3.5, 65536L)
+frame$b <- list(42L)
+reader <- background(eapply(frame, function(x) { wait(producer); x }))
+while (!resolved(reader) && !thread_info(reader)[["waiting"]]) thread_poll()
+stopifnot(thread_info(reader)[["waiting"]] == 1)
+rm(a, b, envir = frame)
+before <- thread_info()
+invisible(gc(full = FALSE))
+invisible(gc())
+gate <- TRUE
+stopifnot(thread_info()$young_collections > before$young_collections,
+          thread_info()$joint_collections > before$joint_collections,
+          identical(wait(reader), list(b = list(42L), a = rep(3.5, 65536L))))
 cat("Young session collections, promotion and joint collection after native writes passed\n")
