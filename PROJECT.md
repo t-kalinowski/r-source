@@ -1345,6 +1345,15 @@ native frame. Helgrind reported zero errors. See the
 [host contract](tests/native-thread/integration/README.md) and
 [later 1.4.8 patch](tests/native-thread/integration/later.patch).
 
+The same host can collect before each return to R. A worker calls
+`fun(payload)` with `list` supplied as `fun`. After answering the one
+shared lookup, the session drops the binding and collects while the
+worker is still parked. On the next wakeup the session collects before
+adopting the list. Both the pending reply and the finished list kept
+the environment alive. Its finalizer ran after dropping the list and
+the future. The interpreted and compiled cases passed 15 times and
+under Memcheck and Helgrind.
+
 The [blocking test](tests/native-thread/integration/direct-loop.R) timed
 out with stock later even with both descriptors watched. It passed
 three times with the patch built by stock R. One instrumented run
@@ -1367,10 +1376,9 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-**Next change.** Check that session garbage collection retains the
-values a worker needs while it waits for a request and while its
-finished result awaits adoption. Use the [host wait](tests/native-thread/live-idle.R)
-to put a collection at each handoff.
+**Next change.** Let a direct worker use `wait_any()` to select the
+first completed future in a list. Keep the session's completion order
+and the progress rule for [dynamic waits](#one-scheduler-for-the-r-api).
 
 Start each change with a failing public R example. Check which evaluator
 runs the example, including the byte-compiled version. Follow the
@@ -1389,9 +1397,7 @@ together with `PROJECT.md`.
 2. **Concurrent evaluation.** Run [live-concurrent.R](tests/native-thread/live-concurrent.R)
    under Helgrind to check for races on [object header fields](#header-access),
    shared flags and writable C statics when workers evaluate the same closure.
-3. **Garbage collection.** Exercise [joint tracing](#collect-at-the-owner)
-   while the session handles a worker request and before it adopts a
-   finished result. For each new shared read, check that a young
+3. **Garbage collection.** For each new shared read, check that a young
    collection keeps the value alive while the worker holds it. See
    [live-generations.R](tests/native-thread/live-generations.R).
 4. **Scheduling.** Continue the [scheduler migration](#one-scheduler-for-the-r-api)
@@ -1406,7 +1412,8 @@ after the loop change. Empty polling loops in `live-access.R` could
 starve either thread under Memcheck. Queue the reader behind a job
 that requests status from the session. The revised test passed 12
 times. Memcheck and Helgrind reported zero errors for it and
-[live-concurrent.R](tests/native-thread/live-concurrent.R).
+[live-concurrent.R](tests/native-thread/live-concurrent.R). Upstream
+`make check` passed at `b5f7b32eee` with the existing `grid.Rnw` note.
 
 The expression and map
 tests failed on the old default for a late read and environment identity.

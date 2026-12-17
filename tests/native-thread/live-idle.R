@@ -15,6 +15,44 @@ job <- native_idle(fd, function() {
 thread_poll()
 stopifnot(identical(wait(job), 42L), thread_info(job)[["lookups"]] > 0)
 
+# The only shared lookup is the argument to a locally supplied builtin.
+# Drop the binding after answering it, while the worker is still parked.
+# The next wakeup carries a private list containing that same environment.
+pack <- function(fun) fun(payload)
+for (compiled in c(FALSE, TRUE)) {
+    fn <- if (compiled) compiler::cmpfun(pack) else pack
+    finalized <- FALSE
+    payload <- new.env(parent = emptyenv())
+    payload$id <- 42L
+    reg.finalizer(payload, function(e) finalized <<- TRUE)
+    before <- thread_info()$joint_collections
+    hosted <- native_idle(fd, function() {
+        job <<- background(fn, list)
+        thread_poll()
+        job
+    }, function() {
+        thread_poll()
+        if (resolved(job)) return(TRUE)
+        stopifnot(thread_info(job)[["lookups"]] == 1, !is.null(payload))
+        payload <<- NULL
+        invisible(gc())
+        stopifnot(!finalized)
+        FALSE
+    }, collect = TRUE)
+    result <- wait(hosted)
+    info <- thread_info(hosted)
+    # The compiler emits bytecode for both the call and its argument.
+    stopifnot(is.null(payload), !finalized, identical(result[[1L]]$id, 42L),
+              info[["bytecode"]] == if (compiled) 2L else 0L,
+              info[["adopted_pages"]] > 0,
+              thread_info()$joint_collections >= before + 3L)
+    rm(job, hosted, result)
+    invisible(gc())
+    thread_poll()
+    invisible(gc())
+    stopifnot(finalized)
+}
+
 # Every transfer passes through the host's native wait. Looking up a
 # function once must suffice across trips to this loop.
 calculate <- function(n, weight) {
