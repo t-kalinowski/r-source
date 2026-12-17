@@ -1,9 +1,16 @@
-# Native threads in R
+# Implementing native threads in R
+
+This branch adds experimental support for running ordinary R code in
+parallel on POSIX threads in one R process. `job <- background(f, x)`
+returns a future. The caller can keep working while a worker evaluates
+`f(x)`, then collect the result with `wait(job)`. For a parallel
+`lapply`, `mtlapply()` splits the work across the pool and returns
+results in input order.
 
 **Implementation in progress** on `native-threads-r-4.6.2`, based on
 R 4.6.2 at `e85781e32c`. The [review baseline](#what-exists-at-the-review-commit)
-is `9fb85ed36c`. See [where to resume](#where-to-resume) for the current
-status. Commit the public tests, implementation and handoff together.
+is `9fb85ed36c`. See [where to resume](#where-to-resume) for the next
+change and [current validation](#current-validation) for results.
 
 ## Start here
 
@@ -17,8 +24,8 @@ The session resolves a shared binding on demand. The worker reads the
 selected object directly, without a lock around evaluation. It collects
 its own pages and gives the session those containing its result.
 
-**Try it.** Use the Linux/glibc shared build and set
-`options(threads = 4L)`. Functions, expressions and parallel maps
+**Try it.** Use the [Linux/glibc shared build](doc/native-threads.md#build)
+and set `options(threads = 4L)`. Functions, expressions and parallel maps
 use the session heap by default. A continuation inherits its parent's
 evaluator. Use `shared = FALSE` for a detached expression. The
 compatibility option `options(threads.direct = FALSE)` selects
@@ -27,7 +34,7 @@ explicit calls alone. Check `thread_info(job)[["direct"]]`.
 
 | Priority | What drives it |
 | --- | --- |
-| [Protect in-place replacement](#a-counterexample-to-checking-uniqueness-only-once) | Default element and attribute setters defer new readers. Other write paths still need auditing. |
+| [Preserve copy-on-modify](#a-counterexample-to-checking-uniqueness-only-once) | A caller's assignment must leave a vector already passed to a worker unchanged. Default element and attribute setters defer new readers. |
 | [Reduce shared lookup costs](#lookup-design) | Implemented. The 4,096-iteration loop went from 4,101 to 22 requests and retained seven distinct roots. |
 | [Trace worker roots during shared GC](#collect-at-the-owner) | Old generations and native writers require joint tracing. Young collections can leave workers running. Workers collect private pages independently. |
 | [Run worker bytecode](#bytecode-is-a-separate-execution-path) | Implemented for arithmetic and control flow. Six workers took 6.4–7.0 ms on a loop stock R completed serially in 32.8 ms. |
@@ -1351,7 +1358,44 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-**Current validation.** [The native-thread suite](tests/native-thread/run.sh)
+**Next change.** Preserve R's copy-on-modify semantics when a `for`
+loop passes its current value to a worker. The case in
+[live-access.R](tests/native-thread/live-access.R) uses an ALTREP
+vector of two strings. While fetching the second string, the callback
+queues `background(echo, item)` with `item` still equal to `"first"`.
+After the loop, `item` must be `"second"` and the queued call must
+return `"first"`.
+
+Start each change with a failing public R example. Check which evaluator
+runs the example, including the byte-compiled version. Follow the
+[test guide](tests/native-thread/README.md#build-and-run) to run the
+suite on this branch with fixtures built by stock R 4.6.2. Update this
+section as you go. Commit the public tests, implementation and results
+together with `PROJECT.md`.
+
+### Remaining work
+
+1. **Copy-on-modify.** Check the remaining places where R decides to
+   reuse an object and can call back into R before writing to it.
+   If the callback shares the object with a worker, the worker must
+   retain the value it received. See the
+   [replacement examples](#a-counterexample-to-checking-uniqueness-only-once).
+2. **Concurrent evaluation.** Run [live-concurrent.R](tests/native-thread/live-concurrent.R)
+   under Helgrind to check for races on [object header fields](#header-access),
+   shared flags and writable C statics when workers evaluate the same closure.
+3. **Garbage collection.** Exercise [joint tracing](#collect-at-the-owner)
+   while the session handles a worker request and before it adopts a
+   finished result. For each new shared read, check that a young
+   collection keeps the value alive while the worker holds it. See
+   [live-generations.R](tests/native-thread/live-generations.R).
+4. **Scheduling.** Continue the [scheduler migration](#one-scheduler-for-the-r-api)
+   for expressions, parallel maps, dependencies and host event loops.
+   Use the [regression suite](tests/native-thread/README.md#coverage)
+   to check both direct and snapshot evaluation.
+
+### Current validation
+
+The [native-thread suite](tests/native-thread/run.sh)
 passed 148 checks after switching the default. The expression and map
 tests failed on the old default for a late read and environment identity.
 The compatibility tests explicitly select snapshots and still assert
@@ -1482,18 +1526,9 @@ reported accesses to the pool's cancellation flag with relaxed C atomics.
 These were already atomic. The flag now uses sequential consistency for
 both worker paths. Cancellation, completion and scheduler tests pass.
 
-Start each change with a failing public R example. Check the execution
-path, including compiled code.
+### Timing
 
-1. Audit other paths between uniqueness checks and stores.
-   Verify the header split, shared flags and writable C statics under a
-   race detector with [live-concurrent.R](tests/native-thread/live-concurrent.R).
-2. Stress the joint visitor during request handling and before adoption.
-   Check each new shared read against the young generation invariant.
-3. Migrate expressions, maps, dependencies and host loops
-   with the [existing regression suite](tests/native-thread/README.md).
-
-**Timing.** Use `thread_info(future)` after completion for the number of
+Use `thread_info(future)` after completion for the number of
 session requests, elapsed time on the first and all round trips, and
 time spent collecting private pages. The pool reports cumulative
 `park_seconds` to reach a checkpoint, then `gc_pause_seconds` and
