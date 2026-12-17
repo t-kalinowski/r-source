@@ -884,7 +884,7 @@ two need not keep all ten thousand alive.
    parked. Protect request arguments until the session replies and the
    response until the worker takes it. Clear each slot after handoff.
    Never wait for a worker that is itself waiting for the session.
-2. Enumerate the preserved call, pending transfers and each stopped
+2. Enumerate the pending call, transfers and each stopped
    context. Use one explicit root visitor for local and joint collection.
    Include protection and bytecode stacks, contexts, promises, condition
    state, scratch allocations, caches (keys too) and temporary roots.
@@ -965,6 +965,18 @@ the only binding to a list after two readers have extracted a child.
 It checks the independent and joint counts in `thread_info()`, severs a
 different list edge in a native call, and stresses string comparison
 while the session collects unused strings.
+
+**Queued calls.** The session already visits every active job during
+collection. Trace its call, result box, predecessor box and `...`
+there. This removes a vector and an entry on the preserved list per
+direct job. The oldest call had to search past every newer one at
+publication. In the [queue comparison](tests/native-thread/evidence/2026-12-17-89e5a0e47f/README.md)
+cancelling 8,192 jobs in submission order fell from 489 to 26 ms.
+In reverse order it took 26.5 and 26 ms. Enabling R's optional hash
+table on the old build gave 29 and 27 ms. A queued argument stayed
+alive through young and full collections with only the continuation
+reachable, then its finalizer ran after the child was dropped.
+The root, generation, dependency and map tests each passed 20 times.
 
 **Result handoff.** Trace from the result on the worker and drop empty
 pages. Between finishing and adoption, the worker has relinquished the
@@ -1470,11 +1482,10 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-**Next change.** Check the cost of releasing a long queue of direct
-jobs. Calls are preserved in reverse submission order. Publishing the
-oldest job first can require a full walk of the preserved list. Check
-whether the existing GC visit to pending jobs can trace the call,
-result box, predecessor and dots directly.
+**Next change.** Repeat the queue comparison with ordinary completions.
+Time the release of the worker and all calls to `wait()` together.
+Check each result in submission order and verify that collection and
+polling release all task records.
 
 Start each change with a failing public R example. Check which evaluator
 runs the example, including the byte-compiled version. Follow the

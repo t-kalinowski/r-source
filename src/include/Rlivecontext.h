@@ -31,7 +31,7 @@ attribute_hidden void R_live_collation(RLiveJob *);
 
 struct RLiveJob {
     void *task;
-    SEXP roots, call, box, result, parent_box;
+    SEXP call, box, result, parent_box, dots;
     Rboolean visible, failed, has_warnings;
     RLiveHeap *heap;
     RLiveInterpreter *interpreter; /* inspect only while parked */
@@ -46,7 +46,7 @@ struct RLiveJob {
     CCODE lapack;
     char *message;
     size_t capacity;
-    int expressions, map; /* a map keeps the caller's dots in roots[[3]] */
+    int expressions, map;
     Rboolean partial_args, partial_dollar, partial_attr;
     MATPROD_TYPE matprod;
     int pcre_limit;

@@ -1461,11 +1461,16 @@ static void live_mark_parked(RLiveJob *job, SEXP *list)
     h->forwarded = NULL;
 }
 
-/* Between collections a new session node reaches a worker through the
-   preserved call, another session root or an explicit handoff. Surviving
-   nodes are old after this pass. Never read worker fields on a young pass. */
+/* The session owns these four references until publication, including
+   while the call is queued without a handle. New session nodes reach
+   the worker through these roots, other session roots or a handoff.
+   Never read the worker's private heap on a young pass. */
 attribute_hidden void R_live_mark_job(RLiveJob *job, SEXP *list, int joint)
 {
+    ForwardThreadRoot(job->call, list);
+    ForwardThreadRoot(job->box, list);
+    ForwardThreadRoot(job->parent_box, list);
+    ForwardThreadRoot(job->dots, list);
     if (joint && job->heap) live_mark_parked(job, list);
     if (job->count) {
         if (!joint)

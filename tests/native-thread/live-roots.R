@@ -105,6 +105,26 @@ for (fn in list(read_child, compiler::cmpfun(read_child))) {
     }
 }
 
+# A queued call is the only owner of this argument. Its continuation
+# keeps the task alive even after the parent handle is collected.
+anchor <- background(identity, TRUE)
+stopifnot(isTRUE(wait(anchor)))
+blocker <- background(repeat { resolved(anchor) })
+child <- local({
+    parent <- background(identity, watched("queued"))
+    then(parent, identity)
+})
+invisible(gc(full = FALSE))
+invisible(gc())
+thread_poll()
+stopifnot(!"queued" %in% finalized, thread_status(child) == "queued",
+          cancel(blocker), identical(wait(child)$id, "queued"))
+rm(child)
+invisible(gc())
+thread_poll()
+invisible(gc())
+stopifnot("queued" %in% finalized)
+
 # Losing the last future cancels the job. The ordinary evaluator must
 # release its arguments even if no one ever waits or pumps the event fd.
 spin <- function(value) repeat {}

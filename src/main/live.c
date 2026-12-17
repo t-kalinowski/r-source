@@ -511,7 +511,7 @@ static SEXP invoke_call(RLiveJob *job)
     if (TYPEOF(CAR(call)) == CLOSXP) {
         SEXP extra = R_NilValue;
         if (job->map) {
-            extra = PROTECT(CONS(VECTOR_ELT(job->roots, 2), R_NilValue));
+            extra = PROTECT(CONS(job->dots, R_NilValue));
             SET_TAG(extra, R_DotsSymbol);
         }
         value = applyClosure(call, CAR(call), args, R_GlobalEnv, extra, TRUE);

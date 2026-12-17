@@ -567,11 +567,9 @@ static void publish_live(RTTask *task)
         SET_VECTOR_ELT(job->box, 0, job->result);
         SET_VECTOR_ELT(job->box, 2, ScalarLogical(job->visible));
     }
-    /* After publication the future and any consumers own the box.
-       A preserved result could otherwise keep its own handle alive. */
-    R_ReleaseObject(job->roots);
-    job->roots = NULL;
-    job->call = NULL;
+    /* Stop tracing the invocation. The future and any consumers now
+       own the box, which can itself refer back to the future. */
+    job->call = job->parent_box = job->dots = NULL;
     free(job->libraries);
     job->libraries = NULL;
     free(job->borrowed);
@@ -1578,18 +1576,11 @@ static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, SEXP dots)
        needs no pages from the worker, even for a reference object. */
     SEXP box = PROTECT(allocVector(VECSXP, 3));
     R_SetExternalPtrProtected(future, box);
-    SEXP roots = PROTECT(allocVector(VECSXP, dots || parent ? 3 : 2));
-    SET_VECTOR_ELT(roots, 0, call);
-    SET_VECTOR_ELT(roots, 1, box);
-    if (dots) SET_VECTOR_ELT(roots, 2, dots);
-    if (parent && parent->live->box) SET_VECTOR_ELT(roots, 2, parent->live->box);
-    R_PreserveObject(roots);
     RTTask *task = calloc(1, sizeof(*task) + (parent ? sizeof(RTLink) : 0));
     RLiveJob *job = calloc(1, sizeof(*job));
     if (!task || !job) {
         free(task);
         free(job);
-        R_ReleaseObject(roots);
         error("cannot allocate shared-heap task");
     }
     task->live = job;
@@ -1599,9 +1590,9 @@ static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, SEXP dots)
         job->parent_box = parent->live->box;
     }
     job->task = task;
-    job->roots = roots;
     job->call = call;
     job->box = box;
+    job->dots = dots;
     job->expressions = R_Expressions;
     job->partial_args = R_warn_partial_match_args;
     job->partial_dollar = R_warn_partial_match_dollar;
@@ -1628,7 +1619,7 @@ static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, SEXP dots)
     ++outstanding;
     schedule_task_locked(task);
     pthread_mutex_unlock(&pool_mutex);
-    UNPROTECT(6);
+    UNPROTECT(5);
     return future;
 }
 
@@ -1955,8 +1946,7 @@ static SEXP force_map_dot(void *data)
 {
     RLiveJob *job = data;
     forcing_dot = job;
-    SEXP dots = VECTOR_ELT(job->roots, 2);
-    for (SEXP p = dots; p != R_MissingArg && p != R_NilValue; p = CDR(p))
+    for (SEXP p = job->dots; p != R_MissingArg && p != R_NilValue; p = CDR(p))
         if (CAR(p) == job->env) {
             /* The promise itself remembers the caller and caches the
                value, including for other batches and returned closures. */
