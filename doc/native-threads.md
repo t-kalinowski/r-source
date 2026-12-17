@@ -533,6 +533,9 @@ The supported R API is deliberately small.
   code uses `Rf_isFactor`, `Rf_isNull`, `Rf_isMatrix`, `Rf_nrows`
   and `Rf_ncols`. Use `REAL`, `INTEGER`, `LOGICAL`, `COMPLEX`, `RAW`,
   `Rf_setAttrib` and the `SET_*_ELT` setters only on private output vectors.
+* Pass a symbol to `Rf_GetOption1` to read an option. It sees the
+  worker's own warning policy. Treat other option values borrowed from
+  the session as read-only.
 * `Rf_isNumeric`, `Rf_coerceVector` to double on numeric vectors and
   `SHALLOW_DUPLICATE_ATTRIB` from one vector to a private vector support
   vectorized math. Coercion may return the original, read-only input.

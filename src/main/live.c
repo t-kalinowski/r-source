@@ -124,6 +124,7 @@ attribute_hidden const RLiveAPI R_live_api = {
     .put_complex = SET_COMPLEX_ELT, .put_raw = SET_RAW_ELT,
     .read_string = STRING_ELT, .write_string = SET_STRING_ELT,
     .copy_attributes = SHALLOW_DUPLICATE_ATTRIB, .get_attribute = Rf_getAttrib,
+    .get_option = Rf_GetOption1,
     .set_attribute = set_private_attribute, .rows = Rf_nrows, .cols = Rf_ncols,
     .set_attributes = SET_ATTRIB, .set_object_bit = SET_OBJECT,
     .object_length = Rf_length, .vector_length = LENGTH, .size = XLENGTH,

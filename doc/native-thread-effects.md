@@ -97,11 +97,10 @@ Distinguish a locally removed option from one that was never set. Restore
 old values with `options(old)` and discard the overrides when the job
 exits, including on error and cancellation.
 
-The R and C views must agree. A first extension would route
-`Rf_GetOption1` through the worker dispatch table in
-[the evaluator](../src/main/live.c) to the same [lookup](../src/main/options.c)
-as `getOption()`. Packages could keep the stock C symbol. The current
-worker contract does not cover this accessor. Check `options()`,
+On the experimental branch, `Rf_GetOption1` uses the worker dispatch
+table in [the evaluator](../src/main/live.c) to reach the same
+[lookup](../src/main/options.c) as `getOption()`. The stock C symbol
+stays available. Check `options()`,
 `.Options` and any cached interpreter flags before supporting more
 settings. Leave process and pool settings under session control.
 

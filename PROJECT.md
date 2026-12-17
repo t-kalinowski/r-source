@@ -1658,6 +1658,12 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
+The `native-thread-effects` branch is a separate experiment. A stock-built
+routine calling `Rf_GetOption1` used to see the session's `warn = 2`
+after the worker set `warn = 1`. It now uses the same option lookup as
+worker R code. [The test](tests/native-thread/live-options.R) covers a
+job-local setting, a session value and an absent key.
+
 For a worked example of the [native call contract](doc/native-threads.md#package-author-opt-in),
 see the [package experiments](tests/native-thread/integration/packages/README.md).
 The rlang predicates needed only registration. The matrixStats median
