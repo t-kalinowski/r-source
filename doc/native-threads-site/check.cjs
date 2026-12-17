@@ -1,0 +1,112 @@
+// Test the published interface and run the copied examples in the packaged R.
+const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
+const { readFile } = require("node:fs/promises");
+const { createServer } = require("node:http");
+const { once } = require("node:events");
+const path = require("node:path");
+const { chromium } = require("playwright");
+
+async function main() {
+    const [site, version] = process.argv.slice(2);
+    // Exercise real downloads and the Pages project path on a local origin.
+    const types = { html: "text/html", css: "text/css", js: "text/javascript", R: "text/plain" };
+    const server = createServer(async (request, response) => {
+        const file = request.url.slice("/r-source/".length) || "index.html";
+        if (!request.url.startsWith("/r-source/") || file !== path.basename(file)) {
+            response.writeHead(404).end();
+            return;
+        }
+        response.setHeader("Content-Type", types[path.extname(file).slice(1)]);
+        response.end(await readFile(path.join(site, file)));
+    });
+    const browser = await chromium.launch({ executablePath: process.env.CHROME });
+    try {
+        server.listen(0, "127.0.0.1");
+        await once(server, "listening");
+        const page = await browser.newPage();
+        const run = input => execFileSync("docker",
+            ["run", "--rm", "-i", "r-threads:" + version, "Rscript", "--vanilla", "-"],
+            { input, encoding: "utf8" });
+        await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+        const errors = [];
+        page.on("pageerror", error => errors.push(error.message));
+        const button = name => page.getByRole("button", { name, exact: true });
+        const link = name => page.getByRole("link", { name, exact: true });
+        const url = "http://127.0.0.1:" + server.address().port + "/r-source/";
+        const release = "https://github.com/t-kalinowski/r-source/releases/download/native-threads-" + version;
+        await page.goto(url);
+        await link("Try the prototype").click();
+        assert.equal(page.url(), url + "#install");
+        await link("Packages").click();
+        assert.equal(page.url(), url + "#packages");
+        const study = "https://github.com/t-kalinowski/r-source/blob/native-threads-" + version +
+            "/tests/native-thread/compatibility/";
+        assert.equal(await link("Test method").getAttribute("href"), study + "README.md");
+        assert.equal(await link("Results by package").getAttribute("href"), study + "results.csv");
+        await button("macOS").click();
+        await page.getByText("Use local files in Docker").click();
+        await button("Copy Docker mount command").click();
+        const mount = await page.evaluate(() => navigator.clipboard.readText());
+        assert.ok(mount.includes('-v "$PWD:/work:ro"'));
+        assert.ok(mount.includes("-w /work r-threads:" + version));
+        await button("Ubuntu 24.04").click();
+        assert.equal(await button("Copy Docker mount command").count(), 0);
+        await page.getByText("Time both maps on your computer").click();
+        await page.getByText("Install with rig", { exact: true }).click();
+
+        for (const width of [1440, 820, 390, 320]) {
+            await page.setViewportSize({ width, height: 900 });
+            const menu = await page.locator("header a").evaluateAll(links =>
+                links.map(a => a.getBoundingClientRect()));
+            const { top, bottom } = menu.at(-1);
+            assert.ok(menu.slice(0, -1).some(r => r.top < bottom && r.bottom > top),
+                "The GitHub link wrapped onto a line by itself");
+            for (const n of [1, 2, 4, 8]) {
+                await button(String(n)).click();
+                await page.getByText("options(threads = " + n + "L)", { exact: true }).waitFor();
+            }
+            for (const [platform, arch, format] of [
+                ["Ubuntu 24.04", "amd64", "deb"], ["Ubuntu 24.04", "arm64", "deb"],
+                ["macOS", "arm64", "tar.gz"], ["macOS", "amd64", "tar.gz"],
+                ["Other Linux", "amd64", "tar.gz"], ["Other Linux", "arm64", "tar.gz"]
+            ]) {
+                await button(platform).click();
+                await page.getByLabel("Processor").selectOption(arch);
+                const file = "r-threads-" + version + "-" + arch + "." + format;
+                const download = await link("Download " + file).getAttribute("href");
+                assert.equal(download, release + "/" + file);
+                const commands = await page.getByLabel("Terminal commands", { exact: true }).innerText();
+                assert.ok(commands.includes(file));
+                assert.ok(commands.includes(format === "deb" ?
+                    "/opt/R/4.6.2-threads/bin/R --vanilla" : "docker run --rm -it r-threads:" + version));
+                assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+                assert.deepEqual(await page.locator("pre").evaluateAll(lines =>
+                    lines.filter(el => el.scrollWidth > el.clientWidth).map(el => el.innerText)), []);
+            }
+        }
+        await button("Ubuntu 24.04").click();
+        await page.getByText(/rig add .*r-threads-.*-amd64.deb/).waitFor();
+        for (const [name, check] of [
+            ["Copy background example", "stopifnot(wait(job) == 1e6, sum(x) == 1000009)"],
+            ["Copy map example", "stopifnot(identical(means, lapply(1:200, resample)))"]
+        ]) {
+            await button(name).click();
+            const code = await page.evaluate(() => navigator.clipboard.readText());
+            run(code + "\n" + check + "\n");
+        }
+        const download = page.waitForEvent("download");
+        await link("Download compare.R").click();
+        const output = run(await readFile(await (await download).path()));
+        assert.match(output, /lapply\s+mtlapply/);
+        assert.match(output, /Compiled loops/);
+        assert.match(output, /Small maps/);
+        await link("Interactive guide").click();
+        await page.getByRole("heading", { name: "When does R look up x?" }).waitFor();
+        assert.deepEqual(errors, []);
+    } finally {
+        server.close();
+        await browser.close();
+    }
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });

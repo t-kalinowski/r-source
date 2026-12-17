@@ -1,0 +1,93 @@
+"use strict";
+
+const get = id => document.getElementById(id);
+const release = get("release").href;
+const version = document.body.dataset.version;
+
+function choices(id, select) {
+    const buttons = get(id).querySelectorAll("button");
+    for (const button of buttons) {
+        button.onclick = () => {
+            for (const other of buttons) other.setAttribute("aria-pressed", other === button);
+            select(button.textContent);
+        };
+    }
+    get(id).querySelector('[aria-pressed="true"]').click();
+}
+
+// Illustrate one legal assignment of eight calls, without implying a timing.
+choices("workers", value => {
+    const n = Number(value);
+    const colors = ["#087467", "#265a99", "#be592a", "#805394",
+                    "#99711c", "#196e86", "#a8415d", "#527440"];
+    const paths = [];
+    const nodes = [];
+    const step = Math.min(59, 232 / (n - 1));
+    const calls = 8 / n;
+    for (let lane = 0; lane < n; lane++) {
+        const y = 142 + step * (lane - (n - 1) / 2);
+        const ink = colors[lane];
+        paths.push(`<path d="M29 142 C120 142 78 ${y} 173 ${y} H367 C462 ${y} 420 142 511 142"
+                          stroke="${ink}" fill="none" stroke-width="3.5"/>`);
+        for (let i = 0; i < calls; i++) {
+            const x = 270 + (i - (calls - 1) / 2) * Math.min(135, 352 / calls);
+            const index = i * n + lane + 1;
+            const width = n === 1 ? 38 : 60;
+            const height = n === 8 ? 26 : 34;
+            nodes.push(`<g transform="translate(${x},${y})">
+                <rect x="${-width / 2}" y="${-height / 2}" width="${width}" height="${height}"
+                      rx="${height / 2}" fill="${ink}"/>
+                <text y="5" font-size="${n === 1 ? 12 : 15}" fill="white">f(${index})</text>
+            </g>`);
+        }
+    }
+    get("schedule").innerHTML = paths.join("") + nodes.join("") +
+        '<circle cx="29" cy="142" r="9"/><circle cx="511" cy="142" r="9"/>' +
+        '<text x="29" y="173">1:8</text><text x="511" y="173">list</text>';
+    get("setting").textContent = "options(threads = " + n + "L)";
+    get("explanation").textContent = n === 1 ? "Serial lapply in the session." :
+        "One possible schedule with " + n + " workers. Results keep their input order.";
+});
+
+const processor = get("processor");
+function installer() {
+    const platform = get("platform").querySelector('[aria-pressed="true"]').textContent;
+    const ubuntu = platform === "Ubuntu 24.04";
+    const file = `r-threads-${version}-${processor.value}.${ubuntu ? "deb" : "tar.gz"}`;
+    const url = release.replace("/tag/", "/download/") + "/" + file;
+    get("download").href = url;
+    get("filename").textContent = "Download " + file;
+    get("instructions").textContent = ubuntu ?
+        "In the download directory, install alongside your usual R and start a clean session." :
+        "Start Docker, then run these commands in the download directory. This opens a Linux R console.";
+    get("commands").textContent = ubuntu ?
+        `sudo apt install ./${file}\n/opt/R/4.6.2-threads/bin/R --vanilla` :
+        `docker load -i ${file}\ndocker run --rm -it r-threads:${version}`;
+    get("compare").textContent = ubuntu ?
+        "/opt/R/4.6.2-threads/bin/Rscript --vanilla compare.R" :
+        `docker run --rm -i r-threads:${version} Rscript --vanilla - < compare.R`;
+    get("rig").hidden = !ubuntu;
+    get("mount").hidden = ubuntu;
+    get("rig-commands").textContent = `sudo rig add --without-pak ${url}\nR-4.6.2-threads --vanilla`;
+    get("remove").textContent = ubuntu ?
+        "Quit R with q(). Run sudo apt remove r-4.6.2-threads or, if you used rig, sudo rig rm 4.6.2-threads." :
+        `Quit with q(). Docker removes the container and its files on exit. To delete the image, run docker image rm r-threads:${version}.`;
+}
+
+choices("platform", platform => {
+    const options = platform === "macOS" ?
+        [["Apple silicon", "arm64"], ["Intel Mac", "amd64"]] :
+        [["Intel / AMD", "amd64"], ["ARM64", "arm64"]];
+    processor.replaceChildren(...options.map(([label, arch]) => new Option(label, arch)));
+    installer();
+});
+processor.onchange = installer;
+
+for (const button of document.querySelectorAll(".snippet button")) {
+    button.onclick = async () => {
+        const code = button.closest(".snippet").querySelector("code");
+        await navigator.clipboard.writeText(code.textContent);
+        button.textContent = "Copied";
+        setTimeout(() => { button.textContent = "Copy"; }, 1800);
+    };
+}

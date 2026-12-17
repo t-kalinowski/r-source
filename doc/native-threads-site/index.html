@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Native threads in R · Experimental R 4.6.2</title>
+  <meta name="description" content="Try an experimental fork of R 4.6.2 that runs R functions in parallel inside one process. Download a Linux build, run the examples, and explore the runtime.">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="home.js"></script>
+</head>
+<body data-version="@VERSION@">
+<a class="skip" href="#main">Skip to content</a>
+<header>
+  <div class="wrap row">
+    <a class="brand" href="#main">
+      <svg width="44" height="36" viewBox="0 0 44 36" fill="none" stroke-width="3.5" stroke-linecap="round" aria-hidden="true">
+        <path stroke="#205086" d="M3 6H11C22 6 22 30 33 30H41"/>
+        <path stroke="#c25c26" d="M3 18H41"/>
+        <path stroke="#087466" d="M3 30H11C22 30 22 6 33 6H41"/>
+      </svg>
+      Native threads in R
+    </a>
+    <nav aria-label="Main">
+      <a href="#install">Install</a>
+      <a href="#examples">Examples</a>
+      <a href="#performance">Performance</a>
+      <a href="#packages">Packages</a>
+      <a class="github" href="https://github.com/t-kalinowski/r-source/tree/native-threads-r-4.6.2">GitHub <span aria-hidden="true">↗</span></a>
+    </nav>
+  </div>
+</header>
+<main class="wrap" id="main">
+  <section class="hero">
+    <div>
+      <p class="label"><i></i> Experimental fork <span>/</span> R 4.6.2</p>
+      <h1>One R process.<br><em>Multiple threads.</em></h1>
+      <p class="lead">Run R functions in parallel on native threads. Workers can read the same input vector without making a copy for each worker.</p>
+      <div class="actions">
+        <a class="primary" href="#install">Try the prototype <span aria-hidden="true">↓</span></a>
+        <a class="secondary" href="guide.html">Interactive guide <span aria-hidden="true">→</span></a>
+      </div>
+    </div>
+    <figure>
+      <div class="row">
+        <code>mtlapply(1:8, f)</code>
+        <div class="row">
+          <span class="worker-label">Threads</span>
+          <div class="choices" role="group" aria-label="Thread count" id="workers">
+            <button>1</button><button>2</button><button aria-pressed="true">4</button><button>8</button>
+          </div>
+        </div>
+      </div>
+      <svg viewBox="0 0 540 284" role="img" id="schedule" aria-label="One possible schedule for eight calls"></svg>
+      <figcaption aria-live="polite">
+        <code id="setting"></code>
+        <span id="explanation"></span>
+      </figcaption>
+    </figure>
+  </section>
+
+  <section id="install" class="chapter">
+    <div>
+      <p class="label">01 <span>/</span> Install</p>
+      <h2>Try it locally</h2>
+      <p>The thread backend needs Linux with glibc. On a Mac it runs inside Docker. Both builds include R’s base and recommended packages and help.</p>
+      <p>Start a fresh session and use data you can recreate. The prototype may crash or return incorrect results.</p>
+      <div class="links">
+        <a id="release" href="https://github.com/t-kalinowski/r-source/releases/tag/native-threads-@VERSION@">All downloads</a>
+        <a href="https://github.com/t-kalinowski/r-source/releases/download/native-threads-@VERSION@/SHA256SUMS">SHA-256 checksums</a>
+        <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/doc/native-threads.md#build">Build from source</a>
+      </div>
+    </div>
+    <div class="setup">
+      <div class="row">
+        <div class="choices" role="group" aria-label="Operating system" id="platform">
+          <button aria-pressed="true">Ubuntu 24.04</button><button>macOS</button><button>Other Linux</button>
+        </div>
+        <select aria-label="Processor" id="processor"></select>
+      </div>
+      <div>
+        <a id="download" class="download" aria-live="polite"><span aria-hidden="true">↓</span> <span id="filename"></span></a>
+        <p id="instructions"></p>
+        <div class="snippet">
+          <div class="row"><span>Terminal</span><button aria-label="Copy terminal commands">Copy</button></div>
+          <pre aria-label="Terminal commands"><code id="commands"></code></pre>
+        </div>
+        <details id="rig">
+          <summary>Install with rig</summary>
+          <p>If you already manage R with rig, you can install directly from the release. This creates a separate <code>4.6.2-threads</code> entry.</p>
+          <div class="snippet">
+            <div class="row"><span>Terminal</span><button aria-label="Copy rig commands">Copy</button></div>
+            <pre><code id="rig-commands"></code></pre>
+          </div>
+        </details>
+        <details id="mount" hidden>
+          <summary>Use local files in Docker</summary>
+          <p>Open a terminal in a folder with your script and data. After loading the image, start R with that folder mounted read-only. Run <code>source("analysis.R")</code> with your script’s filename.</p>
+          <div class="snippet">
+            <div class="row"><span>Terminal</span><button aria-label="Copy Docker mount command">Copy</button></div>
+            <pre><code>docker run --rm -it -v "$PWD:/work:ro" \
+  -w /work r-threads:@VERSION@</code></pre>
+          </div>
+          <p>Use Linux packages inside the container. It can’t load macOS package binaries. Files saved inside the container disappear when you quit.</p>
+        </details>
+        <details>
+          <summary>How do I remove it?</summary>
+          <p id="remove"></p>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <section id="examples">
+    <p class="label">02 <span>/</span> Examples</p>
+    <h2>Run your first job</h2>
+    <div class="chapter">
+      <div>
+        <h3>Keep working in the session</h3>
+        <p><code>background(sum, x)</code> passes the current value of <code>x</code> to a worker and returns a future. Change the first element in the session, then collect the original sum with <code>wait()</code>.</p>
+        <p>Spelling this <code>background(sum(x))</code> changes the timing. The worker looks up <code>x</code> when it evaluates the expression, so it could see the new value.</p>
+      </div>
+      <div class="snippet">
+        <div class="row"><span>R console</span><button aria-label="Copy background example">Copy</button></div>
+        <pre><code>x &lt;- rep(1, 1e6)
+job &lt;- <b>background</b>(sum, x)
+x[1] &lt;- 10
+
+c(worker = <b>wait</b>(job),
+  session = sum(x))</code></pre>
+        <pre class="output"> worker session
+1000000 1000009</pre>
+      </div>
+    </div>
+    <div class="chapter">
+      <div>
+        <h3>Bootstrap a mean in parallel</h3>
+        <p>Estimate the mean wait between Old Faithful eruptions in 200 resamples. Read the data in the session first. A worker can’t force the lazy dataset binding.</p>
+        <p><code>mtlapply()</code> returns a list in input order. Seeding each resample by index makes the result independent of scheduling. Try changing the pool size from four to two.</p>
+      </div>
+      <div class="snippet">
+        <div class="row"><span>R console</span><button aria-label="Copy map example">Copy</button></div>
+        <pre><code>options(threads = 4L)
+minutes &lt;- faithful$waiting
+resample &lt;- function(i) {
+    set.seed(i)
+    draw &lt;- sample(minutes,
+                   replace = TRUE)
+    mean(draw)
+}
+means &lt;- <b>mtlapply</b>(1:200, resample)
+limits &lt;- quantile(unlist(means),
+                   c(.025, .975))
+round(limits, 2)</code></pre>
+        <pre class="output"> 2.5% 97.5%
+69.38 72.54</pre>
+      </div>
+    </div>
+  </section>
+
+  <section id="performance" class="chapter">
+    <div>
+      <p class="label">03 <span>/</span> Performance</p>
+      <h2>When does it help?</h2>
+      <p>Start with independent, CPU-intensive calls. For short calls, scheduling and collecting the results can take longer than the computation.</p>
+      <a class="secondary" href="guide.html#performance">Explore the measurements →</a>
+    </div>
+    <div>
+      <table>
+        <caption>Median elapsed time</caption>
+        <thead><tr><th scope="col">Workload</th><th scope="col">Stock R</th><th scope="col">4 workers</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">24 loops of 131,072 additions</th><td>67 ms</td><td>18 ms</td></tr>
+          <tr><th scope="row">40 maps of 200 increments</th><td>3 ms</td><td>14 ms</td></tr>
+        </tbody>
+      </table>
+      <p class="fine">Five runs after warmup on a six-core Intel i7-8700K running Ubuntu 24.04. Stock R 4.6.2 used <code>lapply()</code>. The <a href="https://github.com/t-kalinowski/r-source/tree/native-threads-@VERSION@/tests/native-thread/evidence/2026-12-16-c084f8b954">benchmark build</a> used <code>mtlapply()</code> with the same byte-compiled functions.</p>
+      <details>
+        <summary>Time both maps on your computer</summary>
+        <p><a href="compare.R" download>Download compare.R</a> and run it from the download directory. It checks the answers and times both <code>lapply()</code> and <code>mtlapply()</code> in the fork. The table above uses a separate stock R build for its serial column.</p>
+        <div class="snippet">
+          <div class="row"><span>Terminal</span><button aria-label="Copy timing command">Copy</button></div>
+          <pre><code id="compare"></code></pre>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <section id="packages" class="chapter">
+    <div>
+      <p class="label">04 <span>/</span> Packages</p>
+      <h2>Can I reuse my packages?</h2>
+      <p>On Ubuntu, check <code>.libPaths()</code> in the new session. The fork can use your existing R 4.6 user library. The Docker image has its own library.</p>
+      <p>We tried one operation per package in stock R 4.6.2 and the fork on Ubuntu 24.04 x86-64. Both used the same packages built for R 4.6.0. All 102 shared libraries from 101 packages loaded without recompilation.</p>
+      <p class="fine">We selected the top 200 packages by <a href="https://cranlogs.r-pkg.org/">downloads from the RStudio CRAN mirror</a> from November 17 through December 16, 2026. Counts include automated installs and dependencies.</p>
+      <div class="links">
+        <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/tests/native-thread/compatibility/README.md">Test method</a>
+        <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/tests/native-thread/compatibility/results.csv">Results by package</a>
+      </div>
+    </div>
+    <div>
+      <table>
+        <caption>Matches with stock R</caption>
+        <thead><tr><th scope="col">Where the call ran</th><th scope="col">Matched</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">In the session, no job running</th><td>200 / 200</td></tr>
+          <tr><th scope="row">In the session, after <code>wait()</code> returned</th><td>200 / 200</td></tr>
+          <tr><th scope="row">During a job, package already loaded</th><td>199 / 200</td></tr>
+          <tr><th scope="row">During a job, first loading the package</th><td>198 / 200</td></tr>
+          <tr><th scope="row">Inside a worker, package already loaded</th><td>27 / 200</td></tr>
+        </tbody>
+      </table>
+      <p class="fine">The other 173 worker calls raised a <code>thread_error</code>. Workers restrict native calls, access to unforced promises and changes to session settings. Each match covers only the operation tested.</p>
+      <details>
+        <summary>Which calls need extra care?</summary>
+        <p>Load <code>renv</code> before starting jobs. That let us run <code>renv::dependencies()</code> while a job ran. Loading the package during a job failed because it tried to change the locale.</p>
+        <p><code>lubridate::ymd()</code> tried to change the locale even when we loaded the package first. Parse dates before submitting work or after collecting it.</p>
+        <p>If you attach <code>future</code> or <code>promises</code>, use <code>base::cancel()</code>, <code>base::resolved()</code> and <code>base::then()</code> with this fork’s futures to avoid name conflicts.</p>
+      </details>
+    </div>
+  </section>
+
+  <section class="chapter">
+    <div>
+      <p class="label">05 <span>/</span> Next steps</p>
+      <h2>Try your own code</h2>
+      <p>Compare the result with <code>lapply()</code> first. If you find a difference, I’d appreciate a small example, the build version, <code>sessionInfo()</code> and <code>thread_info()</code> in a reply on R-devel.</p>
+    </div>
+    <div>
+      <h3>What can a worker do?</h3>
+      <p>Workers can allocate objects and change their own local variables. They can’t assign into shared environments. Load packages in the session first. Only selected native routines and methods work on workers.</p>
+      <p>Run <code>?background</code> for the API and <code>thread_info()</code> for the pool size. The default is two workers, with a maximum of eight. At width one, <code>mtlapply()</code> runs in the calling session.</p>
+      <div class="links">
+        <a href="guide.html#boundaries">Worker limits</a>
+        <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/PROJECT.md">Implementation notes</a>
+        <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/doc/native-thread-validation.md">Validation</a>
+      </div>
+    </div>
+  </section>
+</main>
+<footer class="wrap row">
+  <span>Unofficial R 4.6.2 fork · Prototype @VERSION@ · Tomasz Kalinowski</span>
+  <a href="#main">Back to top ↑</a>
+</footer>
+</body>
+</html>
