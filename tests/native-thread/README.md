@@ -62,7 +62,7 @@ make -j4 check
 | `live-ownership.R`, `live-publication.R`, `live-concurrent.R` | Private allocation, transfer, JIT and worker reuse. |
 | `live-roots.R` | Reclamation of expired lookups, closure capture and list elements detached by native code. |
 | `live-generations.R` | Young session collections, promotion, joint tracing after native writes and retaining removed bindings during a worker map. |
-| `live-environments.R` | Dynamic lookup, active and delayed bindings, locks, private frame changes, `eapply()` and `as.list()` on environments. |
+| `live-environments.R` | Dynamic lookup, active and delayed bindings, locks, private frame changes, `ls()`, `objects()`, `eapply()` and `as.list()` on environments. |
 | `live-idle.R` | Stock-built host servicing a lookup and a worker in `wait_any()`, joint GC at reply and publication, continuation events and enclosing native scopes. |
 | `live-completion.R` | FIFO publication, cancelled calls and readiness while the session defers handoffs. |
 | `live-bytecode.R` | Direct opcode execution, compiled arithmetic, stack roots and operator restrictions. |

@@ -3659,12 +3659,6 @@ attribute_hidden SEXP do_ls(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
 
-    if(IS_USER_DATABASE(CAR(args))) {
-	R_ObjectTable *tb = (R_ObjectTable*)
-	    R_ExternalPtrAddr(HASHTAB(CAR(args)));
-	return(thread_udb_objects(tb->objects, tb));
-    }
-
     SEXP env = CAR(args);
 
     /* if (env == R_BaseNamespace) env = R_BaseEnv; */
@@ -3685,9 +3679,17 @@ SEXP R_lsInternal3(SEXP env, Rboolean all, Rboolean sorted)
 {
 #ifdef R_LIVE_HEAP
     if (R_LIVE_FOREIGN(env)) {
-        if (TYPEOF(env) != ENVSXP || sorted)
+        if (TYPEOF(env) != ENVSXP)
             R_live_fail("unsupported shared frame enumeration");
-        return R_live_lookup(env, all ? R_TrueValue : R_FalseValue, LIVE_FRAME_NAMES);
+        SEXP names = R_live_lookup(env, all ? R_TrueValue : R_FalseValue,
+                                   LIVE_FRAME_NAMES);
+        if (!sorted) return names;
+        /* The session's order also pairs names with environment values. */
+        PROTECT(names);
+        SEXP ans = PROTECT(duplicate(names));
+        sortVector(ans, FALSE);
+        UNPROTECT(2);
+        return ans;
     }
 #endif
     if(IS_USER_DATABASE(env)) {

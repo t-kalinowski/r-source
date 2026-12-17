@@ -444,6 +444,14 @@ frame, requests fell from 1,035 to 12 for `as.list()` and from 1,032
 to 9 for `eapply()`. Peak roots fell from 523 to 12 on each. The
 test compares the counts for 256 and 512 bindings.
 
+**Listing names.** Direct workers can now use `ls()` and `objects()`.
+The session returns the selected names without reading any values.
+Sorting uses a private copy. The first unsorted result keeps the
+frame's order, including when the worker lists the same frame again.
+[live-references.R](tests/native-thread/live-references.R) also lists
+an active binding while the session adds 250 keys and changes the
+environment's class. The active binding remains untouched.
+
 [live-options.R](tests/native-thread/live-options.R) caught a separate
 in-place writer. Passing `.Options` to a queued call exposed later edits
 to its cells. While direct jobs exist, option updates now copy the
@@ -1552,8 +1560,9 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-**Next change.** Check `ls()` in direct jobs. It should list shared names without
-reading any values. A sorted result must leave the cached order alone.
+**Next change.** A direct worker rejects `rapply()`. Check all three
+return modes, local changes to a borrowed leaf and the number of
+requests for the input symbol as the number of leaves grows.
 
 Start each change with a failing public R example. Check which evaluator
 runs the example, including the byte-compiled version. Follow the
@@ -1581,6 +1590,10 @@ together with `PROJECT.md`.
    to check both direct and snapshot evaluation.
 
 ### Current validation
+
+All 156 checks passed with direct `ls()`. The environment and reference
+tests each passed nine times at JIT levels zero and three. Helgrind and
+Memcheck reported zero errors on both tests.
 
 After grouping frame reads, all 156 checks and upstream `make check`
 passed with the existing `grid.Rnw` note. The environment test passed

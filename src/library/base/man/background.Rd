@@ -83,9 +83,11 @@ Pass a value as an argument if its binding may change. A worker can modify
 its own frames, install active and delayed bindings, lock them and
 return a closure over them. It cannot change a shared frame. A shared
 environment passed as an argument keeps its identity.
-Direct workers can use \code{eapply} and \code{as.list} on private
-and shared environments. For a shared environment the session reads
-the selected bindings under the same rules as a lookup by name.
+Direct workers can list names with \code{ls} or \code{objects}
+without reading the bindings. They can also use \code{eapply} and
+\code{as.list} on private and shared environments. For a shared
+environment the session reads the selected bindings under the same
+rules as a lookup by name.
 Hidden bindings are skipped unless \code{all.names = TRUE}.
 \code{getOption} reads the session's values with the same caching rules
 as a free variable, except for \code{warn}. Each direct invocation starts

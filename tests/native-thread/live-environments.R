@@ -74,6 +74,29 @@ for (job in list(background(lockBinding("add", scope)),
 stopifnot(!environmentIsLocked(scope), !bindingIsLocked("add", scope),
           bindingIsLocked("later", scope), !called, !exists("read", scope, inherits = FALSE))
 
+# Listing names never reads the values. Sorting a shared list of names
+# must leave the order of an earlier unsorted result unchanged.
+inventory <- function(e) {
+    unsorted <- ls(e, all.names = TRUE, sorted = FALSE)
+    local <- new.env(parent = emptyenv())
+    local$visible <- 1L
+    local$.hidden <- NULL
+    list(unsorted, ls(e), ls(e, all.names = TRUE),
+         objects(envir = e, pattern = "^a"),
+         ls(e, all.names = TRUE, sorted = FALSE),
+         ls(local), ls(local, all.names = TRUE), ls())
+}
+frame <- new.env(hash = FALSE, parent = emptyenv())
+frame$a <- 42L
+frame$.hidden <- NULL
+delayedAssign("later", {called <<- TRUE; 1L}, assign.env = frame)
+makeActiveBinding("active", function() {called <<- TRUE; 2L}, frame)
+for (fn in list(inventory, compiler::cmpfun(inventory))) {
+    expected <- fn(frame)
+    stopifnot(!identical(expected[[1L]], expected[[3L]]),
+              identical(wait(background(fn, frame)), expected), !called)
+}
+
 # Active reads, active writes and delayed evaluation run on the worker.
 # The published frame retains its bindings, locks and captured state.
 make <- function(initial) {

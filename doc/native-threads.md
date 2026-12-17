@@ -156,7 +156,9 @@ keeps that result alive if the caller drops the parent handle. If the
 result is an environment containing the future, R can collect the
 cycle once there are no other references or pending consumers.
 
-Direct workers support `eapply()` and `as.list()` on environments.
+Direct workers can use `ls()` and `objects()` without forcing a
+promise or invoking an active binding. They sort a private copy of
+the names. They also support `eapply()` and `as.list()` on environments.
 The session selects the names in a shared frame and resolves their
 values under the ordinary lookup rules. Hidden bindings are skipped
 by default. A selected active binding or unforced user promise in
