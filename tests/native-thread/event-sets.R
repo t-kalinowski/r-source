@@ -2,7 +2,7 @@ library(threadpolicy)
 options(threads = 1L, warn = 2)
 
 # Registration while the only worker is busy fixes the order of events.
-slow <- background(repeat {}, shared = FALSE)
+slow <- background(repeat {})
 while (thread_status(slow) == "queued") {}
 a <- thread_events()
 b <- thread_events()

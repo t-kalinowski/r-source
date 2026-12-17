@@ -1341,6 +1341,16 @@ On readability let the session run `thread_poll()`. Use the completion
 set for delivering results to subscribers. Keep reactive updates and
 HTTP responses on the session.
 
+[events.R](tests/native-thread/events.R), [event-sets.R](tests/native-thread/event-sets.R)
+and [event-load.R](tests/native-thread/event-load.R) now run with both
+evaluators. The first direct run stalled with 21 pending jobs. The test
+expected returning from a function to drop its event set. Each direct
+expression still referred to the frame holding the set and the running
+job. Removing both bindings lets GC finalize the handles and release
+the only slot. All three tests passed 12 times in each mode, including
+two independent subscriptions to each of 512 jobs. Helgrind and
+Memcheck reported zero errors on the direct runs.
+
 Submitting `background(g)` inside `later::run_now()` now works with
 later 1.4.8. Even the very first submission closes admission before
 the task becomes runnable. [live-native.R](tests/native-thread/live-native.R)
@@ -1388,9 +1398,9 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-**Next change.** Run the descriptor and event set tests with both
-evaluators. A direct expression retains its enclosing frame. Check
-which references that frame keeps when the host drops its event set.
+**Next change.** Preserve the subscript a `[[` method passes to
+`background()` during `vapply()` or `mapply()`. The first subscript
+changed from 1 to 3 before the queued worker ran. Compare `lapply()`.
 
 Start each change with a failing public R example. Check which evaluator
 runs the example, including the byte-compiled version. Follow the
@@ -1517,9 +1527,9 @@ The standalone Mathlib build and its test program also passed.
 also runs members, conditions, warnings, lapply compatibility, map,
 local scope, time, distributions, inline bindings, width, visibility,
 completion, scheduler, text, table, LAPACK, linear and generalized
-linear model tests, and optimization with
-direct evaluation enabled. Each must start workers and leave the isolated
-pool empty. All 19 passed. The [GLM test](tests/native-thread/glm.R)
+linear model tests, optimization and the three event tests with direct
+evaluation enabled. Each must start workers and leave the isolated
+pool empty. All 22 passed. The [GLM test](tests/native-thread/glm.R)
 compares coefficients, predictions and family callbacks, passing a
 fitted model both to the session and on to another worker. The shared
 stats table includes the three logistic link routines and binomial

@@ -66,7 +66,7 @@ done
 # script starts with a fresh session and may only start direct workers.
 for test in members conditions warnings lapply-compat map local-scope times distributions \
             inline-bindings width visibility completion scheduler text tables lapack models glm \
-            optimization; do
+            optimization events event-sets event-load; do
   timeout 90 "$thread_rscript" --vanilla -e '
     options(threads.direct = TRUE)
     source(commandArgs(TRUE)[[1L]])

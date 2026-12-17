@@ -2,7 +2,7 @@ library(threadpolicy)
 options(threads = 1L, warn = 2)
 
 # Hold the only worker so no job can finish until all subscriptions exist.
-gate <- background(repeat {}, shared = FALSE)
+gate <- background(repeat {})
 while (thread_status(gate) == "queued") {}
 events <- thread_events()
 second <- thread_events()
@@ -44,10 +44,13 @@ invisible(gc())
 thread_poll()
 abandon <- function() {
     set <- thread_events()
-    gate <- background(repeat {}, shared = FALSE)
+    gate <- background(repeat {})
     while (thread_status(gate) == "queued") {}
     set$add(gate)
     for (i in 1:20) set$add(background(i))
+    # Direct expressions retain this frame for lookup. Drop both
+    # bindings so the frame no longer keeps its own jobs reachable.
+    rm(gate, set)
 }
 for (i in 1:8) {
     abandon()

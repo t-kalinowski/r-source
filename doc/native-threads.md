@@ -647,6 +647,11 @@ Only the transition from zero to one ready future writes to the descriptor.
 It stays readable until the last completion is removed. The caller recycles
 subscription records and holds the associated R data in a private environment.
 
+Direct expressions keep their enclosing environment alive for lookup.
+If that environment holds the set or its futures, returning from the
+submitting function can leave the jobs reachable. Call `cancel()` when
+abandoning work that might run indefinitely.
+
 The [Shiny and Plumber spike](../tests/native-thread/integration/README.md)
 uses `later::later_fd()` to resolve promises in the main event loop.
 Return a future from a Shiny `ExtendedTask`, a renderer such as
