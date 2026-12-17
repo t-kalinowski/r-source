@@ -43,7 +43,8 @@ their processor in Docker Desktop.
    must pass before the workflow publishes a **public prerelease** with
    four assets and `SHA256SUMS`. Pages then deploys with links to that tag.
 4. Check the [homepage](https://t-kalinowski.github.io/r-source/) and
-   download links before announcing the build. If only Pages fails,
+   download links before sending the [R-devel draft](r-devel.txt).
+   The workflow leaves the announcement to you. If only Pages fails,
    fix its settings and rerun the failed job for the same tag.
 
 ## Local preview

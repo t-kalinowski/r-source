@@ -1,0 +1,63 @@
+To: R-devel@R-project.org
+Subject: Running R functions on native threads in one process
+
+Hi all,
+
+I've been experimenting with running ordinary R functions in parallel
+on native threads in one R process. I'd be interested in feedback on
+a prototype based on R 4.6.2.
+
+    options(threads = 4L)
+    x <- rep(1, 1e6)
+    job <- background(sum, x)
+    x[1] <- 10
+    c(worker = wait(job), session = sum(x))
+    # worker 1000000, session 1000009
+
+    mtlapply(1:4, function(i) sum(x >= i))
+
+One question is when to look up x. In background(sum, x), the caller
+passes the current value and R's copy-on-modify rules apply. With
+background(sum(x)), the worker looks up x when it runs, so it could
+see the later assignment.
+
+By default, workers share R objects and preserve the closure's
+enclosing environment. Each has its own evaluation state and allocation
+pages. There's no global interpreter lock around evaluation. The
+session resolves shared bindings on request and adopts the result
+without serialization. Some garbage collections and native calls pause
+workers.
+
+On one six-core Linux machine, 24 byte-compiled loops of 131,072
+additions took 67 ms with stock lapply() and 18 ms with four workers
+(medians of five runs after warmup). Forty small maps went from 3 ms
+to 14 ms. A separate serial arithmetic loop took about 4% longer in
+the fork.
+
+I tried one operation each from 200 CRAN packages on Ubuntu x86-64.
+Using the same installed packages, all 200 results matched stock R
+before starting a job and after wait() returned. While a job ran,
+loading renv and calling lubridate::ymd() ran into restrictions on
+changing the locale.
+
+Only 27 of those 200 operations worked inside a worker. Workers
+can't write to shared environments or call arbitrary native routines.
+This is experimental and may still have races. Please try it in a
+fresh session with data you can recreate.
+
+The backend requires Linux with glibc. There are Ubuntu packages
+and Docker images for trying it on Linux or a Mac.
+
+Downloads, examples and measurements
+https://t-kalinowski.github.io/r-source/
+
+Source and design notes
+https://github.com/t-kalinowski/r-source/tree/native-threads-r-4.6.2
+
+Does the distinction between passing a value and looking up a name
+make sense to you? I'd particularly appreciate small examples that
+break copy-on-modify, or reports of the first thing that gets in
+the way of running your own code.
+
+Thanks,
+Tomasz
