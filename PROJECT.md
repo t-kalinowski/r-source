@@ -1147,6 +1147,10 @@ of `options` must give the same answer as calling it by name. A forbidden
 operation in an untaken branch must cost nothing. Never retry failed R
 code on the session thread.
 
+[Native calls and shared state](doc/native-thread-effects.md) separates
+the current API from proposals for publishing a binding, extending
+worker-local options and handling working directories.
+
 | Operation | First shared-heap implementation |
 | --- | --- |
 | Local promise | Force and memoize locally, including the normal recursion check. |

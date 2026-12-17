@@ -215,6 +215,10 @@ including those of ordinary large inputs. Writes must target private
 storage. A worker can change a private environment and return a closure
 over it. Assigning into a shared frame fails.
 
+To update a binding after a job succeeds, assign the result in the
+session with `x <- wait(job)`. See [native calls and shared state](native-thread-effects.md)
+for a `wait_any()` example and proposed extensions.
+
 Compact numeric sequences, deferred numeric-to-string conversions
 and base attribute wrappers support reads without expanding the
 original vector. A data pointer may require private storage. Other
