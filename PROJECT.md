@@ -973,7 +973,9 @@ direct job. The oldest call had to search past every newer one at
 publication. In the [queue comparison](tests/native-thread/evidence/2026-12-17-89e5a0e47f/README.md)
 cancelling 8,192 jobs in submission order fell from 489 to 26 ms.
 In reverse order it took 26.5 and 26 ms. Enabling R's optional hash
-table on the old build gave 29 and 27 ms. A queued argument stayed
+table on the old build gave 29 and 27 ms. Releasing one worker and
+waiting for all 8,192 identity calls to finish took 481 ms before
+the change and 43.5 ms at `1157a55833`. A queued argument stayed
 alive through young and full collections with only the continuation
 reachable, then its finalizer ran after the child was dropped.
 The root, generation, dependency and map tests each passed 20 times.
@@ -1482,10 +1484,9 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-**Next change.** Repeat the queue comparison with ordinary completions.
-Time the release of the worker and all calls to `wait()` together.
-Check each result in submission order and verify that collection and
-polling release all task records.
+**Next change.** Check that the session's `wait_any()` retains its
+handles if a host callback replaces a list element and collects.
+The direct worker already keeps its own list while parked.
 
 Start each change with a failing public R example. Check which evaluator
 runs the example, including the byte-compiled version. Follow the
@@ -1513,6 +1514,10 @@ together with `PROJECT.md`.
    to check both direct and snapshot evaluation.
 
 ### Current validation
+
+At `1157a55833`, Memcheck and Helgrind each reported zero errors for
+the direct root, dependency, generation, map, concurrent evaluation,
+dynamic wait and GC torture tests.
 
 At `d529f82e83` a clean build passed all 156 checks in the
 [native-thread suite](tests/native-thread/run.sh), including 26 scripts
