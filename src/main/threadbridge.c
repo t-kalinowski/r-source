@@ -98,6 +98,7 @@ struct RTGraph {
     unsigned long generation;
     RTImport *imports;
     RTDependency *dependencies;
+    SEXP held_results; /* only the submitting session touches this list */
     RTNode *nodes;
     size_t count, capacity, root, environment, values, global;
     size_t descriptor_bytes, shared_bytes;
@@ -437,6 +438,7 @@ attribute_hidden size_t R_thread_snapshot_bytes(void) { return rt_snapshot_bytes
 static void rt_destroy_graph(RTRelease *item)
 {
     RTGraph *g = (RTGraph *) item;
+    if (g->held_results) R_ReleaseObject(g->held_results);
     while (g->imports) {
         RTImport *entry = g->imports;
         g->imports = entry->next;
@@ -1494,6 +1496,8 @@ static SEXP rt_capture_body(void *data)
         SEXP code = PROTECT(R_thread_prepare_expression(c->value, c->environment));
         c->graph->root = rt_capture_node(c, code);
         c->graph->values = rt_capture_node(c, c->values);
+        if (c->graph->dependencies)
+            c->graph->held_results = R_thread_hold_results(c->graph->dependencies);
         UNPROTECT(1);
     } else c->graph->root = rt_capture_node(c, c->value);
     c->succeeded = 1;

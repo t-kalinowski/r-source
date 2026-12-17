@@ -975,6 +975,20 @@ Only then may consumers run. A cancellation or abandoned job discards
 unpublished storage after the worker stops. Multiple waits return the
 same object, including the same environment or closure.
 
+**Cycles through a result.** An environment can hold the future that
+returned it. Keeping the result on R's preserved list until the future
+was finalized left one task alive even after four collections and polls.
+The future now protects its own result box. The scheduler holds the
+invocation until publication. Each direct continuation holds its input
+box, and snapshot inputs hold the boxes still awaiting conversion.
+After the caller drops the handle, one `gc()` and `thread_poll()`
+released the cycle in [live-dependencies.R](tests/native-thread/live-dependencies.R).
+At width one, checking that the child is queued behind the blocker
+avoids a polling loop that starved the worker under Memcheck. The test
+passed 25 times and both detectors reported zero errors. The snapshot
+dependency test passed 20 times, including a collection between dropping
+the direct parent's handle and converting its result.
+
 Adoption moves no vector payload. Its cost depends on surviving nodes,
 pointer slots and pages. A numeric vector and a list with the same byte
 size have very different traversal costs. A scalar can retain one page.
@@ -1324,8 +1338,8 @@ that want isolation. Never switch execution models on an error.
   [map.R](tests/native-thread/map.R) and [lapply-compat.R](tests/native-thread/lapply-compat.R)
   pass in separate sessions with the direct option enabled.
 * **Dependencies.** A direct `then(f, fun, ...)` now evaluates its
-  extra arguments in the caller and waits in the scheduler. The parent
-  keeps its adopted result rooted until the last consumer finishes.
+  extra arguments in the caller and waits in the scheduler. Each child
+  keeps the parent's adopted result rooted until it finishes.
   A child uses that exact value as its first argument, including `NULL`,
   a symbol, an environment or a closure. [live-dependencies.R](tests/native-thread/live-dependencies.R)
   checks a chain at width one with the intermediate handles collected.
@@ -1456,10 +1470,11 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-**Next change.** Check the lifetime of a direct result that contains
-its own future. After the caller drops the last reference, `gc()` and
-`thread_poll()` should release the completed task. Keep results alive
-while a continuation or a snapshot still needs them.
+**Next change.** Check the cost of releasing a long queue of direct
+jobs. Calls are preserved in reverse submission order. Publishing the
+oldest job first can require a full walk of the preserved list. Check
+whether the existing GC visit to pending jobs can trace the call,
+result box, predecessor and dots directly.
 
 Start each change with a failing public R example. Check which evaluator
 runs the example, including the byte-compiled version. Follow the

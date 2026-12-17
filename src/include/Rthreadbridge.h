@@ -18,6 +18,7 @@ struct RTDependency {
     RTDependency *next;
 };
 RTTask *R_thread_future(SEXP);
+SEXP R_thread_hold_results(RTDependency *);
 #if defined(R_LIVE_HEAP) || defined(R_LIVE_OWNER)
 attribute_hidden R_xlen_t R_live_wait_any(RLiveJob *, RTTask **, R_xlen_t);
 #endif

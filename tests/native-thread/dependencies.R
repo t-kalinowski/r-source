@@ -52,6 +52,18 @@ direct <- background(identity, 7L)
 pairs <- list(list(direct, first), list(second, direct))
 stopifnot(identical(mtlapply(pairs, wait_any), list(2, 1)))
 
+# A published direct result still needs conversion for a snapshot.
+# Drop the handle before the session has served the conversion.
+consume <- function() {
+    source <- background(identity, list(42L, rep(2, 10000L)))
+    invisible(wait(source))
+    background({ gc(); wait(source) })
+}
+copy <- consume()
+invisible(gc())
+thread_poll()
+stopifnot(identical(wait(copy), list(42L, rep(2, 10000L))))
+
 # A dependency waiting on two parents cannot take a runnable slot. Hold
 # one indefinitely, let the other finish, then run an independent job.
 gate <- background(repeat {})

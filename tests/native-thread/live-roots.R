@@ -37,7 +37,7 @@ stopifnot(identical(finalized, "discard"), !resolved(job))
 gate <- TRUE
 answer <- wait(job)
 rm(job)
-# The handle's finalizer queues the release of its preserved result box.
+# The returned closure now keeps its own references after the handle dies.
 invisible(gc())
 thread_poll()
 stopifnot(identical(finalized, "discard"), identical(answer()[[1L]]$id, "keep"))

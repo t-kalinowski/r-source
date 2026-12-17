@@ -67,7 +67,7 @@ make -j4 check
 | `live-bytecode.R` | Direct opcode execution, compiled arithmetic, stack roots and operator restrictions. |
 | `live-bytecode-replacement.R` | Local and enclosing assignments, nested replacements and shared call constants. |
 | `live-messages.R` | Direct failures through the base message builder, dots, `lapply` and type names. |
-| `live-dependencies.R` | One-worker direct continuations, shared identity, cancellation and error propagation. |
+| `live-dependencies.R` | One-worker continuations, cycles through result environments, shared identity, cancellation and error propagation. |
 | `live-wait.R` | Direct workers in `wait()` and `wait_any()`, completion order, roots during suspension, cancellation and cycle rejection. |
 | `live-expressions.R` | Live reads before and during execution, expression frames and returned closures. |
 | `live-map.R`, `live-calls.R` | Parallel batches, lazy dots, missing arguments, private frames and dynamic calls. |

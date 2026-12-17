@@ -567,8 +567,10 @@ static void publish_live(RTTask *task)
         SET_VECTOR_ELT(job->box, 0, job->result);
         SET_VECTOR_ELT(job->box, 2, ScalarLogical(job->visible));
     }
-    SET_VECTOR_ELT(job->roots, 0, R_NilValue);
-    if (job->map) SET_VECTOR_ELT(job->roots, 2, R_NilValue);
+    /* After publication the future and any consumers own the box.
+       A preserved result could otherwise keep its own handle alive. */
+    R_ReleaseObject(job->roots);
+    job->roots = NULL;
     job->call = NULL;
     free(job->libraries);
     job->libraries = NULL;
@@ -639,12 +641,11 @@ static void reap_main(void)
             if (publish) publish_box(publish);
             if (input) R_thread_graph_drop(input);
             if (result) R_thread_graph_drop(result);
-            if (dead && dead->live) {
-                R_ReleaseObject(dead->live->roots);
+            if (dead) {
                 free(dead->live);
+                free(dead->error);
+                free(dead);
             }
-            if (dead) free(dead->error);
-            free(dead);
         } else break;
     }
     reaping = 0;
@@ -1467,6 +1468,24 @@ attribute_hidden RTTask *R_thread_future(SEXP future)
     return R_ExternalPtrAddr(future);
 }
 
+/* A snapshot may be submitted after a direct parent has published.
+   Its handle is still protected by the capture. Keep the boxes needed
+   for conversion together for the lifetime of this input graph. */
+attribute_hidden SEXP R_thread_hold_results(RTDependency *inputs)
+{
+    PROTECT_INDEX index;
+    SEXP boxes;
+    PROTECT_WITH_INDEX(boxes = R_NilValue, &index);
+    for (RTDependency *d = inputs; d; d = d->next) {
+        RTTask *parent = d->parent;
+        if (parent->live && parent->live->box && !parent->result)
+            REPROTECT(boxes = CONS(parent->live->box, boxes), index);
+    }
+    if (boxes != R_NilValue) R_PreserveObject(boxes);
+    UNPROTECT(1);
+    return boxes == R_NilValue ? NULL : boxes;
+}
+
 static RTTask *future_task(SEXP future)
 {
     RTTask *task = R_thread_future(future);
@@ -1558,10 +1577,12 @@ static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, SEXP dots)
     /* Allocate the bookkeeping on this side. Returning an argument then
        needs no pages from the worker, even for a reference object. */
     SEXP box = PROTECT(allocVector(VECSXP, 3));
-    SEXP roots = PROTECT(allocVector(VECSXP, dots ? 3 : 2));
+    R_SetExternalPtrProtected(future, box);
+    SEXP roots = PROTECT(allocVector(VECSXP, dots || parent ? 3 : 2));
     SET_VECTOR_ELT(roots, 0, call);
     SET_VECTOR_ELT(roots, 1, box);
     if (dots) SET_VECTOR_ELT(roots, 2, dots);
+    if (parent && parent->live->box) SET_VECTOR_ELT(roots, 2, parent->live->box);
     R_PreserveObject(roots);
     RTTask *task = calloc(1, sizeof(*task) + (parent ? sizeof(RTLink) : 0));
     RLiveJob *job = calloc(1, sizeof(*job));
@@ -1573,8 +1594,7 @@ static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, SEXP dots)
     }
     task->live = job;
     if (parent) {
-        /* The scheduler keeps the parent's roots until the child finishes.
-           Its first argument is available only after successful adoption. */
+        /* The first argument is available only after successful adoption. */
         task->predecessor.parent = parent;
         job->parent_box = parent->live->box;
     }
@@ -2243,6 +2263,7 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
 #else
 /* The serial interpreter remains buildable on unsupported platforms. */
 attribute_hidden RTTask *R_thread_future(SEXP future) { return NULL; }
+attribute_hidden SEXP R_thread_hold_results(RTDependency *inputs) { return NULL; }
 #define UNAVAILABLE(name) \
 SEXP attribute_hidden name(SEXP call, SEXP op, SEXP args, SEXP rho) \
 { error("native thread backend requires Linux/glibc and a shared libR build"); }

@@ -1,9 +1,43 @@
 options(threads = 1L, warn = 2)
 echo <- function(x) x
+
+# The result can close a cycle through its future. Keep the result
+# while the caller holds the future, then collect the whole cycle.
+cycle <- function() {
+    value <- new.env(parent = emptyenv())
+    value$job <- background(echo, value)
+    stopifnot(identical(wait(value$job), value))
+    value$job
+}
+held <- cycle()
+invisible(gc())
+thread_poll()
+stopifnot(identical(wait(held)$job, held), thread_info()$live_tasks == 1L)
+rm(held)
+invisible(gc())
+thread_poll()
+stopifnot(thread_info()$live_tasks == 0L)
+
 e <- new.env(parent = emptyenv())
 e$n <- 7L
 first <- background(echo, e)
 stopifnot(identical(wait(first), e))
+
+# A continuation can be queued after publication. The parent may then
+# lose its last handle before the child has entered the evaluator.
+# At width one the blocker is ahead of the child in the FIFO. A
+# status request parks it while the session is busy.
+parent <- background({ value <- new.env(parent = emptyenv()); value$n <- 42L; value })
+invisible(wait(parent))
+spin <- function() repeat { resolved(first) }
+blocker <- background(spin)
+next_job <- then(parent, function(value) value$n)
+rm(parent)
+invisible(gc())
+thread_poll()
+stopifnot(thread_status(next_job) == "queued", cancel(blocker),
+          identical(wait(next_job), 42L))
+
 second <- then(first, echo)
 stopifnot(identical(wait(second), e), thread_info(second)[["direct"]] == 1,
           thread_info(second)[["adopted_bytes"]] == 0)
@@ -21,9 +55,7 @@ stopifnot(identical(withVisible(wait(background(read, quiet))),
 
 # Register a chain and two siblings before the producer runs. Only
 # the leaves remain reachable from R while the scheduler holds the edges.
-spin <- function() repeat {}
 gate <- background(spin)
-while (thread_status(gate) == "queued") {}
 make <- function(x) function() x
 producer <- background(make, e)
 child <- then(producer, function(f) f())
@@ -42,7 +74,6 @@ stopifnot(cancel(gate), identical(wait(left), 10L), identical(wait(right), e),
 # With one worker, a dynamic wait for a queued successor would deadlock.
 # No scheduling dependency is exposed by an untaken branch.
 gate <- background(spin)
-while (thread_status(gate) == "queued") {}
 maybe <- function(take) {
     if (take) wait(later_job)
     else list(resolved(later_job), thread_status(later_job))
@@ -50,7 +81,8 @@ maybe <- function(take) {
 status <- background(maybe, FALSE)
 blocked <- background(maybe, TRUE)
 later_job <- background(echo, 42L)
-stopifnot(cancel(gate), identical(wait(status), list(FALSE, "queued")))
+stopifnot(thread_status(status) == "queued", cancel(gate),
+          identical(wait(status), list(FALSE, "queued")))
 err <- tryCatch(wait(blocked), error = identity)
 stopifnot(inherits(err, "thread_error"),
           grepl("unresolved", conditionMessage(err), fixed = TRUE),

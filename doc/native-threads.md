@@ -151,6 +151,11 @@ It holds its slot until it resumes. `thread_info(f)[["waiting"]]` is
 the current job or a later running job fails. With `then()` the
 continuation uses a slot only once its input is ready.
 
+A direct future holds its result for repeated waits. A continuation
+keeps that result alive if the caller drops the parent handle. If the
+result is an environment containing the future, R can collect the
+cycle once there are no other references or pending consumers.
+
 In a direct worker, `wait_any(list(a, b))` returns the position of the
 first future to finish, including failure or cancellation. If both are
 unfinished, at least one must be an earlier running direct job or a
