@@ -9,8 +9,8 @@ results in input order.
 
 **Implementation in progress** on `native-threads-r-4.6.2`, based on
 R 4.6.2 at `e85781e32c`. The [review baseline](#what-exists-at-the-review-commit)
-is `9fb85ed36c`. See [where to resume](#where-to-resume) for the next
-change and [current validation](#current-validation) for results.
+is `9fb85ed36c`. See [where to resume](#where-to-resume) for open
+questions and [current validation](#current-validation) for results.
 
 ## Start here
 
@@ -24,7 +24,8 @@ The session resolves a shared binding on demand. The worker reads the
 selected object directly, without a lock around evaluation. It collects
 its own pages and gives the session those containing its result.
 
-**Try it.** Use the [Linux/glibc shared build](doc/native-threads.md#build)
+**Try it.** [Download a build](https://t-kalinowski.github.io/r-source/#install)
+or [build from source](doc/native-threads.md#build)
 and set `options(threads = 4L)`. Functions, expressions and parallel maps
 use the session heap by default. A continuation inherits its parent's
 evaluator. Use `shared = FALSE` for a detached expression. The
@@ -1653,10 +1654,11 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-**Next change.** Audit reuse of `.Random.seed` in `PutRNGstate`.
-An ALTREP length or data pointer method can run R between the
-uniqueness check and the write. Try passing the old seed as an
-explicit argument from a callback.
+The [random seed regression](tests/native-thread/live-access.R) exercises
+an ALTREP callback that passes the old seed to a worker. Since
+`88ea74c8e9`, `PutRNGstate` reuses only plain integer vectors. Check
+other in-place writes for callbacks between the uniqueness check
+and the write.
 
 Start each change with a failing public R example. Check which evaluator
 runs the example, including the byte-compiled version. Follow the
@@ -1684,6 +1686,20 @@ together with `PROJECT.md`.
    to check both direct and snapshot evaluation.
 
 ### Current validation
+
+The Ubuntu 24.04 x86-64 [distribution build](tools/native-threads/README.md)
+based on `88ea74c8e9` registers `print.thread_future` in base's S3 table.
+It passed all 158 native-thread checks, including the optional tests
+with an existing R 4.6 library and its system dependencies. Upstream
+`make check-all` passed with `Status: OK` for all 29 base and recommended
+package checks.
+
+In a [separate comparison of 200 packages](tests/native-thread/compatibility/README.md),
+both interpreters loaded the same 102 shared libraries and saw identical
+registrations for 2,949 native routines. All 200 selected operations
+matched stock R on the caller with no jobs running. During a job, two
+packages encountered the restriction on changing the locale. Of the
+same operations, 27 succeeded on direct workers.
 
 After changing `vapply()`, all 157 checks passed. The map test passed
 six times at each of the four JIT levels. Both detectors reported

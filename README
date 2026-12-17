@@ -1,4 +1,16 @@
 
+Experimental native threads in R 4.6.2
+
+This fork adds background(), wait() and mtlapply() for running R code on
+native threads in one process. The backend requires Linux with glibc.
+
+Downloads, examples and interactive guide
+https://t-kalinowski.github.io/r-source/
+
+See doc/native-threads.md for the API and limits, PROJECT.md for the
+design, and tools/native-threads/README.md for the release workflow.
+
+
 			THE BASIC R README
 
 

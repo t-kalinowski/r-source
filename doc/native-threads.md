@@ -1,7 +1,10 @@
 # Native multithreading in R 4.6.2
 
-The [interactive Quarto guide](native-threads-guide/README.md) walks
-through memory ownership, job dependencies, measurements and limits.
+The [project homepage](https://t-kalinowski.github.io/r-source/) has
+Ubuntu packages, Docker images and examples. The [interactive
+guide](https://t-kalinowski.github.io/r-source/guide.html) walks through
+memory ownership, job dependencies, measurements and limits. You can
+also [render the guide locally](native-threads-guide/README.md).
 
 ## Status
 
@@ -20,6 +23,13 @@ existing package library. Worker package calls, class dispatch and dynamic
 lookup are restricted. Unsupported operations can fail during submission
 or when retrieving the result. The [validation report](native-thread-validation.md)
 describes the tested configurations, performance and remaining limits.
+
+The [200-package comparison](../tests/native-thread/compatibility/README.md)
+used the same installed R 4.6 binaries on Ubuntu 24.04 x86-64. All 200
+selected operations matched stock R before submitting work and after
+waiting for it. During a job, loading `renv` and calling `lubridate::ymd()`
+tried to change the process locale and failed. Only 27 of the 200
+operations ran successfully on a direct worker.
 
 The serial interpreter retains the upstream evaluator, `SEXPREC` and
 `RCNTXT` layouts and public C API. Each native activation records its
