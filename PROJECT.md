@@ -1705,6 +1705,16 @@ with an existing R 4.6 library and its system dependencies. Upstream
 `make check-all` passed with `Status: OK` for all 29 base and recommended
 package checks.
 
+On ARM64, a full-system QEMU guest built R under Ubuntu 24.04. A clean
+guest installed the Debian package and an unprivileged user ran the
+[distribution checks](tests/native-thread/distribution.R) through both
+`R` and `Rscript`, started eight workers and ran the
+[homepage comparison](doc/native-threads-site/compare.R). The build
+guest also passed the snapshot tests in
+[thread-core.R](tests/native-thread/thread-core.R). For each architecture,
+the R installation in the Docker archive matched the extracted Debian
+package. These checks did not exercise Docker Desktop on a Mac.
+
 In a [separate comparison of 200 packages](tests/native-thread/compatibility/README.md),
 both interpreters loaded the same 102 shared libraries and saw identical
 registrations for 2,949 native routines. All 200 selected operations
