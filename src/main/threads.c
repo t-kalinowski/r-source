@@ -96,13 +96,14 @@ typedef struct RTWorker RTWorker;
 typedef struct RTWatch RTWatch;
 typedef struct {
     RTWatch *waiting, *ready, *spare;
-    int fd, capacity, count;
+    int fd, pending, count;
 } RTEventSet;
 struct RTWatch {
     RTEventSet *set;
     RTWatch *next, **previous; /* waiting or ready list in the set */
     RTWatch *sibling, **owner; /* subscriptions on the same task */
     int key;
+    R_xlen_t registrations;
 };
 typedef struct { RTTask *head, *tail; } RTQueue;
 typedef struct RTLink {
@@ -178,7 +179,7 @@ static int live_tasks;
 static RTRelease *main_releases;
 static int notification_pipe[2] = {-1, -1};
 static char *worker_library;
-static SEXP future_tag;
+static SEXP future_tag, events_tag;
 static pid_t pool_pid;
 static void future_finalizer(SEXP);
 
@@ -236,6 +237,7 @@ static void recycle_watch_locked(RTWatch *watch, int completed)
     if (watch->sibling) watch->sibling->owner = watch->owner;
     watch->next = set->spare;
     set->spare = watch;
+    --set->pending;
     if (completed && !--set->count) {
         eventfd_t value;
         while (eventfd_read(set->fd, &value) < 0 && errno == EINTR) {}
@@ -1418,6 +1420,7 @@ static void initialize_pool(int count, int snapshot)
             error("cannot create native thread notification pipe");
         }
         future_tag = install("native_thread_future");
+        events_tag = install("native_thread_events");
         R_thread_bridge_init(queue_release, NULL);
         R_thread_trust_finalizer(future_finalizer);
         R_thread_completion_handler = drain_notifications;
@@ -2143,8 +2146,8 @@ static int future_descriptor(SEXP future)
     return fd;
 }
 
-/* Each event loop owns one eventfd. Subscription keys are reused within
-   the set. The R closure owns the futures and associated R values. */
+/* Each event loop owns one eventfd. Its external pointer protects an
+   indexed list of futures and registration data, used only by R. */
 static void event_set_finalizer(SEXP handle)
 {
     RTEventSet *set = R_ExternalPtrAddr(handle);
@@ -2170,14 +2173,19 @@ static void event_set_finalizer(SEXP handle)
 static int watch_task_locked(RTEventSet *set, RTTask *task)
 {
     for (RTWatch *w = task->watches; w; w = w->sibling)
-        if (w->set == set) return w->key;
+        if (w->set == set) {
+            ++w->registrations;
+            return w->key;
+        }
     RTWatch *w = set->spare;
     if (w) set->spare = w->next;
     else {
-        if (set->capacity == INT_MAX || !(w = malloc(sizeof(*w)))) return 0;
-        w->key = ++set->capacity;
+        if (set->pending == INT_MAX || !(w = malloc(sizeof(*w)))) return 0;
+        w->key = set->pending + 1;
         w->set = set;
     }
+    ++set->pending;
+    w->registrations = 1;
     w->owner = &task->watches;
     w->sibling = task->watches;
     if (w->sibling) w->sibling->owner = &w->sibling;
@@ -2187,15 +2195,53 @@ static int watch_task_locked(RTEventSet *set, RTTask *task)
     return w->key;
 }
 
+static RTEventSet *event_set(SEXP handle)
+{
+    if (TYPEOF(handle) != EXTPTRSXP || R_ExternalPtrTag(handle) != events_tag)
+        return NULL;
+    return R_ExternalPtrAddr(handle);
+}
+
+/* A direct reader holds the handle and only needs the distinct count. */
+attribute_hidden int R_live_event_count(SEXP handle)
+{
+    RTEventSet *set = event_set(handle);
+    if (!set) return -1;
+    pthread_mutex_lock(&pool_mutex);
+    int pending = set->pending;
+    pthread_mutex_unlock(&pool_mutex);
+    return pending;
+}
+
+/* Only the session adds or recycles watches. Reserve a slot before
+   changing the scheduler, allowing for a finalizer to use the same
+   set while the larger vector is being allocated. */
+static SEXP event_slots(SEXP handle, RTEventSet *set)
+{
+    SEXP slots = R_ExternalPtrProtected(handle);
+    while (set->pending == xlength(slots)) {
+        R_xlen_t n = set->pending;
+        SEXP more = PROTECT(allocVector(VECSXP, n ? 2 * n : 8));
+        slots = R_ExternalPtrProtected(handle);
+        if (xlength(slots) == n) {
+            for (R_xlen_t i = 0; i < n; i++)
+                SET_VECTOR_ELT(more, i, VECTOR_ELT(slots, i));
+            R_SetExternalPtrProtected(handle, more);
+            slots = more;
+        }
+        UNPROTECT(1);
+    }
+    return slots;
+}
+
 SEXP attribute_hidden do_thread_events(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
     check_future_process();
-    SEXP tag = install("native_thread_events");
     if (PRIMVAL(op) == 0) {
         initialize_pool(R_thread_width(), 0);
         R_thread_trust_finalizer(event_set_finalizer);
-        SEXP handle = PROTECT(R_MakeExternalPtr(NULL, tag, R_NilValue));
+        SEXP handle = PROTECT(R_MakeExternalPtr(NULL, events_tag, R_NilValue));
         R_RegisterCFinalizerEx(handle, event_set_finalizer, TRUE);
         RTEventSet *set = calloc(1, sizeof(*set));
         if (!set) error("cannot allocate thread event set");
@@ -2211,22 +2257,31 @@ SEXP attribute_hidden do_thread_events(SEXP call, SEXP op, SEXP args, SEXP rho)
         return handle;
     }
     SEXP handle = CAR(args);
-    if (TYPEOF(handle) != EXTPTRSXP || R_ExternalPtrTag(handle) != tag ||
-        !R_ExternalPtrAddr(handle)) error("expected a live thread event set");
-    RTEventSet *set = R_ExternalPtrAddr(handle);
+    RTEventSet *set = event_set(handle);
+    if (!set) error("expected a live thread event set");
+    if (PRIMVAL(op) == 3) return ScalarInteger(set->pending);
     if (PRIMVAL(op) == 1) {
         RTTask *task = get_future(CADR(args));
+        SEXP data = PROTECT(CONS(CADDR(args), R_NilValue));
+        SEXP entry = PROTECT(CONS(CADR(args), data));
+        SEXP slots = event_slots(handle, set);
         pthread_mutex_lock(&pool_mutex);
         int key = watch_task_locked(set, task);
         pthread_mutex_unlock(&pool_mutex);
         if (!key) error("cannot allocate thread event subscription");
-        return ScalarInteger(key);
+        SEXP previous = VECTOR_ELT(slots, key - 1);
+        if (previous != R_NilValue) SETCDR(data, CDR(previous));
+        SET_VECTOR_ELT(slots, key - 1, entry);
+        UNPROTECT(2);
+        return R_NilValue;
     }
     pthread_mutex_lock(&pool_mutex);
     int count = set->count;
     pthread_mutex_unlock(&pool_mutex);
-    SEXP ready = PROTECT(allocVector(INTSXP, count));
-    int *keys = INTEGER(ready);
+    if (!count) return allocVector(VECSXP, 0);
+    SEXP groups = PROTECT(allocVector(VECSXP, count));
+    int *keys = (int *) R_alloc(count, sizeof(int));
+    R_xlen_t total = 0;
     pthread_mutex_lock(&pool_mutex);
     /* New jobs can finish while the result vector is being allocated.
        Keep the descriptor readable if any events remain. */
@@ -2234,11 +2289,24 @@ SEXP attribute_hidden do_thread_events(SEXP call, SEXP op, SEXP args, SEXP rho)
     while (set->ready && n < count) {
         RTWatch *w = set->ready;
         keys[n++] = w->key;
+        total += w->registrations;
         recycle_watch_locked(w, 1);
     }
     pthread_mutex_unlock(&pool_mutex);
-    if (n != count) SETLENGTH(ready, n);
-    UNPROTECT(1);
+    /* Detach the registrations before allocating again. A finalizer
+       can then reuse any of the slots without affecting this poll. */
+    SEXP slots = R_ExternalPtrProtected(handle);
+    for (int i = 0; i < n; i++) {
+        int slot = keys[i] - 1;
+        SET_VECTOR_ELT(groups, i, CDR(VECTOR_ELT(slots, slot)));
+        SET_VECTOR_ELT(slots, slot, R_NilValue);
+    }
+    /* Each chain starts at its most recent registration. */
+    SEXP ready = PROTECT(allocVector(VECSXP, total));
+    for (int i = n; i > 0; --i)
+        for (SEXP p = VECTOR_ELT(groups, i - 1); p != R_NilValue; p = CDR(p))
+            SET_VECTOR_ELT(ready, --total, CAR(p));
+    UNPROTECT(2);
     return ready;
 }
 

@@ -295,6 +295,9 @@ data for completed futures. Polling never blocks and leaves unfinished
 registrations in the set. A future can have multiple registrations in the
 same set or in independent sets. Keep the set alive while watching its
 descriptor and never read or close the descriptor directly.
+A direct worker can call \code{events$pending()} to count distinct
+futures in the set, including completed futures awaiting delivery.
+Call \code{add} and \code{poll} in the session.
 
 Before unaudited main-thread native callbacks, readers of main-interpreter
 memory pause at evaluator checkpoints. For snapshots, R copies each retained

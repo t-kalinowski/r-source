@@ -21,6 +21,7 @@ RTTask *R_thread_future(SEXP);
 SEXP R_thread_hold_results(RTDependency *);
 #if defined(R_LIVE_HEAP) || defined(R_LIVE_OWNER)
 attribute_hidden R_xlen_t R_live_wait_any(RLiveJob *, RTTask **, R_xlen_t);
+attribute_hidden int R_live_event_count(SEXP);
 #endif
 RTDependency *R_thread_dependencies(RTGraph *);
 RTTask *R_thread_captured_future(SEXP, SEXP *);

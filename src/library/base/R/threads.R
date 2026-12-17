@@ -43,24 +43,13 @@ thread_info <- function(future = NULL) .Internal(threadInfo(future))
 # The set keeps futures alive for precisely as long as it watches them.
 thread_events <- function() {
     handle <- .Internal(threadEvents())
-    pending <- new.env(parent = emptyenv())
     add <- function(future, data = future) {
         force(data)
-        key <- as.character(.Internal(threadWatch(handle, future)))
-        item <- pending[[key]]
-        pending[[key]] <- list(future, c(item[[2L]], list(data)))
-        invisible(NULL)
+        invisible(.Internal(threadWatch(handle, future, data)))
     }
-    poll <- function() {
-        if (!length(pending)) return(list())
-        keys <- as.character(.Internal(threadReady(handle)))
-        if (!length(keys)) return(list())
-        ready <- lapply(keys, function(key) pending[[key]][[2L]])
-        rm(list = keys, envir = pending)
-        unlist(ready, recursive = FALSE, use.names = FALSE)
-    }
-    list(fd = attr(handle, "fd"), add = add, poll = poll,
-         pending = function() length(pending))
+    list(fd = attr(handle, "fd"), add = add,
+         poll = function() .Internal(threadReady(handle)),
+         pending = function() .Internal(threadPending(handle)))
 }
 
 # Use the same scheduler edges as ordinary calls to wait() in background().

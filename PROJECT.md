@@ -1512,6 +1512,23 @@ the only slot. All three tests passed 12 times in each mode, including
 two independent subscriptions to each of 512 jobs. Helgrind and
 Memcheck reported zero errors on the direct runs.
 
+**Repeated registrations.** `thread_events()` used to copy a growing
+R list on every registration of the same future. At `7c5edd9e9b`
+quadrupling registrations from 256 to 1,024 more than doubled the
+peak Vcells per registration on both paths. The set's R handle now
+protects one slot per future. Each new value links to the previous
+one. Polling detaches the ready slots and fills a single result list
+in registration order for each future. Workers still touch only the
+scheduler records. The host reuses one descriptor across polls.
+
+The earlier `pending()` read the length of an environment. A worker
+that read zero, waited for a producer and checked again still saw
+zero after the host registered that producer twice. It now reads
+the scheduler count under the pool lock. [live-wait.R](tests/native-thread/live-wait.R)
+observes zero then one. Both data values survive removal of the
+session binding and a full GC. The worker leaves the descriptor
+readable for the host.
+
 Submitting `background(g)` inside `later::run_now()` now works with
 later 1.4.8. Even the very first submission closes admission before
 the task becomes runnable. [live-native.R](tests/native-thread/live-native.R)
@@ -1568,11 +1585,9 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-**Next change.** Check repeated subscriptions to one future with
-`thread_events()`. Appending the data copies the list each time.
-In a direct session 1,024 registrations used 532,141 extra Vcells at
-the peak and 2,048 used 2,112,685. Keep the original order and allow
-`NULL` and references as registration data.
+**Next change.** Compare registration and polling costs for one
+future and for distinct futures against `7c5edd9e9b`. Check that a
+host can keep the same event set while processing successive batches.
 
 Start each change with a failing public R example. Check which evaluator
 runs the example, including the byte-compiled version. Follow the
@@ -1600,6 +1615,13 @@ together with `PROJECT.md`.
    to check both direct and snapshot evaluation.
 
 ### Current validation
+
+All 156 checks passed after moving subscription data into the event
+set. `event-sets.R` and `event-load.R` passed 12 times per evaluator.
+`live-wait.R` passed 30 times. Both detectors reported zero errors
+on the event-set and direct wait tests. Reusing 45 slots three times
+under `gctorture2(7L)` retained the order of all four registrations
+per future and released every task.
 
 All 156 checks passed with recursive maps. `live-map.R` passed 12
 times at each of JIT levels zero and three. Helgrind and Memcheck

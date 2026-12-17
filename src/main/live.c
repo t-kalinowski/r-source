@@ -38,7 +38,7 @@ static const CCODE worker_primitives[] =
     do_envir, do_stop, do_dotsLength, do_dotsNames, do_dotsElt, do_lapply,
     do_isvector, do_typeof, do_inherits, do_asatomic, do_islistfactor,
     do_unlist, do_paste, do_sprintf, do_gettext, do_names,
-    do_thread_wait, do_thread_wait_any, do_thread_status,
+    do_thread_wait, do_thread_wait_any, do_thread_status, do_thread_events,
     do_format, do_formatinfo, do_nchar, do_diag, do_isnan, do_isinfinite, do_lapack,
     do_substr, do_substrgets, do_startsWith, do_tolower, do_chartr,
     do_strtoi, do_strtrim, do_strrep,
@@ -288,6 +288,7 @@ static CCODE worker_entry(const FUNTAB *op)
         CCODE f = worker_primitives[i];
         if (f == op->cfun) return unsupported; /* no worker implementation */
         if (f == do_attrgets && op->code != 0) return unsupported; /* @<- */
+        if (f == do_thread_events && op->code != 3) return unsupported; /* pending only */
         if (f == R_do_data_class && op->code == 1) return unsupported; /* .cache_class */
         /* Rank distributions keep process-wide work tables. Only the
            Bessel functions need the three-argument entry point here. */
@@ -410,6 +411,15 @@ attribute_hidden SEXP do_thread_status(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
     return inspect_future(CAR(args), PRIMVAL(op) ? LIVE_STATUS : LIVE_RESOLVED);
+}
+
+attribute_hidden SEXP do_thread_events(SEXP call, SEXP op, SEXP args, SEXP rho)
+{
+    checkArity(op, args);
+    SEXP handle = CAR(args);
+    int n = R_LIVE_FOREIGN(handle) ? R_live_event_count(handle) : -1;
+    if (n < 0) R_live_fail("expected a live thread event set");
+    return ScalarInteger(n);
 }
 
 static SEXP invoke_call(RLiveJob *);

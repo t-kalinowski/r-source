@@ -680,8 +680,12 @@ returns the data. The default data is the future itself. The scheduler
 links one subscription to each distinct future in the set. Completion
 moves that subscription to the ready list without allocating or calling R.
 Only the transition from zero to one ready future writes to the descriptor.
-It stays readable until the last completion is removed. The caller recycles
-subscription records and holds the associated R data in a private environment.
+It stays readable until the last completion is removed. The event set's
+R handle keeps the futures and data alive. Repeated registrations add
+one value at a time. Polling returns those values in registration order
+for each future, including `NULL`. There is no ordering guarantee across
+futures. A direct job can call `events$pending()` to count distinct
+watched futures. Registration and delivery run in the session.
 
 Direct expressions keep their enclosing environment alive for lookup.
 If that environment holds the set or its futures, returning from the

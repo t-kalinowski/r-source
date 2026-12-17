@@ -162,6 +162,29 @@ stopifnot(thread_status(queued) == "queued", cancel(queued),
 gate <- TRUE
 stopifnot(identical(wait(producer), 5L))
 
+# A worker may read the count, but only the session delivers the data.
+# Add two registrations for one future while the reader is parked.
+events <- thread_events()
+gate <- FALSE
+producer <- background({ while (!gate) {} ; TRUE })
+reader <- background({
+    before <- events$pending()
+    wait(producer)
+    c(before, events$pending())
+})
+parked(reader)
+payload <- new.env(parent = emptyenv())
+payload$n <- 42L
+events$add(producer, payload)
+events$add(producer, NULL)
+rm(payload)
+invisible(gc())
+gate <- TRUE
+stopifnot(identical(wait(reader), c(0L, 1L)), native_readable(events$fd))
+ready <- events$poll()
+stopifnot(length(ready) == 2L, identical(ready[[1L]]$n, 42L),
+          is.null(ready[[2L]]), !native_readable(events$fd))
+
 options(threads = 1L)
 gate <- FALSE
 reader <- background({ while (!gate) {} ; wait_any(list(later)) })

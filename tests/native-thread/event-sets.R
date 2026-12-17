@@ -26,8 +26,29 @@ stopifnot(native_readable(a$fd), native_readable(b$fd),
 
 # A completed future can be watched again. The set holds submitted
 # futures alive, even if only the associated data are returned.
+count <- function(set) set$pending()
 a$add(slow, 3L)
-stopifnot(native_readable(a$fd), identical(a$poll(), list(3L)))
+stopifnot(identical(wait(background(count, a)), 1L),
+          native_readable(a$fd), identical(a$poll(), list(3L)),
+          identical(wait(background(count, a)), 0L))
+
+# Multiple subscribers can watch one completed future. Retain each
+# registration in order without copying every previous list of data.
+subscribers <- function(n) {
+    data <- as.list(seq_len(n))
+    data[2:4] <- list(NULL, new.env(), quote(x + 1))
+    before <- gc(reset = TRUE)["Vcells", "used"]
+    for (i in seq_along(data)) a$add(slow, data[[i]])
+    peak <- gc()["Vcells", "max used"] - before
+    stopifnot(a$pending() == 1L, native_readable(a$fd),
+              identical(a$poll(), data), !native_readable(a$fd),
+              a$pending() == 0L)
+    peak
+}
+small <- subscribers(256L)
+large <- subscribers(1024L)
+stopifnot(large < 8 * small)
+
 many <- lapply(1:256, function(i) background(i))
 invisible(lapply(many, wait))
 for (i in seq_along(many)) a$add(many[[i]], i)
