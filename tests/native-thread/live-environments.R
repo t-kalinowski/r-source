@@ -187,6 +187,11 @@ for (kind in c("active", "promise")) {
     problem <- tryCatch(wait(job), error = identity)
     stopifnot(inherits(problem, "thread_error"), !called,
               identical(conditionMessage(problem), "absent"))
+    job <- background(mget(c("none", "absent", ".hidden"), frame,
+                           ifnotfound = list(NULL, function(key) stop(key), 0L)))
+    problem <- tryCatch(wait(job), error = identity)
+    stopifnot(inherits(problem, "thread_error"), !called,
+              identical(conditionMessage(problem), "absent"))
 }
 
 # Reuse a private key vector after changing it. Keep duplicate names,
@@ -219,6 +224,8 @@ frame_cost <- function(fn, n) {
     thread_info(job)[c("requests", "peak_roots")]
 }
 for (fn in list(function(x) as.list(x), function(x) eapply(x, identity),
-                function(x) mget(ls(x, sorted = FALSE), x)))
+                function(x) mget(ls(x, sorted = FALSE), x),
+                function(x) mget(c("none", ls(x, sorted = FALSE), "none"),
+                                 x, ifnotfound = list(NULL))))
     stopifnot(identical(frame_cost(fn, 256L), frame_cost(fn, 512L)))
 cat("Dynamic lookup, private frame changes and environment mapping passed\n")

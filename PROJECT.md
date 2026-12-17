@@ -448,13 +448,19 @@ test compares the counts for 256 and 512 bindings.
 needed 8,194 requests and 4,100 roots for 4,096 ordinary keys. The
 session can now resolve them in one group. The job needed three
 requests and five roots. A worker can edit a private key vector, so
-its address cannot serve as a cache key. The session stops at a
-missing name before any later active binding or unforced promise.
-The worker handles the missing value and subsequent lookups in order.
+its address cannot serve as a cache key. The session stops before a
+missing-value callback. The worker evaluates the callback before
+reading any later binding, including an active binding or promise.
 Inherited searches and mode filters retain individual lookups.
 [live-generations.R](tests/native-thread/live-generations.R) drops
 the original bindings while the worker waits. Both values survived
 a young and a joint collection.
+
+At `7581b85d28` a missing first key with `ifnotfound = list(NULL)`
+still needed 8,192 requests and 4,099 roots. The session now checks
+which defaults require evaluation and keeps grouping past ordinary
+defaults. The worker supplies the defaults at the original positions.
+The same call used two requests and four roots.
 
 **Listing names.** Direct workers can now use `ls()` and `objects()`.
 The session returns the selected names without reading any values.
@@ -1624,9 +1630,9 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-**Next change.** Keep grouping `mget()` reads past missing names with
-constant defaults. With a missing first key and `ifnotfound = list(NULL)`
-the same job still needed 8,192 requests and 4,099 roots.
+**Next change.** Measure grouped `mget()` on the same keys in stock R
+and both branch builds. Check both a complete result and a missing
+first key with a constant default.
 
 Start each change with a failing public R example. Check which evaluator
 runs the example, including the byte-compiled version. Follow the
@@ -1655,7 +1661,7 @@ together with `PROJECT.md`.
 
 ### Current validation
 
-All 157 checks passed with grouped `mget()`. The environment and
+All 157 checks passed after each `mget()` change. The environment and
 generation tests each passed 15 times at JIT levels zero and three.
 Both detectors reported zero errors on these tests and concurrent
 evaluation. Upstream `make check` passed at `7f7dfc070f` with the

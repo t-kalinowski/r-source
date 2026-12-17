@@ -984,6 +984,11 @@ R_BindingType_t R_GetBindingType(SEXP sym, SEXP env) {
     return R_GetVarLocType(loc);
 }
 
+static Rboolean mget_needs_eval(SEXP value)
+{
+    return isFunction(value) || TYPEOF(value) == PROMSXP;
+}
+
 #ifdef R_LIVE_OWNER
 static SEXP live_binding(RLiveJob *job, SEXP env, SEXP symbol)
 {
@@ -1039,21 +1044,25 @@ static SEXP live_value(RLiveJob *job, SEXP env, SEXP value)
 
 /* Keep one root for the list. The worker can retain a single element
    after dropping the list, so lend each value as for a single lookup. */
-static SEXP live_frame_values(RLiveJob *job, SEXP env, SEXP names)
+static SEXP live_frame_values(RLiveJob *job, SEXP env, SEXP names, SEXP defaults)
 {
     int n = LENGTH(names);
+    int count = LENGTH(defaults);
     SEXP values = PROTECT(allocVector(VECSXP, n));
     for (int i = 0; i < n; i++) {
         SEXP key = installTrChar(STRING_ELT(names, i));
         SEXP value = live_binding(job, env, key);
         if (job->failure) break;
         if (value == R_UnboundValue) {
-            /* mget must run its missing-value callback in the worker
-               before attempting to read any subsequent bindings. */
-            if (job->mode == LIVE_MGET)
-                SET_VECTOR_ELT(values, i, R_UnboundValue);
-            else job->failure = "shared binding removed during enumeration";
-            break;
+            if (!count) {
+                job->failure = "shared binding removed during enumeration";
+                break;
+            }
+            /* Only the worker can evaluate a missing-value callback.
+               An ordinary default leaves later lookups independent. */
+            SET_VECTOR_ELT(values, i, R_UnboundValue);
+            if (mget_needs_eval(VECTOR_ELT(defaults, i % count))) break;
+            continue;
         }
         value = live_value(job, env, value);
         if (job->failure) break;
@@ -1213,8 +1222,12 @@ attribute_hidden void R_live_resolve(void *data)
         value = job->mode == LIVE_FRAME_SIZE ? ScalarReal((double) xlength(job->env)) :
             R_lsInternal3(job->env, symbol == R_TrueValue, FALSE);
     }
-    else if (job->mode == LIVE_FRAME_VALUES || job->mode == LIVE_MGET) {
-        value = live_frame_values(job, job->env, symbol);
+    else if (job->mode == LIVE_FRAME_VALUES) {
+        value = live_frame_values(job, job->env, symbol, R_NilValue);
+        if (job->failure) return;
+    }
+    else if (job->mode == LIVE_MGET) {
+        value = live_frame_values(job, job->env, CAR(symbol), CADR(symbol));
         if (job->failure) return;
     }
     else if (job->mode == LIVE_S4)
@@ -2991,8 +3004,9 @@ attribute_hidden SEXP do_mget(SEXP call, SEXP op, SEXP args, SEXP rho)
     if (nvals > 1 && R_LIVE_FOREIGN(env) && !ginherits && nmode == 1 &&
 	!ALTREP(x) && !ALTREP(mode) && !ALTREP(ifnotfound) &&
 	!strcmp(CHAR(STRING_ELT(mode, 0)), "any")) {
-	group = PROTECT(R_live_lookup(env, x, LIVE_MGET));
-	nprotect++;
+	SEXP query = PROTECT(list2(x, ifnotfound));
+	group = PROTECT(R_live_lookup(env, query, LIVE_MGET));
+	nprotect += 2;
     }
 #endif
     for(int i = 0; i < nvals; i++) {
@@ -3004,7 +3018,7 @@ attribute_hidden SEXP do_mget(SEXP call, SEXP op, SEXP args, SEXP rho)
 	SEXP value;
 	if (group) {
 	    value = VECTOR_ELT(group, i);
-	    if (value == R_UnboundValue) group = NULL;
+	    if (value == R_UnboundValue && mget_needs_eval(nf)) group = NULL;
 	}
 	else value = findVar1mode(install(name), env, gmode, wants_S4, ginherits, 1);
 	SEXP ans_i = mget_value(value, name, env, nf, rho);
