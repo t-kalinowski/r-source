@@ -1585,9 +1585,9 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-**Next change.** Compare registration and polling costs for one
-future and for distinct futures against `7c5edd9e9b`. Check that a
-host can keep the same event set while processing successive batches.
+**Next change.** Check a blocking host that keeps one event set
+while processing successive batches. Reuse its descriptor, service
+shared lookups, deliver each registration once and release the jobs.
 
 Start each change with a failing public R example. Check which evaluator
 runs the example, including the byte-compiled version. Follow the
@@ -1883,6 +1883,12 @@ a direct job reading 4,096 bindings with `as.list()` took 58.93 ms
 at `3f274c96e9` and 0.66 ms at `426e8a6471`. Applying `identity`
 to each binding with `eapply()` took 62.83 and 4.01 ms. Stock R ran
 the functions in the session in 0.19 and 1.62 ms respectively.
+
+The [event comparison](tests/native-thread/evidence/2026-12-17-7c5edd9e9b/README.md)
+timed 4,096 registrations followed by one poll. On one completed
+future this took 94.21 ms at `7c5edd9e9b` and 7.20 ms at `e2068829f1`.
+Polling alone rose from 0.07 to 0.19 ms. Across 4,096 distinct
+completed futures the combined time fell from 18.41 to 7.67 ms.
 
 The free-variable map at width four took 84 ms here and 64 ms in the
 [earlier run](tests/native-thread/evidence/2026-12-16-c084f8b954/README.md).
