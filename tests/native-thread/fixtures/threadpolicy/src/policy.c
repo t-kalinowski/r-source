@@ -178,7 +178,7 @@ static SEXP native_idle(SEXP fd, SEXP submit, SEXP ready) {
 }
 /* Elements exist only for the duration of the caller's reference.
    There is no backing list for the collector to trace. */
-static R_altrep_class_t lazy_list;
+static R_altrep_class_t lazy_list, lazy_strings, lazy_raw;
 static R_xlen_t lazy_length(SEXP x) {
     return Rf_asInteger(R_altrep_data1(x));
 }
@@ -192,8 +192,28 @@ static SEXP lazy_element(SEXP x, R_xlen_t i) {
 static SEXP native_lazy_list(SEXP n, SEXP fun) {
     return R_new_altrep(lazy_list, n, fun);
 }
+static SEXP lazy_string(SEXP x, R_xlen_t i) {
+    SEXP value = PROTECT(lazy_element(x, i));
+    SEXP element = STRING_ELT(value, 0);
+    UNPROTECT(1);
+    return element;
+}
+static SEXP native_lazy_strings(SEXP n, SEXP fun) {
+    return R_new_altrep(lazy_strings, n, fun);
+}
+static Rbyte lazy_byte(SEXP x, R_xlen_t i) {
+    SEXP value = PROTECT(lazy_element(x, i));
+    Rbyte element = RAW_ELT(value, 0);
+    UNPROTECT(1);
+    return element;
+}
+static SEXP native_lazy_raw(SEXP n, SEXP fun) {
+    return R_new_altrep(lazy_raw, n, fun);
+}
 static const R_CallMethodDef methods[] = {
     {"native_lazy_list", (DL_FUNC) &native_lazy_list, 2},
+    {"native_lazy_strings", (DL_FUNC) &native_lazy_strings, 2},
+    {"native_lazy_raw", (DL_FUNC) &native_lazy_raw, 2},
     {"native_readable", (DL_FUNC) &native_readable, 1},
     {"native_idle", (DL_FUNC) &native_idle, 3},
     {"native_mutate", (DL_FUNC) &native_mutate, 2},
@@ -210,6 +230,12 @@ void attribute_visible R_init_threadpolicy(DllInfo *dll) {
     lazy_list = R_make_altlist_class("lazy_list", "threadpolicy", dll);
     R_set_altrep_Length_method(lazy_list, lazy_length);
     R_set_altlist_Elt_method(lazy_list, lazy_element);
+    lazy_strings = R_make_altstring_class("lazy_strings", "threadpolicy", dll);
+    R_set_altrep_Length_method(lazy_strings, lazy_length);
+    R_set_altstring_Elt_method(lazy_strings, lazy_string);
+    lazy_raw = R_make_altraw_class("lazy_raw", "threadpolicy", dll);
+    R_set_altrep_Length_method(lazy_raw, lazy_length);
+    R_set_altraw_Elt_method(lazy_raw, lazy_byte);
     R_registerRoutines(dll, NULL, methods, NULL, NULL);
     R_useDynamicSymbols(dll, FALSE);
     R_forceSymbols(dll, TRUE);

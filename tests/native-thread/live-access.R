@@ -14,15 +14,18 @@ problem <- tryCatch(withCallingHandlers(
 ), error = identity)
 stopifnot(inherits(problem, "error"),
           grepl("in-place", conditionMessage(problem), fixed = TRUE),
-          thread_info()$workers == 0L,
-          identical(wait(background(echo, 4L)), 4L))
+          thread_info()$workers == 0L)
+first <- background(echo, 4L)
+stopifnot(identical(wait(first), 4L))
 
 # A handler that catches an inner error is still inside the write.
 # Neither waiting for queued work nor granting another borrow is safe.
-spin <- function() repeat {}
+# FIFO order keeps later jobs queued. Have the only worker request
+# status from the session so it parks while the session is busy.
+spin <- function() repeat { resolved(first) }
 block <- background(spin)
-while (thread_status(block) == "queued") {}
 queued <- background(echo, 5L)
+stopifnot(thread_status(queued) == "queued")
 x <- c(1, 2, 3)
 withCallingHandlers(x[1:3] <- c(7, 8), warning = function(w) {
     for (action in list(function() wait(queued),
@@ -80,7 +83,6 @@ stopifnot(cancel(block), identical(wait(background(echo, current)), c(1, 2, 3)))
 # The compiled [[<- fast paths check the RHS for cycles before storing it.
 # Looking at an ALTREP list element can re-enter R during that check.
 block <- background(spin)
-while (thread_status(block) == "queued") {}
 incoming <- threadpolicy::native_lazy_list(1L, function(i) {
     late <<- background(echo, target)
     i
@@ -99,6 +101,28 @@ for (rank in 1:3) {
               is.null(late), identical(target[[1L]], 7L))
 }
 stopifnot(cancel(block), identical(wait(background(echo, target)), target))
+
+# Reading the next ALTREP element can lend the previous loop value.
+# Reuse is safe only if the value is still unique after the callback.
+old <- compiler::enableJIT(0)
+iterate <- function(make, x) {
+    job <- NULL
+    values <- make(2L, function(i) {
+        if (i == 2L) job <<- background(echo, item)
+        x[[i]]
+    })
+    for (item in values) {}
+    stopifnot(identical(item, x[[2L]]), thread_status(job) == "queued")
+    job
+}
+for (fn in list(iterate, compiler::cmpfun(iterate))) {
+    block <- background(spin)
+    strings <- fn(threadpolicy::native_lazy_strings, c("first", "second"))
+    bytes <- fn(threadpolicy::native_lazy_raw, as.raw(1:2))
+    stopifnot(cancel(block), identical(wait(strings), "first"),
+              identical(wait(bytes), as.raw(1L)))
+}
+invisible(compiler::enableJIT(old))
 
 # An active binding writes through a function, outside the vector store.
 e <- new.env()

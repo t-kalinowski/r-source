@@ -778,6 +778,15 @@ vector, matrix and array paths during this interval. Reject a new shared
 submission while the store is pending. The regression and both
 detectors pass with this guard.
 
+**Loop variables.** In [live-access.R](tests/native-thread/live-access.R)
+an ALTREP method queues `background(echo, item)` while a `for` loop
+fetches its second string. Both evaluators used to return `"second"`
+to the worker. Read each element before deciding whether to reuse the
+previous scalar or its binding. Protect a string across allocation of
+the new scalar. The loop now ends with `item` equal to `"second"` and
+the worker returns `"first"`. A raw vector with only an element reader
+also works now that both evaluators use `RAW_ELT`.
+
 ### Header access
 
 The same reasoning doesn't protect the **header**. In `sxpinfo_struct`,
@@ -1358,13 +1367,10 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-**Next change.** Preserve R's copy-on-modify semantics when a `for`
-loop passes its current value to a worker. The case in
-[live-access.R](tests/native-thread/live-access.R) uses an ALTREP
-vector of two strings. While fetching the second string, the callback
-queues `background(echo, item)` with `item` still equal to `"first"`.
-After the loop, `item` must be `"second"` and the queued call must
-return `"first"`.
+**Next change.** Check that session garbage collection retains the
+values a worker needs while it waits for a request and while its
+finished result awaits adoption. Use the [host wait](tests/native-thread/live-idle.R)
+to put a collection at each handoff.
 
 Start each change with a failing public R example. Check which evaluator
 runs the example, including the byte-compiled version. Follow the
@@ -1395,8 +1401,14 @@ together with `PROJECT.md`.
 
 ### Current validation
 
-The [native-thread suite](tests/native-thread/run.sh)
-passed 148 checks after switching the default. The expression and map
+The [native-thread suite](tests/native-thread/run.sh) passed 148 checks
+after the loop change. Empty polling loops in `live-access.R` could
+starve either thread under Memcheck. Queue the reader behind a job
+that requests status from the session. The revised test passed 12
+times. Memcheck and Helgrind reported zero errors for it and
+[live-concurrent.R](tests/native-thread/live-concurrent.R).
+
+The expression and map
 tests failed on the old default for a late read and environment identity.
 The compatibility tests explicitly select snapshots and still assert
 submission-time capture, storage costs and dependency scheduling.

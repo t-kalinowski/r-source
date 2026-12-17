@@ -2941,31 +2941,47 @@ attribute_hidden SEXP do_for(SEXP call, SEXP op, SEXP args, SEXP rho)
 
 	default:
 
+	    /* An ALTREP method can call R and share the previous loop
+	       value. Fetch the element before deciding whether to reuse
+	       that value, here and in STEPFOR. */
 	    switch (val_type) {
-	    case LGLSXP:
+	    case LGLSXP: {
+		int elt = LOGICAL_ELT(val, i);
 		ALLOC_LOOP_VAR(v, val_type, vpi);
-		SET_SCALAR_LVAL(v, LOGICAL_ELT(val, i));
+		SET_SCALAR_LVAL(v, elt);
 		break;
-	    case INTSXP:
+	    }
+	    case INTSXP: {
+		int elt = INTEGER_ELT(val, i);
 		ALLOC_LOOP_VAR(v, val_type, vpi);
-		SET_SCALAR_IVAL(v, INTEGER_ELT(val, i));
+		SET_SCALAR_IVAL(v, elt);
 		break;
-	    case REALSXP:
+	    }
+	    case REALSXP: {
+		double elt = REAL_ELT(val, i);
 		ALLOC_LOOP_VAR(v, val_type, vpi);
-		SET_SCALAR_DVAL(v, REAL_ELT(val, i));
+		SET_SCALAR_DVAL(v, elt);
 		break;
-	    case CPLXSXP:
+	    }
+	    case CPLXSXP: {
+		Rcomplex elt = COMPLEX_ELT(val, i);
 		ALLOC_LOOP_VAR(v, val_type, vpi);
-		SET_SCALAR_CVAL(v, COMPLEX_ELT(val, i));
+		SET_SCALAR_CVAL(v, elt);
 		break;
-	    case STRSXP:
+	    }
+	    case STRSXP: {
+		SEXP elt = PROTECT(STRING_ELT(val, i));
 		ALLOC_LOOP_VAR(v, val_type, vpi);
-		SET_STRING_ELT(v, 0, STRING_ELT(val, i));
+		SET_STRING_ELT(v, 0, elt);
+		UNPROTECT(1);
 		break;
-	    case RAWSXP:
+	    }
+	    case RAWSXP: {
+		Rbyte elt = RAW_ELT(val, i);
 		ALLOC_LOOP_VAR(v, val_type, vpi);
-		SET_SCALAR_BVAL(v, RAW(val)[i]);
+		SET_SCALAR_BVAL(v, elt);
 		break;
+	    }
 	    default:
 		errorcall(call, _("invalid for() loop sequence"));
 	    }
@@ -7982,33 +7998,39 @@ static SEXP bcEval_loop(struct bcEval_locals *ploc)
 	  SEXP seq = GET_FOR_LOOP_SEQ();
 	  SEXP cell = GET_FOR_LOOP_BINDING();
 	  SEXP value = NULL;
+	  /* As in do_for, read first. An ALTREP callback can also
+	     expand an immediate binding, changing its tag. */
 	  switch (type) {
-	  case REALSXP:
+	  case REALSXP: {
+	    double elt = REAL_ELT(seq, i);
 	    if (BNDCELL_TAG_WR(cell) == REALSXP) {
-		SET_BNDCELL_DVAL(cell,  REAL_ELT(seq, i));
+		SET_BNDCELL_DVAL(cell, elt);
 		NEXT();
 	    }
 	    if (BNDCELL_WRITABLE(cell)) {
-		NEW_BNDCELL_DVAL(cell, REAL_ELT(seq, i));
+		NEW_BNDCELL_DVAL(cell, elt);
 		NEXT();
 	    }
 	    GET_VEC_LOOP_VALUE(value);
-	    SET_SCALAR_DVAL(value, REAL_ELT(seq, i));
+	    SET_SCALAR_DVAL(value, elt);
 	    SET_FOR_LOOP_VAR(value, cell, loopinfo, rho);
 	    NEXT();
-	  case INTSXP:
+	  }
+	  case INTSXP: {
+	    int elt = INTEGER_ELT(seq, i);
 	    if (BNDCELL_TAG_WR(cell) == INTSXP) {
-		SET_BNDCELL_IVAL(cell, INTEGER_ELT(seq, i));
+		SET_BNDCELL_IVAL(cell, elt);
 		NEXT();
 	    }
 	    if (BNDCELL_WRITABLE(cell)) {
-		NEW_BNDCELL_IVAL(cell, INTEGER_ELT(seq, i));
+		NEW_BNDCELL_IVAL(cell, elt);
 		NEXT();
 	    }
 	    GET_VEC_LOOP_VALUE(value);
-	    SET_SCALAR_IVAL(value, INTEGER_ELT(seq, i));
+	    SET_SCALAR_IVAL(value, elt);
 	    SET_FOR_LOOP_VAR(value, cell, loopinfo, rho);
 	    NEXT();
+	  }
 #ifdef COMPACT_INTSEQ
 	  case INTSEQSXP:
 	    {
@@ -8031,31 +8053,40 @@ static SEXP bcEval_loop(struct bcEval_locals *ploc)
 		NEXT();
 	    }
 #endif
-	  case LGLSXP:
+	  case LGLSXP: {
+	    int elt = LOGICAL_ELT(seq, i);
 	    if (BNDCELL_TAG_WR(cell) == LGLSXP) {
-		SET_BNDCELL_LVAL(cell,  LOGICAL_ELT(seq, i));
+		SET_BNDCELL_LVAL(cell, elt);
 		NEXT();
 	    }
 	    if (BNDCELL_WRITABLE(cell)) {
-		NEW_BNDCELL_LVAL(cell, LOGICAL_ELT(seq, i));
+		NEW_BNDCELL_LVAL(cell, elt);
 		NEXT();
 	    }
 	    GET_VEC_LOOP_VALUE(value);
-	    SET_SCALAR_LVAL(value, LOGICAL_ELT(seq, i));
+	    SET_SCALAR_LVAL(value, elt);
 	    SET_FOR_LOOP_VAR(value, cell, loopinfo, rho);
 	    NEXT();
-	  case CPLXSXP:
+	  }
+	  case CPLXSXP: {
+	    Rcomplex elt = COMPLEX_ELT(seq, i);
 	    GET_VEC_LOOP_VALUE(value);
-	    SET_SCALAR_CVAL(value, COMPLEX_ELT(seq, i));
+	    SET_SCALAR_CVAL(value, elt);
 	    break;
-	  case STRSXP:
+	  }
+	  case STRSXP: {
+	    SEXP elt = PROTECT(STRING_ELT(seq, i));
 	    GET_VEC_LOOP_VALUE(value);
-	    SET_STRING_ELT(value, 0, STRING_ELT(seq, i));
+	    SET_STRING_ELT(value, 0, elt);
+	    UNPROTECT(1);
 	    break;
-	  case RAWSXP:
+	  }
+	  case RAWSXP: {
+	    Rbyte elt = RAW_ELT(seq, i);
 	    GET_VEC_LOOP_VALUE(value);
-	    SET_SCALAR_BVAL(value, RAW(seq)[i]);
+	    SET_SCALAR_BVAL(value, elt);
 	    break;
+	  }
 	  case EXPRSXP:
 	  case VECSXP:
 	    value = VECTOR_ELT(seq, i);
