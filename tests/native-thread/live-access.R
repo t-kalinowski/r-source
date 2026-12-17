@@ -122,6 +122,41 @@ for (fn in list(iterate, compiler::cmpfun(iterate))) {
     stopifnot(cancel(block), identical(wait(strings), "first"),
               identical(wait(bytes), as.raw(1L)))
 }
+
+# A [[ method receives the current subscript. The next iteration
+# must leave that value alone after the method passes it to a worker.
+indexed <- structure(list(4L, 5L, 6L), class = "indexed")
+extract <- function(x, i, ...) {
+    if (i == 1L) job <<- background(echo, i)
+    unclass(x)[[i]]
+}
+for (fn in list(extract, compiler::cmpfun(extract))) {
+    `[[.indexed` <- fn
+    block <- background(spin)
+    stopifnot(identical(lapply(indexed, identity), unclass(indexed)))
+    single <- job
+    stopifnot(identical(vapply(indexed, identity, 0L), 4:6))
+    typed <- job
+    stopifnot(identical(mapply(`+`, 1L, indexed), 5:7))
+    multiple <- job
+    stopifnot(cancel(block), identical(wait(single), 1L),
+              identical(wait(typed), 1L), identical(wait(multiple), 1L))
+}
+
+# mapply puts the subscript in the call. A callback can also pass
+# the entire argument expression or call to a worker.
+capture <- function(x) {
+    if (x == 1L) {
+        expected <<- deparse(substitute(x))
+        argument <<- background(echo, substitute(x))
+        invocation <<- background(echo, sys.call())
+    }
+    x
+}
+block <- background(spin)
+stopifnot(identical(mapply(capture, 1:3), 1:3), cancel(block),
+          identical(deparse(wait(argument)), expected),
+          identical(deparse(wait(invocation)[[2L]]), expected))
 invisible(compiler::enableJIT(old))
 
 # An active binding writes through a function, outside the vector store.

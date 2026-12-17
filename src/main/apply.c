@@ -164,9 +164,8 @@ attribute_hidden SEXP do_vapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 	/* Build call: FUN(XX[[<ind>]], ...) */
 
 	SEXP isym = install("i");
-	PROTECT(ind = allocVector(realIndx ? REALSXP : INTSXP, 1));
-	defineVar(isym, ind, rho);
-	INCREMENT_NAMED(ind);
+	PROTECT_INDEX pidx;
+	PROTECT_WITH_INDEX(ind = R_NilValue, &pidx);
 
 	/* Notice that it is OK to have one arg to LCONS do memory
 	   allocation and not PROTECT the result (LCONS does memory
@@ -181,6 +180,12 @@ attribute_hidden SEXP do_vapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 	for(i = 0; i < n; i++) {
 	    SEXP val; SEXPTYPE valType;
 	    PROTECT_INDEX indx;
+	    /* A [[ method can retain the subscript from the last call. */
+	    if (!i || MAYBE_SHARED(ind)) {
+		REPROTECT(ind = allocVector(realIndx ? REALSXP : INTSXP, 1), pidx);
+		defineVar(isym, ind, rho);
+		INCREMENT_NAMED(ind);
+	    }
 	    if (realIndx) REAL(ind)[0] = (double)(i + 1);
 	    else INTEGER(ind)[0] = (int)(i + 1);
 	    val = R_forceAndCall(R_fcall, 1, rho);

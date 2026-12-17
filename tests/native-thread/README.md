@@ -58,7 +58,7 @@ make -j4 check
 
 | File | Purpose |
 | --- | --- |
-| `live-lookup.R`, `live-access.R`, `live-strings.R` | Direct lexical lookup, replacement callbacks, interning and concurrent string reads. |
+| `live-lookup.R`, `live-access.R`, `live-strings.R` | Direct lexical lookup, replacement callbacks, captured loop indices, interning and concurrent string reads. |
 | `live-ownership.R`, `live-publication.R`, `live-concurrent.R` | Private allocation, transfer, JIT and worker reuse. |
 | `live-roots.R` | Reclamation of expired lookups, closure capture and list elements detached by native code. |
 | `live-generations.R` | Independent young session passes, promotion and joint tracing after native writes. |

@@ -70,9 +70,7 @@ do_mapply(SEXP call, SEXP op, SEXP args, SEXP rho)
     if (m) memset(counters, 0, m * sizeof(R_xlen_t));
 
     SEXP vnames = PROTECT(getAttrib(varyingArgs, R_NamesSymbol));
-    SEXP mindex = PROTECT(allocVector(VECSXP, m));
-    SEXP nindex = PROTECT(allocVector(VECSXP, m));
-    nprot += 3;
+    nprot++;
     bool named = vnames != R_NilValue;
 
     /* build a call like
@@ -91,12 +89,11 @@ do_mapply(SEXP call, SEXP op, SEXP args, SEXP rho)
     bool realIndx = longest > INT_MAX;
     SEXP Dots = install("dots");
     for (int j = m - 1; j >= 0; j--) {
-	SET_VECTOR_ELT(mindex, j, ScalarInteger(j + 1));
-	SET_VECTOR_ELT(nindex, j, allocVector(realIndx ? REALSXP : INTSXP, 1));
-	SEXP tmp1 = PROTECT(lang3(R_Bracket2Symbol, Dots, VECTOR_ELT(mindex, j)));
-	SEXP tmp2 = PROTECT(lang3(R_Bracket2Symbol, tmp1, VECTOR_ELT(nindex, j)));
+	SEXP tmp1 = PROTECT(lang3(R_Bracket2Symbol, Dots, ScalarInteger(j + 1)));
+	SEXP ind = PROTECT(allocVector(realIndx ? REALSXP : INTSXP, 1));
+	SEXP tmp2 = PROTECT(lang3(R_Bracket2Symbol, tmp1, ind));
 	REPROTECT(fcall = LCONS(tmp2, fcall), fi);
-	UNPROTECT(2);
+	UNPROTECT(3);
 	if (named && CHAR(STRING_ELT(vnames, j))[0] != '\0')
 	    SET_TAG(fcall, installTrChar(STRING_ELT(vnames, j)));
     }
@@ -105,13 +102,25 @@ do_mapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 
     SEXP ans = PROTECT(allocVector(VECSXP, longest)); nprot++;
 
-    for (int i = 0; i < longest; i++) {
-	for (int j = 0; j < m; j++) {
+    for (R_xlen_t i = 0; i < longest; i++) {
+	/* A callback may retain the call, the argument expression
+	   (substitute or sys.call), or just the index (a [[ method).
+	   Keep each index only in its expression so sharing is visible. */
+	if (MAYBE_REFERENCED(fcall))
+	    REPROTECT(fcall = shallow_duplicate(fcall), fi);
+	SEXP arg = CDR(fcall);
+	for (int j = 0; j < m; j++, arg = CDR(arg)) {
 	    counters[j] = (++counters[j] > lengths[j]) ? 1 : counters[j];
+	    SEXP sub = CAR(arg), ind = CADDR(sub);
+	    if (MAYBE_SHARED(sub) || MAYBE_SHARED(ind)) {
+		PROTECT(ind = allocVector(realIndx ? REALSXP : INTSXP, 1));
+		SETCAR(arg, lang3(R_Bracket2Symbol, CADR(sub), ind));
+		UNPROTECT(1);
+	    }
 	    if (realIndx)
-		REAL(VECTOR_ELT(nindex, j))[0] = (double) counters[j];
+		REAL(ind)[0] = (double) counters[j];
 	    else
-		INTEGER(VECTOR_ELT(nindex, j))[0] = (int) counters[j];
+		INTEGER(ind)[0] = (int) counters[j];
 	}
 	SEXP tmp = R_forceAndCall(fcall, m, rho);
 	if (MAYBE_REFERENCED(tmp))

@@ -17,6 +17,32 @@ closures <- mtlapply(1:37, function(i) function() i)
 invisible(gc())
 stopifnot(identical(vapply(closures, function(f) f(), 0L), 1:37))
 
+# A worker can run its own apply loop. Have a [[ method keep the
+# first subscript in a private environment while later calls collect.
+`[[.indexed` <- function(x, i, ...) {
+    held <- attr(x, "held")
+    if (i == 1L) held$value <- i
+    unclass(x)[[i]]
+}
+indices <- function() {
+    held <- new.env()
+    x <- structure(as.list(1:4), class = "indexed", held = held)
+    a <- vapply(x, identity, 0L)
+    first <- held$value
+    held$value <- NULL
+    b <- mapply(function(x, y, z) x + y + z, y = x, x = 1:2,
+                MoreArgs = list(z = 5L), SIMPLIFY = FALSE)
+    list(first, held$value, a, b)
+}
+expected <- list(1L, 1L, 1:4, list(7L, 9L, 9L, 11L))
+collect <- function(fn) {
+    gctorture2(1L)
+    fn()
+}
+for (fn in list(indices, compiler::cmpfun(indices)))
+    stopifnot(identical(fn(), expected),
+              identical(wait(background(collect, fn)), expected))
+
 x <- setNames(1:137, rep(c("one", "", "one", NA), length.out = 137))
 f <- function(i, unused) if (i %% 3L) i + e$n else NULL
 for (input in list(x, as.list(x), list(), integer()))

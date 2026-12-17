@@ -787,6 +787,19 @@ the new scalar. The loop now ends with `item` equal to `"second"` and
 the worker returns `"first"`. A raw vector with only an element reader
 also works now that both evaluators use `RAW_ELT`.
 
+**Apply indices.** A `[[` method passed its first subscript to a
+queued worker. The worker received 1 from `lapply()`, but 3 from
+`vapply()` and `mapply()` after three iterations. `vapply()` now checks
+for sharing before writing the next index. `mapply()` keeps each index
+in the argument expression alone. It can then detect when a method
+shares the scalar or a callback retains the expression through
+`substitute()` or `sys.call()`. In either case, build a new subscript
+expression for the next call. The interpreted and compiled methods
+passed 24 runs of [live-access.R](tests/native-thread/live-access.R).
+[live-map.R](tests/native-thread/live-map.R) repeats the capture in
+a worker collecting on every allocation. Memcheck and Helgrind
+reported zero errors for both tests.
+
 ### Header access
 
 The same reasoning doesn't protect the **header**. In `sxpinfo_struct`,
@@ -1398,9 +1411,9 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-**Next change.** Preserve the subscript a `[[` method passes to
-`background()` during `vapply()` or `mapply()`. The first subscript
-changed from 1 to 3 before the queued worker ran. Compare `lapply()`.
+**Next change.** Repeat the [timings](#timing) and check the serial
+environment lookup result. Compare with a build that reverses only
+the two C changes in `568710d8e8` for compiled `e$x`.
 
 Start each change with a failing public R example. Check which evaluator
 runs the example, including the byte-compiled version. Follow the
@@ -1429,10 +1442,12 @@ together with `PROJECT.md`.
 
 ### Current validation
 
-The [native-thread suite](tests/native-thread/run.sh) passed 148 checks
-after the loop change and again with direct `wait_any()`. Empty polling
-loops in `live-access.R` could
-starve either thread under Memcheck. Queue the reader behind a job
+The [native-thread suite](tests/native-thread/run.sh) passed 151 checks
+with the apply changes and all three direct event tests. The shared
+library retained all 1,256 stock exports with their original types.
+The loop change and direct `wait_any()` each passed the earlier 148
+checks. Empty polling loops in `live-access.R` could starve either
+thread under Memcheck. Queue the reader behind a job
 that requests status from the session. The revised test passed 12
 times. Memcheck and Helgrind reported zero errors for it and
 [live-concurrent.R](tests/native-thread/live-concurrent.R). Upstream
