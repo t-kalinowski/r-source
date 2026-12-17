@@ -68,7 +68,7 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
     }
 
     /* Build call: FUN(X[[<ind>]], ...) */
-    SEXP isym = install("i");
+    SEXP isym = R_ApplyIndexSymbol;
     SEXP tmp = PROTECT(lang3(R_Bracket2Symbol, X, isym));
     SEXP R_fcall = PROTECT(lang3(FUN, tmp, R_DotsSymbol));
     MARK_NOT_MUTABLE(R_fcall);
@@ -163,7 +163,7 @@ attribute_hidden SEXP do_vapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 	SEXP ind, tmp;
 	/* Build call: FUN(XX[[<ind>]], ...) */
 
-	SEXP isym = install("i");
+	SEXP isym = R_ApplyIndexSymbol;
 	PROTECT_INDEX pidx;
 	PROTECT_WITH_INDEX(ind = R_NilValue, &pidx);
 

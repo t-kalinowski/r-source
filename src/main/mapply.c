@@ -87,9 +87,9 @@ do_mapply(SEXP call, SEXP op, SEXP args, SEXP rho)
     PROTECT_WITH_INDEX(fcall, &fi); nprot++;
 
     bool realIndx = longest > INT_MAX;
-    SEXP Dots = install("dots");
     for (int j = m - 1; j >= 0; j--) {
-	SEXP tmp1 = PROTECT(lang3(R_Bracket2Symbol, Dots, ScalarInteger(j + 1)));
+	SEXP tmp1 = PROTECT(lang3(R_Bracket2Symbol, R_MapplyDotsSymbol,
+				 ScalarInteger(j + 1)));
 	SEXP ind = PROTECT(allocVector(realIndx ? REALSXP : INTSXP, 1));
 	SEXP tmp2 = PROTECT(lang3(R_Bracket2Symbol, tmp1, ind));
 	REPROTECT(fcall = LCONS(tmp2, fcall), fi);

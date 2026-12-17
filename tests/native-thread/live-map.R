@@ -43,6 +43,25 @@ for (fn in list(indices, compiler::cmpfun(indices)))
     stopifnot(identical(fn(), expected),
               identical(wait(background(collect, fn)), expected))
 
+# The apply loops use fixed names for their index and argument list.
+# A worker needs binding lookups, but no requests to intern these names.
+loops <- function(n) {
+    for (i in seq_len(n)) {
+        a <- lapply(1:2, identity)
+        b <- vapply(1:2, identity, 0L)
+        c <- mapply(identity, 1:2, SIMPLIFY = FALSE)
+    }
+    list(a, b, c)
+}
+for (fn in list(loops, compiler::cmpfun(loops))) {
+    job <- background(fn, 24L)
+    stopifnot(identical(wait(job), fn(24L)))
+    cost <- thread_info(job)
+    stopifnot(cost[["direct"]] == 1, cost[["requests"]] == cost[["lookups"]])
+}
+rm(job)
+invisible(gc())
+
 x <- setNames(1:137, rep(c("one", "", "one", NA), length.out = 137))
 f <- function(i, unused) if (i %% 3L) i + e$n else NULL
 for (input in list(x, as.list(x), list(), integer()))

@@ -931,9 +931,11 @@ const char * Rf_trCharUTF8(SEXP);
 const char * Rf_trCharUTF82(SEXP);
 const wchar_t * Rf_wtransChar2(SEXP);
 
+extern0 SEXP	R_ApplyIndexSymbol; /* "i" */
 extern0 SEXP	R_CommentSymbol;    /* "comment" */
 extern0 SEXP	R_DotEnvSymbol;     /* ".Environment" */
 extern0 SEXP	R_ExactSymbol;	    /* "exact" */
+extern0 SEXP	R_MapplyDotsSymbol; /* "dots" */
 extern0 SEXP	R_RecursiveSymbol;  /* "recursive" */
 extern0 SEXP	R_WholeSrcrefSymbol;   /* "wholeSrcref" */
 extern0 SEXP	R_TmpvalSymbol;     /* "*tmp*" */

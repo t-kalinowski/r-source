@@ -1172,9 +1172,11 @@ static void SymbolShortcuts(void)
     R_SourceSymbol = install("source");   /* Not used by R or core packages */
     R_TspSymbol = install("tsp");
     /* ../include/Defn.h , i.e. non-public : */
+    R_ApplyIndexSymbol = install("i");
     R_CommentSymbol = install("comment");
     R_DotEnvSymbol = install(".Environment");
     R_ExactSymbol = install("exact");
+    R_MapplyDotsSymbol = install("dots");
     R_RecursiveSymbol = install("recursive");
     R_SrcfileSymbol = install("srcfile");
     R_SrcrefSymbol = install("srcref");

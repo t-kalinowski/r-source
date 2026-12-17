@@ -246,6 +246,16 @@ increased median requests from 22 to 39 and left the peak at seven
 roots. [live-lookup.R](tests/native-thread/live-lookup.R) checks the
 counts, shadowing and retention over removal and GC without timing tests.
 
+**Apply loops.** The index `i` in `lapply` and `vapply` and the name
+`dots` in `mapply` are fixed. At `d8baa3d40c` a worker asked the session
+to install one symbol on each call. [live-map.R](tests/native-thread/live-map.R)
+ran all three functions 24 times. The interpreted loop made 93 requests
+including 21 lookups. Compiled, it made 92 including 20 lookups. With
+the two names installed at startup, only those 21 and 20 lookups
+remain. A two-worker map of 200 increments made eight requests each
+for `.Internal`, `[[` and `i` before the change. Tracing `R_live_resolve`
+afterward showed only the two function lookups per batch.
+
 **Why keep a session request on a miss?** `R_HashResize` relinks the
 chains. `BINDING_VALUE` can expand an immediate scalar. Symbol hash
 computation, active bindings and promise forcing can also write. A
@@ -1514,10 +1524,10 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-**Next change.** Check the fixed symbols that the apply loops ask
-the session to install. In a direct worker, 24 calls to `lapply`,
-`vapply` or `mapply` each made 24 requests beyond binding lookups.
-Measure the cost per map batch with and without those requests.
+**Next change.** Measure the effect of the symbol change against
+`d8baa3d40c`. Then check `eapply()` with a callback that passes its
+first subscript to a queued worker. The worker got 3 and the session
+kept three copies of 3 after iterating over three bindings.
 
 Start each change with a failing public R example. Check which evaluator
 runs the example, including the byte-compiled version. Follow the
@@ -1545,6 +1555,11 @@ together with `PROJECT.md`.
    to check both direct and snapshot evaluation.
 
 ### Current validation
+
+After installing fixed apply symbols, all 156 checks passed.
+`live-map.R` passed at all four JIT levels. Both detectors reported
+zero errors on the direct map, concurrent and generation tests. All
+1,256 stock exports retained their types.
 
 The nested waits passed all 156 checks. [live-map.R](tests/native-thread/live-map.R)
 passed 20 times at each of JIT levels zero and three. Memcheck and
