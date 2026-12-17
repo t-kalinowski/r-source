@@ -1411,9 +1411,10 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-**Next change.** Repeat the [timings](#timing) and check the serial
-environment lookup result. Compare with a build that reverses only
-the two C changes in `568710d8e8` for compiled `e$x`.
+**Next change.** Check `grouping()` on the shared heap. Compare the
+permutation and group boundaries with serial R, including ties across
+columns, rounded doubles and character groups in order of appearance.
+Keep temporary string ranks off the shared string headers.
 
 Start each change with a failing public R example. Check which evaluator
 runs the example, including the byte-compiled version. Follow the
@@ -1451,7 +1452,8 @@ thread under Memcheck. Queue the reader behind a job
 that requests status from the session. The revised test passed 12
 times. Memcheck and Helgrind reported zero errors for it and
 [live-concurrent.R](tests/native-thread/live-concurrent.R). Upstream
-`make check` passed at `b5f7b32eee` with the existing `grid.Rnw` note.
+`make check` passed at `b5f7b32eee` and `d7bfd60af1` with the existing
+`grid.Rnw` note.
 
 The expression and map
 tests failed on the old default for a late read and environment identity.
@@ -1461,7 +1463,7 @@ Fresh branch and stock builds use the same
 Linux/glibc shared-library configuration. The two fixture packages were
 built by stock R. Upstream `make check` passed on both builds at
 `a9a11e278a` with the same `tools` example note about `grid.Rnw`.
-At `c084f8b954`, [the serial comparison](tests/native-thread/run-serial-comparison.py)
+At `d7bfd60af1`, [the serial comparison](tests/native-thread/run-serial-comparison.py)
 ran stock, candidate, candidate with four idle direct workers, then
 the reverse order. Each batch ran in a fresh process. The idle run
 checks that four distinct workers ran and the queue drained before
@@ -1469,15 +1471,22 @@ timing. All 14 results per workload matched stock in each mode.
 
 | Median elapsed time divided by stock | No pool | Four idle workers |
 | --- | ---: | ---: |
-| Arithmetic | 1.039 | 1.044 |
-| Closures | 1.000 | 1.006 |
-| Allocation | 1.010 | 1.030 |
-| Vector arithmetic | 0.987 | 0.991 |
-| Environment lookup | 0.748 | 0.750 |
+| Arithmetic | 1.024 | 1.003 |
+| Closures | 1.019 | 1.019 |
+| Allocation | 1.040 | 1.053 |
+| Vector arithmetic | 0.980 | 0.978 |
+| Environment lookup | 0.777 | 0.780 |
 
-The lookup difference needs investigation before attributing it to
-the runtime. The [native-thread suite](tests/native-thread/run.sh)
-passed all 113 checks at this revision, including the CRAN binary and export
+The [lookup comparison](tests/native-thread/evidence/2026-12-17-d7bfd60af1/README.md#environment-member-lookup)
+isolates the change to compiled `e$x`. The bytecode evaluator already
+has the symbol. Passing it straight to `R_findVarInFrame` avoids a
+conversion to a string and a second search for the symbol. Five million
+reads took 175 ms, 227.5 ms with the C changes in `568710d8e8` reversed
+and 225 ms on stock R. Interpreted `$` took about the same time on both
+builds. Compiled `e[["x"]]` took 6.6% longer than stock in this run.
+
+At `c084f8b954` the [native-thread suite](tests/native-thread/run.sh)
+passed all 113 checks, including the CRAN binary and export
 tests. Memcheck and Helgrind reported zero errors for direct roots,
 dependencies, generations, concurrent cold package lookups and S3
 dispatch. A three-worker probe with `gctorture2(10)` in the session
@@ -1596,16 +1605,16 @@ errors in the updated generation test.
 
 The [shared benchmark](tests/native-thread/shared-benchmark.R) runs
 the same work as a map and as 24 individual jobs. The
-[matched measurements](tests/native-thread/evidence/2026-12-16-c084f8b954/README.md)
+[matched measurements](tests/native-thread/evidence/2026-12-17-d7bfd60af1/README.md)
 include all samples and the build configuration. On six physical cores,
-median milliseconds per workload at `c084f8b954` were as follows.
+median milliseconds per workload at `d7bfd60af1` were as follows.
 
 | Work | Stock | Width 1 | 2 | 4 | 6 | 8 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Add an argument | 67 | 63 | 35 | 18 | 17 | 15 |
-| Read a free variable | 244 | 241 | 121 | 64 | 54 | 54 |
-| Allocate and index lists | 71 | 81 | 64 | 38 | 34 | 34 |
-| 40 maps of 200 increments | 3 | 3 | 10 | 14 | 29 | 38 |
+| Add an argument | 66 | 65 | 35 | 19 | 16 | 15 |
+| Read a free variable | 245 | 249 | 125 | 84 | 60 | 59 |
+| Allocate and index lists | 70 | 81 | 67 | 38 | 35 | 35 |
+| 40 maps of 200 increments | 3 | 4 | 11 | 14 | 27 | 39 |
 
 Width one uses serial `lapply`. The explicit and lexical loops each
 do 3,145,728 additions. The four-worker future versions made 48 and
@@ -1613,8 +1622,13 @@ do 3,145,728 additions. The four-worker future versions made 48 and
 waiting for them. At this width the median batch of 500 synchronous
 identity calls took 15 ms. Returning the same 32 MB input from 100
 jobs retained no worker pages. Computing one new vector transferred
-32,000,048 bytes. A deliberate full GC held readers for about 13 ms.
+32,000,048 bytes. A deliberate full GC held readers for about 15 ms.
 Tiny maps cost more at every parallel width.
+
+The free-variable map at width four took 84 ms here and 64 ms in the
+[earlier run](tests/native-thread/evidence/2026-12-16-c084f8b954/README.md).
+Three more runs in fresh processes gave medians of 84, 66 and 65 ms.
+Keep those repeats separate from the table.
 
 The new counters showed a pause even during pure R submissions.
 `classgets` treated the new future's external pointer as potentially

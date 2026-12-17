@@ -1,0 +1,126 @@
+{
+  "baseline": {
+    "arithmetic_loop": {
+      "median_seconds": 0.309,
+      "minimum_seconds": 0.305,
+      "maximum_seconds": 0.323,
+      "repetitions": 14
+    },
+    "closures": {
+      "median_seconds": 0.263000000000001,
+      "minimum_seconds": 0.262,
+      "maximum_seconds": 0.295,
+      "repetitions": 14
+    },
+    "allocations": {
+      "median_seconds": 0.2,
+      "minimum_seconds": 0.198,
+      "maximum_seconds": 0.214,
+      "repetitions": 14
+    },
+    "vector_arithmetic": {
+      "median_seconds": 0.2269999999999995,
+      "minimum_seconds": 0.225000000000001,
+      "maximum_seconds": 0.237,
+      "repetitions": 14
+    },
+    "environment_lookup": {
+      "median_seconds": 0.22,
+      "minimum_seconds": 0.218999999999999,
+      "maximum_seconds": 0.222,
+      "repetitions": 14
+    }
+  },
+  "candidate": {
+    "arithmetic_loop": {
+      "median_seconds": 0.3165,
+      "minimum_seconds": 0.311,
+      "maximum_seconds": 0.34,
+      "repetitions": 14
+    },
+    "closures": {
+      "median_seconds": 0.268,
+      "minimum_seconds": 0.266,
+      "maximum_seconds": 0.306999999999999,
+      "repetitions": 14
+    },
+    "allocations": {
+      "median_seconds": 0.2079999999999995,
+      "minimum_seconds": 0.204,
+      "maximum_seconds": 0.222,
+      "repetitions": 14
+    },
+    "vector_arithmetic": {
+      "median_seconds": 0.2225,
+      "minimum_seconds": 0.221,
+      "maximum_seconds": 0.231,
+      "repetitions": 14
+    },
+    "environment_lookup": {
+      "median_seconds": 0.17099999999999999,
+      "minimum_seconds": 0.17,
+      "maximum_seconds": 0.177000000000001,
+      "repetitions": 14
+    }
+  },
+  "idle": {
+    "arithmetic_loop": {
+      "median_seconds": 0.31,
+      "minimum_seconds": 0.308,
+      "maximum_seconds": 0.327,
+      "repetitions": 14
+    },
+    "closures": {
+      "median_seconds": 0.2680000000000005,
+      "minimum_seconds": 0.266,
+      "maximum_seconds": 0.29,
+      "repetitions": 14
+    },
+    "allocations": {
+      "median_seconds": 0.2105,
+      "minimum_seconds": 0.207,
+      "maximum_seconds": 0.226,
+      "repetitions": 14
+    },
+    "vector_arithmetic": {
+      "median_seconds": 0.222,
+      "minimum_seconds": 0.219999999999999,
+      "maximum_seconds": 0.229,
+      "repetitions": 14
+    },
+    "environment_lookup": {
+      "median_seconds": 0.17149999999999999,
+      "minimum_seconds": 0.17,
+      "maximum_seconds": 0.175000000000001,
+      "repetitions": 14
+    }
+  },
+  "elapsed_ratio_candidate_over_baseline": {
+    "arithmetic_loop": 1.0242718446601942,
+    "closures": 1.0190114068441025,
+    "allocations": 1.0399999999999974,
+    "vector_arithmetic": 0.9801762114537467,
+    "environment_lookup": 0.7772727272727272
+  },
+  "elapsed_ratio_idle_over_baseline": {
+    "arithmetic_loop": 1.0032362459546926,
+    "closures": 1.0190114068441045,
+    "allocations": 1.0525,
+    "vector_arithmetic": 0.9779735682819405,
+    "environment_lookup": 0.7795454545454544
+  },
+  "protocol": {
+    "process_order": [
+      "baseline",
+      "candidate",
+      "idle",
+      "idle",
+      "candidate",
+      "baseline"
+    ],
+    "batches_per_build": 2,
+    "warm_repetitions_per_batch": 7,
+    "idle_workers": 4,
+    "note": "Local timings. No confidence claim from overlapping samples."
+  }
+}
