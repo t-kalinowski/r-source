@@ -5,6 +5,11 @@ test supported semantics and rejection boundaries, including raw native writes,
 GC torture, bytecode transfer, cancellation, signals, and origin-lease lifetime.
 They do not establish thread safety for arbitrary packages or native callbacks.
 
+The [200-package comparison](compatibility/README.md) runs separately
+against the [distribution build](../../tools/native-threads/README.md).
+It uses stock R package binaries and compares results with the fork
+before, during and after a job, and on a direct worker.
+
 ## Build and run
 
 Build the candidate and an unmodified checkout of the same R release. Both must

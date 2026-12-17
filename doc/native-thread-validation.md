@@ -7,6 +7,12 @@ starts at the unmodified R 4.6.2 release, Git commit
 [CRAN lists R 4.6.2 as the latest stable release](https://cran.r-project.org/sources.html)
 as of 2026-12-15.
 
+For the Ubuntu 24.04 x86-64 distribution, see the
+[200-package comparison](../tests/native-thread/compatibility/README.md).
+It separates calls in an idle session, calls alongside a running job
+and calls on a worker. The [per-package results](../tests/native-thread/compatibility/results.csv)
+include versions and worker errors.
+
 ## Direct workers
 
 The [interactive guide](native-threads-guide/README.md) uses the
@@ -21,7 +27,7 @@ Targeted direct runs under Helgrind and Memcheck covered shared
 lookups, collection and transfer, namespace loading, class dispatch
 and selected DLL calls. Mixing in the isolated loader reproduces
 Memcheck diagnostics during libc initialization on this host. See
-[current validation](../PROJECT.md#where-to-resume) for details.
+[current validation](../PROJECT.md#current-validation) for details.
 
 ## Earlier snapshot builds and correctness
 
