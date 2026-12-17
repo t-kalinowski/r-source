@@ -117,8 +117,10 @@ python3 tests/native-thread/integration/embed.py \
   --ark /absolute/path/to/ark
 ```
 
-Either host option can be omitted. The script runs with temporary XDG
-directories and sets R_HOME and glibc loader capacity before the host starts.
+Either host option can be omitted. The driver asks the selected `Rscript`
+for its R home and compares the resolved path with `R.home()` in each
+host. It uses temporary XDG directories and sets R_HOME and glibc loader
+capacity before the host starts.
 It uses the caller's existing R package library. A host may report that it
 has not yet tested the installed R version. The validation report records
 the tested host versions.

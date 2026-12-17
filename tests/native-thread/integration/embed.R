@@ -1,7 +1,10 @@
 # Run this public-API check inside an RStudio session or Positron's Ark kernel.
 result_file <- Sys.getenv("R_NATIVE_TEST_OUTPUT")
+expected_home <- Sys.getenv("R_NATIVE_TEST_HOME")
 tryCatch({
-    stopifnot(nzchar(result_file), grepl("r-native-threads", R.home(), fixed = TRUE))
+    stopifnot(nzchar(result_file), nzchar(expected_home),
+              identical(normalizePath(R.home(), mustWork = TRUE),
+                        normalizePath(expected_home, mustWork = TRUE)))
     options(threads = 8L, threads.direct = FALSE, warn = 2L)
     x <- rep(2, 100000L)
     first <- background(x)
@@ -26,6 +29,7 @@ tryCatch({
                  paste("snapshot_bytes", memory[["input_snapshot_bytes"]])),
                result_file)
 }, error = function(e) {
+    # The driver checks this file in both hosts. An uncaught R error in
+    # rsession --run-script can hide the failure behind a process crash.
     writeLines(paste("EMBED_FAIL", conditionMessage(e)), result_file)
-    stop(e)
 })

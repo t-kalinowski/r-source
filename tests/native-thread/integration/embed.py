@@ -6,8 +6,10 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+RUN_PROBE = "source(Sys.getenv('R_NATIVE_TEST_SCRIPT'))"
 
-def environment(rscript, temporary):
+
+def environment(rscript: str, temporary: Path) -> dict[str, str]:
     result = subprocess.run(
         [rscript, "--vanilla", "-e", "cat(R.home())"],
         capture_output=True, text=True, check=True,
@@ -17,6 +19,8 @@ def environment(rscript, temporary):
     env = os.environ.copy()
     env.update({
         "R_HOME": str(rhome),
+        "R_NATIVE_TEST_HOME": str(rhome),
+        "R_NATIVE_TEST_SCRIPT": str(Path(__file__).resolve().with_name("embed.R")),
         "R_SHARE_DIR": str(rhome / "share"),
         "R_INCLUDE_DIR": str(rhome / "include"),
         "R_DOC_DIR": str(rhome / "doc"),
@@ -35,21 +39,21 @@ def environment(rscript, temporary):
     return env
 
 
-def check_result(path):
+def check_result(path: Path) -> None:
     lines = path.read_text().splitlines()
     if not lines or lines[0] != "EMBED_PASS":
         raise RuntimeError(path.read_text())
     print(*lines)
 
 
-def test_rstudio(executable, script, env, temporary):
+def test_rstudio(executable: str, env: dict[str, str], temporary: Path) -> None:
     output = temporary / "rstudio-result.log"
     log = temporary / "rstudio.log"
     setting = dict(env, R_NATIVE_TEST_KIND="rstudio",
                    R_NATIVE_TEST_OUTPUT=str(output))
     with log.open("w") as sink:
         subprocess.run(
-            [executable, "--run-script", f"source('{script}')", "--log-stderr=1"],
+            [executable, "--run-script", RUN_PROBE, "--log-stderr=1"],
             cwd=temporary, env=setting, stdout=sink, stderr=subprocess.STDOUT,
             timeout=45, check=True,
         )
@@ -57,7 +61,7 @@ def test_rstudio(executable, script, env, temporary):
     print("PASS RStudio session")
 
 
-def test_ark(executable, script, env, temporary):
+def test_ark(executable: str, env: dict[str, str], temporary: Path) -> None:
     from jupyter_client import BlockingKernelClient
     from jupyter_client.connect import write_connection_file
 
@@ -66,8 +70,7 @@ def test_ark(executable, script, env, temporary):
     connection = str(temporary / "connection.json")
     write_connection_file(connection)
     setting = dict(env, R_NATIVE_TEST_KIND="ark",
-                   R_NATIVE_TEST_OUTPUT=str(output),
-                   R_NATIVE_TEST_SCRIPT=str(script))
+                   R_NATIVE_TEST_OUTPUT=str(output))
     with log.open("w") as sink:
         process = subprocess.Popen(
             [executable, "--connection_file", connection],
@@ -78,7 +81,7 @@ def test_ark(executable, script, env, temporary):
         client.start_channels()
         try:
             client.wait_for_ready(timeout=30)
-            msg = client.execute("source(Sys.getenv('R_NATIVE_TEST_SCRIPT'))")
+            msg = client.execute(RUN_PROBE)
             while True:
                 reply = client.get_shell_msg(timeout=45)
                 if reply["parent_header"].get("msg_id") == msg:
@@ -93,7 +96,7 @@ def test_ark(executable, script, env, temporary):
             process.wait(timeout=10)
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("rscript")
     parser.add_argument("--rsession")
@@ -101,14 +104,13 @@ def main():
     args = parser.parse_args()
     if not args.rsession and not args.ark:
         parser.error("provide --rsession or --ark")
-    script = Path(__file__).resolve().with_name("embed.R")
     with tempfile.TemporaryDirectory(prefix="r-native-embed-") as path:
         temporary = Path(path)
         env = environment(args.rscript, temporary)
         if args.rsession:
-            test_rstudio(args.rsession, script, env, temporary)
+            test_rstudio(args.rsession, env, temporary)
         if args.ark:
-            test_ark(args.ark, script, env, temporary)
+            test_ark(args.ark, env, temporary)
 
 
 if __name__ == "__main__":

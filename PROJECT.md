@@ -1616,6 +1616,15 @@ together with `PROJECT.md`.
 
 ### Current validation
 
+RStudio and Positron's Ark passed the [embedding test](tests/native-thread/integration/README.md#embedding-hosts)
+with both an out-of-tree build and a fresh install of the runtime at
+`e2068829f1`. The old test rejected both paths because it looked for
+a particular directory name. Both hosts now check the R home reported
+by the selected `Rscript` and rejected a deliberately different path.
+RStudio shared 800,000 bytes of input. Ark took a detached snapshot.
+The blocking `later` loop, Shiny and Plumber package tests and loopback
+tests also passed, including 32 direct and 384 snapshot jobs.
+
 All 156 checks passed after moving subscription data into the event
 set. `event-sets.R` and `event-load.R` passed 12 times per evaluator.
 `live-wait.R` passed 30 times. Both detectors reported zero errors
