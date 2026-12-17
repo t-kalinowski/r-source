@@ -1416,6 +1416,15 @@ the environment alive. Its finalizer ran after dropping the list and
 the future. The interpreted and compiled cases passed 15 times and
 under Memcheck and Helgrind.
 
+With two slots the host also runs a producer and a reader. The
+reader calls `wait_any(list(sibling, parent))` where the sibling
+depends on the parent. The host keeps neither input handle. It
+releases the parent only after the reader parks and collects at each
+wakeup. On the previous build the worker rejected `threadWaitAny`.
+The reader now selects position 2, reads the environment and passes
+it on to a continuation. Its completion event delivered the original
+environment in 20 runs. Both detectors reported zero errors.
+
 The [blocking test](tests/native-thread/integration/direct-loop.R) timed
 out with stock later even with both descriptors watched. It passed
 three times with the patch built by stock R. One instrumented run
@@ -1438,10 +1447,10 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-**Next change.** Exercise a worker that selects a future with `wait_any()`
-and passes its result to a continuation while a host runs a blocking
-event loop. Check the [host contract](#the-event-loop-has-to-service-requests-too)
-with collections during requests and publication.
+**Next change.** Check `wait_any()` on snapshot dependencies. Keep the
+rule that all captured inputs must succeed before the job can start.
+Selection should use the original completion order before and after
+a worker reads a value, without reconstructing unselected results.
 
 Start each change with a failing public R example. Check which evaluator
 runs the example, including the byte-compiled version. Follow the
@@ -1479,8 +1488,8 @@ thread under Memcheck. Queue the reader behind a job
 that requests status from the session. The revised test passed 12
 times. Memcheck and Helgrind reported zero errors for it and
 [live-concurrent.R](tests/native-thread/live-concurrent.R). Upstream
-`make check` passed at `b5f7b32eee` and `d7bfd60af1` with the existing
-`grid.Rnw` note.
+`make check` passed at `b5f7b32eee`, `d7bfd60af1` and `ae4adf0219` with
+the existing `grid.Rnw` note.
 
 The expression and map
 tests failed on the old default for a late read and environment identity.

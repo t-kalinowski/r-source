@@ -78,4 +78,46 @@ problem <- tryCatch(native_callback(function() {
 stopifnot(inherits(problem, "error"),
           grepl("enclosing native scope", conditionMessage(problem), fixed = TRUE),
           identical(wait(job), 42L))
+
+# The host holds neither producer handle. The reader and parent
+# occupy both slots, so the sibling must wait for publication.
+# Release the parent only after the reader has parked in wait_any().
+options(threads = 2L)
+invisible(compiler::enableJIT(0L))
+produce <- function(x) {
+    while (!released) {}
+    list(x)
+}
+select <- function(jobs) {
+    i <- wait_any(jobs)
+    list(i, wait(jobs[[i]]))
+}
+finish <- function(x) list(index = x[[1L]], value = x[[2L]][[1L]])
+for (fn in list(select, compiler::cmpfun(select))) {
+    released <- FALSE
+    payload <- new.env(parent = emptyenv())
+    events <- thread_events()
+    chain <- native_idle(fd, function() {
+        parent <- background(produce, payload)
+        sibling <- then(parent, identity)
+        reader <<- background(fn, list(sibling, parent))
+        child <- then(reader, finish)
+        events$add(child, "child")
+        thread_poll()
+        child
+    }, function() {
+        thread_poll()
+        if (!released) {
+            stopifnot(!resolved(reader))
+            if (!thread_info(reader)[["waiting"]]) return(FALSE)
+            stopifnot(!native_readable(events$fd), events$pending() == 1L)
+            released <<- TRUE
+        }
+        native_readable(events$fd)
+    }, collect = TRUE)
+    stopifnot(released, resolved(reader), resolved(chain),
+              identical(events$poll(), list("child")),
+              identical(wait(chain), list(index = 2, value = payload)),
+              thread_info()$snapshot_workers == 0L)
+}
 cat("Idle host wait releases readers only in the outer native scope\n")
