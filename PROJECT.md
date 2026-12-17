@@ -1580,6 +1580,12 @@ that callback. Preserving rooted values across the pause reduced this
 to 116–130 registrations in five runs. The fixture now compares lookup
 counts with and without a blocking host and gets the same count.
 
+The same `later` callback now starts another batch after draining
+the set. The unmodified loop timed out. With the patch, 12 runs
+each on the build tree and a fresh install completed all 72 batches.
+Each batch read its own weight and needed 106–140 registrations for
+40,960 additions. Collection released all tasks.
+
 Both [package patches](tests/native-thread/integration/README.md)
 now watch the pool and completion descriptors with one registration per
 active loop. Their new blocking tests timed out with a completion-only
@@ -1593,9 +1599,9 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-**Next change.** Check the same sequence of drains and new submissions
-in a blocking `later` loop. Confirm that a callback can submit another
-batch after the previous subscriptions finish.
+**Next change.** Check recursive mapping over a list that computes
+each element on demand. A callback that collects or submits a job at
+the first leaf must leave the other leaves available.
 
 Start each change with a failing public R example. Check which evaluator
 runs the example, including the byte-compiled version. Follow the

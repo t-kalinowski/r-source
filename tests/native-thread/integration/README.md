@@ -17,7 +17,10 @@ reactive objects on the main thread.
 For direct work the session must also serve lexical lookups. The
 [blocking loop test](direct-loop.R) arms a single watcher on both
 `thread_event_fd()` and `thread_events()$fd`. The callback runs
-`thread_poll()` before collecting completed futures. The unmodified
+`thread_poll()` before collecting completed futures. After draining
+the set it submits a new batch with a different shared value, reusing
+the same descriptor. Each of the three batches checks its answers and
+watcher count. After collection no tasks may remain. The unmodified
 later 1.4.8 loop timed out on this test. It parks direct readers while
 sleeping in native code. Apply [later.patch](later.patch) to the
 1.4.8 source and install it in the same test library.
