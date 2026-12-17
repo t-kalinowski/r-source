@@ -1505,10 +1505,10 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-**Next change.** Compare the new collector with `b5cdc1cb51` using
-the [same split](tests/native-thread/evidence/2026-12-17-d529f82e83/README.md)
-on tiny, even and uneven maps. Measure session memory and live tasks
-as well as time. Keep the direct and snapshot measurements separate.
+**Next change.** Check a direct map whose warning handler waits on
+another job while the remaining batches need a lazy argument. With
+two workers, the nested map in the handler reached R's elapsed time
+limit. Keep the argument lazy and make progress on both waits.
 
 Start each change with a failing public R example. Check which evaluator
 runs the example, including the byte-compiled version. Follow the
@@ -1747,6 +1747,15 @@ eight and sixteen batches took 6, 9 and 15 ms on the tiny maps. For
 13.5 and 14 ms. Concentrating the same work in the first 48 elements
 gave 49, 26 and 14 ms. Keep four batches per worker so all four workers
 can share that prefix.
+
+The [collector comparison](tests/native-thread/evidence/2026-12-17-b5cdc1cb51/README.md)
+kept that split. At width four, forty tiny maps left 640 completed
+tasks at `b5cdc1cb51` and none at `21929c140c` on both paths. Median
+extra Vcells at the session heap peak fell from 73,172 to 30,970
+for direct maps and from 83,372 to 41,770 for snapshots. Median
+elapsed times were 13 and 13.5 ms for direct maps and 8 ms for both
+snapshot builds. The even and busy-prefix direct maps took 14 ms each
+on both builds.
 
 The free-variable map at width four took 84 ms here and 64 ms in the
 [earlier run](tests/native-thread/evidence/2026-12-16-c084f8b954/README.md).
