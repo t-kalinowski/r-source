@@ -1,4 +1,10 @@
 options(warn = 2, threads = 2L)
+
+# Look up the registered method with only the generic in scope.
+scope <- list2env(list(print = base::print), parent = emptyenv())
+stopifnot(identical(getS3method("print", "thread_future", envir = scope),
+                    base::print.thread_future))
+
 cases <- list(
   arithmetic = function(x) x * x + 1L,
   control = function(x) {
