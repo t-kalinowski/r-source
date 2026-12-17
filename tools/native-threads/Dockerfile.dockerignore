@@ -1,0 +1,6 @@
+.git
+.github
+doc/native-threads*
+tests/native-thread
+tools/native-threads/*
+!tools/native-threads/control

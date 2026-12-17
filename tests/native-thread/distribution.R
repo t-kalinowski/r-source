@@ -1,0 +1,33 @@
+# Run in the installed R, including the image's default interactive launcher.
+options(warn = 2, threads = 4L)
+stopifnot(R.home() == "/opt/R/4.6.2-threads/lib/R",
+          getRversion() == "4.6.2",
+          thread_info()$backend == "linux-glibc",
+          "UTC" %in% OlsonNames(),
+          length(help("background", package = "base")) == 1L)
+
+recommended <- installed.packages(lib.loc = .Library, priority = "recommended")
+stopifnot(nrow(recommended) == 15L,
+          all(vapply(rownames(recommended), requireNamespace, logical(1), quietly = TRUE)))
+
+grid <- vignette("grid", package = "grid")
+stopifnot(grid$Title == "Introduction to grid",
+          all(file.exists(file.path(grid$Dir, "doc", c(grid$File, grid$PDF, grid$R)))))
+
+x <- rep(1, 1e6)
+job <- background(sum, x)
+x[1] <- 10
+stopifnot(wait(job) == 1000000, sum(x) == 1000009,
+          thread_info(job)[["direct"]] == 1,
+          wait(then(job, sqrt)) == 1000)
+
+minutes <- faithful$waiting
+resample <- function(i) {
+    set.seed(i)
+    mean(sample(minutes, replace = TRUE))
+}
+means <- mtlapply(1:200, resample)
+stopifnot(identical(means, lapply(1:200, resample)),
+          thread_info()$workers == 4L, thread_info()$snapshot_workers == 0L,
+          wait(background(6L * 7L, shared = FALSE)) == 42L)
+cat("Installed R passed the native thread checks.\n")
