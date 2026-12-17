@@ -31,4 +31,16 @@ xs <- list(integer(), character(), NA_real_, c(NA, NA), c(NA, NaN),
            c(-0, +0, 0), c(1, 1, 1), factor(c("c", "b", "a")))
 stopifnot(identical(mtlapply(xs, edges), lapply(xs, edges)),
           thread_info()$snapshot_workers == 0L)
+
+# Reading compact columns and attaching group boundaries under GC must
+# leave the session's copy unexpanded.
+collect_groups <- function(x) {
+    gctorture2(1L)
+    grouping(x)
+}
+for (x in list(1:50, as.double(1:50), as.character(1:50))) {
+    stopifnot(!native_materialized(x))
+    result <- wait(background(collect_groups, x))
+    stopifnot(!native_materialized(x), identical(result, grouping(x)))
+}
 cat("Stable shared-heap radix order, mixed keys and missing values passed\n")

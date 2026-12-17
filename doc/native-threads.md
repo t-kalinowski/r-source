@@ -182,6 +182,11 @@ and base attribute wrappers support reads without expanding the
 original vector. A data pointer may require private storage. Other
 shared ALTREP classes fail on dispatch.
 
+Direct workers can use `order(method = "radix")` and `grouping()` on
+integer, logical, double and character columns. They keep row indices
+and group boundaries in private storage. The permutation returned by
+`grouping()` includes the group ends and maximum group size.
+
 Workers evaluate a supported compiled body as bytecode. They select
 the stored expression before execution if a body contains other
 instructions. They ask the session to service shared binding lookups,

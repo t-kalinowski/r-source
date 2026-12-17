@@ -1102,7 +1102,7 @@ sort uses global work arrays and writes into string headers. The
 row indices, processing columns from last to first. Numbers use stable
 low-byte-first passes. Strings split by prefix using a bounded work
 stack. Scratch storage is 12 bytes per row plus column pointers and
-the result. The direct worker still rejects `grouping()`.
+the result.
 [live-radix.R](tests/native-thread/live-radix.R) covers ties, signed zero,
 NA and NaN, integer limits, mixed directions and long strings. A separate
 seeded comparison of 600 three-column orders matched stock R. Both
@@ -1114,6 +1114,26 @@ permutation with class `c("grouping", "integer")` in either direction.
 [grouping.R](tests/native-thread/grouping.R) passes in snapshot mode,
 including group ends, maximum size and mixed keys. The snapshot radix,
 native policy and bridge tests also passed.
+
+**Grouping.** The direct evaluator first rejected the grouping mode
+of `radixsort`. Work from the first column to the last, splitting only
+ties from earlier columns. Keep one extra byte per row to mark group
+ends. Use the same two-byte rounding as the session for doubles.
+An already ordered string run compares bytes. Reverse a strictly
+decreasing run. Otherwise group strings by identity, then order the
+groups by their first input row. Both passes are stable and the worker
+leaves the session's string headers alone.
+
+The first version separated equal bytes with different encoding labels
+even in a sorted run. The expanded test now agrees with R in both
+orders. A separate seeded comparison of 2,400 inputs with up to five
+columns matched stock R with interpreted and compiled callers.
+For 200,000 rows with 100,000 two-row ties, insertion sort on groups
+of up to 16 cut the median time from 72 to 6 ms with a numeric second
+key and from 40 to 7 ms with a character key. Compact integer, double
+and character columns stayed compact in the session while the worker
+collected at every allocation. Helgrind and Memcheck reported zero
+errors for the direct grouping and sorting tests.
 
 **Data frames.** Read the compact row count directly. Row selection
 can copy data-frame attributes only to a private destination, including
@@ -1418,10 +1438,10 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-**Next change.** Implement `grouping()` on the shared heap. Compare the
-permutation and group boundaries with serial R, including ties across
-columns, rounded doubles and character groups in order of appearance.
-Keep temporary string ranks off the shared string headers.
+**Next change.** Exercise a worker that selects a future with `wait_any()`
+and passes its result to a continuation while a host runs a blocking
+event loop. Check the [host contract](#the-event-loop-has-to-service-requests-too)
+with collections during requests and publication.
 
 Start each change with a failing public R example. Check which evaluator
 runs the example, including the byte-compiled version. Follow the
@@ -1450,8 +1470,8 @@ together with `PROJECT.md`.
 
 ### Current validation
 
-The [native-thread suite](tests/native-thread/run.sh) passed 151 checks
-with the apply changes and all three direct event tests. The shared
+The [native-thread suite](tests/native-thread/run.sh) passed 153 checks
+with grouping on both paths and 151 before adding those checks. The shared
 library retained all 1,256 stock exports with their original types.
 The loop change and direct `wait_any()` each passed the earlier 148
 checks. Empty polling loops in `live-access.R` could starve either
@@ -1558,9 +1578,9 @@ The standalone Mathlib build and its test program also passed.
 also runs members, conditions, warnings, lapply compatibility, map,
 local scope, time, distributions, inline bindings, width, visibility,
 completion, scheduler, text, table, LAPACK, linear and generalized
-linear model tests, optimization and the three event tests with direct
+linear model tests, optimization, grouping and the three event tests with direct
 evaluation enabled. Each must start workers and leave the isolated
-pool empty. All 22 passed. The [GLM test](tests/native-thread/glm.R)
+pool empty. All 23 passed. The [GLM test](tests/native-thread/glm.R)
 compares coefficients, predictions and family callbacks, passing a
 fitted model both to the session and on to another worker. The shared
 stats table includes the three logistic link routines and binomial

@@ -28,7 +28,7 @@ Expressions and parallel maps use the shared heap by default. The
 runner also exercises the isolated evaluator with `threads.direct = FALSE`.
 To run a snapshot case independently, start a fresh session and use
 `options(threads.direct = FALSE)` before sourcing its script. The runner
-repeats 22 compatible scripts with direct evaluation enabled and checks
+repeats 23 compatible scripts with direct evaluation enabled and checks
 that no isolated worker was started.
 
 If `digest`, `jsonlite`, and `data.table` are available in `R_LIBS`, the runner

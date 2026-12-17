@@ -2,11 +2,16 @@ options(threads = 3L, warn = 2)
 
 # Compare the permutation and all its attributes, including the ends
 # of the groups and the size of the largest group.
+utf8 <- enc2utf8("\u00e4")
+bytes <- utf8
+Encoding(bytes) <- "bytes"
 keys <- list(integer(), NA_integer_, c(TRUE, FALSE, NA, TRUE, NA),
              c(0, -0, NA, NaN, -Inf, Inf, 1, 1 + 1e-13, 1 - 1e-13),
              c(0L, -2147483647L, 2147483647L, NA_integer_, 0L),
              c("z", "y", "a"), c("a", "a", "b", NA),
              c("z", "x", "z", NA, "a", NA, "x", ""),
+             c("a", utf8, bytes), c(utf8, bytes, bytes, utf8),
+             c(utf8, bytes, "a"),
              factor(c("c", NA, "a", "c", "b")))
 expected <- lapply(keys, grouping)
 stopifnot(identical(mtlapply(keys, grouping), expected))
