@@ -1552,8 +1552,7 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-**Next change.** Compare the grouped frame reads with `3f274c96e9`.
-Then check `ls()` in direct jobs. It should list shared names without
+**Next change.** Check `ls()` in direct jobs. It should list shared names without
 reading any values. A sorted result must leave the cached order alone.
 
 Start each change with a failing public R example. Check which evaluator
@@ -1828,6 +1827,12 @@ maps took 15 ms at `d8baa3d40c` and 10.5 ms at `9b363fda48`. One
 direct job running 512 iterations of all three apply loops took 23
 and 11 ms respectively. Requests fell from 1,599 to 63. Stock took
 3 ms for the maps and 4 ms for the loop.
+
+In the [environment comparison](tests/native-thread/evidence/2026-12-17-3f274c96e9/README.md)
+a direct job reading 4,096 bindings with `as.list()` took 58.93 ms
+at `3f274c96e9` and 0.66 ms at `426e8a6471`. Applying `identity`
+to each binding with `eapply()` took 62.83 and 4.01 ms. Stock R ran
+the functions in the session in 0.19 and 1.62 ms respectively.
 
 The free-variable map at width four took 84 ms here and 64 ms in the
 [earlier run](tests/native-thread/evidence/2026-12-16-c084f8b954/README.md).
