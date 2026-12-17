@@ -170,6 +170,9 @@ first. Selection leaves the value, warnings and errors for \code{wait}.
 At one thread, \code{mtlapply} uses the ordinary \code{lapply} evaluator on
 the calling thread, including its side effects. At higher settings it
 divides the indices into batches. Calls should be independent.
+The caller receives batches as they finish and releases their task
+records before returning the list in input order. If the map exits early,
+it requests cancellation of its unfinished batches.
 By default, batches read the original \code{X} and
 \code{FUN}. The calling interpreter evaluates each argument in \code{...}
 on first demand, once across all batches. Unused arguments stay lazy.

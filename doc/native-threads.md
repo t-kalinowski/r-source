@@ -274,8 +274,12 @@ This avoids repeated capture even inside a native callback where borrowing
 input storage is disabled.
 
 The caller observes completions as they arrive, cancels pending siblings
-on failure and joins successful batches in input order. When every batch
-is a packed list of the same type, the result retains each batch buffer.
+on failure and joins successful batches in input order. On both paths,
+the map holds its own scheduler references. A successful call releases
+the batch records before returning the result. A warning handler can
+leave the map early, in which case cleanup cancels unfinished siblings.
+When every batch is a packed list of the same type, the result retains
+each batch buffer.
 An index selects a batch and an offset by the common batch size. The
 last batch can be shorter. Joining copies no payload bytes and creates
 no individual scalar headers. A subsequent detached submission copies the

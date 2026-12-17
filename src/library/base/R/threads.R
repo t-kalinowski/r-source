@@ -83,19 +83,9 @@ mtlapply <- function(X, FUN, ...) {
     # Each batch has a private loop frame and can be cancelled independently.
     size <- ceiling(n / (4 * width))
     labels <- names(X)
-    pending <- .Internal(threadMap(quote(.Internal(threadLapply(
+    parts <- .Internal(threadMap(quote(.Internal(threadLapply(
         .thread_values, FUN, .thread_offset, .thread_count, ...
     ))), environment(), X, size))
-    on.exit(for (f in pending) cancel(f))
-    slots <- seq_along(pending)
-    parts <- vector("list", length(pending))
-    while (length(pending)) {
-        slot <- wait_any(pending)
-        # [[<- checks the entire RHS for cycles and would force lazy lists.
-        parts[slots[[slot]]] <- list(wait(pending[[slot]]))
-        pending[[slot]] <- NULL
-        slots <- slots[-slot]
-    }
     .Internal(threadCombine(parts, labels))
 }
 

@@ -58,6 +58,7 @@ attribute_hidden void R_thread_native_barrier(void)
 }
 
 #define RT_MAX_WORKERS 8
+#define RT_MAX_BATCHES (4 * RT_MAX_WORKERS)
 
 attribute_hidden int R_thread_width(void)
 {
@@ -130,7 +131,8 @@ struct RTTask {
     size_t remaining, snapshot_consumers;
     atomic_int cancel;
     RTState state, outcome;
-    int handle, reap_queued, event_fd;
+    int handle; /* held by an R future or the active map */
+    int reap_queued, event_fd;
     int shared, borrows_main, dependency_failed;
     unsigned long sequence;
     size_t input_shared_bytes, input_snapshot_bytes;
@@ -1497,6 +1499,14 @@ static RTTask *get_future(SEXP future)
     return future_task(future);
 }
 
+static void drop_handle_locked(RTTask *task)
+{
+    task->handle = 0;
+    if (!terminal(task->state) && !task->consumers)
+        cancel_task_locked(task);
+    schedule_reap_locked(task);
+}
+
 static void future_finalizer(SEXP future)
 {
     RTTask *task = R_ExternalPtrAddr(future);
@@ -1506,7 +1516,6 @@ static void future_finalizer(SEXP future)
         return;
     }
     pthread_mutex_lock(&pool_mutex);
-    task->handle = 0;
     /* The set holds the future while reachable. If both become garbage
        together, either finalizer can run first. */
     while (task->watches) recycle_watch_locked(task->watches, terminal(task->state));
@@ -1514,23 +1523,22 @@ static void future_finalizer(SEXP future)
         close(task->event_fd);
         task->event_fd = -1;
     }
-    if (!terminal(task->state) && !task->consumers)
-        cancel_task_locked(task);
-    schedule_reap_locked(task);
+    drop_handle_locked(task);
     pthread_mutex_unlock(&pool_mutex);
     R_ClearExternalPtr(future);
     notify_main();
 }
 
-static SEXP new_future(SEXP klass)
+static SEXP new_future(void)
 {
+    SEXP klass = PROTECT(mkString("thread_future"));
     SEXP future = PROTECT(R_MakeExternalPtr(NULL, future_tag, R_NilValue));
     /* This pointer has never escaped. Initialize the class bit before
        classgets so creating a handle need not park existing readers. */
     future->sxpinfo.obj = 1;
     classgets(future, klass);
     R_RegisterCFinalizerEx(future, future_finalizer, TRUE);
-    UNPROTECT(1);
+    UNPROTECT(2);
     return future;
 }
 
@@ -1552,16 +1560,26 @@ static SEXP named_closure(SEXP expr, SEXP env)
     return R_NilValue;
 }
 
-static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, SEXP dots)
+/* The map owns one scheduler reference per submitted batch. Direct
+   result boxes stay in the protected parts list until they are read. */
+typedef struct {
+    SEXP call, args, parts, dots;
+    R_xlen_t length, size;
+    int submitted;
+    RTTask *tasks[RT_MAX_BATCHES];
+} RTMap;
+
+static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, RTMap *map)
 {
     if (TYPEOF(fun) != CLOSXP && TYPEOF(fun) != BUILTINSXP)
         error("expected a closure or builtin for background evaluation");
     if (R_live_writer)
         error("cannot share values during an in-place replacement");
-    initialize_pool(R_thread_width(), 0);
-    reap_main();
-    SEXP klass = PROTECT(mkString("thread_future"));
-    SEXP future = PROTECT(new_future(klass));
+    if (!map) {
+        initialize_pool(R_thread_width(), 0);
+        reap_main();
+    }
+    SEXP future = PROTECT(map ? R_NilValue : new_future());
     SEXP names = PROTECT(getAttrib(values, R_NamesSymbol));
     SEXP call = PROTECT(LCONS(fun, allocList(length(values) + (parent != NULL))));
     SEXP p = parent ? CDDR(call) : CDR(call);
@@ -1575,7 +1593,8 @@ static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, SEXP dots)
     /* Allocate the bookkeeping on this side. Returning an argument then
        needs no pages from the worker, even for a reference object. */
     SEXP box = PROTECT(allocVector(VECSXP, 3));
-    R_SetExternalPtrProtected(future, box);
+    if (map) SET_VECTOR_ELT(map->parts, map->submitted, box);
+    else R_SetExternalPtrProtected(future, box);
     RTTask *task = calloc(1, sizeof(*task) + (parent ? sizeof(RTLink) : 0));
     RLiveJob *job = calloc(1, sizeof(*job));
     if (!task || !job) {
@@ -1592,7 +1611,7 @@ static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, SEXP dots)
     job->task = task;
     job->call = call;
     job->box = box;
-    job->dots = dots;
+    job->dots = map ? map->dots : NULL;
     job->expressions = R_Expressions;
     job->partial_args = R_warn_partial_match_args;
     job->partial_dollar = R_warn_partial_match_dollar;
@@ -1600,11 +1619,12 @@ static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, SEXP dots)
     job->matprod = R_Matprod;
     job->pcre_limit = R_PCRE_limit_recursion;
     strcpy(job->outdec, OutDec);
-    job->map = dots != NULL;
+    job->map = map != NULL;
     task->shared = task->handle = 1;
     task->event_fd = -1;
     atomic_init(&task->cancel, 0);
-    R_SetExternalPtrAddr(future, task);
+    if (map) map->tasks[map->submitted++] = task;
+    else R_SetExternalPtrAddr(future, task);
     ++R_live_jobs;
     /* The outer native scope may have started with no direct jobs.
        Close admission before queueing its first one. Only leaving
@@ -1619,21 +1639,23 @@ static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, SEXP dots)
     ++outstanding;
     schedule_task_locked(task);
     pthread_mutex_unlock(&pool_mutex);
-    UNPROTECT(5);
+    UNPROTECT(4);
     return future;
 }
 
 /* Give each invocation a private loop frame. Only the range changes
    between calls. The worker forwards the original dots without matching
    their names against the batch helper's internal arguments. */
-static SEXP submit_map(SEXP expr, SEXP env, SEXP x, R_xlen_t size)
+static void submit_map(SEXP expr, SEXP env, SEXP x, RTMap *map)
 {
     if (TYPEOF(env) != ENVSXP) error("'envir' must be an environment");
     if (forcing_dot) error("cannot block while evaluating a parallel map argument");
     if (R_thread_native_parent)
         error("cannot block on a shared-heap map inside a native callback");
-    R_xlen_t n = xlength(x), count = 1 + (n - 1) / size;
-    if (count > 4 * RT_MAX_WORKERS) error("too many native thread batches");
+    initialize_pool(R_thread_width(), 0);
+    reap_main();
+    R_xlen_t n = map->length, size = map->size;
+    int count = LENGTH(map->parts);
     const char *names[] = {".thread_values", "FUN", ".thread_offset", ".thread_count"};
     SEXP formals = PROTECT(allocList(4));
     SEXP p = formals;
@@ -1642,30 +1664,28 @@ static SEXP submit_map(SEXP expr, SEXP env, SEXP x, R_xlen_t size)
         SETCAR(p, R_MissingArg);
     }
     SEXP batch = PROTECT(mkCLOSXP(formals, expr, R_BaseNamespace));
-    SEXP dots = PROTECT(R_findVarInFrame(env, R_DotsSymbol));
+    map->dots = PROTECT(R_findVarInFrame(env, R_DotsSymbol));
     SEXP values = PROTECT(allocVector(VECSXP, 4));
     SET_VECTOR_ELT(values, 0, x);
     SET_VECTOR_ELT(values, 1, R_findVarInFrame(env, install("FUN")));
-    SEXP futures = PROTECT(allocVector(VECSXP, count));
     for (int i = 0; i < count; i++) {
         R_xlen_t offset = i * size;
         SET_VECTOR_ELT(values, 2, ScalarReal((double) offset));
         SET_VECTOR_ELT(values, 3, ScalarReal((double) (i + 1 == count ? n - offset : size)));
-        SET_VECTOR_ELT(futures, i, submit_call(batch, values, NULL, dots));
+        submit_call(batch, values, NULL, map);
     }
-    UNPROTECT(5);
-    return futures;
+    UNPROTECT(4);
 }
 
-static SEXP submit(SEXP expr, SEXP env, int shared, SEXP values, R_xlen_t size)
+static SEXP submit(SEXP expr, SEXP env, int shared, SEXP values, RTMap *map)
 {
     if (TYPEOF(env) != ENVSXP) error("'envir' must be an environment");
     if (shared && R_live_writer)
         error("cannot share values during an in-place replacement");
-    R_xlen_t n = xlength(values);
-    R_xlen_t count = size ? 1 + (n - 1) / size : 1;
-    RTTask *tasks[4 * RT_MAX_WORKERS];
-    if (count > 4 * RT_MAX_WORKERS) error("too many native thread batches");
+    R_xlen_t n = map ? map->length : 0;
+    R_xlen_t size = map ? map->size : 0;
+    int count = map ? LENGTH(map->parts) : 1;
+    RTTask *single, **tasks = map ? map->tasks : &single;
     /* The embedding host may be running this R expression inside .Call.
        Its native frame can retain or write pointers after submission.
        Snapshot these inputs before returning control to that frame. */
@@ -1674,11 +1694,7 @@ static SEXP submit(SEXP expr, SEXP env, int shared, SEXP values, R_xlen_t size)
     reap_main();
     /* Allocate all R objects before publication; a GC error cannot leave an
        inaccessible live task. The bridge cleans up failed capture itself. */
-    SEXP klass = PROTECT(mkString("thread_future"));
-    SEXP futures = PROTECT(size ? allocVector(VECSXP, count) : new_future(klass));
-    if (size)
-        for (int i = 0; i < count; i++)
-            SET_VECTOR_ELT(futures, i, new_future(klass));
+    SEXP future = PROTECT(map ? R_NilValue : new_future());
     RTGraph *input = R_thread_capture(expr, env, shared, values);
     size_t bytes = sizeof(RTTask);
     for (RTDependency *d = R_thread_dependencies(input); d; d = d->next)
@@ -1704,8 +1720,9 @@ static SEXP submit(SEXP expr, SEXP env, int shared, SEXP values, R_xlen_t size)
         task->handle = 1;
         task->event_fd = -1;
         atomic_init(&task->cancel, 0);
-        R_SetExternalPtrAddr(size ? VECTOR_ELT(futures, i) : futures, task);
     }
+    if (map) map->submitted = count;
+    else R_SetExternalPtrAddr(future, single);
     int failed = 0;
     pthread_mutex_lock(&pool_mutex);
     for (int i = 0; i < count; i++) {
@@ -1722,8 +1739,8 @@ static SEXP submit(SEXP expr, SEXP env, int shared, SEXP values, R_xlen_t size)
     }
     pthread_mutex_unlock(&pool_mutex);
     if (failed) notify_main();
-    UNPROTECT(2);
-    return futures;
+    UNPROTECT(1);
+    return future;
 }
 
 /* Select the evaluator once, before submission. An error must never
@@ -1738,16 +1755,25 @@ static int direct_evaluation(void)
     return LOGICAL_ELT(mode, 0);
 }
 
+static SEXP run_map(void *);
+static void release_map(void *);
+
 SEXP attribute_hidden do_thread_background(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
     if (PRIMVAL(op)) {
         R_xlen_t size = asXLength(CADDDR(args));
-        if (size <= 0 || !isVector(CADDR(args)) || !xlength(CADDR(args)))
+        R_xlen_t n = isVector(CADDR(args)) ? xlength(CADDR(args)) : 0;
+        if (size <= 0 || !n)
             error("invalid native thread map");
-        if (direct_evaluation())
-            return submit_map(CAR(args), CADR(args), CADDR(args), size);
-        return submit(CAR(args), CADR(args), 1, CADDR(args), size);
+        R_xlen_t count = 1 + (n - 1) / size;
+        if (count > RT_MAX_BATCHES) error("too many native thread batches");
+        RTMap map = { .call = call, .args = args, .length = n, .size = size };
+        map.parts = PROTECT(allocVector(VECSXP, count));
+        R_ExecWithCleanup(run_map, &map, release_map, &map);
+        reap_main();
+        UNPROTECT(1);
+        return map.parts;
     }
     SEXP shared = CADDR(args);
     if (TYPEOF(shared) != LGLSXP || XLENGTH(shared) != 1 ||
@@ -1771,7 +1797,7 @@ SEXP attribute_hidden do_thread_background(SEXP call, SEXP op, SEXP args, SEXP r
         UNPROTECT(1);
         return result;
     }
-    return submit(expr, env, LOGICAL_ELT(shared, 0), R_NilValue, 0);
+    return submit(expr, env, LOGICAL_ELT(shared, 0), R_NilValue, NULL);
 }
 
 SEXP attribute_hidden do_thread_then(SEXP call, SEXP op, SEXP args, SEXP rho)
@@ -1784,7 +1810,7 @@ SEXP attribute_hidden do_thread_then(SEXP call, SEXP op, SEXP args, SEXP rho)
         UNPROTECT(1);
         return result;
     }
-    return submit(CADR(args), CADDR(args), dependency->shared, R_NilValue, 0);
+    return submit(CADR(args), CADDR(args), dependency->shared, R_NilValue, NULL);
 }
 
 static SEXP thread_value(SEXP box)
@@ -1855,24 +1881,11 @@ static void wait_for_progress(void)
     R_live_service();
 }
 
-SEXP attribute_hidden do_thread_wait(SEXP call, SEXP op, SEXP args, SEXP rho)
+/* Called with a terminal task held by either a future or a map.
+   Only a public future has to cache a reconstructed snapshot. */
+static SEXP read_result(SEXP call, RTTask *task, SEXP future)
 {
-    checkArity(op, args);
-    SEXP future = CAR(args);
-    if (R_thread_worker) {
-        SEXP box;
-        R_thread_captured_future(future, &box);
-        return thread_value(box);
-    }
-    RTTask *task = get_future(future);
-    pthread_mutex_lock(&pool_mutex);
-    while (!terminal(task->state)) {
-        wait_for_progress();
-        pthread_mutex_lock(&pool_mutex);
-    }
     RTState state = task->state;
-    pthread_mutex_unlock(&pool_mutex);
-    reap_main();
     if (state == RT_CANCELLED || (task->live ? !task->live->box : !task->result)) {
         SEXP condition;
         if (state == RT_CANCELLED)
@@ -1888,12 +1901,12 @@ SEXP attribute_hidden do_thread_wait(SEXP call, SEXP op, SEXP args, SEXP rho)
         }
         R_signalErrorCondition(condition, call);
     }
-    SEXP box = task->live ? task->live->box : R_ExternalPtrProtected(future);
+    SEXP box = task->live ? task->live->box :
+        future == R_NilValue ? R_NilValue : R_ExternalPtrProtected(future);
     if (box == R_NilValue) {
         box = PROTECT(R_thread_restore_value(task->result));
-        R_SetExternalPtrProtected(future, box);
-        UNPROTECT(1);
-    }
+        if (future != R_NilValue) R_SetExternalPtrProtected(future, box);
+    } else PROTECT(box);
     /* Cache first. A warning handler can wait on this same future or
        leave by a nonlocal exit, including under options(warn = 2). */
     if (VECTOR_ELT(box, 1) != R_NilValue) {
@@ -1909,7 +1922,29 @@ SEXP attribute_hidden do_thread_wait(SEXP call, SEXP op, SEXP args, SEXP rho)
             call = VECTOR_ELT(value, 1);
         R_signalErrorCondition(value, call);
     }
-    return thread_value(box);
+    SEXP value = thread_value(box);
+    UNPROTECT(1);
+    return value;
+}
+
+SEXP attribute_hidden do_thread_wait(SEXP call, SEXP op, SEXP args, SEXP rho)
+{
+    checkArity(op, args);
+    SEXP future = CAR(args);
+    if (R_thread_worker) {
+        SEXP box;
+        R_thread_captured_future(future, &box);
+        return thread_value(box);
+    }
+    RTTask *task = get_future(future);
+    pthread_mutex_lock(&pool_mutex);
+    while (!terminal(task->state)) {
+        wait_for_progress();
+        pthread_mutex_lock(&pool_mutex);
+    }
+    pthread_mutex_unlock(&pool_mutex);
+    reap_main();
+    return read_result(call, task, future);
 }
 
 SEXP attribute_hidden do_thread_status(SEXP call, SEXP op, SEXP args, SEXP rho)
@@ -1973,6 +2008,7 @@ static R_xlen_t first_completed(RTTask **tasks, R_xlen_t n, RLiveJob **dot)
 {
     R_xlen_t first = -1;
     for (R_xlen_t i = 0; i < n; ++i) {
+        if (!tasks[i]) continue; /* an already collected map batch */
         if (terminal(tasks[i]->state) &&
             (first < 0 || tasks[i]->sequence < tasks[first]->sequence))
             first = i;
@@ -2008,6 +2044,26 @@ attribute_hidden R_xlen_t R_live_wait_any(RLiveJob *job, RTTask **tasks, R_xlen_
     return first;
 }
 
+static R_xlen_t wait_for_any(RTTask **tasks, R_xlen_t n)
+{
+    for (;;) {
+        RLiveJob *dot = NULL;
+        pthread_mutex_lock(&pool_mutex);
+        R_xlen_t found = first_completed(tasks, n, &dot);
+        if (found >= 0) {
+            pthread_mutex_unlock(&pool_mutex);
+            reap_main();
+            return found;
+        }
+        if (dot && !forcing_dot) {
+            dot->pending = LIVE_REQUEST;
+            pthread_mutex_unlock(&pool_mutex);
+            R_ExecWithCleanup(force_map_dot, dot, release_map_dot, dot);
+            R_CheckUserInterrupt();
+        } else wait_for_progress();
+    }
+}
+
 SEXP attribute_hidden do_thread_wait_any(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
@@ -2023,28 +2079,46 @@ SEXP attribute_hidden do_thread_wait_any(SEXP call, SEXP op, SEXP args, SEXP rho
         tasks[i] = R_thread_worker ? R_thread_captured_future(future, NULL) :
             future_task(future);
     }
-    if (R_thread_worker) {
-        R_xlen_t found = first_completed(tasks, n, NULL);
-        UNPROTECT(1);
-        return ScalarReal((double) found + 1);
+    R_xlen_t found = R_thread_worker ? first_completed(tasks, n, NULL) :
+        wait_for_any(tasks, n);
+    UNPROTECT(1);
+    return ScalarReal((double) found + 1);
+}
+
+static SEXP run_map(void *data)
+{
+    RTMap *map = data;
+    SEXP args = map->args;
+    if (direct_evaluation())
+        submit_map(CAR(args), CADR(args), CADDR(args), map);
+    else
+        submit(CAR(args), CADR(args), 1, CADDR(args), map);
+
+    /* Deliver conditions in completion order and keep values in input
+       order. Store the part directly so packed results stay lazy. */
+    RTTask *pending[RT_MAX_BATCHES];
+    int n = map->submitted;
+    memcpy(pending, map->tasks, n * sizeof(*pending));
+    for (int left = n; left; left--) {
+        R_xlen_t i = wait_for_any(pending, n);
+        SEXP value = read_result(map->call, pending[i], R_NilValue);
+        SET_VECTOR_ELT(map->parts, i, value);
+        pending[i] = NULL;
     }
-    for (;;) {
-        RLiveJob *dot = NULL;
-        pthread_mutex_lock(&pool_mutex);
-        R_xlen_t found = first_completed(tasks, n, &dot);
-        if (found >= 0) {
-            pthread_mutex_unlock(&pool_mutex);
-            reap_main();
-            UNPROTECT(1);
-            return ScalarReal((double) found + 1);
-        }
-        if (dot && !forcing_dot) {
-            dot->pending = LIVE_REQUEST;
-            pthread_mutex_unlock(&pool_mutex);
-            R_ExecWithCleanup(force_map_dot, dot, release_map_dot, dot);
-            R_CheckUserInterrupt();
-        } else wait_for_progress();
-    }
+    return map->parts;
+}
+
+/* On a nonlocal exit this cancels only this map's unfinished jobs.
+   No R code runs here, including while unwinding a lazy argument. */
+static void release_map(void *data)
+{
+    RTMap *map = data;
+    if (!map->submitted) return;
+    pthread_mutex_lock(&pool_mutex);
+    for (int i = 0; i < map->submitted; i++)
+        drop_handle_locked(map->tasks[i]);
+    pthread_mutex_unlock(&pool_mutex);
+    notify_main();
 }
 
 static int future_descriptor(SEXP future)

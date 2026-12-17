@@ -1351,6 +1351,20 @@ that want isolation. Never switch execution models on an error.
   detectors pass on the expanded test. The existing
   [map.R](tests/native-thread/map.R) and [lapply-compat.R](tests/native-thread/lapply-compat.R)
   pass in separate sessions with the direct option enabled.
+* **Collecting map results.** At `b5cdc1cb51`, forty four-worker maps
+  of 200 increments left 640 task records for GC. With one unrelated
+  future, [map.R](tests/native-thread/map.R) counted 13 live tasks
+  after one three-worker map and 25 after two on both paths. The
+  session now holds the scheduler references for the duration of
+  `threadMap`. It uses one protected list for direct result boxes
+  and then for the values in input order. Snapshot batches restore
+  their values only once. Both paths use the same completion order
+  and condition delivery as ordinary waits. Cleanup covers submission,
+  lazy arguments and nonlocal exits from warning handlers. Only the
+  unrelated future remained after each successful map. The expanded
+  test passed 25 times per evaluator, including a nested map in a
+  warning handler. A host callback collected inside a direct map in
+  40 runs of [live-map.R](tests/native-thread/live-map.R).
 * **Dependencies.** A direct `then(f, fun, ...)` now evaluates its
   extra arguments in the caller and waits in the scheduler. Each child
   keeps the parent's adopted result rooted until it finishes.
@@ -1491,12 +1505,10 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-**Next change.** Check the cost of the session loop in `mtlapply()`
-on the [tiny maps](tests/native-thread/evidence/2026-12-17-d529f82e83/README.md).
-It rebuilds the pending list and its indices after each completion.
-Keep the batch split fixed to preserve load balancing. Check handle
-lifetime during host callbacks, lazy arguments and sibling cancellation
-before changing how the session collects results.
+**Next change.** Compare the new collector with `b5cdc1cb51` using
+the [same split](tests/native-thread/evidence/2026-12-17-d529f82e83/README.md)
+on tiny, even and uneven maps. Measure session memory and live tasks
+as well as time. Keep the direct and snapshot measurements separate.
 
 Start each change with a failing public R example. Check which evaluator
 runs the example, including the byte-compiled version. Follow the
@@ -1524,6 +1536,11 @@ together with `PROJECT.md`.
    to check both direct and snapshot evaluation.
 
 ### Current validation
+
+All 156 checks passed after changing how the session collects batches.
+Memcheck and Helgrind each reported zero errors for the direct runs
+of `map.R`, `live-map.R`, `live-wait.R`, `live-concurrent.R` and
+`live-generations.R`.
 
 The [native-thread suite](tests/native-thread/run.sh) passed all 156
 checks after the host callback fix and on the earlier clean build at

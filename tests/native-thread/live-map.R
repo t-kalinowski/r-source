@@ -59,6 +59,22 @@ out <- forward(a = { calls <<- calls + 1L; gc(); 7L }, b = e,
 stopifnot(calls == 1L, identical(out, lapply(x, function(i)
     if (i == 1L) NULL else list(i + 7L, e))))
 
+# The first batch asks the session for a dot. Have a host event
+# collect all the active calls before letting the other batches finish.
+library(threadpolicy)
+gate <- FALSE
+deliver <- function(i, first) {
+    if (i == 1L) return(first)
+    while (!gate) {}
+    i
+}
+out <- mtlapply(1:12, deliver, first = native_on_poll(e, function() {
+    stopifnot(thread_info()$pending > 0L)
+    invisible(gc())
+    gate <<- TRUE
+}))
+stopifnot(gate, identical(out, c(list(e), as.list(2:12))), thread_info()$live_tasks == 0L)
+
 calls <- 0L
 late <- mtlapply(1:13, function(i, y) function() y, y = {
     calls <<- calls + 1L

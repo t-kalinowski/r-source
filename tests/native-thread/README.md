@@ -70,7 +70,7 @@ make -j4 check
 | `live-dependencies.R` | One-worker continuations, cycles through result environments, shared identity, cancellation and error propagation. |
 | `live-wait.R` | Direct workers in `wait()` and `wait_any()`, completion order, handle lifetime during a host callback or worker suspension, cancellation and cycle rejection. |
 | `live-expressions.R` | Live reads before and during execution, expression frames and returned closures. |
-| `live-map.R`, `live-calls.R` | Parallel batches, lazy dots, missing arguments, private frames and dynamic calls. |
+| `live-map.R`, `live-calls.R` | Parallel batches, host collection during a lazy argument, missing arguments, private frames and dynamic calls. |
 | `live-handlers.R`, `live-warnings.R`, `live-classes.R` | Local handlers, exit actions, typed conditions, restarts and ordered warning delivery. |
 | `live-s3.R`, `live-references.R` | S3 dispatch and inheritance, mutable reference attributes and environment enumeration. |
 | `live-dll.R`, `live-lazy.R`, `live-packages.R` | Registered native routines, DLL lifetime, lazy loading and preinstalled CRAN packages on the session heap. |
@@ -78,7 +78,7 @@ make -j4 check
 | `startup.R`, `capacity.R`, `width.R` | Launchers, eight workers and configured pool width. |
 | `thread-core.R`, `scheduler.R`, `dependencies.R`, `completion.R` | Concurrent R evaluation, dependency graphs, errors and completion ordering. |
 | `visibility.R`, `warnings.R`, `conditions.R` | Result visibility, reentrant warning delivery and typed errors. |
-| `lapply-compat.R`, `map.R`, `map-capture.R` | Serial and parallel mapping, single capture, alias identity, names, dots, dependencies and failure recovery. |
+| `lapply-compat.R`, `map.R`, `map-capture.R` | Serial and parallel mapping, single capture, alias identity, names, dots, dependency lifetime, nested warning handlers and cleanup on exit. |
 | `jit.R` | First-call compilation of background functions, loops and maps, including disabled JIT and lazy bindings. |
 | `lookups.R` | Literal lexical lookups, function lookup past data, explicit environments, promises and masked operators. |
 | `dots.R` | Enclosing variadic arguments in expressions, maps and returned closures. |

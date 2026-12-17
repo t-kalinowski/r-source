@@ -13,6 +13,20 @@ stopifnot(identical(mtlapply(x, visit), expected), counter == 3L,
 
 # Uneven batches must preserve names, order and actual NULL elements.
 options(threads = 3L)
+retained <- background(42L)
+stopifnot(identical(wait(retained), 42L), thread_info()$live_tasks == 1L)
+
+# A map owns its batches. No collection should be needed to retire
+# their task records, even when the returned list stays reachable.
+xs <- setNames(1:200, paste0("item", 1:200))
+increment <- function(x) x + 1L
+for (fun in list(increment, compiler::cmpfun(increment))) {
+    result <- mtlapply(xs, fun)
+    stopifnot(identical(result, lapply(xs, fun)),
+              thread_info()$pending == 0L, thread_info()$live_tasks == 1L,
+              identical(wait(retained), 42L))
+}
+
 f <- function(x, offset, unused) if (x %% 3L) x + offset else NULL
 for (n in c(1L, 13L, 101L, 4097L)) {
     x <- setNames(seq_len(n), rep(c("a", "", "a", NA), length.out = n))
@@ -22,6 +36,31 @@ for (n in c(1L, 13L, 101L, 4097L)) {
     }
 }
 stopifnot(identical(mtlapply(1:1000, "identity"), as.list(1:1000)))
+
+# Let a warning handler collect and re-enter the scheduler while the
+# outer map is still waiting. An escaping handler must cancel siblings.
+observed <- 0L
+warn_once <- function(i) {
+    if (i == 1L) warning("first batch")
+    i
+}
+outer <- withCallingHandlers(mtlapply(1:31, warn_once), warning = function(w) {
+    stopifnot(identical(conditionMessage(w), "first batch"))
+    observed <<- observed + 1L
+    invisible(gc())
+    stopifnot(identical(mtlapply(1:20, identity), as.list(1:20)))
+    invokeRestart("muffleWarning")
+})
+stopifnot(identical(outer, as.list(1:31)), observed == 1L, thread_info()$live_tasks == 1L)
+escaped <- tryCatch(mtlapply(1:12, function(i) {
+    if (i == 2L) warning("leave map") else repeat {}
+    i
+}), warning = identity)
+while (thread_info()$pending) thread_poll()
+thread_poll()
+stopifnot(identical(conditionMessage(escaped), "leave map"),
+          thread_info()$live_tasks == 1L, identical(wait(retained), 42L))
+
 failed <- try(mtlapply(1:100, function(x) {
     if (x == 25L) stop("element error")
     x
