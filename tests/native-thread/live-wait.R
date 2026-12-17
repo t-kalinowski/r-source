@@ -96,6 +96,21 @@ stopifnot(identical(wait(reader), 1))
 invisible(gc())
 stopifnot(released)
 
+# The session can also run a host callback while it is waiting. Keep
+# the only handle alive across collection inside that callback.
+gate <- released <- FALSE
+handles <- list(background({ while (!gate) {} ; 7L }))
+invisible(reg.finalizer(handles[[1L]], function(x) released <<- TRUE))
+selected <- wait_any(native_on_poll(handles, function() {
+    native_clear_first(handles)
+    invisible(gc())
+    stopifnot(!released)
+    gate <<- TRUE
+}))
+stopifnot(is.null(handles[[1L]]), identical(selected, 1))
+invisible(gc())
+stopifnot(released)
+
 # Cancelling a selection releases the slot. Cancelling a producer
 # completes the selection, without raising that producer's condition.
 gate <- FALSE

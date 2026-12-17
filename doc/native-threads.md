@@ -156,6 +156,10 @@ keeps that result alive if the caller drops the parent handle. If the
 result is an environment containing the future, R can collect the
 cycle once there are no other references or pending consumers.
 
+Both the session and a direct worker keep the handles read from the
+input list until `wait_any()` returns. Positions still refer to those
+handles if a native callback later replaces a list element.
+
 In a direct worker, `wait_any(list(a, b))` returns the position of the
 first future to finish, including failure or cancellation. If both are
 unfinished, at least one must be an earlier running direct job or a

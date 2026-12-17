@@ -1389,6 +1389,13 @@ that want isolation. Never switch execution models on an error.
   and compiled callers. Memcheck and Helgrind reported zero errors.
   The shutdown test exits from a native callback with one producer
   and readers parked in both `wait()` and `wait_any()`.
+  In the session a host can run a callback while `wait_any()` processes
+  events. The stock-built fixture removes the only handle from an
+  ordinary list and calls `gc()`. The handle's finalizer used to run
+  inside the callback. Keep the original elements alive through the
+  wait, as for a suspended worker. The combined test passed 100 times.
+  Both this test and [live-idle.R](tests/native-thread/live-idle.R)
+  reported zero errors under Memcheck and Helgrind.
 * **Selecting a captured future.** A snapshot worker starts only after
   all captured inputs succeed. It can read their completion order
   directly from the scheduler. Keep the input index when the first
@@ -1484,9 +1491,12 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-**Next change.** Check that the session's `wait_any()` retains its
-handles if a host callback replaces a list element and collects.
-The direct worker already keeps its own list while parked.
+**Next change.** Check the cost of the session loop in `mtlapply()`
+on the [tiny maps](tests/native-thread/evidence/2026-12-17-d529f82e83/README.md).
+It rebuilds the pending list and its indices after each completion.
+Keep the batch split fixed to preserve load balancing. Check handle
+lifetime during host callbacks, lazy arguments and sibling cancellation
+before changing how the session collects results.
 
 Start each change with a failing public R example. Check which evaluator
 runs the example, including the byte-compiled version. Follow the
@@ -1515,23 +1525,25 @@ together with `PROJECT.md`.
 
 ### Current validation
 
-At `1157a55833`, Memcheck and Helgrind each reported zero errors for
-the direct root, dependency, generation, map, concurrent evaluation,
-dynamic wait and GC torture tests.
+The [native-thread suite](tests/native-thread/run.sh) passed all 156
+checks after the host callback fix and on the earlier clean build at
+`d529f82e83`. This includes 26 scripts on both paths and the unchanged
+CRAN package binaries. Upstream `make check` passed on both builds with
+the existing `tools` example note about `grid.Rnw`. The shared library
+retained all 1,256 stock exports with their original types.
+At `1157a55833`, Memcheck and
+Helgrind each reported zero errors for the direct root, dependency,
+generation, map, concurrent evaluation, dynamic wait and GC torture
+tests.
 
-At `d529f82e83` a clean build passed all 156 checks in the
-[native-thread suite](tests/native-thread/run.sh), including 26 scripts
-on both paths and the unchanged CRAN package binaries. The shared
-library retained all 1,256 stock exports with their original types.
-Upstream `make check` passed with the existing `grid.Rnw` note.
 The loop change and direct `wait_any()` each passed the earlier 148
 checks. Empty polling loops in `live-access.R` could starve either
 thread under Memcheck. Queue the reader behind a job
 that requests status from the session. The revised test passed 12
 times. Memcheck and Helgrind reported zero errors for it and
 [live-concurrent.R](tests/native-thread/live-concurrent.R). Upstream
-`make check` passed at `b5f7b32eee`, `d7bfd60af1` and `ae4adf0219` with
-the existing `grid.Rnw` note.
+`make check` passed at `b5f7b32eee`, `d7bfd60af1`, `ae4adf0219` and
+`d529f82e83` with the existing `grid.Rnw` note.
 
 The expression and map
 tests failed on the old default for a late read and environment identity.

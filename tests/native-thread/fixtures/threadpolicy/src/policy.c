@@ -1,6 +1,8 @@
 #define R_NO_REMAP
+#define R_INTERFACE_PTRS
 #include <R.h>
 #include <Rinternals.h>
+#include <Rinterface.h>
 #include <R_ext/Rdynload.h>
 #include <R_ext/Visibility.h>
 #include <R_ext/Altrep.h>
@@ -149,6 +151,28 @@ static SEXP native_callback(SEXP f) {
     UNPROTECT(1);
     return out;
 }
+
+/* A front end can run R code when a blocking wait processes events.
+   Restore the previous hook before the callback can process more events. */
+static void (*previous_poll)(void);
+static SEXP poll_action;
+static void poll_once(void) {
+    ptr_R_ProcessEvents = previous_poll;
+    SEXP f = PROTECT(poll_action);
+    R_ReleaseObject(f);
+    poll_action = NULL;
+    native_callback(f);
+    UNPROTECT(1);
+}
+static SEXP native_on_poll(SEXP x, SEXP f) {
+    if (poll_action) Rf_error("a poll callback is already registered");
+    R_PreserveObject(f);
+    poll_action = f;
+    previous_poll = ptr_R_ProcessEvents;
+    ptr_R_ProcessEvents = poll_once;
+    return x;
+}
+
 static SEXP native_readable(SEXP fd) {
     struct pollfd p = { Rf_asInteger(fd), POLLIN, 0 };
     if (poll(&p, 1, 0) < 0 || (p.revents & (POLLERR | POLLNVAL)))
@@ -218,6 +242,7 @@ static const R_CallMethodDef methods[] = {
     {"native_lazy_strings", (DL_FUNC) &native_lazy_strings, 2},
     {"native_lazy_raw", (DL_FUNC) &native_lazy_raw, 2},
     {"native_readable", (DL_FUNC) &native_readable, 1},
+    {"native_on_poll", (DL_FUNC) &native_on_poll, 2},
     {"native_idle", (DL_FUNC) &native_idle, 4},
     {"native_mutate", (DL_FUNC) &native_mutate, 2},
     {"native_replace_strings", (DL_FUNC) &native_replace_strings, 1},

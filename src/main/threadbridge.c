@@ -1251,11 +1251,11 @@ static size_t rt_capture_instructions(RTCapture *c, SEXP bytes)
     return id;
 }
 
-/* An ALTREP list or string vector may compute fresh elements without
-   retaining them. Keep a traced reference to each result of Elt. */
+/* An ALTREP method can return a fresh element without retaining it.
+   During wait_any a host callback can also replace elements of an
+   ordinary list. Keep a traced reference to each original element. */
 attribute_hidden SEXP R_thread_stable_elements(SEXP x, R_xlen_t n)
 {
-    if (!ALTREP(x)) return x;
     SEXP copy = PROTECT(allocVector(TYPEOF(x), n));
     if (TYPEOF(x) == STRSXP) {
         for (R_xlen_t i = 0; i < n; ++i)
