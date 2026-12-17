@@ -102,9 +102,61 @@ for (rank in 1:3) {
 }
 stopifnot(cancel(block), identical(wait(background(echo, target)), target))
 
+# A length method can lend the seed after the RNG has decided to reuse
+# it. Reseeding only needs the kind of the previous generator. Drawing
+# from the stream also reads its length and must preserve the lent seed.
+old <- compiler::enableJIT(0)
+capture_seed <- function() {
+    if (is.null(saved)) saved <<- background(echo, .Random.seed)
+}
+set.seed(8L)
+new_seed <- .Random.seed
+set.seed(7L)
+old_seed <- .Random.seed
+draw <- runif(1L)
+next_seed <- .Random.seed
+kind <- old_seed[1L]
+compact <- kind:(kind + length(old_seed) - 1L)
+.Random.seed <- compact
+stopifnot(!threadpolicy::native_materialized(compact))
+set.seed(8L)
+stopifnot(identical(.Random.seed, new_seed), !threadpolicy::native_materialized(compact))
+for (fn in list(capture_seed, compiler::cmpfun(capture_seed))) {
+    block <- background(spin)
+    saved <- NULL
+    .Random.seed <- threadpolicy::native_integer_view(old_seed, fn)
+    set.seed(8L)
+    stopifnot(is.null(saved), identical(.Random.seed, new_seed))
+    .Random.seed <- threadpolicy::native_integer_view(old_seed, fn)
+    stopifnot(identical(runif(1L), draw), thread_status(saved) == "queued",
+              cancel(block), identical(wait(saved), old_seed),
+              identical(.Random.seed, next_seed))
+}
+
+# A length method can also remove the binding. The seed must remain
+# live until the RNG has copied its contents, then become collectible.
+release <- function(e) released <<- TRUE
+drop_seed <- function() {
+    rm(.Random.seed, envir = globalenv())
+    invisible(gc())
+    stopifnot(!released)
+}
+for (fn in list(drop_seed, compiler::cmpfun(drop_seed))) {
+    released <- FALSE
+    .Random.seed <- local({
+        x <- threadpolicy::native_integer_view(old_seed, fn)
+        token <- new.env(parent = emptyenv())
+        reg.finalizer(token, release)
+        attr(x, "token") <- token
+        x
+    })
+    stopifnot(identical(runif(1L), draw), identical(.Random.seed, next_seed))
+    invisible(gc())
+    stopifnot(released)
+}
+
 # Reading the next ALTREP element can lend the previous loop value.
 # Reuse is safe only if the value is still unique after the callback.
-old <- compiler::enableJIT(0)
 iterate <- function(make, x) {
     job <- NULL
     values <- make(2L, function(i) {

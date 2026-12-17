@@ -243,10 +243,28 @@ static Rbyte lazy_byte(SEXP x, R_xlen_t i) {
 static SEXP native_lazy_raw(SEXP n, SEXP fun) {
     return R_new_altrep(lazy_raw, n, fun);
 }
+
+/* The length method can re-enter R before a caller writes the data. */
+static R_altrep_class_t integer_view;
+static R_xlen_t view_length(SEXP x) {
+    native_callback(R_altrep_data2(x));
+    return XLENGTH(R_altrep_data1(x));
+}
+static void *view_data(SEXP x, Rboolean writable) {
+    return INTEGER(R_altrep_data1(x));
+}
+static SEXP native_integer_view(SEXP x, SEXP on_length) {
+    SEXP data = PROTECT(Rf_duplicate(x));
+    SEXP view = R_new_altrep(integer_view, data, on_length);
+    UNPROTECT(1);
+    return view;
+}
+
 static const R_CallMethodDef methods[] = {
     {"native_lazy_list", (DL_FUNC) &native_lazy_list, 2},
     {"native_lazy_strings", (DL_FUNC) &native_lazy_strings, 2},
     {"native_lazy_raw", (DL_FUNC) &native_lazy_raw, 2},
+    {"native_integer_view", (DL_FUNC) &native_integer_view, 2},
     {"native_readable", (DL_FUNC) &native_readable, 1},
     {"native_on_poll", (DL_FUNC) &native_on_poll, 2},
     {"native_idle", (DL_FUNC) &native_idle, 4},
@@ -270,6 +288,9 @@ void attribute_visible R_init_threadpolicy(DllInfo *dll) {
     lazy_raw = R_make_altraw_class("lazy_raw", "threadpolicy", dll);
     R_set_altrep_Length_method(lazy_raw, lazy_length);
     R_set_altraw_Elt_method(lazy_raw, lazy_byte);
+    integer_view = R_make_altinteger_class("integer_view", "threadpolicy", dll);
+    R_set_altrep_Length_method(integer_view, view_length);
+    R_set_altvec_Dataptr_method(integer_view, view_data);
     R_registerRoutines(dll, NULL, methods, NULL, NULL);
     R_useDynamicSymbols(dll, FALSE);
     R_forceSymbols(dll, TRUE);

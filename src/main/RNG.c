@@ -438,11 +438,9 @@ static void Randomize(RNGtype kind)
 static bool GetRNGkind(SEXP seeds)
 {
     /* Load RNG_kind, N01_kind Sample_kind from .Random.seed if present */
-    int tmp, *is;
+    int tmp;
     RNGtype newRNG; N01type newN01; Sampletype newSample;
 
-    if (isNull(seeds))
-	seeds = GetSeedsFromVar();
     if (seeds == R_UnboundValue) return TRUE;
     if (!isInteger(seeds)) {
 	if (seeds == R_MissingArg) /* How can this happen? */
@@ -451,8 +449,7 @@ static bool GetRNGkind(SEXP seeds)
 		R_typeToChar(seeds));
 	goto invalid;
     }
-    is = INTEGER(seeds);
-    tmp = is[0];
+    tmp = INTEGER_ELT(seeds, 0);
     /* avoid overflow here: max current value is 10705 */
     if (tmp == NA_INTEGER || tmp < 0 || tmp > 11000) {
 	warning(_("'.Random.seed[1]' is not a valid integer, so ignored"));
@@ -494,9 +491,16 @@ invalid:
     return true;
 }
 
+static void GetRNGkindFromVar(void)
+{
+    SEXP seeds = PROTECT(GetSeedsFromVar());
+    GetRNGkind(seeds);
+    UNPROTECT(1);
+}
+
 static void copy_seeds_in(Int32 *i_seed, SEXP seeds, int len_seed)
 {
-    int *p = INTEGER(seeds); // will warn if R INTEGER type changes
+    const int *p = INTEGER_RO(seeds); // will warn if R INTEGER type changes
     memcpy(i_seed, p + 1, sizeof(Int32) * len_seed);
 }
 
@@ -507,27 +511,24 @@ void GetRNGstate(void)
 	    error("call set.seed() in this background job before drawing random numbers");
 	return;
     }
-    /* Get  .Random.seed  into proper variables */
-    int len_seed;
-    SEXP seeds;
-
-    seeds = GetSeedsFromVar();
+    /* An ALTREP method can remove .Random.seed while we read it. */
+    SEXP seeds = PROTECT(GetSeedsFromVar());
     if (seeds == R_UnboundValue)
 	Randomize(RNG_kind);
-    else {
-	/* this might re-set the generator */
-	if(GetRNGkind(seeds)) return;
-	len_seed = RNG_Table[RNG_kind].n_seed;
+    else if (!GetRNGkind(seeds)) {
+	int len_seed = RNG_Table[RNG_kind].n_seed;
 	/* Not sure whether this test is needed: wrong for USER_UNIF */
-	if(LENGTH(seeds) > 1 && LENGTH(seeds) < len_seed + 1)
+	int n = LENGTH(seeds);
+	if(n > 1 && n < len_seed + 1)
 	    error(_("'.Random.seed' has wrong length"));
-	if(LENGTH(seeds) == 1 && RNG_kind != USER_UNIF)
+	if(n == 1 && RNG_kind != USER_UNIF)
 	    Randomize(RNG_kind);
 	else {
 	    copy_seeds_in(RNG_Table[RNG_kind].i_seed, seeds, len_seed);
 	    FixupSeeds(RNG_kind, 0);
 	}
     }
+    UNPROTECT(1);
 }
 
 static R_INLINE void copy_seeds_out(SEXP seeds, Int32 *i_seed, int len_seed)
@@ -550,9 +551,10 @@ void PutRNGstate(void)
     int kinds = RNG_kind + 100 * N01_kind + 10000 * Sample_kind;
 
     SEXP seeds = R_findVarInFrame(R_GlobalEnv, R_SeedsSymbol);
-    if (NOT_SHARED(seeds) && ATTRIB(seeds) == R_NilValue &&
-	TYPEOF(seeds) == INTSXP && XLENGTH(seeds) == len_seed + 1) {
-	/* it is safe to resuse the existing .Random.seed vector */
+    /* ALTREP length and data methods can lend the old seed to a
+       callback after the sharing check. Only reuse plain vectors. */
+    if (TYPEOF(seeds) == INTSXP && !ALTREP(seeds) && NOT_SHARED(seeds) &&
+	ATTRIB(seeds) == R_NilValue && XLENGTH(seeds) == len_seed + 1) {
 	INTEGER(seeds)[0] = kinds;
 	copy_seeds_out(seeds, RNG_Table[RNG_kind].i_seed, len_seed);
     }
@@ -659,7 +661,7 @@ attribute_hidden SEXP do_RNGkind (SEXP call, SEXP op, SEXP args, SEXP env)
 	UNPROTECT(1);
 	return ans;
     }
-    GetRNGkind(R_NilValue); /* pull from .Random.seed if present */
+    GetRNGkindFromVar();
     if(!isNull(rng)) { /* set a new RNG kind */
 	RNGkind((RNGtype) asInteger(rng));
     }
@@ -710,8 +712,7 @@ attribute_hidden SEXP do_setseed (SEXP call, SEXP op, SEXP args, SEXP env)
 	RNG_Init((RNGtype)kind, (Int32)seed);
 	return R_NilValue;
     }
-    GetRNGkind(R_NilValue); /* pull RNG_kind, N01_kind from
-			       .Random.seed if present */
+    GetRNGkindFromVar();
     if (!isNull(skind)) RNGkind((RNGtype) asInteger(skind));
     if (!isNull(nkind)) Norm_kind((N01type) asInteger(nkind));
     if(!isNull(sampkind)) Samp_kind((Sampletype) asInteger(sampkind));
