@@ -1630,9 +1630,9 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-**Next change.** Measure grouped `mget()` on the same keys in stock R
-and both branch builds. Check both a complete result and a missing
-first key with a constant default.
+**Next change.** Check `mget()` after a missing-key callback returns.
+Measure the remaining requests and roots as the number of later keys
+grows. Keep callback order and check a binding changed during a wait.
 
 Start each change with a failing public R example. Check which evaluator
 runs the example, including the byte-compiled version. Follow the
@@ -1951,6 +1951,13 @@ a direct job reading 4,096 bindings with `as.list()` took 58.93 ms
 at `3f274c96e9` and 0.66 ms at `426e8a6471`. Applying `identity`
 to each binding with `eapply()` took 62.83 and 4.01 ms. Stock R ran
 the functions in the session in 0.19 and 1.62 ms respectively.
+
+The [mget comparison](tests/native-thread/evidence/2026-12-17-7f7dfc070f/README.md)
+selected 4,096 keys. Median elapsed time fell from 58.61 ms at
+`7f7dfc070f` to 0.89 ms at `de2a92d93f`. With the first key missing
+and a constant `NULL` default it fell from 58.92 to 0.82 ms. Stock
+R took 0.43 and 0.42 ms in the session. A second run reproduced the
+request and peak root counts for every case at 512 and 4,096 keys.
 
 The [event comparison](tests/native-thread/evidence/2026-12-17-7c5edd9e9b/README.md)
 timed 4,096 registrations followed by one poll. On one completed
