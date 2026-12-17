@@ -37,7 +37,7 @@ static const CCODE worker_primitives[] =
     do_subassign3, do_is, do_isna, do_isfinite, do_makevector, do_newenv,
     do_envir, do_stop, do_dotsLength, do_dotsNames, do_dotsElt, do_lapply,
     do_isvector, do_typeof, do_inherits, do_asatomic, do_islistfactor,
-    do_unlist, do_paste, do_sprintf, do_gettext, do_names,
+    do_unlist, do_paste, do_filepath, do_sprintf, do_gettext, do_names,
     do_thread_wait, do_thread_wait_any, do_thread_status, do_thread_events,
     do_format, do_formatinfo, do_nchar, do_diag, do_isnan, do_isinfinite, do_lapack,
     do_substr, do_substrgets, do_startsWith, do_tolower, do_chartr,

@@ -117,10 +117,10 @@ the directory changes. A second thread can change the directory between
 the first thread's `setwd()` and its next relative file open. Today,
 construct absolute paths in the session and keep file I/O there.
 
-Joining path components is a separate operation. `file.path()` can use
-the same worker-local string buffer as `paste()`. It was the first
-failure for 11 of the [200 package operations](../tests/native-thread/compatibility/results.csv).
-Supporting it would let those calls proceed to their next operation.
+Joining path components is a separate operation. On this branch
+`file.path()` uses the same worker-local string buffer as `paste()`.
+It was the first failure for 11 of the [200 package operations](../tests/native-thread/compatibility/results.csv)
+on the release build. Those operations may have further dependencies.
 
 On Linux, [`unshare(CLONE_FS)`](https://man7.org/linux/man-pages/man2/unshare.2.html)
 can separate one thread's working directory, root directory and umask.

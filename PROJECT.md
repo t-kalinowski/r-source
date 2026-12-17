@@ -1664,6 +1664,11 @@ after the worker set `warn = 1`. It now uses the same option lookup as
 worker R code. [The test](tests/native-thread/live-options.R) covers a
 job-local setting, a session value and an absent key.
 
+The same experiment admits `file.path()` on the direct evaluator. Its
+buffer already belongs to the worker through the `paste()` implementation.
+[The string test](tests/native-thread/live-strings.R) checks recycling,
+coercion, UTF-8, empty inputs and an invalid separator.
+
 For a worked example of the [native call contract](doc/native-threads.md#package-author-opt-in),
 see the [package experiments](tests/native-thread/integration/packages/README.md).
 The rlang predicates needed only registration. The matrixStats median

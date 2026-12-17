@@ -215,6 +215,9 @@ including those of ordinary large inputs. Writes must target private
 storage. A worker can change a private environment and return a closure
 over it. Assigning into a shared frame fails.
 
+Direct workers can join path components with `file.path()`. This uses
+the job's own string buffer and leaves the working directory unchanged.
+
 To update a binding after a job succeeds, assign the result in the
 session with `x <- wait(job)`. See [native calls and shared state](native-thread-effects.md)
 for a `wait_any()` example and proposed extensions.

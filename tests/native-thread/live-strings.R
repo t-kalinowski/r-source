@@ -1,6 +1,25 @@
 # Also run under Helgrind. Installing a symbol with the same spelling
 # as a borrowed string must not write into the string's encoding flags.
 options(threads = 2L, warn = 2)
+
+# file.path joins strings without consulting the process directory.
+paths <- function(i) {
+    list(file.path("results", c("a", "b"), i),
+         file.path("data", c("caf\u00e9", NA_character_), fsep = "::"),
+         file.path("empty", character()))
+}
+for (fn in list(paths, compiler::cmpfun(paths))) {
+    probe <- background(fn, 1L)
+    stopifnot(identical(wait(probe), fn(1L)),
+              thread_info(probe)[["direct"]] == 1,
+              identical(mtlapply(1:12, fn), lapply(1:12, fn)))
+}
+bad_path <- function() {
+    tryCatch(list(file.path("bad", fsep = NA_character_)), error = conditionMessage)
+}
+stopifnot(is.character(bad_path()),
+          identical(wait(background(bad_path)), bad_path()))
+
 key <- paste0("shared_character_", Sys.getpid())
 labels <- paste0(key, "_label_", seq_len(512L))
 compare <- function(x) {
