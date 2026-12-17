@@ -112,15 +112,26 @@ exits, including on error and cancellation.
 On the experimental branch, `Rf_GetOption1` uses the worker dispatch
 table in [the evaluator](../src/main/live.c) to reach the same
 [lookup](../src/main/options.c) as `getOption()`. The stock C symbol
-stays available. Check `options()`,
-`.Options` and any cached interpreter flags before supporting more
-settings. Leave process and pool settings under session control.
+stays available. Before extending this to other settings, check
+`options()`, `.Options` and any cached interpreter flags. Leave process
+and pool settings under session control.
 
-This approach also works for extending the C API incrementally. Keep
-the usual entry point, route calls on a direct worker to that interpreter
-and test both paths with one stock-built DLL. A small header could define
-the opt-in table from the same entries used for ordinary registration.
-It should require no new linker dependency on the fork.
+Try the [single-routine example](../tests/native-thread/integration/option/workeroption.c).
+The DLL has one reviewed method, so it can use the same array for
+ordinary registration and worker opt-in. Keep unreviewed methods out of
+the opt-in table. From a clean directory with the example and its
+[driver](../tests/native-thread/integration/option/option.R), run
+
+```sh
+/path/to/stock/bin/R CMD SHLIB workeroption.c
+/path/to/stock/bin/Rscript --vanilla option.R stock
+/path/to/experiment/bin/Rscript --vanilla option.R worker
+```
+
+The driver sets `warn = 2` in the session and `warn = 1` in the worker.
+On the experimental build the worker reads 1 from both R and C. The
+session still reads 2. The same binary loaded on the original branch
+read 2 from C inside the worker.
 
 ### Working directories
 
@@ -132,7 +143,10 @@ construct absolute paths in the session and keep file I/O there.
 Joining path components is a separate operation. On this branch
 `file.path()` uses the same worker-local string buffer as `paste()`.
 It was the first failure for 11 of the [200 package operations](../tests/native-thread/compatibility/results.csv)
-on the release build. Those operations may have further dependencies.
+on the release build. Repeating the comparison at `292c606b39` on
+Ubuntu 24.04 x86-64 gave 28 worker matches, up from 27. The added match
+was `jquerylib::jquery_core()$version`. Nine calls then stopped at
+`file.exists()` and one at `list.files()`. The caller results were unchanged.
 
 On Linux, [`unshare(CLONE_FS)`](https://man7.org/linux/man-pages/man2/unshare.2.html)
 can separate one thread's working directory, root directory and umask.
