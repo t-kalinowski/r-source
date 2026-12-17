@@ -1103,7 +1103,8 @@ static const char * const thread_primitives[] = {
     ".addRestart", ".getRestart", ".invokeRestart", ".addTryHandlers",
     "geterrmessage", "seterrmessage", "interruptsSuspended",
     "set.seed", "RNGkind", "sample", "sample2",
-    "C_tryCatchHelper", "getOption", "threadWait", "threadResolved", "threadStatus",
+    "C_tryCatchHelper", "getOption",
+    "threadWait", "threadWaitAny", "threadResolved", "threadStatus",
     "+", "-", "*", "/", "^", "%%", "%/%", "==", "!=", "<", "<=", ">=",
     "%*%", "crossprod", "tcrossprod",
     ">", "&", "|", "!", "&&", "||", ":", "~", "all", "any",
@@ -1847,7 +1848,11 @@ SEXP attribute_hidden do_thread_wait(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
     SEXP future = CAR(args);
-    if (R_thread_worker) return thread_value(R_thread_dependency_box(future, TRUE));
+    if (R_thread_worker) {
+        SEXP box;
+        R_thread_captured_future(future, &box);
+        return thread_value(box);
+    }
     RTTask *task = get_future(future);
     pthread_mutex_lock(&pool_mutex);
     while (!terminal(task->state)) {
@@ -1900,7 +1905,7 @@ SEXP attribute_hidden do_thread_status(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
     if (R_thread_worker) {
-        R_thread_dependency_box(CAR(args), FALSE);
+        R_thread_captured_future(CAR(args), NULL);
         return PRIMVAL(op) == 0 ? R_TrueValue : mkString("succeeded");
     }
     RTTask *task = get_future(CAR(args));
@@ -1951,7 +1956,10 @@ static void release_map_dot(void *data)
     finish_request(job);
 }
 
-static R_xlen_t first_completed_locked(RTTask **tasks, R_xlen_t n, RLiveJob **dot)
+/* The session and direct workers hold pool_mutex. A snapshot can
+   only see successful parents. Their states and sequence numbers are
+   immutable and the scheduler keeps them alive until the job exits. */
+static R_xlen_t first_completed(RTTask **tasks, R_xlen_t n, RLiveJob **dot)
 {
     R_xlen_t first = -1;
     for (R_xlen_t i = 0; i < n; ++i) {
@@ -1971,7 +1979,7 @@ attribute_hidden R_xlen_t R_live_wait_any(RLiveJob *job, RTTask **tasks, R_xlen_
 {
     RTTask *caller = job->task;
     pthread_mutex_lock(&pool_mutex);
-    R_xlen_t first = first_completed_locked(tasks, n, NULL);
+    R_xlen_t first = first_completed(tasks, n, NULL);
     if (first < 0 && !atomic_load(&caller->cancel)) {
         for (R_xlen_t i = 0; i < n; ++i) {
             if (!can_wait_locked(caller->worker, tasks[i])) continue;
@@ -1979,7 +1987,7 @@ attribute_hidden R_xlen_t R_live_wait_any(RLiveJob *job, RTTask **tasks, R_xlen_
             ++any_waiters;
             do {
                 park_locked(job, 1);
-                first = first_completed_locked(tasks, n, NULL);
+                first = first_completed(tasks, n, NULL);
             } while (first < 0 && job->pending);
             --any_waiters;
             job->pending = LIVE_IDLE;
@@ -2000,12 +2008,20 @@ SEXP attribute_hidden do_thread_wait_any(SEXP call, SEXP op, SEXP args, SEXP rho
     check_future_process();
     PROTECT(futures = R_thread_stable_elements(futures, n));
     RTTask **tasks = (RTTask **) R_alloc(n, sizeof(*tasks));
-    for (R_xlen_t i = 0; i < n; ++i)
-        tasks[i] = future_task(VECTOR_ELT(futures, i));
+    for (R_xlen_t i = 0; i < n; ++i) {
+        SEXP future = VECTOR_ELT(futures, i);
+        tasks[i] = R_thread_worker ? R_thread_captured_future(future, NULL) :
+            future_task(future);
+    }
+    if (R_thread_worker) {
+        R_xlen_t found = first_completed(tasks, n, NULL);
+        UNPROTECT(1);
+        return ScalarReal((double) found + 1);
+    }
     for (;;) {
         RLiveJob *dot = NULL;
         pthread_mutex_lock(&pool_mutex);
-        R_xlen_t found = first_completed_locked(tasks, n, &dot);
+        R_xlen_t found = first_completed(tasks, n, &dot);
         if (found >= 0) {
             pthread_mutex_unlock(&pool_mutex);
             reap_main();

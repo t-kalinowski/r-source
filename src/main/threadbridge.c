@@ -2017,21 +2017,26 @@ static SEXP rt_restore_node(RTRestore *r, size_t id)
     return result;
 }
 
-/* Every dependency has succeeded before dispatch. The scheduler retains
-   its graph for this task. On the first wait replace the input index with
-   the local result box, preserving identity on repeated waits. */
-attribute_hidden SEXP R_thread_dependency_box(SEXP future, Rboolean read)
+/* Every dependency has succeeded before dispatch. Keep its graph index
+   for selection, even after the first wait caches the local result. */
+attribute_hidden RTTask *R_thread_captured_future(SEXP future, SEXP *value)
 {
     if (!rt_task || TYPEOF(future) != EXTPTRSXP || R_ExternalPtrTag(future) != rt_task)
         error("expected a captured native thread future");
-    SEXP box = R_ExternalPtrProtected(future);
-    if (read && TYPEOF(box) == INTSXP) {
-        RTDependency *edge = rt_input->nodes[INTEGER(box)[0]].payload;
-        box = PROTECT(R_thread_restore_value(edge->result));
-        R_SetExternalPtrProtected(future, box);
-        UNPROTECT(1);
+    SEXP ref = R_ExternalPtrProtected(future);
+    bool cached = TYPEOF(ref) == LISTSXP;
+    SEXP key = cached ? CAR(ref) : ref;
+    RTDependency *edge = rt_input->nodes[INTEGER(key)[0]].payload;
+    if (value) {
+        if (!cached) {
+            SEXP box = PROTECT(R_thread_restore_value(edge->result));
+            ref = PROTECT(CONS(key, box));
+            R_SetExternalPtrProtected(future, ref);
+            UNPROTECT(2);
+        }
+        *value = CDR(ref);
     }
-    return box;
+    return edge->parent;
 }
 
 static void rt_restore_imports(RTRestore *r)

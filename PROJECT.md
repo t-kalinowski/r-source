@@ -1361,6 +1361,15 @@ that want isolation. Never switch execution models on an error.
   and compiled callers. Memcheck and Helgrind reported zero errors.
   The shutdown test exits from a native callback with one producer
   and readers parked in both `wait()` and `wait_any()`.
+* **Selecting a captured future.** A snapshot worker starts only after
+  all captured inputs succeed. It can read their completion order
+  directly from the scheduler. Keep the input index when the first
+  `wait()` caches a local value so `wait_any()` still works after GC.
+  [dependencies.R](tests/native-thread/dependencies.R) first failed at
+  `threadWaitAny`. It passed 24 times with interpreted and compiled
+  callers, repeated handles, a map with both types of parent and a
+  check that selection leaves a large result unallocated in the worker.
+  A cancelled input still prevents the child from running.
 * **Completion.** Direct jobs now enter a FIFO in `RT_PUBLISHING` on
   worker exit or queued cancellation. The session adopts or drops the
   heap and releases the call before `finish_task_locked` signals readiness,
@@ -1447,10 +1456,10 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-**Next change.** Check `wait_any()` on snapshot dependencies. Keep the
-rule that all captured inputs must succeed before the job can start.
-Selection should use the original completion order before and after
-a worker reads a value, without reconstructing unselected results.
+**Next change.** Run the utility, reduction and GC tests on both paths.
+Check the distinction between a lazy package binding and a local
+promise with the same name. Keep the storage checks specific to
+each evaluator.
 
 Start each change with a failing public R example. Check which evaluator
 runs the example, including the byte-compiled version. Follow the

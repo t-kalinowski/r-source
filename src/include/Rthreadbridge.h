@@ -22,7 +22,7 @@ RTTask *R_thread_future(SEXP);
 attribute_hidden R_xlen_t R_live_wait_any(RLiveJob *, RTTask **, R_xlen_t);
 #endif
 RTDependency *R_thread_dependencies(RTGraph *);
-SEXP R_thread_dependency_box(SEXP, Rboolean);
+RTTask *R_thread_captured_future(SEXP, SEXP *);
 
 /* Every resource embeds its own queue entry. A last drop must work inside a
    finalizer, including when memory is scarce. Only the origin thread invokes

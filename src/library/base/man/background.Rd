@@ -254,7 +254,9 @@ futures inside lists and closures. The expression runs once they all
 succeed, without occupying a worker while it waits. This applies even
 to references inside branches that may never run. Use \code{wait} to
 read each value. Repeated waits within the job return the same local
-value. The job cannot cancel or return a captured future.
+value. In a snapshot, \code{wait_any} reports which input completed
+first without reconstructing its value. All inputs must still succeed
+before the job runs. The job cannot cancel or return a captured future.
 \code{then} applies a function to a predecessor's value and inherits
 its input sharing policy. Nested worker submission is unsupported. Cancellation is
 cooperative and may be delayed by a long primitive.
