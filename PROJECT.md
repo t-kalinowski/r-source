@@ -1524,9 +1524,9 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-**Next change.** Measure the effect of the symbol change against
-`d8baa3d40c`. Then check `eapply()` with a callback that passes its
-first subscript to a queued worker. The worker got 3 and the session
+**Next change.** Fix the `eapply()` case in
+[live-access.R](tests/native-thread/live-access.R). A callback passed
+its first subscript to a queued worker. The worker got 3 and the session
 kept three copies of 3 after iterating over three bindings.
 
 Start each change with a failing public R example. Check which evaluator
@@ -1556,7 +1556,8 @@ together with `PROJECT.md`.
 
 ### Current validation
 
-After installing fixed apply symbols, all 156 checks passed.
+After installing fixed apply symbols at `9b363fda48`, all 156 checks
+and upstream `make check` passed with the existing `grid.Rnw` note.
 `live-map.R` passed at all four JIT levels. Both detectors reported
 zero errors on the direct map, concurrent and generation tests. All
 1,256 stock exports retained their types.
@@ -1784,6 +1785,13 @@ for direct maps and from 83,372 to 41,770 for snapshots. Median
 elapsed times were 13 and 13.5 ms for direct maps and 8 ms for both
 snapshot builds. The even and busy-prefix direct maps took 14 ms each
 on both builds.
+
+The [apply comparison](tests/native-thread/evidence/2026-12-17-d8baa3d40c/README.md)
+measured the two fixed symbols separately. At width four, forty tiny
+maps took 15 ms at `d8baa3d40c` and 10.5 ms at `9b363fda48`. One
+direct job running 512 iterations of all three apply loops took 23
+and 11 ms respectively. Requests fell from 1,599 to 63. Stock took
+3 ms for the maps and 4 ms for the loop.
 
 The free-variable map at width four took 84 ms here and 64 ms in the
 [earlier run](tests/native-thread/evidence/2026-12-16-c084f8b954/README.md).
