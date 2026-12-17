@@ -1456,10 +1456,10 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-**Next change.** Measure the cost of splitting a small `mtlapply()`
-call into batches. Compare the same total work with evenly distributed
-and uneven inputs. Keep the existing checks for lazy arguments,
-ordered results and cancellation.
+**Next change.** Check the lifetime of a direct result that contains
+its own future. After the caller drops the last reference, `gc()` and
+`thread_poll()` should release the completed task. Keep results alive
+while a continuation or a snapshot still needs them.
 
 Start each change with a failing public R example. Check which evaluator
 runs the example, including the byte-compiled version. Follow the
@@ -1488,9 +1488,11 @@ together with `PROJECT.md`.
 
 ### Current validation
 
-The [native-thread suite](tests/native-thread/run.sh) passed 153 checks
-with grouping on both paths and 151 before adding those checks. The shared
+At `d529f82e83` a clean build passed all 156 checks in the
+[native-thread suite](tests/native-thread/run.sh), including 26 scripts
+on both paths and the unchanged CRAN package binaries. The shared
 library retained all 1,256 stock exports with their original types.
+Upstream `make check` passed with the existing `grid.Rnw` note.
 The loop change and direct `wait_any()` each passed the earlier 148
 checks. Empty polling loops in `live-access.R` could starve either
 thread under Memcheck. Queue the reader behind a job
@@ -1677,6 +1679,14 @@ identity calls took 15 ms. Returning the same 32 MB input from 100
 jobs retained no worker pages. Computing one new vector transferred
 32,000,048 bytes. A deliberate full GC held readers for about 15 ms.
 Tiny maps cost more at every parallel width.
+
+At `d529f82e83` the [batch comparison](tests/native-thread/evidence/2026-12-17-d529f82e83/README.md)
+held the width at four and changed only the number of batches. Four,
+eight and sixteen batches took 6, 9 and 15 ms on the tiny maps. For
+3,145,728 additions spread evenly over 192 elements they took 13,
+13.5 and 14 ms. Concentrating the same work in the first 48 elements
+gave 49, 26 and 14 ms. Keep four batches per worker so all four workers
+can share that prefix.
 
 The free-variable map at width four took 84 ms here and 64 ms in the
 [earlier run](tests/native-thread/evidence/2026-12-16-c084f8b954/README.md).
