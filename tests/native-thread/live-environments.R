@@ -157,4 +157,16 @@ for (kind in c("active", "promise")) {
                   grepl(kind, conditionMessage(problem), fixed = TRUE))
     }
 }
+
+# Reading a whole frame should hand over the selected values together.
+# Doubling its size needs no more session requests or separate roots.
+frame_cost <- function(fn, n) {
+    values <- setNames(as.list(seq_len(n)), paste0("key", seq_len(n)))
+    frame <- list2env(values, parent = emptyenv())
+    job <- background(fn, frame)
+    stopifnot(identical(wait(job), fn(frame)))
+    thread_info(job)[c("requests", "peak_roots")]
+}
+for (fn in list(function(x) as.list(x), function(x) eapply(x, identity)))
+    stopifnot(identical(frame_cost(fn, 256L), frame_cost(fn, 512L)))
 cat("Dynamic lookup, private frame changes and environment mapping passed\n")

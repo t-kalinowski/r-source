@@ -1024,6 +1024,42 @@ static SEXP live_method(RLiveJob *job, SEXP promise)
     return R_UnboundValue;
 }
 
+static SEXP live_value(RLiveJob *job, SEXP env, SEXP value)
+{
+    if (TYPEOF(value) == PROMSXP && LEVELS(value) == PROMISE_METHOD_MASK) {
+        value = live_method(job, value);
+        if (job->failure) return R_UnboundValue;
+    }
+    if (TYPEOF(value) != PROMSXP) return value;
+    if (PROMISE_IS_EVALUATED(value)) return PRVALUE(value);
+    if (LEVELS(value) == PROMISE_LOADER_MASK) return eval(value, env);
+    job->failure = "cannot force shared promise";
+    return R_UnboundValue;
+}
+
+/* Keep one root for the list. The worker can retain a single element
+   after dropping the list, so lend each value as for a single lookup. */
+static SEXP live_frame_values(RLiveJob *job, SEXP env, SEXP names)
+{
+    int n = LENGTH(names);
+    SEXP values = PROTECT(allocVector(VECSXP, n));
+    for (int i = 0; i < n; i++) {
+        SEXP key = installTrChar(STRING_ELT(names, i));
+        SEXP value = live_binding(job, env, key);
+        if (job->failure) break;
+        if (value == R_UnboundValue) {
+            job->failure = "shared binding removed during enumeration";
+            break;
+        }
+        value = live_value(job, env, value);
+        if (job->failure) break;
+        MARK_NOT_MUTABLE(value);
+        SET_VECTOR_ELT(values, i, value);
+    }
+    UNPROTECT(1);
+    return values;
+}
+
 /* Record each handoff once between session collections. A young pass
    promotes these roots. A joint pass can trace live references instead. */
 static size_t borrow_slot(SEXP *table, size_t n, SEXP x)
@@ -1173,6 +1209,10 @@ attribute_hidden void R_live_resolve(void *data)
         value = job->mode == LIVE_FRAME_SIZE ? ScalarReal((double) xlength(job->env)) :
             R_lsInternal3(job->env, symbol == R_TrueValue, FALSE);
     }
+    else if (job->mode == LIVE_FRAME_VALUES) {
+        value = live_frame_values(job, job->env, symbol);
+        if (job->failure) return;
+    }
     else if (job->mode == LIVE_S4)
         value = IS_S4_OBJECT(job->env) ? R_TrueValue : R_FalseValue;
     else if (job->mode == LIVE_PARENT) value = ENCLOS(job->env);
@@ -1205,19 +1245,8 @@ attribute_hidden void R_live_resolve(void *data)
                 value = R_UnboundValue;
                 continue;
             }
-            if (TYPEOF(value) == PROMSXP && LEVELS(value) == PROMISE_METHOD_MASK) {
-                value = live_method(job, value);
-                if (job->failure) return;
-            }
-            if (TYPEOF(value) == PROMSXP) {
-                if (PROMISE_IS_EVALUATED(value)) value = PRVALUE(value);
-                else if (LEVELS(value) == PROMISE_LOADER_MASK)
-                    value = eval(value, env);
-                else {
-                    job->failure = "cannot force shared promise";
-                    return;
-                }
-            }
+            value = live_value(job, env, value);
+            if (job->failure) return;
             if (job->mode != LIVE_FUNCTION || isFunction(value) ||
                 value == R_MissingArg) break;
             value = R_UnboundValue;
@@ -3722,6 +3751,14 @@ SEXP R_envSymbols(SEXP env)
    resolve each of its bindings by name under the usual lookup rules. */
 static SEXP environmentValues(SEXP env, int all, SEXP names)
 {
+#ifdef R_LIVE_HEAP
+    if (R_LIVE_FOREIGN(env)) {
+	SEXP shared = PROTECT(R_live_lookup(env, names, LIVE_FRAME_VALUES));
+	SEXP values = shallow_duplicate(shared);
+	UNPROTECT(1);
+	return values;
+    }
+#endif
     int n;
     if (names != R_NilValue)
 	n = LENGTH(names);
@@ -3734,17 +3771,6 @@ static SEXP environmentValues(SEXP env, int all, SEXP names)
 
     SEXP values = PROTECT(allocVector(VECSXP, n));
     int k = 0;
-#ifdef R_LIVE_HEAP
-    if (R_LIVE_FOREIGN(env)) {
-	for (int i = 0; i < n; i++) {
-	    SEXP key = installTrChar(STRING_ELT(names, i));
-	    SEXP value = R_findVarInFrame(env, key);
-	    if (value == R_UnboundValue)
-		error(_("object '%s' not found"), CHAR(PRINTNAME(key)));
-	    SET_VECTOR_ELT(values, i, value);
-	}
-    } else
-#endif
     if (env == R_BaseEnv || env == R_BaseNamespace)
 	BuiltinValues(all, 0, values, &k);
     else if (HASHTAB(env) != R_NilValue)

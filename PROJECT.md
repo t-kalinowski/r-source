@@ -435,6 +435,15 @@ and rejection of active bindings and unforced user promises.
 the first callback, removes both original bindings and runs a young
 and a joint collection. The worker still returns both names and values.
 
+At `3f274c96e9` each name needed a request to install the symbol and
+another to read its binding. The session now resolves the selected
+names together. It keeps the same promise and active binding rules
+as a single lookup, marks each value shared and lends the list as one
+root. The worker copies only the list of pointers. On a 512-binding
+frame, requests fell from 1,035 to 12 for `as.list()` and from 1,032
+to 9 for `eapply()`. Peak roots fell from 523 to 12 on each. The
+test compares the counts for 256 and 512 bindings.
+
 [live-options.R](tests/native-thread/live-options.R) caught a separate
 in-place writer. Passing `.Options` to a queued call exposed later edits
 to its cells. While direct jobs exist, option updates now copy the
@@ -1543,10 +1552,9 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-**Next change.** Read the selected bindings of a shared frame in one
-session operation. With 512 bindings the direct `as.list()` job made
-1,035 requests and `eapply()` made 1,032. Keep the ordinary lookup
-rules and test the number of requests and roots as the frame grows.
+**Next change.** Compare the grouped frame reads with `3f274c96e9`.
+Then check `ls()` in direct jobs. It should list shared names without
+reading any values. A sorted result must leave the cached order alone.
 
 Start each change with a failing public R example. Check which evaluator
 runs the example, including the byte-compiled version. Follow the
@@ -1574,6 +1582,11 @@ together with `PROJECT.md`.
    to check both direct and snapshot evaluation.
 
 ### Current validation
+
+After grouping frame reads, all 156 checks and upstream `make check`
+passed with the existing `grid.Rnw` note. The environment test passed
+12 times at each of JIT levels zero and three. Both detectors reported
+zero errors on the environment, generation and concurrent tests.
 
 All 156 checks passed with direct environment mapping. The environment
 and generation tests each passed 16 times. Helgrind and Memcheck
