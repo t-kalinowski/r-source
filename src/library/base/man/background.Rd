@@ -83,6 +83,8 @@ Pass a value as an argument if its binding may change. A worker can modify
 its own frames, install active and delayed bindings, lock them and
 return a closure over them. It cannot change a shared frame. A shared
 environment passed as an argument keeps its identity.
+Workers can use \code{lapply}, \code{vapply}, \code{mapply} and
+\code{rapply} to iterate within a job.
 Direct workers can list names with \code{ls} or \code{objects}
 without reading the bindings. They can also use \code{eapply} and
 \code{as.list} on private and shared environments. For a shared

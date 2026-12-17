@@ -156,6 +156,10 @@ keeps that result alive if the caller drops the parent handle. If the
 result is an environment containing the future, R can collect the
 cycle once there are no other references or pending consumers.
 
+Within a direct job, `lapply()`, `vapply()`, `mapply()` and
+`rapply()` run on that worker. A callback that edits a borrowed
+vector gets a private copy.
+
 Direct workers can use `ls()` and `objects()` without forcing a
 promise or invoking an active binding. They sort a private copy of
 the names. They also support `eapply()` and `as.list()` on environments.

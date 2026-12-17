@@ -338,7 +338,7 @@ static SEXP do_one(SEXP X, SEXP FUN, SEXP classes, SEXP deflt,
 	   a variable X in the environment of the rapply closure call
 	   that calls into the rapply .Internal. */
 	SEXP R_fcall; /* could allocate once and preserve for re-use */
-	SEXP Xsym = install("X");
+	SEXP Xsym = R_ApplyInputSymbol;
 	defineVar(Xsym, X, rho);
 	INCREMENT_NAMED(X);
 	/* PROTECT(R_fcall = lang2(FUN, Xsym)); */

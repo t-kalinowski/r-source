@@ -62,6 +62,45 @@ for (fn in list(loops, compiler::cmpfun(loops))) {
 rm(job)
 invisible(gc())
 
+# Recursive mapping preserves the list structure in replace mode and
+# leaves the original elements alone when a callback edits its input.
+tree <- list(a = list(ids = 1:3, text = "keep"),
+             b = list(n = c(1.5, 2.5), empty = list()), flag = TRUE)
+recursive <- function(x) {
+    bump <- function(x, by) {
+        x[1L] <- x[1L] + by
+        x
+    }
+    numeric <- c("integer", "numeric")
+    list(rapply(x, bump, numeric, how = "replace", by = 7L),
+         rapply(x, bump, numeric, deflt = NA, how = "list", by = 7L),
+         rapply(x, length, how = "unlist"))
+}
+for (fn in list(recursive, compiler::cmpfun(recursive))) {
+    expected <- fn(tree)
+    stopifnot(identical(wait(background(fn, tree)), expected),
+              identical(mtlapply(rep(list(tree), 9L), fn), rep(list(expected), 9L)),
+              identical(tree$a$ids, 1:3), identical(tree$b$n, c(1.5, 2.5)))
+}
+
+retain <- function(x) {
+    gctorture2(1L)
+    rapply(x, function(value) function() value, how = "list")
+}
+held <- wait(background(retain, list(first = list(ref = e), last = 42L)))
+invisible(gc())
+stopifnot(identical(held$first$ref(), e), identical(held$last(), 42L))
+
+# The fixed input name is common to every leaf.
+tree_cost <- function(n) {
+    x <- as.list(seq_len(n))
+    job <- background(rapply(x, identity, how = "list"))
+    stopifnot(identical(wait(job), x))
+    info <- thread_info(job)
+    info[["requests"]] - info[["lookups"]]
+}
+stopifnot(tree_cost(2L) == 0, tree_cost(64L) == 0)
+
 x <- setNames(1:137, rep(c("one", "", "one", NA), length.out = 137))
 f <- function(i, unused) if (i %% 3L) i + e$n else NULL
 for (input in list(x, as.list(x), list(), integer()))

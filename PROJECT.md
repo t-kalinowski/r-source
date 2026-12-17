@@ -452,6 +452,14 @@ frame's order, including when the worker lists the same frame again.
 an active binding while the session adds 250 keys and changes the
 environment's class. The active binding remains untouched.
 
+**Recursive maps.** [live-map.R](tests/native-thread/live-map.R)
+first failed at `rapply()`. Enabling the usual evaluator still left
+one request to install `X` for each matching element. With this symbol
+installed at startup, the extra requests fell from 2, 16 and 64 to
+zero at all three sizes. `eapply()` uses the same symbol. The test
+checks all three return modes, edits to a borrowed vector and closures
+that keep individual leaves across worker and session collections.
+
 [live-options.R](tests/native-thread/live-options.R) caught a separate
 in-place writer. Passing `.Options` to a queued call exposed later edits
 to its cells. While direct jobs exist, option updates now copy the
@@ -1560,9 +1568,11 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-**Next change.** A direct worker rejects `rapply()`. Check all three
-return modes, local changes to a borrowed leaf and the number of
-requests for the input symbol as the number of leaves grows.
+**Next change.** Check repeated subscriptions to one future with
+`thread_events()`. Appending the data copies the list each time.
+In a direct session 1,024 registrations used 532,141 extra Vcells at
+the peak and 2,048 used 2,112,685. Keep the original order and allow
+`NULL` and references as registration data.
 
 Start each change with a failing public R example. Check which evaluator
 runs the example, including the byte-compiled version. Follow the
@@ -1590,6 +1600,11 @@ together with `PROJECT.md`.
    to check both direct and snapshot evaluation.
 
 ### Current validation
+
+All 156 checks passed with recursive maps. `live-map.R` passed 12
+times at each of JIT levels zero and three. Helgrind and Memcheck
+reported zero errors on it. The shared library retained all 1,256
+stock exports with their original types.
 
 All 156 checks passed with direct `ls()`. The environment and reference
 tests each passed nine times at JIT levels zero and three. Helgrind and

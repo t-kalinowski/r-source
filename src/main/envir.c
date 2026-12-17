@@ -3886,7 +3886,7 @@ attribute_hidden SEXP do_eapply(SEXP call, SEXP op, SEXP args, SEXP rho)
     int n = LENGTH(tmp2);
     PROTECT(ans = allocVector(VECSXP, n));
 
-    SEXP Xsym = install("X");
+    SEXP Xsym = R_ApplyInputSymbol;
     SEXP isym = R_ApplyIndexSymbol;
     PROTECT_INDEX pidx;
     PROTECT_WITH_INDEX(ind = R_NilValue, &pidx);

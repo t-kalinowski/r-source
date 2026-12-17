@@ -932,6 +932,7 @@ const char * Rf_trCharUTF82(SEXP);
 const wchar_t * Rf_wtransChar2(SEXP);
 
 extern0 SEXP	R_ApplyIndexSymbol; /* "i" */
+extern0 SEXP	R_ApplyInputSymbol; /* "X" */
 extern0 SEXP	R_CommentSymbol;    /* "comment" */
 extern0 SEXP	R_DotEnvSymbol;     /* ".Environment" */
 extern0 SEXP	R_ExactSymbol;	    /* "exact" */

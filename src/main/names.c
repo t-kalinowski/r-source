@@ -1173,6 +1173,7 @@ static void SymbolShortcuts(void)
     R_TspSymbol = install("tsp");
     /* ../include/Defn.h , i.e. non-public : */
     R_ApplyIndexSymbol = install("i");
+    R_ApplyInputSymbol = install("X");
     R_CommentSymbol = install("comment");
     R_DotEnvSymbol = install(".Environment");
     R_ExactSymbol = install("exact");
