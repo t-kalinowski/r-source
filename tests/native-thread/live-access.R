@@ -77,6 +77,29 @@ for (field in c("names", "dim", "attr")) {
 }
 stopifnot(cancel(block), identical(wait(background(echo, current)), c(1, 2, 3)))
 
+# The compiled [[<- fast paths check the RHS for cycles before storing it.
+# Looking at an ALTREP list element can re-enter R during that check.
+block <- background(spin)
+while (thread_status(block) == "queued") {}
+incoming <- threadpolicy::native_lazy_list(1L, function(i) {
+    late <<- background(echo, target)
+    i
+})
+for (rank in 1:3) {
+    target <- list(7L)
+    if (rank > 1L) dim(target) <- rep(1L, rank)
+    late <- NULL
+    replace <- compiler::cmpfun(switch(rank,
+        function() target[[1L]] <<- incoming,
+        function() target[[1L, 1L]] <<- incoming,
+        function() target[[1L, 1L, 1L]] <<- incoming))
+    problem <- tryCatch(replace(), error = identity)
+    stopifnot(inherits(problem, "error"),
+              grepl("in-place", conditionMessage(problem), fixed = TRUE),
+              is.null(late), identical(target[[1L]], 7L))
+}
+stopifnot(cancel(block), identical(wait(background(echo, target)), target))
+
 # An active binding writes through a function, outside the vector store.
 e <- new.env()
 makeActiveBinding("item", function(value) job <<- background(echo, value), e)

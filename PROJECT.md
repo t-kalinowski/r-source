@@ -763,6 +763,14 @@ probe dropped a parent list during a job, collected the session and
 changed the remaining alias. The worker still saw its old child value
 in both the expression and bytecode evaluators.
 
+Compiled `[[<-` can also inspect an ALTREP right-hand side for cycles
+after selecting a writable list. Its callback may re-enter R and submit
+a job before the store. The public regression in `live-access.R` first
+observed a queued job receiving the modified list. Guard the bytecode
+vector, matrix and array paths during this interval. Reject a new shared
+submission while the store is pending. The regression and both
+detectors pass with this guard.
+
 ### Header access
 
 The same reasoning doesn't protect the **header**. In `sxpinfo_struct`,

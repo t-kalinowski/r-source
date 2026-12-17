@@ -6721,6 +6721,8 @@ static R_INLINE Rboolean setElementFromScalar(SEXP vec, R_xlen_t i,
     return FALSE;
 }
 
+/* The caller holds the replacement guard through the store. Even
+   checking a list RHS for cycles can run ALTREP methods and R code. */
 #define DO_FAST_SETVECELT(sv, srhs, vec,  i, subset2) do {		\
 	if (setElementFromScalar(vec, i, srhs)) {			\
 	    SETSTACK_PTR(sv, vec);					\
@@ -6787,7 +6789,8 @@ static R_INLINE void VECSUBASSIGN_PTR(SEXP vec, R_bcstack_t *srhs,
 	    vec = shallow_duplicate(vec);				\
 	    SETSTACK_PTR(sx, vec);					\
 	}								\
-	if (srhs->tag && si->tag == INTSXP &&				\
+	/* Only plain scalar stores cannot call back into R. */		\
+	if (srhs->tag && si->tag == INTSXP && !ALTREP(vec) &&		\
 	    srhs->tag == TYPEOF(vec)) {					\
 	    R_xlen_t i = si->u.ival;					\
 	    /* i >= 0 rules out NA_INTEGER */				\
@@ -6805,7 +6808,9 @@ static R_INLINE void VECSUBASSIGN_PTR(SEXP vec, R_bcstack_t *srhs,
 		}							\
 	    }								\
 	}								\
+	bool outer = R_begin_replacement(vec);				\
 	VECSUBASSIGN_PTR(vec, srhs, si, sx, rho, constants, callidx, sub2); \
+	R_end_replacement(outer);					\
 	R_BCNodeStackTop -= 2;						\
 	NEXT();								\
     } while (0)
@@ -6860,9 +6865,11 @@ static R_INLINE void MATSUBASSIGN_PTR(R_bcstack_t *sx, R_bcstack_t *srhs,
 #define DO_MATSUBASSIGN(rho, sub2) do {					\
 	int callidx = GETOP();						\
 	R_bcstack_t *sx = R_BCNodeStackTop - 4;				\
+	bool outer = R_begin_replacement(GETSTACK_PTR(sx));		\
 	MATSUBASSIGN_PTR(sx, R_BCNodeStackTop - 3,			\
 			 R_BCNodeStackTop - 2, R_BCNodeStackTop - 1,	\
 			 sx, rho, constants, callidx, sub2);		\
+	R_end_replacement(outer);					\
 	R_BCNodeStackTop -= 3;						\
     } while (0)
 
@@ -6907,9 +6914,11 @@ static R_INLINE void SUBASSIGN_N_PTR(R_bcstack_t *sx, int rank,
 	int callidx = GETOP();						\
 	int rank = GETOP();						\
 	R_bcstack_t *sx = R_BCNodeStackTop - rank - 2;			\
+	bool outer = R_begin_replacement(GETSTACK_PTR(sx));		\
 	SUBASSIGN_N_PTR(sx, rank, R_BCNodeStackTop - rank - 1,		\
 			R_BCNodeStackTop - rank, sx, rho,		\
 			constants, callidx, sub2);			\
+	R_end_replacement(outer);					\
 	R_BCNodeStackTop -= rank + 1;					\
     } while (0)
 
