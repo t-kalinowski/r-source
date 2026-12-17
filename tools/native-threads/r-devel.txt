@@ -48,11 +48,20 @@ On a six-core Linux machine, 24 byte-compiled loops of 131,072 additions
 took 67 ms with stock lapply() and 18 ms with four workers. Forty small
 maps went from 3 ms to 14 ms (medians of five runs after warmup).
 
-Some garbage collections and native calls still pause workers. Workers
-can't write to shared environments or call arbitrary native routines.
-I tried one operation each from 200 CRAN packages on Ubuntu x86-64,
+Some garbage collections and native calls still pause workers.
+Environments have reference semantics. Workers can change their own
+environments. For a shared binding I do the assignment in the session,
+e.g. x <- wait(job).
+
+I tried one operation each from 200 CRAN packages on Ubuntu x86-64
 using the same binaries as stock R. All 200 matched stock R in an
-idle session. Only 27 worked inside a worker.
+idle session. Only 27 worked inside a worker. For 81, the first
+obstacle was a native routine without a worker registration.
+
+Package authors can opt in individual reentrant routines. I tried
+two local patches built with stock R. Six rlang predicates just
+needed a registration table. For matrixStats::rowMedians() and
+colMedians() I also had to change how the C code reads shared inputs.
 
 The backend requires Linux with glibc. There are Ubuntu packages and
 Docker images for Linux and macOS. Please try this experimental build

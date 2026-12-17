@@ -216,6 +216,11 @@ round(limits, 2)</code></pre>
         <p><code>lubridate::ymd()</code> tried to change the locale even when we loaded the package first. Parse dates before submitting work or after collecting it.</p>
         <p>If you attach <code>future</code> or <code>promises</code>, use <code>base::cancel()</code>, <code>base::resolved()</code> and <code>base::then()</code> with this fork’s futures to avoid name conflicts.</p>
       </details>
+      <h3>Can I adapt my package?</h3>
+      <p>Package authors can opt in individual native routines. We tried two local patches built with stock R. Six <code>rlang</code> predicates needed only a registration table. Row and column medians from <code>matrixStats</code> also needed changes to how they read shared data.</p>
+      <div class="links">
+        <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/tests/native-thread/integration/packages/README.md">Native package examples</a>
+      </div>
     </div>
   </section>
 
@@ -227,7 +232,7 @@ round(limits, 2)</code></pre>
     </div>
     <div>
       <h3>What can a worker do?</h3>
-      <p>Workers can allocate objects and change their own local variables. They can’t assign into shared environments. Load packages in the session first. Only selected native routines and methods work on workers.</p>
+      <p>Workers can allocate objects and change their own environments. To update a shared binding, return the value and assign it in the session with <code>x &lt;- wait(job)</code>. Load packages in the session before starting work.</p>
       <p>Run <code>?background</code> for the API and <code>thread_info()</code> for the pool size. The default is two workers, with a maximum of eight. At width one, <code>mtlapply()</code> runs in the calling session.</p>
       <div class="links">
         <a href="guide.html#boundaries">Worker limits</a>

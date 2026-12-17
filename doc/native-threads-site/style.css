@@ -80,6 +80,7 @@ details { font-size: 15px; border-top: 1px solid #e1e7e5; margin-top: 13px; padd
 summary { cursor: pointer; font-weight: 560; color: var(--ink) }
 summary::marker { color: var(--teal) }
 details[open] summary { margin-bottom: 10px }
+details + h3 { margin-top: 28px }
 #examples .chapter { margin-top: 35px }
 #examples .chapter + .chapter { margin-top: 48px }
 code, pre { font-family: var(--mono) }

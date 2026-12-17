@@ -44,6 +44,10 @@ async function main() {
             "/tests/native-thread/compatibility/";
         assert.equal(await link("Test method").getAttribute("href"), study + "README.md");
         assert.equal(await link("Results by package").getAttribute("href"), study + "results.csv");
+        const examples = "https://github.com/t-kalinowski/r-source/blob/native-threads-" + version +
+            "/tests/native-thread/integration/packages/README.md";
+        assert.equal(await link("Native package examples").count(), 1);
+        assert.equal(await link("Native package examples").getAttribute("href"), examples);
         await button("macOS").click();
         await page.getByText("Use local files in Docker").click();
         await button("Copy Docker mount command").click();
