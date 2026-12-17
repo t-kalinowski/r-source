@@ -1,4 +1,5 @@
 options(threads = 2L, warn = 2)
+direct <- isTRUE(getOption("threads.direct", TRUE))
 df <- data.frame(id = 1:10, group = gl(2L, 5L))
 
 # Start with the still-lazy attached binding, then the namespace and
@@ -15,15 +16,23 @@ f <- background(utils::head)
 stopifnot(identical(environment(wait(f)), asNamespace("utils")),
           identical(wait(then(f, function(fun) fun(df))), head(df)))
 
-# A lexical shadow has priority. A promise named like an export is
-# still a user promise. Loading utility functions grants no file access.
+# The local promise shadows the export. Only a snapshot can force
+# its own copy of that promise.
 shadow <- function() {
     delayedAssign("head", function(x) x + 1L)
     background(head(4L))
 }
-stopifnot(identical(wait(shadow()), 5L))
+answer <- tryCatch(wait(shadow()), error = identity)
+if (direct) {
+    stopifnot(inherits(answer, "thread_error"),
+              grepl("cannot force shared promise 'head'", conditionMessage(answer), fixed = TRUE))
+} else stopifnot(identical(answer, 5L))
+
+# Loading utility functions grants no file access.
 bad <- tryCatch(wait(background(utils::read.csv("unused.csv"))), error = identity)
+msg <- if (direct) "'file' is not supported in a shared-heap worker" else
+    "primitive 'file' is not supported in a background interpreter"
 stopifnot(inherits(bad, "thread_error"),
-          grepl("not supported in a background interpreter", conditionMessage(bad)),
+          grepl(msg, conditionMessage(bad), fixed = TRUE),
           identical(wait(background(utils::tail(1:4, 2L))), 3:4))
-cat("Worker-local utils exports, lazy bindings and S3 method tables passed\n")
+cat("Utility functions, lazy bindings and S3 method tables passed\n")

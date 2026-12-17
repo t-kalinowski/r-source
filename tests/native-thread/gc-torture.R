@@ -25,7 +25,7 @@ run_main_torture <- function() {
     }
 }
 run_main_torture()
-cat("PASS: main gctorture2(10), three captures/waits, compiled closure and lease graphs\n")
+cat("PASS: main gctorture2(10), three submissions and waits with a compiled closure\n")
 
 # Leave torture enabled through result capture. The next job must start
 # with the ordinary worker settings.

@@ -1456,10 +1456,10 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-**Next change.** Run the utility, reduction and GC tests on both paths.
-Check the distinction between a lazy package binding and a local
-promise with the same name. Keep the storage checks specific to
-each evaluator.
+**Next change.** Measure the cost of splitting a small `mtlapply()`
+call into batches. Compare the same total work with evenly distributed
+and uneven inputs. Keep the existing checks for lazy arguments,
+ordered results and cancellation.
 
 Start each change with a failing public R example. Check which evaluator
 runs the example, including the byte-compiled version. Follow the
@@ -1596,9 +1596,17 @@ The standalone Mathlib build and its test program also passed.
 also runs members, conditions, warnings, lapply compatibility, map,
 local scope, time, distributions, inline bindings, width, visibility,
 completion, scheduler, text, table, LAPACK, linear and generalized
-linear model tests, optimization, grouping and the three event tests with direct
-evaluation enabled. Each must start workers and leave the isolated
-pool empty. All 23 passed. The [GLM test](tests/native-thread/glm.R)
+linear model tests, optimization, grouping, the three event tests,
+utilities, reductions and GC torture with direct evaluation enabled.
+Each must start workers and leave the isolated pool empty. All 26 passed.
+[utils.R](tests/native-thread/utils.R) resolves the lazy `head` binding
+in both evaluators. Only the snapshot can force a copy of a local
+promise with the same name. [reductions.R](tests/native-thread/reductions.R)
+checks that direct jobs use no snapshot storage and snapshot jobs
+share their input without a worker copy. Both tests and
+[gc-torture.R](tests/native-thread/gc-torture.R) passed ten runs per
+path. Memcheck and Helgrind reported zero errors on the direct runs.
+The [GLM test](tests/native-thread/glm.R)
 compares coefficients, predictions and family callbacks, passing a
 fitted model both to the session and on to another worker. The shared
 stats table includes the three logistic link routines and binomial

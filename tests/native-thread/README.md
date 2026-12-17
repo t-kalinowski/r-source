@@ -28,7 +28,7 @@ Expressions and parallel maps use the shared heap by default. The
 runner also exercises the isolated evaluator with `threads.direct = FALSE`.
 To run a snapshot case independently, start a fresh session and use
 `options(threads.direct = FALSE)` before sourcing its script. The runner
-repeats 23 compatible scripts with direct evaluation enabled and checks
+repeats 26 scripts with direct evaluation enabled and checks
 that no isolated worker was started.
 
 If `digest`, `jsonlite`, and `data.table` are available in `R_LIBS`, the runner
@@ -82,7 +82,9 @@ make -j4 check
 | `jit.R` | First-call compilation of background functions, loops and maps, including disabled JIT and lazy bindings. |
 | `lookups.R` | Literal lexical lookups, function lookup past data, explicit environments, promises and masked operators. |
 | `dots.R` | Enclosing variadic arguments in expressions, maps and returned closures. |
-| `methods.R`, `s3-lookup.R`, `stats.R`, `utils.R`, `models.R`, `regression.R` | Lexical S3 dispatch, local package methods, distributions, LAPACK and formula-based model evaluation. |
+| `methods.R`, `s3-lookup.R`, `stats.R`, `models.R`, `regression.R` | Lexical S3 dispatch, local package methods, distributions, LAPACK and formula-based model evaluation. |
+| `utils.R` | Lazy package bindings, local promises that shadow exports, S3 methods and file access limits on both paths. |
+| `reductions.R` | Comparisons, cumulative functions and covariance, with per-evaluator storage checks. |
 | `optimization.R` | Objective, gradient, root and integration callbacks, GC, error propagation and explicit seeds. |
 | `glm.R` | Binomial and Poisson fits, summaries, predictions, family callbacks and shared vector reads. |
 | `radix.R` | Read-only radix keys, secondary keys with tie groups, missing values and character tables. |
