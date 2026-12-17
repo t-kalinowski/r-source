@@ -64,6 +64,7 @@ make -j4 check
 | `live-generations.R` | Young session collections, promotion, joint tracing after native writes and retaining removed bindings during a worker map. |
 | `live-environments.R` | Dynamic lookup, active and delayed bindings, locks, private frame changes, `ls()`, `objects()`, `eapply()` and `as.list()` on environments. |
 | `live-idle.R` | Stock-built host servicing a lookup and a worker in `wait_any()`, joint GC at reply and publication, continuation events and enclosing native scopes. |
+| `live-host-events.R` | A blocking host watches the pool and an event set, wakes on a late subscription and reuses the set across three batches. |
 | `live-completion.R` | FIFO publication, cancelled calls and readiness while the session defers handoffs. |
 | `live-bytecode.R` | Direct opcode execution, compiled arithmetic, stack roots and operator restrictions. |
 | `live-bytecode-replacement.R` | Local and enclosing assignments, nested replacements and shared call constants. |

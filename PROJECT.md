@@ -1545,6 +1545,14 @@ native frame. Helgrind reported zero errors. See the
 [host contract](tests/native-thread/integration/README.md) and
 [later 1.4.8 patch](tests/native-thread/integration/later.patch).
 
+The [two-descriptor test](tests/native-thread/live-host-events.R)
+first timed out in the stock-built fixture. Adding an already finished
+future woke only the event set. The fixture now passes both descriptors
+to `poll` on the native stack. It drains that first event, then reuses
+the same set for three batches of nine continuations. Each batch reads
+a new shared value. Every pair of registrations arrived in order and
+no jobs remained after collection.
+
 The same host can collect before each return to R. A worker calls
 `fun(payload)` with `list` supplied as `fun`. After answering the one
 shared lookup, the session drops the binding and collects while the
@@ -1585,9 +1593,9 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-**Next change.** Check a blocking host that keeps one event set
-while processing successive batches. Reuse its descriptor, service
-shared lookups, deliver each registration once and release the jobs.
+**Next change.** Check the same sequence of drains and new submissions
+in a blocking `later` loop. Confirm that a callback can submit another
+batch after the previous subscriptions finish.
 
 Start each change with a failing public R example. Check which evaluator
 runs the example, including the byte-compiled version. Follow the
@@ -1615,6 +1623,10 @@ together with `PROJECT.md`.
    to check both direct and snapshot evaluation.
 
 ### Current validation
+
+All 157 checks passed. The blocking host test passed 20 times at
+each of JIT levels zero and three. Helgrind and Memcheck each
+reported zero errors on it.
 
 RStudio and Positron's Ark passed the [embedding test](tests/native-thread/integration/README.md#embedding-hosts)
 with both an out-of-tree build and a fresh install of the runtime at

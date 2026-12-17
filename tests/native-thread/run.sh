@@ -40,7 +40,7 @@ done
 
 for test in live-lookup live-ownership live-boundaries live-conditions live-concurrent live-native \
             live-access live-publication live-strings live-roots live-completion live-bytecode live-bytecode-replacement \
-            live-generations live-gc live-messages live-dependencies live-wait live-idle live-expressions live-map \
+            live-generations live-gc live-messages live-dependencies live-wait live-idle live-host-events live-expressions live-map \
             live-calls live-environments live-frames live-eval live-options live-attributes live-matrices live-matching \
             live-formula live-terms live-model-frame live-model-matrix live-cases \
             live-sequences live-sort live-radix live-dataframes live-groups live-time live-random live-math live-lapack live-character live-regex \

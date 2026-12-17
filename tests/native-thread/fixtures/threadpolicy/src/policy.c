@@ -183,19 +183,25 @@ static SEXP native_readable(SEXP fd) {
 /* Only the poll syscall runs outside the native pause. Do not use any
    R API or touch any R objects in this section. */
 static void wait_for_activity(void *data) {
-    struct pollfd *p = data;
-    poll(p, 1, 5000);
+    poll(data, 2, 5000);
 }
 
 static SEXP native_idle(SEXP fd, SEXP submit, SEXP ready, SEXP collect) {
     typedef int (*host_wait)(void (*)(void *), void *);
     host_wait idle = (host_wait) R_GetCCallable("base", "R_ThreadWait_v1");
-    struct pollfd p = { Rf_asInteger(fd), POLLIN, 0 };
+    /* poll ignores the second descriptor for a pool-only wait. */
+    if (XLENGTH(fd) < 1 || XLENGTH(fd) > 2)
+        Rf_error("expected a pool descriptor and optionally an event set");
+    struct pollfd p[2] = {
+        { INTEGER_ELT(fd, 0), POLLIN, 0 },
+        { XLENGTH(fd) == 2 ? INTEGER_ELT(fd, 1) : -1, POLLIN, 0 }
+    };
     SEXP result = PROTECT(native_callback(submit));
     do {
-        if (!idle(wait_for_activity, &p))
+        if (!idle(wait_for_activity, p))
             Rf_error("cannot release an enclosing native scope");
-        if (!(p.revents & POLLIN)) Rf_error("no pool activity during native wait");
+        if (!((p[0].revents | p[1].revents) & POLLIN))
+            Rf_error("no activity during native wait");
         /* The worker is parked again. Collect before an R evaluation
            checkpoint can service a request or publish the result. */
         if (Rf_asLogical(collect)) R_gc();
