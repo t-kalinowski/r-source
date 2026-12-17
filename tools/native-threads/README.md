@@ -1,0 +1,69 @@
+# Publishing the native threads prototype
+
+The [workflow](../../.github/workflows/native-threads.yaml) builds native
+Ubuntu 24.04 packages and Docker images on x86-64 and ARM64 runners.
+Each image installs the exact package offered for download. The smoke
+test runs with both `R` and `Rscript`. The build then reloads the Docker
+archive, starts eight workers and runs the snapshot tests in
+[`thread-core.R`](../../tests/native-thread/thread-core.R). Chromium checks the homepage and
+the [interactive guide](../../doc/native-threads-guide/README.md).
+The Docker build takes the 15 recommended package sources and the
+prebuilt base-package vignette PDFs from the
+[R 4.6.2 tarball](https://cran.r-project.org/src/base/R-4/R-4.6.2.tar.gz)
+after verifying its SHA-256 checksum. The interpreter and base packages
+come from this checkout. The packaged R includes readline, Cairo and
+the bundled BLAS and LAPACK. It omits X11, Tcl/Tk and Java support.
+The backend needs Linux with glibc. Mac users can load the image for
+their processor in Docker Desktop.
+
+## First release
+
+1. In the [fork](https://github.com/t-kalinowski/r-source), enable Actions.
+   In Settings → Pages, select **GitHub Actions** as the source. If the
+   `github-pages` environment restricts deployments, allow tags matching
+   `native-threads-*`. The fork can keep `trunk` as its default branch.
+2. Commit the changes on `native-threads-r-4.6.2` and push the branch.
+
+   ```sh
+   git push fork native-threads-r-4.6.2
+   ```
+
+   This runs the build with version `0.0.0` and saves the packages and
+   images as temporary Actions artifacts. Review both jobs. Branch pushes
+   leave existing releases and Pages alone.
+3. Tag the tested commit and push the tag. For example, from the tested
+   branch tip, run
+
+   ```sh
+   git tag native-threads-0.1.0
+   git push fork refs/tags/native-threads-0.1.0
+   ```
+
+   Use a new `native-threads-X.Y.Z` tag for each release. Both builds
+   must pass before the workflow publishes a **public prerelease** with
+   four assets and `SHA256SUMS`. Pages then deploys with links to that tag.
+4. Check the [homepage](https://t-kalinowski.github.io/r-source/) and
+   download links before announcing the build. If only Pages fails,
+   fix its settings and rerun the failed job for the same tag.
+
+## Local preview
+
+Run from the repository root on Ubuntu with Docker, Quarto, Python 3,
+Node.js, npm and Chrome. Choose an output directory outside the checkout.
+
+```sh
+out=$(mktemp -d)
+tools/native-threads/build.sh 0.1.0 "$out/assets"
+tools/native-threads/site.sh 0.1.0 "$out/site"
+npm install --prefix "$out" --no-audit --no-fund playwright@1.62.1
+export NODE_PATH="$out/node_modules"
+export CHROME=$(command -v google-chrome)
+node doc/native-threads-site/check.cjs "$out/site" 0.1.0
+node doc/native-threads-guide/check.cjs
+```
+
+Open `$out/site/index.html` directly. Its download links point to the
+future GitHub release. The local build produces the package and image
+for the current CPU in `$out/assets`. For broader runtime checks see
+the [native thread test guide](../../tests/native-thread/README.md)
+and the [package comparison](../../tests/native-thread/compatibility/README.md).
