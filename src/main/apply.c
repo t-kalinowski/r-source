@@ -312,6 +312,8 @@ static SEXP do_one(SEXP X, SEXP FUN, SEXP classes, SEXP deflt,
 	R_xlen_t n = xlength(X);
 	if (replace) {
 	    PROTECT(ans = shallow_duplicate(X));
+	    /* Use the elements already fetched by the copy. */
+	    X = ans;
 	} else {
 	    PROTECT(ans = allocVector(VECSXP, n));
 	    names = getAttrib(X, R_NamesSymbol);

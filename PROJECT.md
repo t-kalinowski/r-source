@@ -468,6 +468,11 @@ until the recursive call returns. The environment reached the second
 job and was released after dropping both handles. The test covers
 an outer and a nested computed list.
 
+Replacement mode used to compute each branch twice, once for the
+shallow copy and again to visit its leaves. It now traverses the copy.
+The same finalizer test counts one visit in both list and replacement
+mode at each depth.
+
 [live-options.R](tests/native-thread/live-options.R) caught a separate
 in-place writer. Passing `.Options` to a queued call exposed later edits
 to its cells. While direct jobs exist, option updates now copy the
@@ -1607,9 +1612,10 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-**Next change.** Check the number of visits in `rapply()` replacement
-mode. The shallow copy has already fetched each computed element.
-Avoid computing the original branch again for the callback.
+**Next change.** Group `mget()` reads from a single shared frame.
+Reading 4,096 names needed 8,194 requests and 4,100 roots. Keep
+the requested order, repeated names, missing-value callbacks and
+the restrictions on active bindings and unforced promises.
 
 Start each change with a failing public R example. Check which evaluator
 runs the example, including the byte-compiled version. Follow the
@@ -1638,9 +1644,9 @@ together with `PROJECT.md`.
 
 ### Current validation
 
-The protected recursive traversal passed all 157 checks. The map
-test passed 12 times at each of JIT levels zero and three, with
-zero errors under Helgrind and Memcheck.
+Both recursive traversal changes passed all 157 checks, 24 repeated
+map tests and both detectors. The replacement checks covered all
+four JIT levels.
 
 All 157 checks passed. The blocking host test passed 20 times at
 each of JIT levels zero and three. Helgrind and Memcheck each

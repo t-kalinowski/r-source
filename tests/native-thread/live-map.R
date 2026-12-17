@@ -94,6 +94,7 @@ stopifnot(identical(held$first$ref(), e), identical(held$last(), 42L))
 # The outer list computes each branch on demand. Keep the whole branch
 # alive while the callback on the first leaf collects and submits work.
 branches <- threadpolicy::native_lazy_list(1L, function(i) {
+    visits <<- visits + 1L
     ref <- new.env(parent = emptyenv())
     ref$id <- i
     reg.finalizer(ref, function(e) released <<- TRUE)
@@ -106,11 +107,13 @@ submit <- function(value) {
     }
     background(identity, value)
 }
-for (depth in 1:2) {
+for (how in c("list", "replace")) for (depth in 1:2) {
+    visits <- 0L
     released <- FALSE
     x <- if (depth == 1L) branches else list(branches)
-    jobs <- rapply(x, submit, how = "list")[[rep(1L, depth)]]
-    stopifnot(identical(wait(jobs$first), 1L), identical(wait(jobs$last)$id, 1L))
+    jobs <- rapply(x, submit, how = how)[[rep(1L, depth)]]
+    stopifnot(visits == 1L, identical(wait(jobs$first), 1L),
+              identical(wait(jobs$last)$id, 1L))
     rm(jobs)
     invisible(gc())
     thread_poll()
