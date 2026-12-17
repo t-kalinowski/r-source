@@ -59,34 +59,46 @@ vector that another worker is reading in ordinary R code. Run calls
 that need the session in the caller. Avoid retrying failed worker code
 there, since it may already have produced side effects.
 
-## Proposed extensions
+## Experiments and proposed extensions
 
-These are design notes for future work. The examples above use the
-current API.
+The `native-thread-effects` branch tests three changes separately from
+the release builds. General shared writes, arbitrary changes to session
+options and worker `setwd()` remain outside the experiment.
 
 ### One shared binding at a time
 
-A worker could submit a write through the same [session request queue](../src/main/threads.c)
-used for [dynamic lookups](../src/main/live.c). Start with the behavior
-of `assign("x", "foo", envir = .GlobalEnv, inherits = FALSE)`.
+In a disposable session built from this branch, try
 
-1. Evaluate the right-hand side on the worker. Begin with plain scalar
-   values the session can copy into its own heap. Keep the worker parked
-   until the request completes. A binding pointing into a worker's
-   private heap could outlive the object it points to.
-2. At a safe point, the session checks the frame and binding and performs
-   the assignment. Use the pool mutex to exchange requests and replies.
-   Release it before executing R code. Reject active bindings, user
-   databases and writes forbidden by ordinary binding or frame locks.
-3. Acknowledge the write after publication. Invalidate cached lookups
-   affected by the change, including lookups through child environments
-   and cached functions. Retain earlier borrowed values while in use.
-   Specify what concurrent readers can see before enabling this feature.
+```r
+x <- "before"
+job <- background({
+    old <- x
+    .GlobalEnv$x <- "foo"
+    c(old, x)
+})
+stopifnot(identical(wait(job), c("before", "foo")), identical(x, "foo"))
+```
 
-An acknowledged write would survive a later error or cancellation.
-Replacement expressions such as `e$x <- value` also need tests for method
-dispatch and rebinding of `e`. Keep arbitrary R callbacks out of the
-session's lookup handler. A callback might itself wait for the worker.
+The worker can use `$<-` or `assign(..., envir = .GlobalEnv, inherits = FALSE)`
+to publish one ordinary character scalar with no attributes. It passes
+the interned string through the [session request queue](../src/main/threads.c)
+and waits. At a safe point the session constructs a fresh vector, checks
+the [binding](../src/main/envir.c) and performs the assignment. The pool
+mutex protects the handoff and is released before the assignment. A
+binding never points into a worker's private heap.
+
+The session then increments a counter. At the next shared lookup each
+worker checks the counter and discards stale value and function entries.
+Previously borrowed objects stay valid. This rule applies to writes
+through the experimental path. Ordinary session writes retain their
+existing cache behavior.
+
+The [test](../tests/native-thread/live-global.R) observes a write before
+the job finishes. An error or cancellation after publication leaves the
+change in place. Competing writers have no guaranteed order. Keep
+read-modify-write operations in the caller. The experiment excludes other
+frames, locked and active bindings, promises, `.Random.seed` and general
+R objects. It leaves `[[<-` and `<<-` unchanged.
 
 ### Job-local options and C accessors
 

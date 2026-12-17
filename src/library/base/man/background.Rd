@@ -81,8 +81,19 @@ the duration of an invocation. There is no
 guarantee of a stable view or immediate visibility of later assignments.
 Pass a value as an argument if its binding may change. A worker can modify
 its own frames, install active and delayed bindings, lock them and
-return a closure over them. It cannot change a shared frame. A shared
-environment passed as an argument keeps its identity.
+return a closure over them. A shared environment passed as an argument
+keeps its identity.
+
+This experimental branch accepts a single plain character string in a
+global assignment such as \code{.GlobalEnv$x <- "foo"} or
+\code{assign("x", "foo", envir = .GlobalEnv)}. The session creates the
+new vector and changes the binding before the worker continues.
+The change can become visible before \code{wait}. A later error or
+cancellation leaves the assignment in place. Separate reads and writes
+are not atomic as a group. For publication only on success, do the
+assignment in the caller with \code{x <- wait(job)}. Other shared frames,
+active and locked bindings, promises and \code{.Random.seed} are excluded.
+
 Workers can use \code{lapply}, \code{vapply}, \code{mapply} and
 \code{rapply} to iterate within a job.
 Direct workers can list names with \code{ls} or \code{objects}

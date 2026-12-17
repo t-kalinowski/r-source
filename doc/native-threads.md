@@ -1,5 +1,9 @@
 # Native multithreading in R 4.6.2
 
+**Experimental branch.** This checkout adds native option reads,
+`file.path()` and a limited global assignment experiment. These changes
+are separate from the release downloads and package comparison below.
+
 The [project homepage](https://t-kalinowski.github.io/r-source/) has
 Ubuntu packages, Docker images and examples. The [interactive
 guide](https://t-kalinowski.github.io/r-source/guide.html) walks through
@@ -213,7 +217,9 @@ bytecode stack, lookup caches and allocation pages. The session keeps
 its usual exported symbols. A worker can read original object headers,
 including those of ordinary large inputs. Writes must target private
 storage. A worker can change a private environment and return a closure
-over it. Assigning into a shared frame fails.
+over it. The [global assignment experiment](native-thread-effects.md#one-shared-binding-at-a-time)
+lets the session publish one plain string on behalf of a worker. A later
+error or cancellation leaves the new binding in place.
 
 Direct workers can join path components with `file.path()`. This uses
 the job's own string buffer and leaves the working directory unchanged.

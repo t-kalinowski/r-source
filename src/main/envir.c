@@ -992,6 +992,8 @@ static Rboolean mget_needs_eval(SEXP value)
 #endif
 
 #ifdef R_LIVE_OWNER
+attribute_hidden _Atomic unsigned long R_live_global_writes;
+
 static SEXP live_binding(RLiveJob *job, SEXP env, SEXP symbol)
 {
     if (env == R_GlobalEnv && symbol == R_SeedsSymbol)
@@ -1129,6 +1131,24 @@ attribute_hidden void R_live_resolve(void *data)
 {
     RLiveJob *job = data;
     SEXP symbol = job->symbol, value = R_UnboundValue;
+    if (job->mode == LIVE_GLOBAL_STRING) {
+        /* Build the session vector before checking binding state. Only
+           the interned character is shared with the submitting worker. */
+        SEXP fresh = PROTECT(ScalarString(job->value));
+        R_BindingType_t type = R_GetBindingType(symbol, R_GlobalEnv);
+        if (symbol == R_SeedsSymbol ||
+            (type != R_BindingTypeUnbound && type != R_BindingTypeValue))
+            job->failure = "expected an ordinary global binding";
+        else if (type == R_BindingTypeUnbound ? R_EnvironmentIsLocked(R_GlobalEnv)
+                 : R_BindingIsLocked(symbol, R_GlobalEnv))
+            job->failure = "cannot change a locked global binding";
+        else {
+            defineVar(symbol, fresh, R_GlobalEnv);
+            atomic_fetch_add_explicit(&R_live_global_writes, 1, memory_order_release);
+        }
+        UNPROTECT(1);
+        return;
+    }
     if (job->mode == LIVE_NATIVE || job->mode == LIVE_EXTERNAL ||
         job->mode == LIVE_EXTERNAL2) {
         R_live_authorize_call(job);
@@ -2638,6 +2658,10 @@ attribute_hidden SEXP do_assign(SEXP call, SEXP op, SEXP args, SEXP rho)
 	error(_("invalid '%s' argument"), "inherits");
     if (ginherits)
 	setVar(name, val, aenv);
+#ifdef R_LIVE_HEAP
+    else if (aenv == R_GlobalEnv)
+        R_live_publish_string(name, val);
+#endif
     else
 	defineVar(name, val, aenv);
     UNPROTECT(1);

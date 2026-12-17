@@ -313,6 +313,15 @@ attribute_hidden void R_live_init_evaluator(void)
 attribute_hidden SEXP R_live_lookup(SEXP env, SEXP symbol, RLiveLookup mode)
 {
     RLiveContext *c = R_live->context;
+    /* A global write can affect lookup through any child frame. Each
+       worker drops its own cached answers. Earlier loans stay rooted. */
+    unsigned long writes = atomic_load_explicit(&R_live_global_writes,
+                                                memory_order_acquire);
+    if (writes != c->global_writes) {
+        memset(c->values, 0, sizeof(c->values));
+        memset(c->functions, 0, sizeof(c->functions));
+        c->global_writes = writes;
+    }
     RLiveBinding *cache = mode == LIVE_FUNCTION ? c->functions : c->values;
     size_t n = sizeof(c->values) / sizeof(*c->values);
     size_t first = (((uintptr_t)symbol >> 4) ^ ((uintptr_t)env >> 4) ^ mode) % n;
@@ -343,6 +352,27 @@ attribute_hidden SEXP R_live_lookup(SEXP env, SEXP symbol, RLiveLookup mode)
     SEXP value = job->value;
     job->env = job->symbol = job->value = NULL;
     return value;
+}
+
+/* Experiment limited to single, ordinary strings in the global frame.
+   Never publish the worker's private STRSXP. */
+attribute_hidden void R_live_publish_string(SEXP name, SEXP value)
+{
+    if (TYPEOF(value) != STRSXP || ALTREP(value) || XLENGTH(value) != 1 ||
+        ATTRIB(value) != R_NilValue)
+        R_live_fail("expected a plain character scalar");
+    SEXP string = STRING_ELT(value, 0);
+    if (R_live_owns(string)) R_live_fail("expected an interned session string");
+    RLiveJob *job = R_live->job;
+    job->mode = LIVE_GLOBAL_STRING;
+    job->env = R_GlobalEnv;
+    job->symbol = name;
+    job->value = string;
+    job->failure = NULL;
+    R_live_request(job);
+    R_live_checkpoint();
+    job->env = job->symbol = job->value = NULL;
+    if (job->failure) R_live_fail("%s", job->failure);
 }
 
 attribute_hidden SEXP R_live_intern(const char *text, int n, cetype_t encoding)

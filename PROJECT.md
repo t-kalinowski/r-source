@@ -1669,6 +1669,14 @@ buffer already belongs to the worker through the `paste()` implementation.
 [The string test](tests/native-thread/live-strings.R) checks recycling,
 coercion, UTF-8, empty inputs and an invalid separator.
 
+[Global string publication](tests/native-thread/live-global.R) uses the
+session queue for one binding change. Clearing only the writer's caches
+left another worker with the previous value and function after a wait.
+The session now increments an atomic counter after publication. Each
+worker checks it before a shared lookup and clears both caches when it
+changes. The ordinary rule about retaining old loans still applies.
+See [scope and failure semantics](doc/native-thread-effects.md#one-shared-binding-at-a-time).
+
 For a worked example of the [native call contract](doc/native-threads.md#package-author-opt-in),
 see the [package experiments](tests/native-thread/integration/packages/README.md).
 The rlang predicates needed only registration. The matrixStats median

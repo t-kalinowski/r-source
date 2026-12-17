@@ -4,6 +4,9 @@
 #define R_LIVE_CONTEXT_H
 
 #include <stdarg.h>
+#include <stdatomic.h>
+
+extern attribute_hidden _Atomic unsigned long R_live_global_writes;
 
 typedef enum {
     LIVE_FRAME, LIVE_VALUE, LIVE_FUNCTION, LIVE_DOTS, LIVE_PROMISE,
@@ -14,7 +17,7 @@ typedef enum {
     LIVE_SUBSTITUTE, LIVE_ENV_LOCKED, LIVE_BINDING_LOCKED, LIVE_BINDING_ACTIVE,
     LIVE_OPTION, LIVE_ATTRIBUTE_CELLS, LIVE_SAME_POINTER, LIVE_COLLATION,
     LIVE_COMPARE_LANGUAGE, LIVE_DEPARSE_OP, LIVE_CHECK_COLON, LIVE_LAPACK,
-    LIVE_EXPAND_PATH, LIVE_EXTERNAL, LIVE_EXTERNAL2
+    LIVE_EXPAND_PATH, LIVE_EXTERNAL, LIVE_EXTERNAL2, LIVE_GLOBAL_STRING
 } RLiveLookup;
 
 #ifdef R_LIVE_OWNER
@@ -82,6 +85,7 @@ struct RLiveContext {
     int bccount;
     int depth, limit, keep, bcactive, gc_enabled, in_gc, jit;
     RLiveBinding values[32], functions[32];
+    unsigned long global_writes;
     void *latin1, *utf8, *ucsmb, *ucsutf8, *latin1_wide, *utf8_wide;
     struct R_PrintData *printing;
     struct RLiveEncoder *encoder;
@@ -192,6 +196,7 @@ attribute_hidden void R_live_resume(void);
 attribute_hidden void R_live_request(RLiveJob *);
 attribute_hidden void R_live_vfail(const char *, va_list) __attribute__((noreturn));
 attribute_hidden SEXP R_live_lookup(SEXP, SEXP, RLiveLookup);
+attribute_hidden void R_live_publish_string(SEXP, SEXP);
 attribute_hidden SEXP R_live_translate(SEXP, SEXP (*)(SEXP));
 attribute_hidden SEXP R_live_string_state(SEXP);
 attribute_hidden SEXP R_live_string_elt(SEXP, R_xlen_t);

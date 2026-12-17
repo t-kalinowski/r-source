@@ -2246,7 +2246,12 @@ static SEXP subassign3(SEXP call, SEXP x, SEXP nlist, SEXP val)
     }
     /* cannot use isEnvironment since we do not want NULL here */
     else if( TYPEOF(x) == ENVSXP ) {
-	defineVar(nlist, val, x);
+#ifdef R_LIVE_HEAP
+	if (x == R_GlobalEnv)
+	    R_live_publish_string(nlist, val);
+	else
+#endif
+	    defineVar(nlist, val, x);
 	INCREMENT_NAMED(val);
     }
     else if( TYPEOF(x) == SYMSXP || /* Used to 'work' in R < 2.8.0 */
