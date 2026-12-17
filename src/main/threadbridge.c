@@ -1126,6 +1126,7 @@ static int rt_base_value(SEXP x)
     if (XLENGTH(cls) == 2) {
         const char *first = CHAR(STRING_ELT(cls, 0)), *last = CHAR(STRING_ELT(cls, 1));
         return (TYPEOF(x) == INTSXP && !strcmp(first, "ordered") && !strcmp(last, "factor")) ||
+               (TYPEOF(x) == INTSXP && !strcmp(first, "grouping") && !strcmp(last, "integer")) ||
                (numeric && !strcmp(first, "POSIXct") && !strcmp(last, "POSIXt")) ||
                (numeric && !strcmp(last, "table") &&
                 (!strcmp(first, "summaryDefault") || !strcmp(first, "xtabs"))) ||

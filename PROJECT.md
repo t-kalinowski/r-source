@@ -1102,11 +1102,18 @@ sort uses global work arrays and writes into string headers. The
 row indices, processing columns from last to first. Numbers use stable
 low-byte-first passes. Strings split by prefix using a bounded work
 stack. Scratch storage is 12 bytes per row plus column pointers and
-the result. The separate `grouping()` mode remains unsupported.
+the result. The direct worker still rejects `grouping()`.
 [live-radix.R](tests/native-thread/live-radix.R) covers ties, signed zero,
 NA and NaN, integer limits, mixed directions and long strings. A separate
 seeded comparison of 600 three-column orders matched stock R. Both
 sort tests passed Helgrind and Memcheck.
+
+Snapshot workers already run the session sorter in their own interpreter.
+They rejected the result on transfer. The bridge now accepts the integer
+permutation with class `c("grouping", "integer")` in either direction.
+[grouping.R](tests/native-thread/grouping.R) passes in snapshot mode,
+including group ends, maximum size and mixed keys. The snapshot radix,
+native policy and bridge tests also passed.
 
 **Data frames.** Read the compact row count directly. Row selection
 can copy data-frame attributes only to a private destination, including
@@ -1411,7 +1418,7 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-**Next change.** Check `grouping()` on the shared heap. Compare the
+**Next change.** Implement `grouping()` on the shared heap. Compare the
 permutation and group boundaries with serial R, including ties across
 columns, rounded doubles and character groups in order of appearance.
 Keep temporary string ranks off the shared string headers.

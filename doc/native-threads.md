@@ -399,8 +399,9 @@ Higher-order functions calling the generic from base use the captured
 global frame when S3 lookup reaches the global environment. Worker-local
 methods still take precedence. Package registration tables and methods
 for computed generic names are not imported. The base method table retains
-its lazy bindings. Data frames, frequency tables, numeric summaries, factors, ordered
-factors, dates, timestamps, durations, formulas, terms, QR decompositions, eigendecompositions and
+its lazy bindings. Data frames, frequency tables, numeric summaries,
+`grouping()` results, factors, ordered factors, dates, timestamps,
+durations, formulas, terms, QR decompositions, eigendecompositions and
 linear and generalized linear models can cross the bridge, including
 their summaries and the family closures in a GLM. A formula captures its transformation
 functions in its lexical environment. Application-specific classes and S4

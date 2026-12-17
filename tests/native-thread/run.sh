@@ -53,7 +53,7 @@ done
 # Exercise the isolated evaluator explicitly, including its distinct
 # capture, dependency, storage and native-code contracts.
 for test in width inline-bindings members thread-core conditions warnings visibility completion scheduler dependencies lapply-compat map map-capture jit bridge-semantics methods s3-lookup stats utils lazy lazy-list isolation job-state shared-payload compact \
-            text characters matrices lapack reductions radix tables random random-overflow distributions regression models glm optimization local-scope lookups dots environment-attributes gc-torture nativecompat native-workers exports threadpolicy policy detached queued \
+            text characters matrices lapack reductions radix grouping tables random random-overflow distributions regression models glm optimization local-scope lookups dots environment-attributes gc-torture nativecompat native-workers exports threadpolicy policy detached queued \
             events event-sets event-load checkpoints retained-snapshot buffers task-storage lease-roots metadata scalar-lists batch-results times worker-copies custom-resource-gates; do
   timeout 90 "$thread_rscript" --vanilla -e '
     options(threads.direct = FALSE)
