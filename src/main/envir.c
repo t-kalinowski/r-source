@@ -3853,8 +3853,9 @@ attribute_hidden SEXP do_eapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 	FrameValues(FRAME(env), all, tmp2, &k2);
 
     SEXP Xsym = install("X");
-    SEXP isym = install("i");
-    PROTECT(ind = allocVector(INTSXP, 1));
+    SEXP isym = R_ApplyIndexSymbol;
+    PROTECT_INDEX pidx;
+    PROTECT_WITH_INDEX(ind = R_NilValue, &pidx);
     /* tmp :=  `[`(<elist>, i) */
     PROTECT(tmp = LCONS(R_Bracket2Symbol,
 			LCONS(Xsym, LCONS(isym, R_NilValue))));
@@ -3863,11 +3864,14 @@ attribute_hidden SEXP do_eapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 
     defineVar(Xsym, tmp2, rho);
     INCREMENT_NAMED(tmp2);
-    defineVar(isym, ind, rho);
-    INCREMENT_NAMED(ind);
 
     for(i = 0; i < k2; i++) {
-	INTEGER(ind)[0] = i+1;
+	/* FUN may have retained the previous subscript. */
+	if (!i || MAYBE_SHARED(ind)) {
+	    REPROTECT(ind = ScalarInteger(i + 1), pidx);
+	    defineVar(isym, ind, rho);
+	    INCREMENT_NAMED(ind);
+	} else INTEGER(ind)[0] = i + 1;
 	SEXP tmp = R_forceAndCall(R_fcall, 1, rho);
 	if (MAYBE_REFERENCED(tmp))
 	    tmp = lazy_duplicate(tmp);

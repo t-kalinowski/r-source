@@ -143,6 +143,21 @@ for (fn in list(extract, compiler::cmpfun(extract))) {
               identical(wait(typed), 1L), identical(wait(multiple), 1L))
 }
 
+# An eapply callback can read the subscript of its argument expression
+# and return it or pass it to a worker before the next iteration.
+bindings <- list2env(list(a = 4L, b = 5L, c = 6L))
+index <- function(x) {
+    i <- eval(substitute(x)[[3L]], parent.frame())
+    if (i == 1L) saved <<- background(echo, i)
+    i
+}
+for (fn in list(index, compiler::cmpfun(index))) {
+    block <- background(spin)
+    indices <- eapply(bindings, fn, USE.NAMES = FALSE)
+    stopifnot(thread_status(saved) == "queued", cancel(block),
+              identical(wait(saved), 1L), identical(indices, as.list(1:3)))
+}
+
 # mapply puts the subscript in the call. A callback can also pass
 # the entire argument expression or call to a worker.
 capture <- function(x) {

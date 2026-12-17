@@ -810,6 +810,14 @@ passed 24 runs of [live-access.R](tests/native-thread/live-access.R).
 a worker collecting on every allocation. Memcheck and Helgrind
 reported zero errors for both tests.
 
+An `eapply()` callback can also read the subscript of its argument
+with `substitute()` and `parent.frame()`. In both evaluators it
+returned `3, 3, 3` and a queued worker saw 3 for the first index.
+Allocate a new scalar when the callback shares the previous one.
+Both callback versions now return `1, 2, 3` and the worker gets 1.
+[live-access.R](tests/native-thread/live-access.R) passed 24 times
+and both detectors reported zero errors. All 156 suite checks passed.
+
 ### Header access
 
 The same reasoning doesn't protect the **header**. In `sxpinfo_struct`,
@@ -1524,10 +1532,10 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-**Next change.** Fix the `eapply()` case in
-[live-access.R](tests/native-thread/live-access.R). A callback passed
-its first subscript to a queued worker. The worker got 3 and the session
-kept three copies of 3 after iterating over three bindings.
+**Next change.** Check `eapply()` in a direct job. Support private
+frames and have the session read shared frames under the normal
+binding rules. Keep each name with the value it described when a
+callback edits the original environment.
 
 Start each change with a failing public R example. Check which evaluator
 runs the example, including the byte-compiled version. Follow the
