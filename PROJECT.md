@@ -1654,6 +1654,13 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
+For a worked example of the [native call contract](doc/native-threads.md#package-author-opt-in),
+see the [package experiments](tests/native-thread/integration/packages/README.md).
+The rlang predicates needed only registration. The matrixStats median
+routine requested a writable pointer even when reading a shared input.
+Its patch keeps the matrix shared across workers and uses private scratch
+storage. Both packages build with stock R 4.6.2.
+
 The [random seed regression](tests/native-thread/live-access.R) exercises
 an ALTREP callback that passes the old seed to a worker. Since
 `88ea74c8e9`, `PutRNGstate` reuses only plain integer vectors. Check

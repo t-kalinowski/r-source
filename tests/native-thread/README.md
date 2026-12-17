@@ -10,6 +10,10 @@ against the [distribution build](../../tools/native-threads/README.md).
 It uses stock R package binaries and compares results with the fork
 before, during and after a job, and on a direct worker.
 
+The [package examples](integration/packages/README.md) show how to opt
+individual native routines into direct workers. They build patched copies
+of rlang and matrixStats with stock R in a temporary library.
+
 ## Build and run
 
 Build the candidate and an unmodified checkout of the same R release. Both must

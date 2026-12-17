@@ -1,0 +1,95 @@
+--- a/src/000.init.c
++++ b/src/000.init.c
+@@ -2,2 +2,3 @@
+ #include <R_ext/Rdynload.h>
++#include <R_ext/Visibility.h>
+ #include "000.api.h"
+@@ -6,2 +7,7 @@
+
++const R_CallMethodDef attribute_visible R_ThreadSharedMethods_v1[] = {
++  CALLDEF(rowMedians, 8),
++  {NULL, NULL, 0}
++};
++
+ static R_CallMethodDef callMethods[]  = {
+--- a/src/000.utils.h
++++ b/src/000.utils.h
+@@ -43,4 +43,4 @@
+   }
+-  nrow = (double)INTEGER(dim)[0];
+-  ncol = (double)INTEGER(dim)[1];
++  nrow = (double)INTEGER_ELT(dim, 0);
++  ncol = (double)INTEGER_ELT(dim, 1);
+   if (nrow < 0) {
+@@ -110,4 +110,4 @@
+   switch (mode) {
+-    case INTSXP: return INTEGER(x)[i];
+-    case REALSXP: return REAL(x)[i];
++    case INTSXP: return INTEGER_ELT(x, i);
++    case REALSXP: return REAL_ELT(x, i);
+     default: error("only integer and numeric are supported, not '%s'", type2char(TYPEOF(x)));
+--- a/src/naming.c
++++ b/src/naming.c
+@@ -9,3 +9,3 @@
+   if (subscripts == NULL) {
+-    namesgets(vec, namesVec);
++    setAttrib(vec, R_NamesSymbol, namesVec);
+   } else {
+@@ -23,3 +23,3 @@
+     }
+-    namesgets(vec, ansNames);
++    setAttrib(vec, R_NamesSymbol, ansNames);
+     UNPROTECT(1);
+--- a/src/rowMedians.c
++++ b/src/rowMedians.c
+@@ -37,2 +37,6 @@
+   int colsHasNA;
++  /* Validation takes writable pointers through allocations. Keep its
++     optional index vectors private and borrow the matrix itself by row. */
++  PROTECT(rows = duplicate(rows));
++  PROTECT(cols = duplicate(cols));
+   R_xlen_t *crows = validateIndicesCheckNA(rows, nrow, 0, &nrows, &rowsHasNA);
+@@ -55,5 +59,5 @@
+   if (isReal(x)) {
+-    rowMedians_dbl(REAL(x), nrow, ncol, crows, nrows, rowsHasNA, ccols, ncols, colsHasNA, narm, hasna, byrow, REAL(ans));
++    rowMedians_dbl(x, nrow, ncol, crows, nrows, rowsHasNA, ccols, ncols, colsHasNA, narm, hasna, byrow, REAL(ans));
+   } else if (isInteger(x)) {
+-    rowMedians_int(INTEGER(x), nrow, ncol, crows, nrows, rowsHasNA, ccols, ncols, colsHasNA, narm, hasna, byrow, REAL(ans));
++    rowMedians_int(x, nrow, ncol, crows, nrows, rowsHasNA, ccols, ncols, colsHasNA, narm, hasna, byrow, REAL(ans));
+   }
+@@ -80,3 +84,3 @@
+
+-  UNPROTECT(2);
++  UNPROTECT(4);
+
+--- a/src/rowMedians_lowlevel_template.h
++++ b/src/rowMedians_lowlevel_template.h
+@@ -30,3 +30,3 @@
+
+-void CONCAT_MACROS(rowMedians, X_C_SIGNATURE)(X_C_TYPE *x, R_xlen_t nrow, R_xlen_t ncol,
++void CONCAT_MACROS(rowMedians, X_C_SIGNATURE)(SEXP matrix, R_xlen_t nrow, R_xlen_t ncol,
+                         R_xlen_t *rows, R_xlen_t nrows, int rowsHasNA,
+@@ -82,2 +82,3 @@
+     for (ii=0; ii < nrows; ii++) {
++        const X_C_TYPE *x = CONCAT_MACROS(X_IN_C, RO)(matrix);
+         //HJ
+@@ -159,2 +160,3 @@
+     for (ii=0; ii < nrows; ii++) {
++      const X_C_TYPE *x = CONCAT_MACROS(X_IN_C, RO)(matrix);
+       //HJ
+--- a/src/validateIndices_lowlevel_template.h
++++ b/src/validateIndices_lowlevel_template.h
+@@ -97,3 +97,3 @@
+   // use filter as bitset to find out all required idxs
+-  Rboolean *filter = R_Calloc(maxIdx, Rboolean);
++  Rboolean *filter = (Rboolean *) R_alloc(maxIdx, sizeof(Rboolean));
+   count = maxIdx;
+@@ -112,3 +112,2 @@
+   if (count == 0) {
+-    R_Free(filter);
+     return NULL;
+@@ -125,3 +124,3 @@
+   // NOTE: braces is needed here, because of macro-defined function
+-  RETURN_VALIDATED_ANS(R_xlen_t, upperBound, !filter[ii], ii, R_Free(filter););
++  RETURN_VALIDATED_ANS(R_xlen_t, upperBound, !filter[ii], ii, );
+ }

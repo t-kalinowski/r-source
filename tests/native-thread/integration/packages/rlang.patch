@@ -1,0 +1,21 @@
+--- a/src/internal/internal.c
++++ b/src/internal/internal.c
+@@ -1,2 +1,3 @@
+ #include <R_ext/Rdynload.h>
++#include <R_ext/Visibility.h>
+ #include <rlang.h>
+@@ -98,2 +99,14 @@
+
++// These predicates inspect the type or compare two references. The logical
++// results are immutable constants or are obtained from Rf_ScalarLogical().
++const R_CallMethodDef attribute_visible R_ThreadSharedMethods_v1[] = {
++    {"ffi_is_closure", (DL_FUNC) &ffi_is_closure, 1},
++    {"ffi_is_function", (DL_FUNC) &ffi_is_function, 1},
++    {"ffi_is_primitive", (DL_FUNC) &ffi_is_primitive, 1},
++    {"ffi_is_primitive_eager", (DL_FUNC) &ffi_is_primitive_eager, 1},
++    {"ffi_is_primitive_lazy", (DL_FUNC) &ffi_is_primitive_lazy, 1},
++    {"ffi_is_reference", (DL_FUNC) &ffi_is_reference, 2},
++    {NULL, NULL, 0}
++};
++
+ static const R_CallMethodDef r_callables[] = {

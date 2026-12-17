@@ -496,6 +496,11 @@ the worker also checks the calling convention.
 
 ### Package author opt-in
 
+The [rlang and matrixStats examples](../tests/native-thread/integration/packages/README.md)
+show two ports built with stock R. Six predicates need only a registration
+table. Row and column medians also need read-only access to the input and
+private scratch storage. Neither patch is part of the downloads.
+
 **Direct workers.** The session's initialized DLL can export the
 following constant arrays with default visibility.
 
