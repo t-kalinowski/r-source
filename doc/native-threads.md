@@ -278,6 +278,9 @@ on failure and joins successful batches in input order. On both paths,
 the map holds its own scheduler references. A successful call releases
 the batch records before returning the result. A warning handler can
 leave the map early, in which case cleanup cancels unfinished siblings.
+If the handler waits for another job or a nested map, the session
+continues to evaluate arguments requested by the outer direct map.
+An argument itself cannot block waiting for a worker.
 When every batch is a packed list of the same type, the result retains
 each batch buffer.
 An index selects a batch and an offset by the common batch size. The

@@ -176,6 +176,8 @@ it requests cancellation of its unfinished batches.
 By default, batches read the original \code{X} and
 \code{FUN}. The calling interpreter evaluates each argument in \code{...}
 on first demand, once across all batches. Unused arguments stay lazy.
+If a warning handler waits for another job or runs a nested map, the
+caller can still evaluate arguments needed by the outer batches.
 An argument cannot block on another job while workers wait for its value.
 With \code{threads.direct = FALSE} the batches share one snapshot of \code{X},
 \code{FUN} and \code{...}. A worker may evaluate a delayed argument once

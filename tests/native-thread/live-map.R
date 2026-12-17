@@ -75,6 +75,37 @@ out <- mtlapply(1:12, deliver, first = native_on_poll(e, function() {
 }))
 stopifnot(gate, identical(out, c(list(e), as.list(2:12))), thread_info()$live_tasks == 0L)
 
+# When the first warning arrives, all the older batches are ahead of
+# the handler's work in the queue. They need the caller to evaluate y.
+nested <- function(run) {
+    open <- FALSE
+    calls <- 0L
+    batch <- function(i, y) {
+        if (i == 1L) {
+            warning("first")
+            return(i)
+        }
+        while (!open) {}
+        y
+    }
+    out <- withCallingHandlers(
+        mtlapply(1:12, batch, y = {calls <- calls + 1L; gc(); e}),
+        warning = function(w) {
+            stopifnot(conditionMessage(w) == "first", calls == 0L)
+            open <<- TRUE
+            stopifnot(identical(run(), as.list(1:3)))
+            invokeRestart("muffleWarning")
+        })
+    stopifnot(calls == 1L, identical(out, c(list(1L), rep(list(e), 11L))))
+}
+nested(function() mtlapply(1:3, identity))
+nested(function() wait(background(as.list, 1:3)))
+nested(function() {
+    f <- background(as.list, 1:3)
+    stopifnot(wait_any(list(f)) == 1L)
+    wait(f)
+})
+
 calls <- 0L
 late <- mtlapply(1:13, function(i, y) function() y, y = {
     calls <<- calls + 1L

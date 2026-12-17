@@ -1346,8 +1346,8 @@ that want isolation. Never switch execution models on an error.
   belongs to that map. The original promise caches its value across
   batches and returned closures. A failing argument unwinds through
   the caller's handlers. Cleanup wakes the reader and cancellation
-  releases any other readers waiting for dots. A nested blocking wait
-  fails because all slots could be waiting for this argument. Both
+  releases any other readers waiting for dots. A blocking wait inside
+  the argument fails because all slots could be waiting for it. Both
   detectors pass on the expanded test. The existing
   [map.R](tests/native-thread/map.R) and [lapply-compat.R](tests/native-thread/lapply-compat.R)
   pass in separate sessions with the direct option enabled.
@@ -1365,6 +1365,15 @@ that want isolation. Never switch execution models on an error.
   test passed 25 times per evaluator, including a nested map in a
   warning handler. A host callback collected inside a direct map in
   40 runs of [live-map.R](tests/native-thread/live-map.R).
+* **Waiting in a map warning handler.** At `21929c140c` the first
+  batch signalled a warning and the others needed a lazy argument
+  before they could release their slots. In the handler, a nested
+  map, `wait()` and `wait_any()` each reached R's elapsed time limit.
+  A parked worker now records its request until cancellation or
+  delivery. Every blocking session wait checks those workers. Only
+  promises from the requesting map's own dots can be forced. Ordinary
+  checkpoints still leave them alone. All three handlers returned and
+  the caller evaluated the argument once, including a full GC.
 * **Dependencies.** A direct `then(f, fun, ...)` now evaluates its
   extra arguments in the caller and waits in the scheduler. Each child
   keeps the parent's adopted result rooted until it finishes.
@@ -1505,10 +1514,10 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-**Next change.** Check a direct map whose warning handler waits on
-another job while the remaining batches need a lazy argument. With
-two workers, the nested map in the handler reached R's elapsed time
-limit. Keep the argument lazy and make progress on both waits.
+**Next change.** Check the fixed symbols that the apply loops ask
+the session to install. In a direct worker, 24 calls to `lapply`,
+`vapply` or `mapply` each made 24 requests beyond binding lookups.
+Measure the cost per map batch with and without those requests.
 
 Start each change with a failing public R example. Check which evaluator
 runs the example, including the byte-compiled version. Follow the
@@ -1536,6 +1545,10 @@ together with `PROJECT.md`.
    to check both direct and snapshot evaluation.
 
 ### Current validation
+
+The nested waits passed all 156 checks. [live-map.R](tests/native-thread/live-map.R)
+passed 20 times at each of JIT levels zero and three. Memcheck and
+Helgrind both reported zero errors on this test.
 
 All 156 checks passed after changing how the session collects batches.
 Memcheck and Helgrind each reported zero errors for the direct runs

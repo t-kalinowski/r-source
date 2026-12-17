@@ -148,7 +148,7 @@ struct RTWorker {
     int initialized, bootstrap, snapshot_state, index, idle, dirty, collect_requested;
     unsigned long started;
     RTTask *waiting_for;
-    RLiveJob *waiter;
+    RLiveJob *waiter; /* parked for a producer or a map argument */
     char error[RT_ERROR_SIZE];
     void *handle;
     int (*initialize)(RTEnqueue, void *, const RTStartup *, char *, size_t);
@@ -360,10 +360,8 @@ static void signal_cancel_locked(RTTask *task)
     /* A suspended request is no longer on the session's work list. */
     if (task->live && (task->live->pending == LIVE_MAP_DOT ||
                        task->live->pending == LIVE_RESULT)) {
-        if (task->live->pending == LIVE_RESULT) {
-            task->worker->waiting_for = NULL;
-            task->worker->waiter = NULL;
-        }
+        task->worker->waiting_for = NULL;
+        task->worker->waiter = NULL;
         task->live->pending = LIVE_IDLE;
         pthread_cond_broadcast(&live_wake);
     }
@@ -757,11 +755,12 @@ attribute_hidden void R_live_request(RLiveJob *job)
     double start = R_live_time();
     pthread_mutex_lock(&pool_mutex);
     if (!shutting_down && !atomic_load(&task->cancel)) {
-        /* Only the map's own wait loop may evaluate its arguments.
+        /* Only a blocking session wait may evaluate a map argument.
            A generic session checkpoint must never run that user code. */
-        if (job->map && job->mode == LIVE_PROMISE)
+        if (job->map && job->mode == LIVE_PROMISE) {
             job->pending = LIVE_MAP_DOT;
-        else enqueue_request_locked(job);
+            task->worker->waiter = job;
+        } else enqueue_request_locked(job);
         park_locked(job, 0);
         double elapsed = R_live_time() - start;
         if (!job->requests++) job->first_request_seconds = elapsed;
@@ -1855,6 +1854,9 @@ attribute_hidden SEXP R_live_future_value(RLiveJob *job)
     return R_NilValue;
 }
 
+static SEXP force_map_dot(void *);
+static void release_map_dot(void *);
+
 /* The native caller may hold a writable pointer until its callback
    returns. A future can depend on a parked reader even indirectly. */
 static void wait_for_progress(void)
@@ -1874,6 +1876,20 @@ static void wait_for_progress(void)
     if (live_paused && R_thread_native_parent && !publication_pending) {
         pthread_mutex_unlock(&pool_mutex);
         error("cannot block inside a native callback while shared-heap workers are paused");
+    }
+    /* A warning handler can wait for new work while every slot is
+       parked on arguments of the enclosing map. Service those requests
+       here too. Cancellation removes the waiter before the map exits. */
+    for (int i = 0; i < launched_workers; i++) {
+        RTWorker *worker = &workers[i];
+        RLiveJob *job = worker->waiter;
+        if (!job || job->pending != LIVE_MAP_DOT) continue;
+        worker->waiter = NULL;
+        job->pending = LIVE_REQUEST;
+        pthread_mutex_unlock(&pool_mutex);
+        R_ExecWithCleanup(force_map_dot, job, release_map_dot, job);
+        R_CheckUserInterrupt();
+        return;
     }
     if (!requests && !publication_pending) condition_wait(&main_wake);
     pthread_mutex_unlock(&pool_mutex);
@@ -2004,7 +2020,7 @@ static void release_map_dot(void *data)
 /* The session and direct workers hold pool_mutex. A snapshot can
    only see successful parents. Their states and sequence numbers are
    immutable and the scheduler keeps them alive until the job exits. */
-static R_xlen_t first_completed(RTTask **tasks, R_xlen_t n, RLiveJob **dot)
+static R_xlen_t first_completed(RTTask **tasks, R_xlen_t n)
 {
     R_xlen_t first = -1;
     for (R_xlen_t i = 0; i < n; ++i) {
@@ -2012,8 +2028,6 @@ static R_xlen_t first_completed(RTTask **tasks, R_xlen_t n, RLiveJob **dot)
         if (terminal(tasks[i]->state) &&
             (first < 0 || tasks[i]->sequence < tasks[first]->sequence))
             first = i;
-        if (dot && tasks[i]->live && tasks[i]->live->pending == LIVE_MAP_DOT)
-            *dot = tasks[i]->live;
     }
     return first;
 }
@@ -2025,7 +2039,7 @@ attribute_hidden R_xlen_t R_live_wait_any(RLiveJob *job, RTTask **tasks, R_xlen_
 {
     RTTask *caller = job->task;
     pthread_mutex_lock(&pool_mutex);
-    R_xlen_t first = first_completed(tasks, n, NULL);
+    R_xlen_t first = first_completed(tasks, n);
     if (first < 0 && !atomic_load(&caller->cancel)) {
         for (R_xlen_t i = 0; i < n; ++i) {
             if (!can_wait_locked(caller->worker, tasks[i])) continue;
@@ -2033,7 +2047,7 @@ attribute_hidden R_xlen_t R_live_wait_any(RLiveJob *job, RTTask **tasks, R_xlen_
             ++any_waiters;
             do {
                 park_locked(job, 1);
-                first = first_completed(tasks, n, NULL);
+                first = first_completed(tasks, n);
             } while (first < 0 && job->pending);
             --any_waiters;
             job->pending = LIVE_IDLE;
@@ -2047,20 +2061,14 @@ attribute_hidden R_xlen_t R_live_wait_any(RLiveJob *job, RTTask **tasks, R_xlen_
 static R_xlen_t wait_for_any(RTTask **tasks, R_xlen_t n)
 {
     for (;;) {
-        RLiveJob *dot = NULL;
         pthread_mutex_lock(&pool_mutex);
-        R_xlen_t found = first_completed(tasks, n, &dot);
+        R_xlen_t found = first_completed(tasks, n);
         if (found >= 0) {
             pthread_mutex_unlock(&pool_mutex);
             reap_main();
             return found;
         }
-        if (dot && !forcing_dot) {
-            dot->pending = LIVE_REQUEST;
-            pthread_mutex_unlock(&pool_mutex);
-            R_ExecWithCleanup(force_map_dot, dot, release_map_dot, dot);
-            R_CheckUserInterrupt();
-        } else wait_for_progress();
+        wait_for_progress();
     }
 }
 
@@ -2079,7 +2087,7 @@ SEXP attribute_hidden do_thread_wait_any(SEXP call, SEXP op, SEXP args, SEXP rho
         tasks[i] = R_thread_worker ? R_thread_captured_future(future, NULL) :
             future_task(future);
     }
-    R_xlen_t found = R_thread_worker ? first_completed(tasks, n, NULL) :
+    R_xlen_t found = R_thread_worker ? first_completed(tasks, n) :
         wait_for_any(tasks, n);
     UNPROTECT(1);
     return ScalarReal((double) found + 1);
