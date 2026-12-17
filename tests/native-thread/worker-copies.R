@@ -7,6 +7,11 @@ stopifnot(is.na(thread_info(read)[["worker_copy_bytes"]]), cancel(gate))
 stopifnot(identical(wait(read), sum(x)),
           thread_info(read)[["worker_copy_bytes"]] == 0)
 
+# Filling the columns of a new result only reads the callback values.
+columns <- background(vapply(list(x, x), identity, x))
+stopifnot(identical(wait(columns), cbind(x, x, deparse.level = 0L)),
+          thread_info(columns)[["worker_copy_bytes"]] == 0)
+
 # The first modification of a borrowed input creates a private vector.
 # Subsequent writes use that local vector.
 write <- background({

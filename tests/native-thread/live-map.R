@@ -43,6 +43,29 @@ for (fn in list(indices, compiler::cmpfun(indices)))
     stopifnot(identical(fn(), expected),
               identical(wait(background(collect, fn)), expected))
 
+# vapply copies each result into its own column. A callback can return
+# a shared compact range or construct one in the worker.
+columns <- function(x) vapply(list(x, x), identity, x)
+ranges <- function() vapply(1:3, function(i) i:(i + 3L), integer(4L))
+n <- 4096L
+for (fn in list(columns, compiler::cmpfun(columns))) {
+    for (x in list(n:1L, as.double(seq_len(n)))) {
+        stopifnot(!threadpolicy::native_materialized(x))
+        job <- background(fn, x)
+        result <- wait(job)
+        stopifnot(thread_info(job)[["direct"]] == 1L,
+                  !threadpolicy::native_materialized(x), identical(result, fn(x)))
+    }
+}
+for (fn in list(ranges, compiler::cmpfun(ranges)))
+    stopifnot(identical(wait(background(collect, fn)), fn()))
+
+# This session ALTREP class supplies elements without a data pointer.
+for (n in c(1L, 4L)) {
+    bytes <- threadpolicy::native_lazy_raw(n, function(i) as.raw(i))
+    stopifnot(identical(columns(bytes), columns(as.raw(seq_len(n)))))
+}
+
 # The apply loops use fixed names for their index and argument list.
 # A worker needs binding lookups, but no requests to intern these names.
 loops <- function(n) {

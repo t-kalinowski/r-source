@@ -23,6 +23,7 @@
 
 #include <Defn.h>
 #include <Internal.h>
+#include "duplicate.h"
 
 static SEXP checkArgIsSymbol(SEXP x) {
     if (TYPEOF(x) != SYMSXP)
@@ -176,7 +177,7 @@ attribute_hidden SEXP do_vapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 	PROTECT(R_fcall = LCONS(FUN,
 				LCONS(tmp, LCONS(R_DotsSymbol, R_NilValue))));
 
-	int common_len_offset = 0;
+	R_xlen_t common_len_offset = 0;
 	for(i = 0; i < n; i++) {
 	    SEXP val; SEXPTYPE valType;
 	    PROTECT_INDEX indx;
@@ -217,31 +218,16 @@ attribute_hidden SEXP do_vapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 	    // two cases - only for efficiency
 	    if(commonLen == 1) { // common case
 		switch (commonType) {
-		case CPLXSXP: COMPLEX(ans)[i] = COMPLEX(val)[0]; break;
-		case REALSXP: REAL(ans)   [i] = REAL   (val)[0]; break;
-		case INTSXP:  INTEGER(ans)[i] = INTEGER(val)[0]; break;
-		case LGLSXP:  LOGICAL(ans)[i] = LOGICAL(val)[0]; break;
-		case RAWSXP:  RAW(ans)    [i] = RAW    (val)[0]; break;
+		case CPLXSXP: COMPLEX(ans)[i] = COMPLEX_ELT(val, 0); break;
+		case REALSXP: REAL(ans)   [i] = REAL_ELT(val, 0); break;
+		case INTSXP:  INTEGER(ans)[i] = INTEGER_ELT(val, 0); break;
+		case LGLSXP:  LOGICAL(ans)[i] = LOGICAL_ELT(val, 0); break;
+		case RAWSXP:  RAW(ans)    [i] = RAW_ELT(val, 0); break;
 		case STRSXP:  SET_STRING_ELT(ans, i, STRING_ELT(val, 0)); break;
 		case VECSXP:  SET_VECTOR_ELT(ans, i, VECTOR_ELT(val, 0)); break;
 		}
 	    } else if (commonLen) { // commonLen > 1
 		switch (commonType) {
-		case REALSXP:
-		    memcpy(REAL(ans) + common_len_offset,
-			   REAL(val), commonLen * sizeof(double)); break;
-		case INTSXP:
-		    memcpy(INTEGER(ans) + common_len_offset,
-			   INTEGER(val), commonLen * sizeof(int)); break;
-		case LGLSXP:
-		    memcpy(LOGICAL(ans) + common_len_offset,
-			   LOGICAL(val), commonLen * sizeof(int)); break;
-		case RAWSXP:
-		    memcpy(RAW(ans) + common_len_offset,
-			   RAW(val), commonLen * sizeof(Rbyte)); break;
-		case CPLXSXP:
-		    memcpy(COMPLEX(ans) + common_len_offset,
-			   COMPLEX(val), commonLen * sizeof(Rcomplex)); break;
 		case STRSXP:
 		    for (int j = 0; j < commonLen; j++)
 			SET_STRING_ELT(ans, common_len_offset + j, STRING_ELT(val, j));
@@ -250,6 +236,8 @@ attribute_hidden SEXP do_vapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 		    for (int j = 0; j < commonLen; j++)
 			SET_VECTOR_ELT(ans, common_len_offset + j, VECTOR_ELT(val, j));
 		    break;
+		default:
+		    xcopyAtomic(DATAPTR(ans), val, common_len_offset, commonLen);
 		}
 		common_len_offset += commonLen;
 	    }

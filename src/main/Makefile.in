@@ -146,6 +146,8 @@ $(SOURCES_C:.c=.o): $(LIVE_HEADERS)
 qsort.o qsort.worker.o: $(srcdir)/qsort-body.c
 split.o split.worker.o: $(srcdir)/split-incl.c
 bind.worker.o character.worker.o live.worker.o paste.worker.o: $(srcdir)/RBufferUtils.h
+apply.o array.o bind.o duplicate.o summary.o threadbridge.o \
+  apply.worker.o array.worker.o bind.worker.o duplicate.worker.o summary.worker.o: $(srcdir)/duplicate.h
 RNG.o RNG.worker.o: $(top_srcdir)/src/nmath/rngcache.h
 %.worker.o: %.c $(LIVE_HEADERS)
 	$(CC) $(ALL_CPPFLAGS) -DR_SUBINTERPRETER $(ALL_CFLAGS) \

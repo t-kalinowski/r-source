@@ -14,6 +14,7 @@
 #include <Defn.h>
 #include <Internal.h>
 #include <Rthreadbridge.h>
+#include "duplicate.h"
 #include <R_ext/Altrep.h>
 #include <stdint.h>
 #include <limits.h>
@@ -151,18 +152,6 @@ static SEXP rt_restore_node(RTRestore *, size_t);
 static RTBuffer *rt_buffer(SEXP);
 static void rt_drop(RTBuffer *);
 static SEXP rt_local(SEXP);
-
-static size_t rt_element_size(int type)
-{
-    switch (type) {
-    case INTSXP: case LGLSXP: return sizeof(int);
-    case REALSXP: return sizeof(double);
-    case CPLXSXP: return sizeof(Rcomplex);
-    case RAWSXP: return sizeof(Rbyte);
-    default: error("unsupported thread vector type");
-    }
-    return 0;
-}
 
 static int rt_atomic_type(int type)
 {
@@ -1006,26 +995,6 @@ static int rt_own_altrep(SEXP x)
          R_altrep_inherits(x, rt_complex));
 }
 
-static void rt_copy_atomic(SEXP src, void *dst, R_xlen_t length)
-{
-    /* Region methods can return fewer elements than requested. */
-    R_xlen_t at = 0;
-    while (at < length) {
-        R_xlen_t n = length - at, copied = 0;
-        if (n > 1048576) n = 1048576;
-        switch (TYPEOF(src)) {
-        case INTSXP: copied = INTEGER_GET_REGION(src, at, n, (int *)dst + at); break;
-        case LGLSXP: copied = LOGICAL_GET_REGION(src, at, n, (int *)dst + at); break;
-        case REALSXP: copied = REAL_GET_REGION(src, at, n, (double *)dst + at); break;
-        case CPLXSXP: copied = COMPLEX_GET_REGION(src, at, n, (Rcomplex *)dst + at); break;
-        case RAWSXP: copied = RAW_GET_REGION(src, at, n, (Rbyte *)dst + at); break;
-        }
-        if (copied <= 0 || copied > n)
-            error("invalid ALTREP region during thread capture");
-        at += copied;
-    }
-}
-
 /* A STRSXP contains interpreter-local pointers. Build a directory of byte
    spans and encodings once per source vector. The scratch hash only stores
    source positions, and no SEXP is ever published to another interpreter. */
@@ -1156,7 +1125,7 @@ static int rt_base_value(SEXP x)
 
 static char *rt_alloc_scalars(RTGraph *g, RTBuffer *buffer, int type)
 {
-    size_t size = rt_element_size(type);
+    size_t size = atomicElementSize(type);
     char *data = rt_allocate(g, buffer->length, size);
     buffer->bytes = buffer->length * size;
     buffer->scalar_type = type;
@@ -1188,7 +1157,7 @@ static int rt_capture_scalars(RTGraph *g, RTNode *n, SEXP list)
     if (!rt_atomic_type(type)) return 0;
     for (size_t i = 0; i < n->length; i++)
         if (!rt_plain_scalar(items[i], type)) return 0;
-    size_t size = rt_element_size(type);
+    size_t size = atomicElementSize(type);
     char *data = rt_alloc_scalars(g, rt_new_buffer(g, n), type);
     for (size_t i = 0; i < n->length; i++)
         memcpy(data + i * size, DATAPTR_RO(items[i]), size);
@@ -1204,7 +1173,7 @@ static int rt_capture_list_view(RTCapture *c, RTNode *n, SEXP x)
     RTBuffer *buffer = rt_buffer(x);
     SEXP cache = R_altrep_data2(x);
     if (!R_thread_worker && cache != R_NilValue) {
-        size_t size = rt_element_size(buffer->scalar_type);
+        size_t size = atomicElementSize(buffer->scalar_type);
         for (R_xlen_t i = 0; i < XLENGTH(cache); i++) {
             SEXP page = VECTOR_ELT(cache, i);
             if (page == R_NilValue) continue;
@@ -1330,7 +1299,7 @@ static size_t rt_capture_node(RTCapture *c, SEXP x)
     g->nodes[id].object = OBJECT(x);
     if (rt_atomic_type(type)) {
         R_xlen_t len = XLENGTH(x);
-        size_t size = rt_element_size(type);
+        size_t size = atomicElementSize(type);
         if ((uint64_t)len > SIZE_MAX / size)
             error("thread vector is too large");
         g->nodes[id].length = (size_t)len;
@@ -1351,14 +1320,14 @@ static size_t rt_capture_node(RTCapture *c, SEXP x)
                bytecode. Keep them local just like the opcode stream. */
             void *data = rt_allocate(g, (size_t)len, size);
             g->nodes[id].payload = data;
-            rt_copy_atomic(x, data, len);
+            xcopyAtomic(data, x, 0, len);
         } else if (!c->shared || (ALTREP(storage) && !view)) {
             /* A detached task must also copy views of earlier results. */
             RTBuffer *buffer = rt_new_buffer(g, g->nodes + id);
             void *data = rt_allocate(g, (size_t)len, size);
             buffer->data = data;
             rt_snapshot_bytes += buffer->bytes;
-            rt_copy_atomic(x, data, len);
+            xcopyAtomic(data, x, 0, len);
         } else {
             if (view) MARK_NOT_MUTABLE(owner);
             rt_borrow(g, g->nodes + id, view ? R_altrep_data2(storage) : owner);
@@ -1743,7 +1712,7 @@ static SEXP rt_list_elt(SEXP x, R_xlen_t i)
     R_xlen_t offset = i % RT_CACHE_PAGE;
     SEXP value = VECTOR_ELT(page, offset);
     if (value == R_NilValue) {
-        size_t size = rt_element_size(buffer->scalar_type);
+        size_t size = atomicElementSize(buffer->scalar_type);
         value = allocVector(buffer->scalar_type, 1);
         memcpy(DATAPTR_RW(value), rt_scalar_data(buffer, i, size), size);
         SET_VECTOR_ELT(page, offset, value);

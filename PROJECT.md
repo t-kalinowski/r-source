@@ -504,6 +504,16 @@ shallow copy and again to visit its leaves. It now traverses the copy.
 The same finalizer test counts one visit in both list and replacement
 mode at each depth.
 
+**Typed maps.** A direct `vapply()` tried to write to compact ranges
+returned by its callback. A snapshot job that filled two columns from
+the same 10,000 doubles copied 80,000 extra bytes. Read scalars with
+the element accessors. For longer results, `vapply()` and snapshot
+capture now share [the copy loop](src/main/duplicate.c). It copies
+contiguous data directly and reads computed regions into the final
+storage. Both local and borrowed ranges now work. The snapshot job
+copied zero extra input bytes. A raw vector with only an element
+reader also passed in the session.
+
 [live-options.R](tests/native-thread/live-options.R) caught a separate
 in-place writer. Passing `.Options` to a queued call exposed later edits
 to its cells. While direct jobs exist, option updates now copy the
@@ -1643,10 +1653,10 @@ snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
 
-**Next change.** Check `vapply()` with compact ranges returned by a
-callback. Direct jobs fail on a request for a writable data pointer.
-Check both borrowed and worker-created results, including scalar and
-multi-element vectors with only an ALTREP element reader.
+**Next change.** Audit reuse of `.Random.seed` in `PutRNGstate`.
+An ALTREP length or data pointer method can run R between the
+uniqueness check and the write. Try passing the old seed as an
+explicit argument from a callback.
 
 Start each change with a failing public R example. Check which evaluator
 runs the example, including the byte-compiled version. Follow the
@@ -1674,6 +1684,13 @@ together with `PROJECT.md`.
    to check both direct and snapshot evaluation.
 
 ### Current validation
+
+After changing `vapply()`, all 157 checks passed. The map test passed
+six times at each of the four JIT levels. Both detectors reported
+zero errors on it and concurrent evaluation. The session and direct
+jobs matched 30 stock results with interpreted and compiled wrappers,
+including empty inputs, named matrices and two 1,048,581-element
+ranges. The shared library retained all 1,256 stock exports and types.
 
 After resuming grouped reads, all 157 checks passed. The environment
 and generation tests each passed 12 times at JIT levels zero and

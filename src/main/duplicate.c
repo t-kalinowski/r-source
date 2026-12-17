@@ -389,6 +389,35 @@ static SEXP duplicate1(SEXP s, Rboolean deep)
     return t;
 }
 
+/* Copy into fresh storage. Computed vectors can supply short regions
+   without ever providing a data pointer. */
+attribute_hidden void xcopyAtomic(void *dst, SEXP src, R_xlen_t dstart, R_xlen_t length)
+{
+    if (!length) return;
+    size_t size = atomicElementSize(TYPEOF(src));
+    char *out = (char *)dst + dstart * size;
+    const void *data = DATAPTR_OR_NULL(src);
+    if (data) {
+	memcpy(out, data, length * size);
+	return;
+    }
+    R_xlen_t at = 0;
+    while (at < length) {
+	R_xlen_t n = length - at, copied = 0;
+	if (n > 1048576) n = 1048576;
+	switch (TYPEOF(src)) {
+	case INTSXP: copied = INTEGER_GET_REGION(src, at, n, (int *)out + at); break;
+	case LGLSXP: copied = LOGICAL_GET_REGION(src, at, n, (int *)out + at); break;
+	case REALSXP: copied = REAL_GET_REGION(src, at, n, (double *)out + at); break;
+	case CPLXSXP: copied = COMPLEX_GET_REGION(src, at, n, (Rcomplex *)out + at); break;
+	case RAWSXP: copied = RAW_GET_REGION(src, at, n, (Rbyte *)out + at); break;
+	}
+	if (copied <= 0 || copied > n)
+	    error("invalid ALTREP region length");
+	at += copied;
+    }
+}
+
 void copyVector(SEXP s, SEXP t)
 {
     SEXPTYPE sT = TYPEOF(s), tT = TYPEOF(t);

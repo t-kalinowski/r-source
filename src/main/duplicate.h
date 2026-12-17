@@ -20,6 +20,19 @@
 #ifndef R_DUPLICATE_H
 #define R_DUPLICATE_H
 
+static R_INLINE size_t atomicElementSize(SEXPTYPE type)
+{
+    switch (type) {
+    case INTSXP: case LGLSXP: return sizeof(int);
+    case REALSXP: return sizeof(double);
+    case CPLXSXP: return sizeof(Rcomplex);
+    case RAWSXP: return sizeof(Rbyte);
+    default: error("unsupported atomic vector type");
+    }
+}
+
+void xcopyAtomic(void *dst, SEXP src, R_xlen_t dstart, R_xlen_t length);
+
 /*    
 FILL_MATRIX_ITERATE
 Iterator macro to fill a matrix from a vector with re-use of vector
