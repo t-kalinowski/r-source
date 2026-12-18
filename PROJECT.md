@@ -770,13 +770,13 @@ while a direct reader can be present. Keep pending-assignment flags
 on private binding cells. A setter such as `length<-` can choose how
 much of a shared input it needs. [live-bytecode-replacement.R](tests/native-thread/live-bytecode-replacement.R)
 checks actual execution, nested updates, unchanged inputs, concurrent
-use of the same compiled body, rejected shared writes and shortening
-a million-element range. For `x[i] <<- value`, search from the enclosing
-frame for both the value and the cell to flag. Previously the bytecode
-could flag an unrelated local `x`. The worker refuses to acquire a
-writable location in a session frame. The compiled test covers both
-destinations with a local variable of the same name and passed both
-detectors.
+use of the same compiled body, shared updates and shortening a
+million-element range. For `x[i] <<- value`, search from the enclosing
+frame. Flag only a private binding cell. Previously the bytecode could
+flag an unrelated local `x`. For a shared target the worker reads the
+value and sends the completed replacement to the session without ever
+acquiring a writable shared location. The compiled test covers both
+destinations with a local variable of the same name.
 
 **Fixed-work comparison.** [direct-benchmark.R](tests/native-thread/direct-benchmark.R)
 runs twelve calls of 131,072 additions with an explicit weight. It uses

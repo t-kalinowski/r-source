@@ -1475,7 +1475,7 @@ static void live_mark_parked(RLiveJob *job, SEXP *list)
     h->forwarded = NULL;
 }
 
-/* The session owns these four references until publication, including
+/* The session owns these references until publication, including
    while the call is queued without a handle. New session nodes reach
    the worker through these roots, other session roots or a handoff.
    Never read the worker's private heap on a young pass. */
