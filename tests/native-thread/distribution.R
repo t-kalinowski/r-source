@@ -3,6 +3,8 @@ options(warn = 2, threads = 4L)
 stopifnot(R.home() == "/opt/R/4.6.2-threads/lib/R",
           getRversion() == "4.6.2",
           thread_info()$backend == "linux-glibc",
+          capabilities("profmem"), capabilities("tcltk"),
+          is.na(capabilities("X11", Xchk = FALSE)), # compiled, display untested
           "UTC" %in% OlsonNames(),
           length(help("background", package = "base")) == 1L)
 
@@ -15,11 +17,18 @@ stopifnot(grid$Title == "Introduction to grid",
           all(file.exists(file.path(grid$Dir, "doc", c(grid$File, grid$PDF, grid$R)))))
 
 x <- rep(1, 1e6)
-job <- background(sum, x)
+original <- tracemem(x)
+ready <- FALSE
+job <- background(function(input) {
+    while (!ready) {}
+    sum(input)
+}, x)
 x[1] <- 10
-stopifnot(wait(job) == 1000000, sum(x) == 1000009,
+ready <- TRUE
+stopifnot(tracemem(x) != original, wait(job) == 1000000, sum(x) == 1000009,
           thread_info(job)[["direct"]] == 1,
           wait(then(job, sqrt)) == 1000)
+untracemem(x)
 
 out <- new.env(parent = emptyenv())
 job <- background({

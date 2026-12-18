@@ -2,8 +2,8 @@ FROM ubuntu:24.04 AS build
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     build-essential gfortran libbz2-dev libcairo2-dev libcurl4-openssl-dev \
     libdeflate-dev libicu-dev libjpeg-dev liblzma-dev libpango1.0-dev libpcre2-dev \
-    libpng-dev libreadline-dev libtiff-dev libtirpc-dev libzstd-dev pkg-config \
-    texinfo zlib1g-dev
+    libpng-dev libreadline-dev libtiff-dev libtirpc-dev libxt-dev libzstd-dev \
+    pkg-config tcl-dev texinfo tk-dev zlib1g-dev
 
 # The Git mirror omits recommended package sources and built vignettes.
 # Use the matching CRAN release for those files only.
@@ -14,7 +14,7 @@ RUN mkdir /source && tar xzf /tmp/R.tar.gz -C /source --strip-components=1 --wil
 COPY . /source
 WORKDIR /build
 RUN /source/configure --prefix=/opt/R/4.6.2-threads --enable-R-shlib \
-        --with-x=no --with-tcltk=no --disable-java && \
+        --enable-memory-profiling --with-x --with-tcltk --disable-java && \
     make -j"$(nproc)" && make install-strip DESTDIR=/package
 
 # Index the prebuilt PDFs with the checkout's vignette sources and R code.

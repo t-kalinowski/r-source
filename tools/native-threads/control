@@ -5,7 +5,8 @@ Maintainer: Tomasz Kalinowski <t-kalinowski@users.noreply.github.com>
 Depends: ca-certificates, less, libbz2-1.0, libc6, libcairo2, libcurl4t64,
  libdeflate0, libgfortran5, libglib2.0-0t64, libgomp1, libicu74, libjpeg8,
  liblzma5, libpango-1.0-0, libpangocairo-1.0-0, libpcre2-8-0, libpng16-16t64,
- libreadline8t64, libtiff6, libtirpc3t64, libzstd1, tzdata, unzip, zip, zlib1g
+ libreadline8t64, libtcl8.6, libtiff6, libtirpc3t64, libtk8.6, libx11-6, libxt6t64,
+ libzstd1, tzdata, unzip, zip, zlib1g
 Homepage: https://t-kalinowski.github.io/r-source/
 Description: Experimental R 4.6.2 with native worker threads
  Separate installation under /opt/R/4.6.2-threads with base and
