@@ -1697,6 +1697,9 @@ SEXP findVarInFrame3(SEXP rho, SEXP symbol, Rboolean doGet)
    binding functions in calls to exists() with mode = "any" */
 Rboolean R_existsVarInFrame(SEXP rho, SEXP symbol)
 {
+#ifdef R_LIVE_OWNER
+    if (R_live) return R_live_api.exists_in_frame(rho, symbol);
+#endif
     int hashcode;
     SEXP frame, c;
 
@@ -2471,7 +2474,9 @@ SEXP findFun(SEXP symbol, SEXP rho)
 
 void defineVar(SEXP symbol, SEXP value, SEXP rho)
 {
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_OWNER
+    if (R_live) { R_live_api.define_var(symbol, value, rho); return; }
+#elif defined(R_LIVE_HEAP)
     if (R_LIVE_FOREIGN(rho)) {
         R_live->job->value = value;
         R_live_lookup(rho, symbol, LIVE_DEFINE);
@@ -2676,6 +2681,9 @@ static SEXP setVarInFrame(SEXP rho, SEXP symbol, SEXP value)
 
 void setVar(SEXP symbol, SEXP value, SEXP rho)
 {
+#ifdef R_LIVE_OWNER
+    if (R_live) { R_live_api.set_var(symbol, value, rho); return; }
+#endif
     SEXP vl;
     while (rho != R_EmptyEnv) {
 #ifdef R_LIVE_HEAP
@@ -2893,6 +2901,9 @@ attribute_hidden SEXP do_remove(SEXP call, SEXP op, SEXP args, SEXP rho)
 
 void R_removeVarFromFrame(SEXP name, SEXP env)
 {
+#ifdef R_LIVE_OWNER
+    if (R_live) { R_live_api.remove_var(name, env); return; }
+#endif
     int hashcode = -1;
 
     if (TYPEOF(env) == NILSXP)
@@ -2904,6 +2915,12 @@ void R_removeVarFromFrame(SEXP name, SEXP env)
     if (TYPEOF(name) != SYMSXP)
 	error(_("not a symbol"));
 
+#ifdef R_LIVE_HEAP
+    if (R_LIVE_FOREIGN(env)) {
+        R_live_lookup(env, name, LIVE_REMOVE);
+        return;
+    }
+#endif
     if (IS_HASHED(env)) {
 	if( !HASHASH(PRINTNAME(name)))
 	    hashcode = R_Newhashpjw(CHAR(PRINTNAME(name)));
@@ -3166,6 +3183,9 @@ attribute_hidden SEXP do_mget(SEXP call, SEXP op, SEXP args, SEXP rho)
 // In Rinternals.h
 SEXP R_getVarEx(SEXP sym, SEXP rho, Rboolean inherits, SEXP ifnotfound)
 {
+#ifdef R_LIVE_OWNER
+    if (R_live) return R_live_api.get_var_ex(sym, rho, inherits, ifnotfound);
+#endif
     if (TYPEOF(sym) != SYMSXP)
 	error(_("first argument to '%s' must be a symbol"), __func__);
     if (TYPEOF(rho) != ENVSXP)
@@ -3187,6 +3207,9 @@ SEXP R_getVarEx(SEXP sym, SEXP rho, Rboolean inherits, SEXP ifnotfound)
 // In Rinternals.h
 SEXP R_getVar(SEXP sym, SEXP rho, Rboolean inherits)
 {
+#ifdef R_LIVE_OWNER
+    if (R_live) return R_live_api.get_var(sym, rho, inherits);
+#endif
     SEXP val = R_getVarEx(sym, rho, inherits, R_UnboundValue);
     if (val == R_UnboundValue)
 	error(_("object '%s' not found"), EncodeChar(PRINTNAME(sym)));

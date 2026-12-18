@@ -1,6 +1,42 @@
 options(threads.direct = TRUE, threads = 3L, warn = 2)
 library(nativecompat)
 calls <- getDLLRegisteredRoutines("nativecompat")$.Call
+
+# The stock-built DLL uses the same binding entry points in both
+# interpreters. A native lookup must respect the worker's RNG boundary.
+read_binding <- calls$native_read
+bind <- calls$native_bind
+remove_binding <- calls$native_remove
+set.seed(42L)
+seed <- background(.Call(read_binding, globalenv(), quote(.Random.seed), NULL))
+problem <- tryCatch(wait(seed), error = identity)
+stopifnot(inherits(problem, "thread_error"),
+          grepl(".Random.seed", conditionMessage(problem), fixed = TRUE))
+
+bindings <- function(parent, ref) {
+    key <- quote(answer)
+    child <- new.env(parent = parent)
+    first <- .Call(bind, parent, key, list(ref, 1:3), FALSE)
+    second <- .Call(bind, child, key, list(ref, 4:6), TRUE)
+    stopifnot(identical(second, .Call(read_binding, child, key, NULL)),
+              !.Call(remove_binding, child, key),
+              .Call(remove_binding, parent, key))
+    list(first, second, .Call(read_binding, child, key, "absent"))
+}
+ref <- new.env()
+expected <- bindings(new.env(parent = emptyenv()), ref)
+for (fn in list(bindings, compiler::cmpfun(bindings))) {
+    parent <- new.env(parent = emptyenv())
+    job <- background(fn, parent, ref)
+    stopifnot(identical(wait(job), expected), !exists("answer", parent),
+              thread_info(job)[["native_calls"]] == 6L)
+}
+makeActiveBinding("hook", function(...) stop("active setter ran"), parent)
+problem <- tryCatch(wait(background(.Call(bind, parent, quote(hook), 1L, FALSE))),
+                    error = identity)
+stopifnot(inherits(problem, "thread_error"),
+          grepl("cannot write active binding", conditionMessage(problem), fixed = TRUE))
+
 entry <- calls$native_identity
 path <- getLoadedDLLs()[["nativecompat"]][["path"]]
 invoke <- function(x) .Call(entry, x)

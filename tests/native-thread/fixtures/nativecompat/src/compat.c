@@ -104,6 +104,24 @@ static SEXP native_calling_handler(void) {
 }
 static int initialized = 0;
 static SEXP native_identity(SEXP x) { return x; }
+
+static SEXP native_read(SEXP env, SEXP key, SEXP missing) {
+    return R_getVarEx(key, env, TRUE, missing);
+}
+
+static SEXP native_bind(SEXP env, SEXP key, SEXP value, SEXP inherit) {
+    Rboolean search = Rf_asLogical(inherit);
+    if (search) Rf_setVar(key, value, env);
+    else Rf_defineVar(key, value, env);
+    return R_getVar(key, env, search);
+}
+
+static SEXP native_remove(SEXP env, SEXP key) {
+    if (!R_existsVarInFrame(env, key)) return Rf_ScalarLogical(FALSE);
+    R_removeVarFromFrame(key, env);
+    return Rf_ScalarLogical(TRUE);
+}
+
 static SEXP native_nargs(SEXP args) {
     return Rf_ScalarInteger(Rf_length(CDR(args)));
 }
@@ -196,6 +214,9 @@ const R_CallMethodDef attribute_visible R_ThreadCallMethods_v1[] = {
 };
 /* Reentrant calls in the initialized session DLL. Stock R ignores this. */
 const R_CallMethodDef attribute_visible R_ThreadSharedMethods_v1[] = {
+    {"native_read", (DL_FUNC) &native_read, 3},
+    {"native_bind", (DL_FUNC) &native_bind, 4},
+    {"native_remove", (DL_FUNC) &native_remove, 2},
     {"native_language", (DL_FUNC) &native_language, 2},
     {"native_last", (DL_FUNC) &native_last, 1},
     {"native_identity", (DL_FUNC) &native_identity, 1},
@@ -210,6 +231,9 @@ const R_CallMethodDef attribute_visible R_ThreadSharedMethods_v1[] = {
     {NULL, NULL, 0}
 };
 static const R_CallMethodDef methods[] = {
+    {"native_read", (DL_FUNC) &native_read, 3},
+    {"native_bind", (DL_FUNC) &native_bind, 4},
+    {"native_remove", (DL_FUNC) &native_remove, 2},
     {"native_language", (DL_FUNC) &native_language, 2},
     {"native_last", (DL_FUNC) &native_last, 1},
     {"native_identity", (DL_FUNC) &native_identity, 1},

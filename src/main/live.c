@@ -104,6 +104,9 @@ static void *private_data(SEXP x)
 attribute_hidden const RLiveAPI R_live_api = {
     .push = Rf_protect, .pop = Rf_unprotect, .allocate = Rf_allocVector,
     .evaluate = Rf_eval, .references = REFCNT, .copy_no_ts = Rf_copyMostAttribNoTs,
+    .get_var = R_getVar, .get_var_ex = R_getVarEx,
+    .exists_in_frame = R_existsVarInFrame, .remove_var = R_removeVarFromFrame,
+    .define_var = Rf_defineVar, .set_var = Rf_setVar,
     .scratch = R_alloc, .named = Rf_mkNamed, .integer_scalar = Rf_ScalarInteger,
     .scratch_top = vmaxget, .scratch_reset = vmaxset,
     .intern_string = Rf_installTrChar, .native_string = Rf_translateChar,

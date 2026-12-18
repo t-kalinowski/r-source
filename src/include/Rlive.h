@@ -24,6 +24,12 @@ typedef struct {
 typedef struct {
     SEXP (*push)(SEXP);
     SEXP (*evaluate)(SEXP, SEXP);
+    SEXP (*get_var)(SEXP, SEXP, Rboolean);
+    SEXP (*get_var_ex)(SEXP, SEXP, Rboolean, SEXP);
+    Rboolean (*exists_in_frame)(SEXP, SEXP);
+    void (*define_var)(SEXP, SEXP, SEXP);
+    void (*set_var)(SEXP, SEXP, SEXP);
+    void (*remove_var)(SEXP, SEXP);
     int (*references)(SEXP);
     void (*pop)(int);
     void (*push_index)(SEXP, PROTECT_INDEX *);
