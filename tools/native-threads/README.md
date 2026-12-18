@@ -2,11 +2,18 @@
 
 The [workflow](../../.github/workflows/native-threads.yaml) builds native
 Ubuntu 24.04 packages and Docker images on x86-64 and ARM64 runners.
-Each image installs the exact package offered for download. The smoke
-test runs with both `R` and `Rscript`. The build then reloads the Docker
-archive, starts eight workers and runs the snapshot tests in
-[`thread-core.R`](../../tests/native-thread/thread-core.R). Chromium checks the homepage and
-the [interactive guide](../../doc/native-threads-guide/README.md).
+Each image installs the exact package offered for download. The
+[smoke test](../../tests/native-thread/distribution.R) runs through both
+`R` and `Rscript`. It covers maps, futures, shared assignments and
+session options. The build then reloads the Docker archive, starts eight
+workers and runs the [snapshot tests](../../tests/native-thread/thread-core.R).
+
+The site build uses the image to render the [recorded package results](../../tests/native-thread/compatibility/README.md).
+It reads the expressions without evaluating them. Chromium checks the
+package selector, downloads and [interactive guide](../../doc/native-threads-guide/README.md).
+The browser test runs the copied examples and the downloaded timing script
+in the image.
+
 The Docker build takes the 15 recommended package sources and the
 prebuilt base-package vignette PDFs from the
 [R 4.6.2 tarball](https://cran.r-project.org/src/base/R-4/R-4.6.2.tar.gz)
@@ -35,8 +42,8 @@ their processor in Docker Desktop.
    branch tip, run
 
    ```sh
-   git tag native-threads-0.1.0
-   git push fork refs/tags/native-threads-0.1.0
+   git tag native-threads-0.1.1
+   git push fork refs/tags/native-threads-0.1.1
    ```
 
    Use a new `native-threads-X.Y.Z` tag for each release. Both builds
@@ -54,12 +61,12 @@ Node.js, npm and Chrome. Choose an output directory outside the checkout.
 
 ```sh
 out=$(mktemp -d)
-tools/native-threads/build.sh 0.1.0 "$out/assets"
-tools/native-threads/site.sh 0.1.0 "$out/site"
+tools/native-threads/build.sh 0.1.1 "$out/assets"
+tools/native-threads/site.sh 0.1.1 "$out/site"
 npm install --prefix "$out" --no-audit --no-fund playwright@1.62.1
 export NODE_PATH="$out/node_modules"
 export CHROME=$(command -v google-chrome)
-node doc/native-threads-site/check.cjs "$out/site" 0.1.0
+node doc/native-threads-site/check.cjs "$out/site" 0.1.1
 node doc/native-threads-guide/check.cjs
 ```
 

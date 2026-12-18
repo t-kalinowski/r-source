@@ -70,7 +70,7 @@ make -j4 check
 | `live-lookup.R`, `live-access.R`, `live-strings.R` | Direct lexical lookup, replacement callbacks, captured loop indices, interning and concurrent string reads. |
 | `live-ownership.R`, `live-publication.R`, `live-concurrent.R` | Private allocation, transfer, JIT and worker reuse. |
 | `live-bindings.R`, `live-rebinding.R` | Shared assignment and removal, escaping closures, aliases, concurrent writers, hash growth and collection after rebinding. |
-| `live-options.R`, `tables.R` | Session option access from R and C, previous values, validation errors, and warning conversion without changing the session's policy. |
+| `live-options.R` | Session option access from R and C, previous values and validation errors. |
 | `live-roots.R` | Reclamation of expired lookups, closure capture and list elements detached by native code. |
 | `live-generations.R` | Young session collections, promotion, joint tracing after native writes, removed bindings during a worker map and rebinding during an `mget()` callback. |
 | `live-environments.R` | Dynamic lookup, active and delayed bindings, locks, private frame changes, `ls()`, `objects()`, grouped `mget()`, `eapply()` and `as.list()` on environments. |
@@ -102,7 +102,7 @@ make -j4 check
 | `glm.R` | Binomial and Poisson fits, summaries, predictions, family callbacks and shared vector reads. |
 | `radix.R` | Read-only radix keys, secondary keys with tie groups, missing values and character tables. |
 | `grouping.R` | Group permutations and boundaries, rounding, character groups and transfer of the result class. |
-| `tables.R` | Summaries, frequency tables, factor bins, cross-tabulations and read-only tabulation. |
+| `tables.R` | Summaries, frequency tables, factor bins, cross-tabulations, read-only tabulation and warning conversion without changing the session's policy. |
 | `bridge-semantics.R`, `lazy-list.R`, `shared-payload.R`, `compact.R` | Lexical capture, lazy values, aliases, ownership and large-vector sharing. |
 | `metadata.R`, `scalar-lists.R`, `batch-results.R` | Snapshot size, graph growth, scalar storage modes, million-element maps and retention of worker batches. |
 | `checkpoints.R`, `detached.R`, `threadpolicy.R`, `policy.R` | Active-reader checkpoints, native callback snapshots, pointer mutation barriers and worker primitive limits. |
