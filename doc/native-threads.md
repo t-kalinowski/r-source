@@ -211,13 +211,18 @@ The build compiles a second copy of selected runtime files. Worker
 code uses an interpreter-local context, protection stack, error state,
 bytecode stack and allocation pages. The session keeps
 its usual exported symbols. A worker can read original object headers,
-including those of ordinary large inputs. Writes must target private
-storage. A worker can change a private environment and return a closure
-over it. Assigning into a shared frame fails.
+including those of ordinary large inputs. A worker can change a private
+environment and return a closure over it. For a shared assignment the
+session takes ownership of the value in place and updates one binding.
+Assignments and removals are visible before the job finishes and survive
+later errors or cancellation.
 
-To update a binding after a job succeeds, assign the result in the
+Direct workers can join path components with `file.path()`. This uses
+the job's own string buffer and leaves the working directory unchanged.
+
+To update a binding only after a job succeeds, assign the result in the
 session with `x <- wait(job)`. See [native calls and shared state](native-thread-effects.md)
-for a `wait_any()` example and proposed extensions.
+for examples of both approaches.
 
 Compact numeric sequences, deferred numeric-to-string conversions
 and base attribute wrappers support reads without expanding the
@@ -534,6 +539,12 @@ The supported R API is deliberately small.
   code uses `Rf_isFactor`, `Rf_isNull`, `Rf_isMatrix`, `Rf_nrows`
   and `Rf_ncols`. Use `REAL`, `INTEGER`, `LOGICAL`, `COMPLEX`, `RAW`,
   `Rf_setAttrib` and the `SET_*_ELT` setters only on private output vectors.
+* Use `R_getVar`, `R_getVarEx` and `R_existsVarInFrame` for lookups.
+  Use `Rf_defineVar`, `Rf_setVar` and `R_removeVarFromFrame` to change
+  bindings. A shared assignment publishes the whole value, including
+  its attributes and nested objects. Finish writing it before the call.
+* Pass a symbol to `Rf_GetOption1` to read an option. Treat values
+  borrowed from the session as read-only.
 * `Rf_isNumeric`, `Rf_coerceVector` to double on numeric vectors and
   `SHALLOW_DUPLICATE_ATTRIB` from one vector to a private vector support
   vectorized math. Coercion may return the original, read-only input.

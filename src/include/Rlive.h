@@ -64,6 +64,7 @@ typedef struct {
     void (*copy_attributes)(SEXP, SEXP);
     void (*copy_no_ts)(SEXP, SEXP);
     SEXP (*get_attribute)(SEXP, SEXP);
+    SEXP (*get_option)(SEXP);
     SEXP (*set_attribute)(SEXP, SEXP, SEXP);
     void (*set_attributes)(SEXP, SEXP);
     void (*set_object_bit)(SEXP, int);

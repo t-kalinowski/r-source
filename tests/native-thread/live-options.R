@@ -1,6 +1,18 @@
 options(threads = 1L, threads.direct = TRUE, warn = 2, worker.answer = 1L,
         worker.remove = "before", warnPartialMatchDollar = FALSE)
 
+# Package code should see the same option as getOption() in its interpreter.
+library(nativecompat)
+native_read <- function() {
+    options(warn = 1L)
+    list(native_option(quote(warn)), getOption("warn"),
+         native_option(quote(worker.answer)), native_option(quote(worker.absent)))
+}
+reader <- background(native_read)
+stopifnot(identical(wait(reader), list(1L, 1L, 1L, NULL)),
+          thread_info(reader)[["native_calls"]] == 3,
+          identical(native_option(quote(warn)), 2L))
+
 # A supplied pairlist is a value. The name and getOption() are read
 # when the worker executes. Occupy the only slot to order the change.
 spin <- function() repeat {}

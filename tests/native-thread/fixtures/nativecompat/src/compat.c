@@ -105,6 +105,11 @@ static SEXP native_calling_handler(void) {
 static int initialized = 0;
 static SEXP native_identity(SEXP x) { return x; }
 
+static SEXP native_option(SEXP tag) {
+    if (TYPEOF(tag) != SYMSXP) Rf_error("expected an option name");
+    return Rf_GetOption1(tag);
+}
+
 static SEXP native_read(SEXP env, SEXP key, SEXP missing) {
     return R_getVarEx(key, env, TRUE, missing);
 }
@@ -214,6 +219,7 @@ const R_CallMethodDef attribute_visible R_ThreadCallMethods_v1[] = {
 };
 /* Reentrant calls in the initialized session DLL. Stock R ignores this. */
 const R_CallMethodDef attribute_visible R_ThreadSharedMethods_v1[] = {
+    {"native_option", (DL_FUNC) &native_option, 1},
     {"native_read", (DL_FUNC) &native_read, 3},
     {"native_bind", (DL_FUNC) &native_bind, 4},
     {"native_remove", (DL_FUNC) &native_remove, 2},
@@ -231,6 +237,7 @@ const R_CallMethodDef attribute_visible R_ThreadSharedMethods_v1[] = {
     {NULL, NULL, 0}
 };
 static const R_CallMethodDef methods[] = {
+    {"native_option", (DL_FUNC) &native_option, 1},
     {"native_read", (DL_FUNC) &native_read, 3},
     {"native_bind", (DL_FUNC) &native_bind, 4},
     {"native_remove", (DL_FUNC) &native_remove, 2},

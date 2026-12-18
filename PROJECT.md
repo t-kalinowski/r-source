@@ -1117,9 +1117,8 @@ of `options` must give the same answer as calling it by name. A forbidden
 operation in an untaken branch must cost nothing. Never retry failed R
 code on the session thread.
 
-[Native calls and shared state](doc/native-thread-effects.md) separates
-the current API from proposals for publishing a binding, extending
-worker-local options and handling working directories.
+[Native calls and shared state](doc/native-thread-effects.md) shows how
+workers publish bindings and how opted-in native routines access them.
 
 | Operation | First shared-heap implementation |
 | --- | --- |
@@ -1627,6 +1626,15 @@ server completed 32 direct HTTP jobs plus their direct hooks, 384
 snapshot requests, reactive rendering, cancellation and error responses.
 
 ## Where to resume
+
+An opted-in routine calling `Rf_GetOption1` uses the same option lookup
+as worker R code. [The test](tests/native-thread/live-options.R) covers
+the warning policy, a session value and an absent key.
+
+Direct workers use the ordinary `file.path()` primitive. Its buffer
+already belongs to the worker through the `paste()` implementation.
+[The string test](tests/native-thread/live-strings.R) checks recycling,
+coercion, UTF-8, empty inputs and an invalid separator.
 
 For a worked example of the [native call contract](doc/native-threads.md#package-author-opt-in),
 see the [package experiments](tests/native-thread/integration/packages/README.md).

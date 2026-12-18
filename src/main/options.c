@@ -127,6 +127,11 @@ static SEXP makeErrorCall(SEXP fun)
 
 SEXP GetOption1(SEXP tag)
 {
+#ifdef R_LIVE_OWNER
+    /* Package calls must see the worker's warning policy and borrow
+       other options through the owner of the session's option list. */
+    if (R_live) return R_live_api.get_option(tag);
+#endif
 #ifdef R_LIVE_HEAP
     if (streql(CHAR(PRINTNAME(tag)), "warn")) return ScalarInteger(R_live->context->warn);
     return R_live_lookup(R_BaseEnv, tag, LIVE_OPTION);

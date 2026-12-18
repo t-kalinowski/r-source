@@ -6,38 +6,55 @@ copy-on-modify rules let a worker keep using an ordinary vector after the
 session changes its binding. Environments have reference semantics. A
 native routine can also bypass copy-on-modify by writing through a pointer.
 
-## What works today
+## Writing a shared binding
 
-### Let the session publish a result
-
-If a job produces a new value for a binding, do the assignment in the
-session. If `wait()` signals an error, the assignment never runs.
+A direct worker can assign to a binding in an ordinary environment,
+including `.GlobalEnv`. The right-hand side can be any R value the
+worker can produce. For example, publish a list and a closure.
 
 ```r
+out <- new.env(parent = emptyenv())
 job <- background({
-    e <- new.env(parent = emptyenv())
-    e$x <- "foo"
-    e$x
+    x <- 1:4
+    out$values <- list(x = x, total = sum(x))
+    out$read <- function() x
+    x <- x + 1L
+    NULL
 })
-.GlobalEnv$x <- wait(job)
+wait(job)
+stopifnot(identical(out$values$x, 1:4), identical(out$read(), 2:5))
 ```
 
-For independent results, use `wait_any()` to update an environment as
-each job finishes. `then()` schedules more work on a worker.
+The worker evaluates each right-hand side. The session takes ownership
+of reachable worker allocations in place, then updates one binding.
+The closure keeps its actual enclosing environment. The list keeps the
+vector that `x` referred to when the list was made.
+
+Use `assign()` or `[[<-` for a computed name. A superassignment (`<<-`)
+searches enclosing frames as usual. A later `rm()` removes the binding.
+Ordinary frame and binding locks still apply. A worker cannot run shared
+active bindings, change the session's `.Random.seed`, or write through a
+user database.
+
+Each lookup resolves the name again. A reader racing an assignment can
+see either value. Two workers doing `out$n <- out$n + 1L` can both read
+the same old value. For a counter, return increments and add them in the
+session. For independent results, each worker can write its own name.
+
+A write can become visible before the job finishes. Cancellation or an
+error leaves completed writes in place. To update a binding only after
+success, use `out$result <- wait(job)` in the session. For example,
 
 ```r
-results <- new.env(parent = emptyenv())
 jobs <- list(a = background(sum, 1:10), b = background(sum, 1:20))
 while (length(jobs)) {
     i <- wait_any(jobs)
-    results[[names(jobs)[i]]] <- wait(jobs[[i]])
+    out[[names(jobs)[i]]] <- wait(jobs[[i]])
     jobs[[i]] <- NULL
 }
 ```
 
-For a shared counter, return the increments and add them in the session.
-Serializing two assignments alone still lets both workers read the same
-old value and overwrite each other's updates.
+## Calling native code
 
 ### Opt in a native routine
 
@@ -59,77 +76,34 @@ vector that another worker is reading in ordinary R code. Run calls
 that need the session in the caller. Avoid retrying failed worker code
 there, since it may already have produced side effects.
 
-## Proposed extensions
+### Reading and writing bindings from C
 
-These are design notes for future work. The examples above use the
-current API.
+An opted-in routine can call `R_getVar`, `R_getVarEx`,
+`R_existsVarInFrame`, `Rf_defineVar`, `Rf_setVar` and
+`R_removeVarFromFrame` with their usual signatures. The
+[compiled example](../tests/native-thread/fixtures/nativecompat/src/compat.c)
+and its [driver](../tests/native-thread/live-dll.R) exercise these calls
+against the same shared environments as R code. Finish constructing a
+value before publishing it. Other workers may read it as soon as the
+binding has been assigned.
 
-### One shared binding at a time
+### Reading an option from C
 
-A worker could submit a write through the same [session request queue](../src/main/threads.c)
-used for [dynamic lookups](../src/main/live.c). Start with the behavior
-of `assign("x", "foo", envir = .GlobalEnv, inherits = FALSE)`.
+`Rf_GetOption1` follows the same path as `getOption()`. Try the
+[single-routine example](../tests/native-thread/integration/option/workeroption.c).
+The DLL has one reviewed method, so it can use the same array for
+ordinary registration and worker opt-in. From a clean directory with
+the example and its [driver](../tests/native-thread/integration/option/option.R),
+run
 
-1. Evaluate the right-hand side on the worker. Begin with plain scalar
-   values the session can copy into its own heap. Keep the worker parked
-   until the request completes. A binding pointing into a worker's
-   private heap could outlive the object it points to.
-2. At a safe point, the session checks the frame and binding and performs
-   the assignment. Use the pool mutex to exchange requests and replies.
-   Release it before executing R code. Reject active bindings, user
-   databases and writes forbidden by ordinary binding or frame locks.
-3. Acknowledge the write after publication. Invalidate cached lookups
-   affected by the change, including lookups through child environments
-   and cached functions. Retain earlier borrowed values while in use.
-   Specify what concurrent readers can see before enabling this feature.
+```sh
+/path/to/stock/bin/R CMD SHLIB workeroption.c
+/path/to/stock/bin/Rscript --vanilla option.R stock
+/path/to/fork/bin/Rscript --vanilla option.R worker
+```
 
-An acknowledged write would survive a later error or cancellation.
-Replacement expressions such as `e$x <- value` also need tests for method
-dispatch and rebinding of `e`. Keep arbitrary R callbacks out of the
-session's lookup handler. A callback might itself wait for the worker.
+### File paths
 
-### Job-local options and C accessors
-
-A direct job can already use `options(warn = 2L)` without changing the
-session's warning policy. Extend this model to ordinary package options.
-Read a job's overrides first, then look up untouched names in the session.
-Distinguish a locally removed option from one that was never set. Restore
-old values with `options(old)` and discard the overrides when the job
-exits, including on error and cancellation.
-
-The R and C views must agree. A first extension would route
-`Rf_GetOption1` through the worker dispatch table in
-[the evaluator](../src/main/live.c) to the same [lookup](../src/main/options.c)
-as `getOption()`. Packages could keep the stock C symbol. The current
-worker contract does not cover this accessor. Check `options()`,
-`.Options` and any cached interpreter flags before supporting more
-settings. Leave process and pool settings under session control.
-
-This approach also works for extending the C API incrementally. Keep
-the usual entry point, route calls on a direct worker to that interpreter
-and test both paths with one stock-built DLL. A small header could define
-the opt-in table from the same entries used for ordinary registration.
-It should require no new linker dependency on the fork.
-
-### Working directories
-
-A mutex around [the call to `chdir()`](../src/main/util.c) only orders
-the directory changes. A second thread can change the directory between
-the first thread's `setwd()` and its next relative file open. Today,
-construct absolute paths in the session and keep file I/O there.
-
-Joining path components is a separate operation. `file.path()` can use
-the same worker-local string buffer as `paste()`. It was the first
-failure for 11 of the [200 package operations](../tests/native-thread/compatibility/results.csv).
-Supporting it would let those calls proceed to their next operation.
-
-On Linux, [`unshare(CLONE_FS)`](https://man7.org/linux/man-pages/man2/unshare.2.html)
-can separate one thread's working directory, root directory and umask.
-A pooled worker would need to start each job with the intended directory
-and reset its state even after cancellation. A directory descriptor
-and [`fchdir()`](https://man7.org/linux/man-pages/man2/chdir.2.html)
-can preserve directory identity across a rename. Native code running on
-other threads may still see a different directory. The
-[default Docker profile](https://docs.docker.com/engine/security/seccomp/)
-can deny `unshare`. If isolation is unavailable, continue to reject
-worker `setwd()`.
+`file.path()` joins strings using the ordinary base primitive. It neither
+reads nor changes the working directory. Keep calls to `setwd()` in
+the session.
