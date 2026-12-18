@@ -18,6 +18,7 @@ container=(docker run --rm --network none --read-only --tmpfs /tmp:exec --ulimit
 "${container[@]}" "$image" sh /study/prepare.sh >prepare.log 2>&1
 
 container+=(-v "$PWD/library:/work/library:ro" "$image")
+"${container[@]}" python3 /study/symbols.py | tee symbols.log
 "${container[@]}" python3 /study/run.py | tee run.log
 "${container[@]}" Rscript --vanilla /study/recovery.R >recovery.log 2>&1
 sha256sum -c native.sha256 >verified.log

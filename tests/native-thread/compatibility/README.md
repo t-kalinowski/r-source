@@ -66,11 +66,11 @@ with the `r-threads:0.1.2` image (`cb96772fba6a`) built at `0a637ae952`.
 Earlier runs used 0.1.1 (`f3457a12c726` at `e4b7e5921b`) and 0.1.0
 (`e009aabd3c7e`).
 
-The fork exports all 1,258 symbols in Posit's `libR.so`. Version 0.1.2
-enables X11 and memory profiling, restoring `R_setX11Routines` and
-`Rf_memtrace_report`. Of 153 data symbols, only the internal primitive
-table `R_FunTab` changed size. None of the libraries below imports it
-directly.
+The fork [exports all 1,258 symbols](symbols.py) in Posit's `libR.so`.
+Version 0.1.2 enables X11 and memory profiling, restoring `R_setX11Routines`
+and `Rf_memtrace_report`. Of 153 data symbols, only the internal primitive
+table `R_FunTab` changed size, from 30,760 to 31,520 bytes. None of the
+libraries below imports it directly.
 
 Stock R installed
 240 [Posit Package Manager binaries](https://packagemanager.posit.co/cran/__linux__/noble/2026-12-16/src/contrib/PACKAGES.gz)
@@ -125,6 +125,14 @@ The script extracts stock R into that directory, verifies the pinned archives,
 and runs the probes in network-disabled containers. It leaves logs, serialized
 values and CSVs in the output directory and compares the results to this report.
 It does not install R or packages into the host's library.
+
+Before running the sessions, the harness uses `readelf` to compare both
+copies of `libR.so` and inspect the package libraries listed in `results.csv`.
+`symbols.log` summarizes the differences. `symbols.csv` lists every export,
+its ELF type, binding, visibility, data size and direct package imports.
+The check fails if a stock symbol disappears, changes type, binding or
+visibility, or changes data size. The one size exception is `R_FunTab`
+when none of the package libraries imports it directly.
 
 To independently recalculate the ranking, run
 
