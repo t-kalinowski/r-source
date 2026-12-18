@@ -155,6 +155,29 @@ round(limits, 2)</code></pre>
 69.38 72.54</pre>
       </div>
     </div>
+    <div class="chapter">
+      <div>
+        <h3>Write to a shared environment</h3>
+        <p>The worker puts a list and a function in <code>out</code>, then changes <code>x</code>. The list keeps the original vector. The function keeps its enclosing environment and looks up <code>x</code> each time you call it.</p>
+        <p>Each assignment can be visible before the job finishes. Here <code>wait()</code> makes sure both writes have happened before you read the results.</p>
+      </div>
+      <div class="snippet">
+        <div class="row"><span>R console</span><button aria-label="Copy shared binding example">Copy</button></div>
+        <pre><code>out &lt;- new.env()
+job &lt;- <b>background</b>({
+    x &lt;- 1:4
+    out$values &lt;- list(x = x)
+    out$read &lt;- function() x
+    x &lt;- x + 1L
+})
+<b>wait</b>(job)
+rbind(saved = out$values$x,
+      now = out$read())</code></pre>
+        <pre class="output">      [,1] [,2] [,3] [,4]
+saved    1    2    3    4
+now      2    3    4    5</pre>
+      </div>
+    </div>
   </section>
 
   <section id="performance" class="chapter">
@@ -232,10 +255,12 @@ round(limits, 2)</code></pre>
     </div>
     <div>
       <h3>What can a worker do?</h3>
-      <p>Workers can allocate objects and change their own environments. To update a shared binding, return the value and assign it in the session with <code>x &lt;- wait(job)</code>. Load packages in the session before starting work.</p>
+      <p>Workers can assign to ordinary bindings in shared environments and change session options. Two workers running <code>out$n &lt;- out$n + 1L</code> can both read the same value. If the order matters, use <code>wait()</code> to sequence the updates.</p>
+      <p>Load packages and set the working directory in the session. Workers can use <code>file.path()</code> to join path components.</p>
       <p>Run <code>?background</code> for the API and <code>thread_info()</code> for the pool size. The default is two workers, with a maximum of eight. At width one, <code>mtlapply()</code> runs in the calling session.</p>
       <div class="links">
         <a href="guide.html#boundaries">Worker limits</a>
+        <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/doc/native-thread-effects.md">Shared state and C calls</a>
         <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/PROJECT.md">Implementation notes</a>
         <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/doc/native-thread-validation.md">Validation</a>
       </div>

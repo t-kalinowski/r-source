@@ -67,15 +67,15 @@ description: An interactive guide to the experimental Linux native-thread implem
 
 **Pass a value.** In `background(f, x)`, the caller evaluates the supplied arguments once. The job holds the function and its arguments alive. Rebinding `x` cannot change which object was passed. An environment passed this way keeps its identity and may still change.
 
-**Read a name.** In `background(g)`, the worker calls `g()`. If its body reaches `x`, R starts at the call frame and follows the closure's enclosing environments. An untaken branch has no lookup cost. If the caller changes the binding before the first lookup, the worker sees the new value. Workers can reuse a lookup. Pass a value explicitly when its timing matters.
+**Read a name.** In `background(g)`, the worker calls `g()`. Each time its body reaches `x`, R starts at the call frame and follows the closure's enclosing environments. An untaken branch has no lookup cost. If a read races with an assignment, it may see either value. Pass a value explicitly when its timing matters.
 
 **Keep the object alive.** A closure keeps its environment alive. If the caller removes the last binding to a vector, a worker may still be reading it. The session temporarily roots the values it hands out. Its collector can then promote them or trace the references workers still hold. A weak reference alone could disappear during a read.
 
 ### How the shared heap works
 
 1. **One object space.** Direct calls share the session's symbols, environments and object headers. The build compiles the evaluator twice inside one `libR`. The serial evaluator and existing packages keep their usual global variables. Worker code uses thread-local state for evaluation, protection, contexts, stack limits and error recovery.
-2. **Independent evaluation.** The queue lock is released before R runs. Each worker runs R expressions or bytecode in private call frames. For a shared binding, it asks the session to do the lookup at a safe point. This coordinates access to mutable environment tables. It can delay a worker while the caller is busy.
-3. **Separate allocation pages.** A worker collects its own pages and stops tracing at shared objects. Shared values count as already referenced for copy-on-modify. Writes into shared environments fail. The session can collect young objects while workers run. Older generations and unaudited native writes require coordination.
+2. **Independent evaluation.** The queue lock is released before R runs. Each worker runs R expressions or bytecode in private call frames. While the session is waiting, workers can look up ordinary shared bindings directly if the value is already held alive. The session handles requests that need a new root, allocation or evaluation.
+3. **Separate allocation pages.** A worker collects its own pages and stops tracing at shared objects. Shared values count as already referenced for copy-on-modify. For a shared assignment the session takes ownership of the value and updates the binding. It can collect young objects while workers run. Older generations and unaudited native writes require coordination.
 4. **Return by adoption.** The worker traces from its result. The caller takes ownership of surviving storage, links it into R's generation lists and releases temporary roots. Pointers to returned vectors and environments stay valid. No serialization, proxy header or ALTREP view is needed for this transfer.
 
 **Choose when to read.** Functions, expressions and parallel maps use the shared heap by default. In `background(f(x))` the worker looks up both names as it evaluates the call. Use `background(f, x)` to supply the current values. Use `background(f(x), shared = FALSE)` to detach an expression from the session at submission.
@@ -295,26 +295,25 @@ Use ordinary R values as inputs and results. Unsupported captures can fail at su
 
 A direct job runs in a fresh call frame over the closure's actual environment. Workers can create active and delayed bindings locally. They reject reads of shared active bindings and unforced shared user promises. They support compact integer and double sequences, deferred numeric-to-string conversions and base attribute wrappers over supported storage. Other shared ALTREP methods require separate review.
 
-The worker executes supported bytecode for arithmetic, control flow, calls, indexing and replacement, including `<<-` within private frames. If the body contains other instructions, the worker chooses its stored R expression before executing the body. A failure never causes the body to be retried. The session defers automatic compilation while direct jobs are outstanding.
+The worker executes supported bytecode for arithmetic, control flow, calls, indexing and replacement, including `<<-`. If the body contains other instructions, the worker chooses its stored R expression before executing the body. A failure never causes the body to be retried. The session defers automatic compilation while direct jobs are outstanding.
 
-Ordinary errors and warnings run local handlers. An uncaught error runs exit actions and reaches the caller with its message and classes. Direct jobs start with `warn = 0L` and can change that option locally. Cancellation and unsupported runtime operations end evaluation directly.
-
-A snapshot job has a new mutable frame above locked captured bindings. An ordinary captured promise is reconstructed and forced privately. Both paths allow `<<-` into a worker's own enclosing frame and reject writing to shared frames.
+Direct workers can assign to ordinary bindings in shared environments, including `.GlobalEnv`. The session applies each assignment and removal separately. If two workers run `out$n <- out$n + 1L`, both can read the same old value. For independent results, give each worker a different name.
 
 ```r
 options(threads = 2L)
-counter <- 0L
-f <- background({
-    n <- 0L
-    increment <- function() n <<- n + 1L
-    increment()
-    n
+out <- new.env()
+mtlapply(1:4, function(i) {
+    out[[paste0("item", i)]] <- list(index = i, square = i^2)
+    NULL
 })
-wait(f)  # 1
-# background(counter <<- 1L) fails when evaluated
+out$item3$square  # 9
 ```
 
-For sampling and supported random draws such as `rnorm()`, call `set.seed()` inside the job. Its stream is private. For reproducible maps, seed each call to `FUN` using the input index. Load packages, change session options and set the working directory on the caller.
+An assignment can become visible before the worker finishes. Errors and cancellation leave earlier writes in place. To update a binding only after success, use `out$result <- wait(job)` in the caller. A snapshot job has a new mutable frame above locked captured bindings. It cannot write to the caller's environments.
+
+Ordinary errors and warnings run local handlers. An uncaught error runs exit actions and reaches the caller with its message and classes. Direct workers share the session's options, including `warn`. To suppress warnings from a single call, wrap it in `suppressWarnings()`. Workers can join strings with `file.path()`. Load packages and set the working directory in the session.
+
+For sampling and supported random draws such as `rnorm()`, call `set.seed()` inside the job. Its stream is private. For reproducible maps, seed each call to `FUN` using the input index.
 
 </details>
 

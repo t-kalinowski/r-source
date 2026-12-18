@@ -36,6 +36,7 @@ async function main() {
         const url = "http://127.0.0.1:" + server.address().port + "/r-source/";
         const release = "https://github.com/t-kalinowski/r-source/releases/download/native-threads-" + version;
         await page.goto(url);
+        assert.equal(await button("Copy shared binding example").count(), 1);
         await link("Try the prototype").click();
         assert.equal(page.url(), url + "#install");
         await link("Packages").click();
@@ -48,6 +49,9 @@ async function main() {
             "/tests/native-thread/integration/packages/README.md";
         assert.equal(await link("Native package examples").count(), 1);
         assert.equal(await link("Native package examples").getAttribute("href"), examples);
+        const effects = "https://github.com/t-kalinowski/r-source/blob/native-threads-" + version +
+            "/doc/native-thread-effects.md";
+        assert.equal(await link("Shared state and C calls").getAttribute("href"), effects);
         await button("macOS").click();
         await page.getByText("Use local files in Docker").click();
         await button("Copy Docker mount command").click();
@@ -93,7 +97,8 @@ async function main() {
         await page.getByText(/rig add .*r-threads-.*-amd64.deb/).waitFor();
         for (const [name, check] of [
             ["Copy background example", "stopifnot(wait(job) == 1e6, sum(x) == 1000009)"],
-            ["Copy map example", "stopifnot(identical(means, lapply(1:200, resample)))"]
+            ["Copy map example", "stopifnot(identical(means, lapply(1:200, resample)))"],
+            ["Copy shared binding example", "stopifnot(identical(out$values$x, 1:4), identical(out$read(), 2:5))"]
         ]) {
             await button(name).click();
             const code = await page.evaluate(() => navigator.clipboard.readText());
