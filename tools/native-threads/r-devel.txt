@@ -50,9 +50,10 @@ small maps went from 3 ms to 15 ms (medians of five runs after warmup).
 
 Environments have reference semantics. If out is a shared environment,
 a worker can do out$result <- list(x = x, total = sum(x)). The worker
-computes the value and the session updates that one binding. If two
-threads change the same binding, the order is up to the application.
-Some garbage collections and native calls still pause workers.
+computes the value and the session updates that one binding. A read
+racing with the assignment can see either value. If the order matters,
+it's up to the application to arrange it. Some garbage collections
+and native calls still pause workers.
 
 I tried one operation each from 200 CRAN packages on Ubuntu x86-64
 using the same binaries as stock R. All 200 matched stock R in an
@@ -68,9 +69,10 @@ Six rlang predicates just needed a registration table. For
 matrixStats::rowMedians() and colMedians() I also had to change how
 the C code reads shared inputs.
 
-The backend requires Linux with glibc. There are Ubuntu packages and
-Docker images for Linux and macOS. Please try this experimental build
-in a fresh session with data you can recreate.
+The backend requires Linux with glibc. On Ubuntu 24.04 you can install
+the fork alongside stock R with apt or rig. On macOS you can run the
+Linux build in Docker Desktop. Please try it in a fresh session with
+data you can recreate.
 
 Downloads, examples and measurements
 https://t-kalinowski.github.io/r-source/
