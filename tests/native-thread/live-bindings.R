@@ -105,6 +105,36 @@ for (fn in list(revise, compiler::cmpfun(revise))) {
               identical(target$second(), expected[[1L]]))
 }
 
+# Publishing a frame can happen inside the evaluation of its own default
+# argument. Complete the original promise, or leave it restartable if
+# that evaluation is interrupted.
+escape <- function(e, x = {
+    e$frame <- environment()
+    if (action == "error") stop("interrupted default")
+    if (action == "wait") repeat {}
+    list(answer = rep(42L, 4096L))
+}) {
+    x
+    TRUE
+}
+for (fn in list(escape, compiler::cmpfun(escape))) {
+    for (action in c("finish", "error", "wait")) {
+        e <- new.env()
+        job <- background(fn, e)
+        if (action == "wait") {
+            while (!exists("frame", e, inherits = FALSE) && !resolved(job)) thread_poll()
+            stopifnot(cancel(job))
+        }
+        value <- tryCatch(wait(job), error = identity)
+        if (action == "finish") stopifnot(isTRUE(value))
+        if (action == "error") stopifnot(identical(conditionMessage(value), "interrupted default"))
+        if (action == "wait") stopifnot(inherits(value, "thread_cancelled"))
+        action <- "finish"
+        invisible(gc())
+        stopifnot(identical(suppressWarnings(e$frame$x), list(answer = rep(42L, 4096L))))
+    }
+}
+
 # Replacing a binding must not invoke its earlier value.
 called <- FALSE
 delayedAssign("late", { called <<- TRUE; 1L }, assign.env = target)

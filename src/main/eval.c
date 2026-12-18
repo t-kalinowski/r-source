@@ -975,6 +975,16 @@ static void forcePromise(SEXP e)
 	PUSH_PENDING_PROMISE(e, &prstack);
 
 	SEXP val = eval(PRCODE(e), PRENV(e));
+#ifdef R_LIVE_HEAP
+        if (R_LIVE_FOREIGN(e)) {
+            /* The default argument published the frame containing it. */
+            R_live->job->value = val;
+            R_live_lookup(e, R_DotsSymbol, LIVE_PROMISE_RESULT);
+            POP_PENDING_PROMISE(&prstack);
+            UNPROTECT(1);
+            return;
+        }
+#endif
 	SET_PRVALUE(e, val);
 	ENSURE_NAMEDMAX(val);
 
@@ -2204,6 +2214,9 @@ static R_INLINE void cleanupEnvVector(SEXP v)
 
 static R_INLINE void R_CleanupEnvir(SEXP rho, SEXP val)
 {
+#ifdef R_LIVE_HEAP
+    if (R_LIVE_FOREIGN(rho)) return;
+#endif
     if (val != rho) {
 	/* release the bindings and promises in rho if rho is no
 	   longer accessible from R */

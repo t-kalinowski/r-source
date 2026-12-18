@@ -15,7 +15,7 @@ typedef enum {
     LIVE_OPTION, LIVE_ATTRIBUTE_CELLS, LIVE_SAME_POINTER, LIVE_COLLATION,
     LIVE_COMPARE_LANGUAGE, LIVE_DEPARSE_OP, LIVE_CHECK_COLON, LIVE_LAPACK,
     LIVE_EXPAND_PATH, LIVE_EXTERNAL, LIVE_EXTERNAL2, LIVE_DEFINE, LIVE_SET,
-    LIVE_REMOVE
+    LIVE_REMOVE, LIVE_PROMISE_RESULT
 } RLiveLookup;
 
 #ifdef R_LIVE_OWNER
@@ -35,7 +35,7 @@ attribute_hidden void R_live_share(RLiveJob *);
 
 struct RLiveJob {
     void *task;
-    SEXP call, box, result, parent_box, dots;
+    SEXP call, box, result, parent_box, dots, forcing;
     Rboolean visible, failed, has_warnings;
     RLiveHeap *heap;
     RLiveInterpreter *interpreter; /* inspect only while parked */

@@ -1217,6 +1217,13 @@ attribute_hidden void R_live_resolve(void *data)
         live_assign(job);
         return;
     }
+    if (job->mode == LIVE_PROMISE_RESULT) {
+        R_live_share(job);
+        SET_PRVALUE(job->env, job->value);
+        SET_PRSEEN(job->env, 0);
+        SET_PRENV(job->env, R_NilValue);
+        return;
+    }
     if (job->mode == LIVE_NATIVE || job->mode == LIVE_EXTERNAL ||
         job->mode == LIVE_EXTERNAL2) {
         R_live_authorize_call(job);

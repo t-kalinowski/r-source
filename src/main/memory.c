@@ -1485,6 +1485,7 @@ attribute_hidden void R_live_mark_job(RLiveJob *job, SEXP *list, int joint)
     ForwardThreadRoot(job->box, list);
     ForwardThreadRoot(job->parent_box, list);
     ForwardThreadRoot(job->dots, list);
+    ForwardThreadRoot(job->forcing, list);
     if (joint && job->heap) live_mark_parked(job, list);
     if (job->count) {
         if (!joint)
@@ -1550,6 +1551,17 @@ attribute_hidden void R_live_share(RLiveJob *job)
     h->used = 0;
     if (R_VSize < R_SmallVallocSize + R_LargeVallocSize)
         R_VSize = R_SmallVallocSize + R_LargeVallocSize;
+
+    /* A default argument may publish its own frame. The session needs
+       to know which evaluations it must unwind if the worker exits. */
+    PROTECT(job->value);
+    for (RPRSTACK *p = job->interpreter->context->pending; p; p = p->next) {
+        if (live_contains(h, p->promise)) continue;
+        SEXP q = job->forcing;
+        while (q != R_NilValue && CAR(q) != p->promise) q = CDR(q);
+        if (q == R_NilValue) job->forcing = CONS(p->promise, job->forcing);
+    }
+    UNPROTECT(1);
 }
 
 /* Only the session touches its generation lists. No object or vector
@@ -1558,6 +1570,9 @@ attribute_hidden void R_live_adopt(RLiveJob *job, SEXP result)
 {
     RLiveHeap *h = job->heap;
     if (!h) return;
+    for (SEXP p = job->forcing; p != R_NilValue; p = CDR(p))
+        if (PRSEEN(CAR(p)) == 1) SET_PRSEEN(CAR(p), 2);
+    job->forcing = R_NilValue;
     live_peak(job);
     if (result && !live_contains(h, result)) result = NULL;
     for (int i = 0; i < NUM_NODE_CLASSES; i++) {

@@ -730,7 +730,8 @@ attribute_hidden void R_live_service(void)
             job->failure = "session could not resolve";
         /* The producer may still hold individual nodes of a published
            graph even after a subsequent write removes the binding. */
-        if (job->mode == LIVE_DEFINE || job->mode == LIVE_SET)
+        if (job->mode == LIVE_DEFINE || job->mode == LIVE_SET ||
+            job->mode == LIVE_PROMISE_RESULT)
             joint_required = 1;
         finish_request(job);
     }
@@ -1620,6 +1621,7 @@ static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, RTMap *map)
     job->task = task;
     job->call = call;
     job->box = box;
+    job->forcing = R_NilValue;
     job->dots = map ? map->dots : NULL;
     job->expressions = R_Expressions;
     job->partial_args = R_warn_partial_match_args;
