@@ -49,6 +49,7 @@ async function main() {
             await page.goto(url);
             await page.reload();
             await page.getByRole("heading", {name: "Native threads in R", exact: true}).waitFor();
+            await page.getByRole("link", {name: "R 4.6.2 / Runtime guide", exact: true}).waitFor();
             assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
             await screenshot("guide-" + width);
             await visible(/reads x when g/);
@@ -128,10 +129,15 @@ async function main() {
             await visible("Four idle");
             await page.getByText("Scheduling and data movement", {exact: true}).click();
             await visible(/32,000,048/);
+            await page.getByText("Local writes and shared bindings", {exact: true}).click();
+            await visible("out$item3$square");
             await page.getByText("Packages, classes and native calls", {exact: true}).click();
             await page.getByText("Sys.time()", {exact: true}).waitFor();
             await page.getByText("Shiny and Plumber", {exact: true}).click();
             await visible(/ExtendedTask/);
+            assert.deepEqual(await page.locator("pre:visible").evaluateAll(examples =>
+                examples.filter(e => e.scrollWidth > e.clientWidth).map(e => e.innerText)), [],
+                "Code examples should be readable without horizontal scrolling at " + width + "px");
             assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
         }
         await page.setViewportSize({width: 1350, height: 920});

@@ -7,7 +7,7 @@ description: An interactive guide to the experimental Linux native-thread implem
 <a href="#overview" class="skip">Skip to content</a>
 <header class="top">
   <div class="wrap mast">
-    <a href="#overview" class="brand" aria-label="R runtime guide, top">
+    <a href="#overview" class="brand">
       <svg width="42" height="34" viewBox="0 0 42 34" aria-hidden="true">
         <g fill="none" stroke="currentColor" stroke-width="2.9" stroke-linecap="round">
           <path d="M3 17H39"/><path d="M3 6H12C21 6 21 28 30 28H39"/>
@@ -203,7 +203,10 @@ Use `mtlapply(X, FUN, ...)` for independent calls. In parallel it schedules up t
 
 ```r
 options(threads = 4L)
-mtlapply(1:8, function(i) sum(sqrt(seq_len(i * 100000L))))
+mtlapply(1:8, function(i) {
+    x <- seq_len(i * 100000L)
+    sum(sqrt(x))
+})
 ```
 
 Use `background()` for a single task. `resolved(f)` counts success, failure and cancellation as complete. `wait(f)` returns the cached value or signals an error. The first wait also delivers unhandled warnings. `wait_any(list(a, b))` returns the index of the earliest completion. Remove handled futures before calling it again. `cancel(f)` requests cooperative cancellation.
@@ -303,7 +306,10 @@ Direct workers can assign to ordinary bindings in shared environments, including
 options(threads = 2L)
 out <- new.env()
 mtlapply(1:4, function(i) {
-    out[[paste0("item", i)]] <- list(index = i, square = i^2)
+    key <- paste0("item", i)
+    out[[key]] <- list(
+        index = i, square = i^2
+    )
     NULL
 })
 out$item3$square  # 9
@@ -337,7 +343,9 @@ The experimental forks let a Shiny `ExtendedTask` or a Plumber handler return a 
 
 ```r
 square <- function(n) n * n
-task <- shiny::ExtendedTask$new(function(n) background(square, n))
+task <- shiny::ExtendedTask$new(
+    function(n) background(square, n)
+)
 
 api <- plumber::pr() |>
     plumber::pr_get("/square", function(n) {
