@@ -7,7 +7,7 @@ from pathlib import Path
 from statistics import median
 
 PROJECT = Path(__file__).resolve().parent
-RUN = "2026-12-16-c084f8b954"
+RUN = "2026-12-18-e4b7e5921b"
 EVIDENCE = PROJECT.parents[1] / "tests/native-thread/evidence" / RUN
 
 

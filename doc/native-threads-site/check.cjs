@@ -60,7 +60,7 @@ async function main() {
         assert.ok(mount.includes("-w /work r-threads:" + version));
         await button("Ubuntu 24.04").click();
         assert.equal(await button("Copy Docker mount command").count(), 0);
-        await page.getByText("Time both maps on your computer").click();
+        await page.getByText("Run these timings on your computer").click();
         await page.getByText("Install with rig", { exact: true }).click();
 
         for (const width of [1440, 820, 390, 320]) {
@@ -109,6 +109,7 @@ async function main() {
         const output = run(await readFile(await (await download).path()));
         assert.match(output, /lapply\s+mtlapply/);
         assert.match(output, /Compiled loops/);
+        assert.match(output, /Free variable/);
         assert.match(output, /Small maps/);
         await link("Interactive guide").click();
         await page.getByRole("heading", { name: "When does R look up x?" }).waitFor();

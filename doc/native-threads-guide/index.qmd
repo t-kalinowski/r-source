@@ -218,7 +218,7 @@ In the snapshot path all captured futures are prerequisites, even in an unused b
 ```{=html}
 <section id="performance" class="chapter">
   <h2><span class="idx">04</span> What do extra workers buy?</h2>
-  <p class="intro">On a six-core machine, four workers cut a compiled R loop from 67 to 18 ms. Tiny maps took longer in parallel. Compare the same work on stock R 4.6.2 and the shared heap.</p>
+  <p class="intro">On a six-core machine, four workers cut the time for 24 compiled R loops from 66 to 28 ms. Tiny maps took longer in parallel. Compare the same work on stock R 4.6.2 and the shared heap.</p>
   <div class="results">
     <div class="sched-controls">
       <div class="switch" role="group" aria-label="Benchmark workload" data-controls="workload">

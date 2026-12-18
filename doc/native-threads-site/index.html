@@ -192,13 +192,14 @@ now      2    3    4    5</pre>
         <caption>Median elapsed time</caption>
         <thead><tr><th scope="col">Workload</th><th scope="col">Stock R</th><th scope="col">4 workers</th></tr></thead>
         <tbody>
-          <tr><th scope="row">24 loops of 131,072 additions</th><td>67 ms</td><td>18 ms</td></tr>
-          <tr><th scope="row">40 maps of 200 increments</th><td>3 ms</td><td>14 ms</td></tr>
+          <tr><th scope="row">24 loops of 131,072 additions</th><td>66 ms</td><td>28 ms</td></tr>
+          <tr><th scope="row">Same loops with a free variable</th><td>245 ms</td><td>122 ms</td></tr>
+          <tr><th scope="row">40 maps of 200 increments</th><td>3 ms</td><td>15 ms</td></tr>
         </tbody>
       </table>
-      <p class="fine">Five runs after warmup on a six-core Intel i7-8700K running Ubuntu 24.04. Stock R 4.6.2 used <code>lapply()</code>. The <a href="https://github.com/t-kalinowski/r-source/tree/native-threads-@VERSION@/tests/native-thread/evidence/2026-12-16-c084f8b954">benchmark build</a> used <code>mtlapply()</code> with the same byte-compiled functions.</p>
+      <p class="fine">Five runs after warmup on a six-core Intel i7-8700K running Ubuntu 24.04. Stock R 4.6.2 used <code>lapply()</code>. The <a href="https://github.com/t-kalinowski/r-source/tree/native-threads-@VERSION@/tests/native-thread/evidence/2026-12-18-e4b7e5921b">benchmark build</a> used <code>mtlapply()</code> with the same byte-compiled functions.</p>
       <details>
-        <summary>Time both maps on your computer</summary>
+        <summary>Run these timings on your computer</summary>
         <p><a href="compare.R" download>Download compare.R</a> and run it from the download directory. It checks the answers and times both <code>lapply()</code> and <code>mtlapply()</code> in the fork. The table above uses a separate stock R build for its serial column.</p>
         <div class="snippet">
           <div class="row"><span>Terminal</span><button aria-label="Copy timing command">Copy</button></div>

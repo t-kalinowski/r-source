@@ -1,11 +1,8 @@
 # Validation and measurements
 
-This is a development snapshot of the Linux/glibc native-thread backend, not a
-claim that arbitrary R code or native packages are safe on workers. The branch
-starts at the unmodified R 4.6.2 release, Git commit
+This page records tests of the Linux/glibc native-thread prototype.
+The branch starts at the unmodified R 4.6.2 release, Git commit
 `e85781e32cde2aa7021b921ee183972bd7988448` (SVN revision 90785).
-[CRAN lists R 4.6.2 as the latest stable release](https://cran.r-project.org/sources.html)
-as of 2026-12-15.
 
 For the Ubuntu 24.04 x86-64 distribution, see the
 [200-package comparison](../tests/native-thread/compatibility/README.md).
@@ -16,12 +13,19 @@ include versions and worker errors.
 ## Direct workers
 
 The [interactive guide](native-threads-guide/README.md) uses the
-[matched direct measurements](../tests/native-thread/evidence/2026-12-16-c084f8b954/README.md)
-at `c084f8b954`. The 113 native-thread checks passed at this revision.
-At four workers, a compiled loop over supplied arguments took 18 ms
-versus 67 ms for stock R. Forty tiny maps took 14 ms versus 3 ms.
-Serial arithmetic was about 4% slower than stock with or without an
-idle pool. The other serial timings varied by workload.
+[matched measurements](../tests/native-thread/evidence/2026-12-18-e4b7e5921b/README.md)
+at `e4b7e5921b`. All 160 native-thread checks passed in a minimal
+build, with the undefined behavior sanitizer and with the installed
+Ubuntu x86-64 package. The package preserved the names and symbol
+types of all 1,256 exports in the stock `libR` comparison.
+
+On six physical cores, 24 compiled loops over supplied arguments took
+28 ms with four workers versus 66 ms with stock R. Looking up a free
+variable on each iteration took 122 ms versus 245 ms. The corresponding
+futures recorded one additional lookup per addition. Allocating and
+indexing lists took 70 ms in both builds. Forty tiny maps took 15 ms
+versus 3 ms. Serial arithmetic took about 4% longer with or without an
+idle pool. See the raw data for the other workloads and sample ranges.
 
 Targeted direct runs under Helgrind and Memcheck covered shared
 lookups, collection and transfer, namespace loading, class dispatch

@@ -19,7 +19,7 @@ Run from the source root with Quarto and Python 3.9 or newer.
 quarto render doc/native-threads-guide
 ```
 
-The pre-render script reads the [matched stock and candidate measurements](../../tests/native-thread/evidence/2026-12-16-c084f8b954/README.md).
+The pre-render script reads the [matched stock and candidate measurements](../../tests/native-thread/evidence/2026-12-18-e4b7e5921b/README.md).
 Keep that directory when moving the project. To use a new run, change
 `RUN` in `prepare.py` after recording the serial summary and raw CSVs.
 Rendering checks the serial medians and computes the parallel medians,

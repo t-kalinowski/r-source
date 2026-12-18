@@ -44,8 +44,9 @@ it as shared. Even if I change x before the worker starts, wait()
 returns the original sum.
 
 On a six-core Linux machine, 24 byte-compiled loops of 131,072 additions
-took 67 ms with stock lapply() and 18 ms with four workers. Forty small
-maps went from 3 ms to 14 ms (medians of five runs after warmup).
+took 66 ms with stock lapply() and 28 ms with four workers. Looking
+up a free variable on every addition took 245 ms and 122 ms. Forty
+small maps went from 3 ms to 15 ms (medians of five runs after warmup).
 
 Environments have reference semantics. If out is a shared environment,
 a worker can do out$result <- list(x = x, total = sum(x)). The worker

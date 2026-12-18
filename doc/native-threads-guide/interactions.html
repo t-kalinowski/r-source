@@ -301,7 +301,8 @@ function performanceChart() {
             " ms during GC. Ordinary worker collections run independently.";
     } else if (jobs) {
         $("finding").textContent = "At four workers the 24 jobs made " + fmt(four.requests) +
-            " requests to the session. Across jobs, those requests took " + fmt(four.request_ms) +
+            " requests for shared state. While the session waits, workers can read bindings directly. " +
+            "Across jobs, those requests took " + fmt(four.request_ms) +
             " ms and " + fmt(four.collections) + " private collections took " + fmt(four.collection_ms) +
             " ms. These times can overlap.";
     } else if (best > 1) {

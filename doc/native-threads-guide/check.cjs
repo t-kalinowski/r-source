@@ -107,7 +107,8 @@ async function main() {
             await click("Lexical lookup");
             await visible(/free variable/);
             await click("24 futures");
-            await visible(/3,120 requests/);
+            await visible(/3,145,776 requests/);
+            await visible(/workers can read bindings directly/);
             await screenshot("lookup-" + width);
             await click("Allocation");
             await page.getByText("CPU time and sample ranges", {exact: true}).click();
@@ -117,7 +118,7 @@ async function main() {
             await visible(/40 maps of 200/);
             await click("Explicit GC");
             await visible(/full collection/);
-            await visible(/13.2 ms/);
+            await visible(/held them for 13 ms/);
             await click("R loops");
             await visible(/process CPU time/);
             await page.getByText("CPU time and sample ranges", {exact: true}).click();
@@ -174,9 +175,9 @@ async function main() {
         await click("Save benchmark medians as CSV");
         const csv = await readFile(await (await saved).path(), "utf8");
         assert.equal(csv.trim().split("\n").length, 70);
-        assert.match(csv, /map_argument,0,24,67,1\.000000,/);
-        assert.match(csv, /jobs_lexical,4,24,63,3\.873016,/);
-        assert.match(csv, /map_tiny,8,40,38,0\.078947,/);
+        assert.match(csv, /map_argument,0,24,66,1\.000000,/);
+        assert.match(csv, /jobs_lexical,4,24,121,2\.024793,/);
+        assert.match(csv, /map_tiny,8,40,43,0\.069767,/);
         assert.match(csv, /peak_job_bytes,adopted_bytes/);
         assert.deepEqual(errors, []);
         console.log("Offline guide passed at four widths. No script errors or network requests.");
