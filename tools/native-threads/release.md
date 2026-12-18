@@ -2,7 +2,7 @@ This experimental fork of R 4.6.2 runs R functions on native threads in one proc
 
 [Examples and interactive guide](https://t-kalinowski.github.io/r-source/) · [Package compatibility](https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/tests/native-thread/compatibility/README.md) · [Build from source](https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/doc/native-threads.md#build)
 
-| Processor    | Ubuntu 24.04                                                                                                                   | Docker on macOS or Linux                                                                                                             |
+| Processor    | Ubuntu 24.04                                                                                                                   | Linux container image                                                                                                                |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
 | Intel or AMD | [amd64.deb](https://github.com/t-kalinowski/r-source/releases/download/native-threads-@VERSION@/r-threads-@VERSION@-amd64.deb) | [amd64.tar.gz](https://github.com/t-kalinowski/r-source/releases/download/native-threads-@VERSION@/r-threads-@VERSION@-amd64.tar.gz) |
 | 64-bit Arm   | [arm64.deb](https://github.com/t-kalinowski/r-source/releases/download/native-threads-@VERSION@/r-threads-@VERSION@-arm64.deb) | [arm64.tar.gz](https://github.com/t-kalinowski/r-source/releases/download/native-threads-@VERSION@/r-threads-@VERSION@-arm64.tar.gz) |
@@ -23,19 +23,28 @@ sudo rig add --without-pak "https://github.com/t-kalinowski/r-source/releases/do
 R-4.6.2-threads --vanilla
 ```
 
-## macOS and other Linux systems
+## Docker on macOS, Windows x64 and Linux
 
-The backend requires Linux with glibc. Download the Docker image (`.tar.gz`) for your processor. Choose `arm64` on Apple silicon or `amd64` on an Intel Mac. With Docker running, load the downloaded file. For example, on Apple silicon run
+The backend requires Linux with glibc. On macOS and Windows, start Docker Desktop with Linux containers. Download the image for your processor and open a terminal in the download folder.
+
+On Apple silicon or ARM64 Linux, run
 
 ```sh
 docker load -i r-threads-@VERSION@-arm64.tar.gz
 docker run --rm -it r-threads:@VERSION@
 ```
 
-To use your own files, open a terminal in the folder containing them and mount it read-only. Docker starts R in that folder. The container uses Linux packages and discards changes when you quit.
+On Windows x64, run these commands in PowerShell. They also work in Terminal on an Intel Mac or x86-64 Linux.
+
+```powershell
+docker load -i r-threads-@VERSION@-amd64.tar.gz
+docker run --rm -it r-threads:@VERSION@
+```
+
+To use your own files, open Terminal or PowerShell in the folder containing them and mount it read-only. Docker starts R in that folder. The container uses Linux packages and discards changes when you quit.
 
 ```sh
-docker run --rm -it -v "$PWD:/work:ro" -w /work r-threads:@VERSION@
+docker run --rm -it -v "${PWD}:/work:ro" -w /work r-threads:@VERSION@
 ```
 
 ## In the R console

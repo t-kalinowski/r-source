@@ -62,7 +62,7 @@
     <div>
       <p class="label">01 <span>/</span> Install</p>
       <h2>Try it locally</h2>
-      <p>The thread backend needs Linux with glibc. On a Mac it runs inside Docker. Both builds include R’s base and recommended packages and help.</p>
+      <p>The thread backend needs Linux with glibc. On macOS and Windows it runs in Docker Desktop. The downloads include R’s base and recommended packages and help.</p>
       <p>Start a fresh session and use data you can recreate. The prototype may crash or return incorrect results.</p>
       <div class="links">
         <a id="release" href="https://github.com/t-kalinowski/r-source/releases/tag/native-threads-@VERSION@">All downloads</a>
@@ -73,7 +73,7 @@
     <div class="setup">
       <div class="row">
         <div class="choices" role="group" aria-label="Operating system" id="platform">
-          <button aria-pressed="true">Ubuntu 24.04</button><button>macOS</button><button>Other Linux</button>
+          <button aria-pressed="true">Ubuntu 24.04</button><button>macOS</button><button>Windows</button><button>Other Linux</button>
         </div>
         <select aria-label="Processor" id="processor"></select>
       </div>
@@ -97,10 +97,9 @@
           <p>Open a terminal in a folder with your script and data. After loading the image, start R with that folder mounted read-only. Run <code>source("analysis.R")</code> with your script’s filename.</p>
           <div class="snippet">
             <div class="row"><span>Terminal</span><button aria-label="Copy Docker mount command">Copy</button></div>
-            <pre><code>docker run --rm -it -v "$PWD:/work:ro" \
-  -w /work r-threads:@VERSION@</code></pre>
+            <pre><code id="mount-command"></code></pre>
           </div>
-          <p>Use Linux packages inside the container. It can’t load macOS package binaries. Files saved inside the container disappear when you quit.</p>
+          <p>Use Linux packages inside the container. It can’t load macOS or Windows package binaries. Files saved inside the container disappear when you quit.</p>
         </details>
         <details>
           <summary>How do I remove it?</summary>

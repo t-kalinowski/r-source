@@ -73,11 +73,21 @@ async function main() {
             "/doc/native-thread-effects.md";
         assert.equal(await link("Shared state and C calls").getAttribute("href"), effects);
         await button("macOS").click();
+        assert.equal(await page.getByLabel("Processor").inputValue(), "arm64");
+        assert.equal(await link("Download r-threads-" + version + "-arm64.tar.gz").count(), 1);
+        assert.equal(await button("Windows").count(), 1);
         await page.getByText("Use local files in Docker").click();
         await button("Copy Docker mount command").click();
         const mount = await page.evaluate(() => navigator.clipboard.readText());
-        assert.ok(mount.includes('-v "$PWD:/work:ro"'));
+        assert.ok(mount.includes('-v "${PWD}:/work:ro"'));
         assert.ok(mount.includes("-w /work r-threads:" + version));
+        await button("Windows").click();
+        assert.equal(await page.getByLabel("Processor").inputValue(), "amd64");
+        assert.equal(await page.getByLabel("Processor").getByRole("option").count(), 1);
+        await page.getByText(/PowerShell.*Linux containers/).waitFor();
+        await button("Copy Docker mount command").click();
+        assert.equal(await page.evaluate(() => navigator.clipboard.readText()), mount);
+        assert.equal(mount.split("\n").length, 1);
         await button("Ubuntu 24.04").click();
         assert.equal(await button("Copy Docker mount command").count(), 0);
         await page.getByText("Run these timings on your computer").click();
@@ -97,10 +107,11 @@ async function main() {
             for (const [platform, arch, format] of [
                 ["Ubuntu 24.04", "amd64", "deb"], ["Ubuntu 24.04", "arm64", "deb"],
                 ["macOS", "arm64", "tar.gz"], ["macOS", "amd64", "tar.gz"],
+                ["Windows", "amd64", "tar.gz"],
                 ["Other Linux", "amd64", "tar.gz"], ["Other Linux", "arm64", "tar.gz"]
             ]) {
                 await button(platform).click();
-                await page.getByLabel("Processor").selectOption(arch);
+                if (platform !== "Windows") await page.getByLabel("Processor").selectOption(arch);
                 const file = "r-threads-" + version + "-" + arch + "." + format;
                 const download = await link("Download " + file).getAttribute("href");
                 assert.equal(download, release + "/" + file);
@@ -113,6 +124,10 @@ async function main() {
                     lines.filter(el => el.scrollWidth > el.clientWidth).map(el => el.innerText)), []);
             }
         }
+        await button("Windows").click();
+        await button("Copy timing command").click();
+        assert.equal(await page.evaluate(() => navigator.clipboard.readText()),
+            'docker run --rm -v "${PWD}:/work:ro" -w /work r-threads:' + version + ' Rscript --vanilla compare.R');
         await button("Ubuntu 24.04").click();
         await page.getByText(/rig add .*r-threads-.*-amd64.deb/).waitFor();
         for (const [name, check] of [

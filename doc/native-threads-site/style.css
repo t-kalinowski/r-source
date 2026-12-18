@@ -58,6 +58,7 @@ button, select { font: inherit; cursor: pointer; background: none; color: inheri
 .choices [aria-pressed=true] { background: white; color: var(--ink); box-shadow: 0 1px 4px #123f4b26 }
 .worker-label { font-size: 14px; color: var(--muted) }
 select { border: 1px solid #b5c5c3; color: var(--ink); background: white }
+select:disabled { appearance: none; cursor: default }
 figure { padding: 0 4px }
 figure code { font-size: 16px; font-weight: 600; color: var(--ink) }
 #workers button { min-width: 36px; font: 600 15px/1.4 var(--mono); padding: 5px }
@@ -152,7 +153,7 @@ footer { padding: 22px 0 34px }
   .setup { padding: 14px }
   .setup > .row { gap: 12px }
   .choices button { padding: 8px 7px; font-size: 12px }
-  #platform { width: 100% }
+  #platform { width: 100%; display: grid; grid-template-columns: 1fr 1fr }
   #platform button { flex: 1 1 auto; padding-inline: 1px }
   .download { margin-top: 14px; font-size: 15px; display: block }
   pre, .snippet .row { padding: 12px }

@@ -70,9 +70,9 @@ matrixStats::rowMedians() and colMedians() I also had to change how
 the C code reads shared inputs.
 
 The backend requires Linux with glibc. On Ubuntu 24.04 you can install
-the fork alongside stock R with apt or rig. On macOS you can run the
-Linux build in Docker Desktop. Please try it in a fresh session with
-data you can recreate.
+the fork alongside stock R with apt or rig. On macOS and Windows x64,
+you can run the Linux build in Docker Desktop. Please try it in a fresh
+session with data you can recreate.
 
 Downloads, examples and measurements
 https://t-kalinowski.github.io/r-source/
