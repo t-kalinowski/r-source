@@ -68,13 +68,18 @@ callbacks <- function() {
 }
 stopifnot(identical(wait(background(callbacks())), callbacks()))
 
-# A callback cannot change captured state or use a forbidden primitive.
-for (fn in list(function(x) { offset <<- x; x },
-                function(x) { options(digits = 1L); x })) {
-    problem <- tryCatch(wait(background(stats::optimize(fn, 1:2))), error = identity)
-    stopifnot(inherits(problem, "thread_error"))
+# A direct callback can rebind a captured symbol. An isolated callback
+# cannot change the caller's binding. Neither can change session options.
+fn <- function(x) { offset <<- 42L; x }
+result <- tryCatch(wait(background(stats::optimize(fn, 1:2))), error = identity)
+if (isTRUE(getOption("threads.direct", TRUE))) {
+    stopifnot(is.numeric(result$minimum), identical(offset, 42L))
+} else {
+    stopifnot(inherits(result, "thread_error"), identical(offset, c(x = 2, y = -1)))
 }
-stopifnot(identical(offset, c(x = 2, y = -1)))
+fn <- function(x) { options(digits = 1L); x }
+problem <- tryCatch(wait(background(stats::optimize(fn, 1:2))), error = identity)
+stopifnot(inherits(problem, "thread_error"))
 stochastic <- function() stats::optim(c(1, 2), sum, method = "SANN",
                                      control = list(maxit = 5L))
 problem <- tryCatch(wait(background(stochastic())), error = identity)
