@@ -229,10 +229,10 @@ now      2    3    4    5</pre>
           <tr><th scope="row">In the session, after <code>wait()</code> returned</th><td>200 / 200</td></tr>
           <tr><th scope="row">During a job, package already loaded</th><td>199 / 200</td></tr>
           <tr><th scope="row">During a job, first loading the package</th><td>198 / 200</td></tr>
-          <tr><th scope="row">Inside a worker, package already loaded</th><td>27 / 200</td></tr>
+          <tr><th scope="row">Inside a worker, package already loaded</th><td>31 / 200</td></tr>
         </tbody>
       </table>
-      <p class="fine">The other 173 worker calls raised a <code>thread_error</code>. Workers restrict native calls, access to unforced promises and changes to session settings. Each match covers only the operation tested.</p>
+      <p class="fine">The other 169 worker calls raised a <code>thread_error</code>. Of those, 81 reached a native routine without a matching worker registration. Each match covers only the operation tested.</p>
       <details>
         <summary>Which calls need extra care?</summary>
         <p>Load <code>renv</code> before starting jobs. That let us run <code>renv::dependencies()</code> while a job ran. Loading the package during a job failed because it tried to change the locale.</p>

@@ -55,13 +55,17 @@ Some garbage collections and native calls still pause workers.
 
 I tried one operation each from 200 CRAN packages on Ubuntu x86-64
 using the same binaries as stock R. All 200 matched stock R in an
-idle session. Only 27 worked inside a worker. For 81, the first
-obstacle was a native routine without a worker registration.
+idle session and after wait(). During a job, two packages ran into
+restrictions on changing the locale. Inside a worker, 31 operations
+matched stock R. For 81, the first obstacle was a native routine
+without a worker registration.
 
-Package authors can opt in individual reentrant routines. I tried
-two local patches built with stock R. Six rlang predicates just
-needed a registration table. For matrixStats::rowMedians() and
-colMedians() I also had to change how the C code reads shared inputs.
+Package authors can opt in individual reentrant routines. A subset
+of the C API, including R_getVar() and Rf_defineVar(), works in the
+calling interpreter. I tried two local patches built with stock R.
+Six rlang predicates just needed a registration table. For
+matrixStats::rowMedians() and colMedians() I also had to change how
+the C code reads shared inputs.
 
 The backend requires Linux with glibc. There are Ubuntu packages and
 Docker images for Linux and macOS. Please try this experimental build

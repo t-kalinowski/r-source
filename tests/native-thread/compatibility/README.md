@@ -1,6 +1,6 @@
 # Testing the fork with 200 CRAN packages
 
-On 17 December 2026, all 200 packages attached to the idle fork and returned
+On 18 December 2026, all 200 packages attached to the idle fork and returned
 the same result as stock R 4.6.2 for one operation each. The two interpreters
 used the same read-only package library. No package needed recompilation.
 
@@ -15,8 +15,8 @@ or compatibility on another platform.
 
 Each row used 200 fresh `Rscript --vanilla` sessions. A match means the
 uncompressed R serialization of the selected result was byte-for-byte
-identical to the stock result. The final build reproduced all 1,024 serialized
-results from two earlier runs.
+identical to the stock result. All 1,024 serializations common to versions
+0.1.0 and 0.1.1 were identical.
 
 | Scenario | Attached | Matched stock |
 | --- | ---: | ---: |
@@ -25,7 +25,7 @@ results from two earlier runs.
 | `postjoin` · Fork after a job finished and `wait()` returned | 200 | 200 |
 | `preload` · Attach first, then call from the session while a job runs | 200 | 199 |
 | `active` · Attach and call from the session while a job runs | 199 | 198 |
-| `worker` · Attach in the session, then call on a direct worker | 200 | 27 |
+| `worker` · Attach in the session, then call on a direct worker | 200 | 31 |
 
 Two caller operations tried to change the process locale during a job.
 
@@ -39,20 +39,30 @@ cancelled the job, waited for it, and verified both operations then worked.
 Attaching future masks `base::cancel` and `base::resolved`, and promises masks
 `base::then`. Qualify these names when calling the fork's functions.
 
-The direct worker attempted each selected expression once after caller-side
-attachment. Of the 173 expressions that raised `thread_error`, 81 stopped at a
-native call without a matching shared routine registration. Other errors
-included access to unforced promises and attempts to change session options.
-The results record the first error for each expression. These outcomes
-describe the particular expressions. See [worker restrictions](../../../doc/native-threads.md).
+Four more worker calls matched stock than in 0.1.0. The withr and askpass
+examples changed session options, globals wrote to a shared environment,
+and jquerylib used `file.path()`. The askpass example used a mock callback.
+Another 14 expressions reached a different first error. Repeating each of
+these 18 operations in a fresh session reproduced its outcome.
+
+| First worker restriction | Expressions |
+| --- | ---: |
+| Native call without matching registration for direct workers | 81 |
+| Unsupported operation, including `file.exists()` and `Sys.getenv()` | 67 |
+| Unforced shared promise | 11 |
+| Attempt to load a namespace | 7 |
+| Write to a compact sequence | 2 |
+| Access to the session's random seed | 1 |
+
+These 169 errors apply to the selected expressions. Other operations in
+the same package can take different paths. See the [worker restrictions](../../../doc/native-threads.md)
+and [examples for package authors](../integration/packages/README.md).
 
 ## Binary checks
 
 We compared [Posit's stock R 4.6.2](https://cdn.posit.co/r/ubuntu-2404/pkgs/r-4.6.2_1_amd64.deb)
-with the final `r-threads:0.1.0` image (`e009aabd3c7e`). The final build
-used `88ea74c8e9` plus the S3 registration of `print.thread_future`
-and a help entry for `.thread_eval`. The two earlier runs used the build
-before those changes (`38d5f525d5b5`).
+with the `r-threads:0.1.1` image (`f3457a12c726`) built at `e4b7e5921b`.
+The earlier comparison used the `r-threads:0.1.0` image (`e009aabd3c7e`).
 
 Stock R installed
 240 [Posit Package Manager binaries](https://packagemanager.posit.co/cran/__linux__/noble/2026-12-16/src/contrib/PACKAGES.gz)
@@ -93,7 +103,7 @@ only approximate use.
 ## Reproduce
 
 Use x86-64 Linux with Docker, Bash, Python 3.11 or later, curl, dpkg-deb,
-and a local `r-threads:0.1.0` image. From this directory, choose an unused
+and a local `r-threads:0.1.1` image. From this directory, choose an unused
 output directory and run
 
 ```sh

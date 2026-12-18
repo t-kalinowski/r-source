@@ -1720,7 +1720,9 @@ both interpreters loaded the same 102 shared libraries and saw identical
 registrations for 2,949 native routines. All 200 selected operations
 matched stock R on the caller with no jobs running. During a job, two
 packages encountered the restriction on changing the locale. Of the
-same operations, 27 succeeded on direct workers.
+same operations, 31 succeeded on direct workers in 0.1.1, up from 27
+in 0.1.0. The four additional matches were calls in withr, askpass,
+globals and jquerylib.
 
 After changing `vapply()`, all 157 checks passed. The map test passed
 six times at each of the four JIT levels. Both detectors reported
