@@ -26,15 +26,14 @@ stopifnot(identical(e$x, 11L), called,
           identical(wait(background(substitute(x, e))), code),
           identical(wait(background(evalq(x + outer, e))), 18L))
 
-# eval must still check its actual environment and primitive, even if
-# the expression arrived as data or originated in a closure.
+# eval uses the supplied frame for assignments, including when the
+# expression arrived as data. Session options are a separate operation.
 evaluate_in <- function(expr, target) eval(expr, target)
 old <- getOption("digits")
-for (expr in list(quote(y <- 1L), quote(x <- 2L), quote(options(digits = 3L)))) {
-    job <- background(evaluate_in, expr, e)
-    problem <- tryCatch(wait(job), error = identity)
-    stopifnot(inherits(problem, "thread_error"))
-}
-stopifnot(!exists("y", e, inherits = FALSE), identical(e$x, 11L),
+stopifnot(identical(wait(background(evaluate_in, quote(y <- 1L), e)), 1L),
+          identical(wait(background(evaluate_in, quote(x <- 2L), e)), 2L),
+          identical(e$y, 1L), identical(e$x, 2L))
+job <- background(evaluate_in, quote(options(digits = 3L)), e)
+stopifnot(inherits(tryCatch(wait(job), error = identity), "thread_error"),
           identical(getOption("digits"), old), thread_info()$snapshot_workers == 0L)
 cat("Worker eval, substitution, lexical parents and ownership checks passed\n")

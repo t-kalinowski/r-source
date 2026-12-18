@@ -38,9 +38,9 @@ f <- wait(make)
 rm(make)
 invisible(gc())
 stopifnot(identical(parent.env(environment(f)), e), f() == 7L, e$x == 6L)
-denied <- background({ x <<- 0L }, envir = e)
-stopifnot(inherits(tryCatch(wait(denied), error = identity), "thread_error"),
-          e$x == 6L)
+update <- background({ x <<- 0L }, envir = e)
+stopifnot(identical(wait(update), 0L), identical(e$x, 0L), identical(f(), 7L))
+e$x <- 6L
 
 seen <- FALSE
 makeActiveBinding("hidden", function() seen <<- TRUE, e)

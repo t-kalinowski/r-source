@@ -96,6 +96,10 @@ attribute_hidden SEXP do_delayed(SEXP call, SEXP op, SEXP args, SEXP rho)
     if (!isEnvironment(aenv))
 	error(_("invalid '%s' argument"), "assign.env");
 
+#ifdef R_LIVE_HEAP
+    if (R_LIVE_FOREIGN(aenv))
+        R_live_fail("cannot create a delayed binding in a shared environment");
+#endif
     SEXP promise = mkPROMISE(expr, eenv);
 #ifdef R_LIVE_OWNER
     /* A forwarding entry permits only a checked lookup of its target.

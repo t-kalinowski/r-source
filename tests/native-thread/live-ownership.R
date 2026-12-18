@@ -82,24 +82,38 @@ for (fun in list(edit, compiler::cmpfun(edit)))
     stopifnot(identical(wait(background(fun, original)), list(42, 1.5)),
               original$payload[1L] == 1.5)
 
-# Writes through a free name and through an explicit environment both fail.
+# Both forms of assignment publish the new value. The old one remains usable.
+saved <- x
 change_global <- function() x <<- 9L
 change_field <- function(e) e$count <- 0L
-for (job in list(background(change_global), background(change_field, env))) {
-    message <- tryCatch(wait(job), thread_error = conditionMessage)
-    stopifnot(grepl("shared environment", message, fixed = TRUE))
-}
-stopifnot(x[1L] == 1.5, env$count == 17L)
+stopifnot(identical(wait(background(change_global)), 9L),
+          identical(wait(background(change_field, env)), 0L),
+          identical(x, 9L), identical(env$count, 0L), saved[1L] == 1.5)
+x <- saved
 
-# Allocate and discard many times the worker nursery. Keep a captured
-# value and a local binding live over each local collection.
-compute <- function(x, n) {
+# Keep a captured value and a partial sum across a joint collection,
+# then allocate and discard many times the worker nursery.
+options(threads = 4L)
+resume <- FALSE
+gate <- background({ while (!resume) {} ; TRUE })
+compute <- function(x, n, gate = NULL) {
     total <- 0
-    for (i in seq_len(n)) total <- total + (x[[1L]] * i)
+    for (i in seq_len(n)) {
+        total <- total + (x[[1L]] * i)
+        if (i == 1024L && !is.null(gate)) wait(gate)
+    }
     list(x, total)
 }
-jobs <- lapply(1:3, function(i) background(compute, x, 50000L))
-while (!all(vapply(jobs, resolved, FALSE))) invisible(gc())
+jobs <- lapply(1:3, function(i) background(compute, x, 50000L, gate))
+parked <- function(job) thread_info(job)[["waiting"]] == 1L
+while (!all(vapply(jobs, parked, FALSE))) {
+    stopifnot(!any(vapply(jobs, resolved, FALSE)))
+    thread_poll()
+}
+before <- thread_info()$joint_collections
+invisible(gc())
+stopifnot(thread_info()$joint_collections > before)
+resume <- TRUE
 stopifnot(all(vapply(lapply(jobs, wait), identical, FALSE, compute(x, 50000L))))
 for (job in jobs) {
     info <- thread_info(job)

@@ -728,6 +728,10 @@ attribute_hidden void R_live_service(void)
         if (job->mode == LIVE_WAIT && defer_wait(job)) continue;
         if (!R_ToplevelExec(R_live_resolve, job))
             job->failure = "session could not resolve";
+        /* The producer may still hold individual nodes of a published
+           graph even after a subsequent write removes the binding. */
+        if (job->mode == LIVE_DEFINE || job->mode == LIVE_SET)
+            joint_required = 1;
         finish_request(job);
     }
     servicing = 0;

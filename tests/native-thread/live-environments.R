@@ -28,7 +28,7 @@ for (key in c("later", "active")) {
 }
 
 # Mutating local frames is ordinary R. Removing a local binding exposes
-# its lexical parent. Rebinding it must invalidate the earlier lookup.
+# its lexical parent. Rebinding it shadows that parent again.
 edit <- function(key) {
     e <- list2env(list(n = 1L), parent = emptyenv())
     child <- new.env(parent = e)
@@ -44,14 +44,15 @@ for (fn in list(edit, compiler::cmpfun(edit))) {
     stopifnot(identical(mtlapply(rep("offset", 12L), fn),
                         rep(list(fn("offset")), 12L)))
 }
-for (job in list(background(assign("add", 1L, envir = scope)),
-                 background(assign("offset", 0L, inherits = TRUE)),
-                 background(rm(list = "add", envir = scope)),
-                 background(list2env(list(add = 0L), envir = scope)))) {
-    problem <- tryCatch(wait(job), error = identity)
-    stopifnot(inherits(problem, "thread_error"),
-              grepl("shared environment", conditionMessage(problem)))
-}
+stopifnot(identical(wait(background(assign("add", 1L, envir = scope))), 1L),
+          identical(scope$add, 1L),
+          identical(wait(background(assign("offset", 0L, envir = scope, inherits = TRUE))), 0L),
+          identical(offset, 0L), !exists("offset", scope, inherits = FALSE),
+          identical(wait(background(list2env(list(add = 9L), envir = scope))), scope))
+offset <- 40L
+stopifnot(is.null(wait(background(rm(list = "add", envir = scope)))),
+          !exists("add", scope, inherits = FALSE))
+scope$add <- 9L
 stopifnot(identical(scope$add, 9L), identical(offset, 40L), !called,
           thread_info()$snapshot_workers == 0L)
 

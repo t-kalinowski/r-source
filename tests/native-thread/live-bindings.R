@@ -1,0 +1,125 @@
+# Ordinary bindings keep object identity across worker and session heaps.
+options(threads = 4L, threads.direct = TRUE, warn = 2L)
+invisible(compiler::enableJIT(0L))
+target <- new.env(parent = emptyenv())
+publish <- function(e, key) {
+    value <- list(NULL, NA, 1:1000000, c(2L, 3L), 1+2i, as.raw(7L),
+                  c(a = "first", b = "second"), quote(x + 1),
+                  expression(a, b), pairlist(arg = 3L), sum,
+                  structure(matrix(1:6, 2), note = "hello"),
+                  data.frame(x = 1:3, y = c(TRUE, FALSE, NA)),
+                  rep(3.5, 65536L))
+    assign(key, value, envir = e)
+    held <- e[[key]]
+    value[[14L]][[1L]] <- 7.5
+    .GlobalEnv$written <- value
+    e[[key]] <- NULL
+    e$old <- held
+    list(held, exists(key, envir = e, inherits = FALSE), e[[key]], written)
+}
+for (fn in list(publish, compiler::cmpfun(publish))) {
+    expected <- fn(new.env(parent = emptyenv()), "key")
+    rm(written)
+    job <- background(fn, target, "key")
+    actual <- wait(job)
+    rm(job)
+    invisible(gc())
+    stopifnot(identical(actual, expected), identical(target$old, expected[[1L]]),
+              identical(written, expected[[4L]]), is.null(target$key),
+              exists("key", target, inherits = FALSE))
+    target$old[[14L]][1L] <- 42
+    stopifnot(actual[[1L]][[14L]][[1L]] == 3.5, written[[14L]][[1L]] == 7.5)
+}
+
+# The allocator reserves spare capacity when a vector grows in place.
+# Both readers must see its length, not the capacity of its allocation.
+grow <- function(e) {
+    x <- integer()
+    for (i in 1:101) x[i] <- i
+    e$numbers <- x
+    length(x)
+}
+stopifnot(identical(wait(background(grow, target)), 101L),
+          identical(target$numbers, seq_len(101L)))
+
+# A shared input can be rebound unchanged. An environment created by a
+# worker must keep its identity, aliases and cycles after publication.
+link <- function(e, object) {
+    child <- new.env(parent = emptyenv())
+    child$self <- child
+    child$ref <- object
+    e$pair <- list(child, child)
+    child$n <- 42L
+    e$also <- child
+    child
+}
+for (fn in list(link, compiler::cmpfun(link))) {
+    ref <- new.env()
+    child <- wait(background(fn, target, ref))
+    invisible(gc())
+    stopifnot(identical(target$pair, list(child, child)),
+              identical(target$also, child), identical(child$self, child),
+              identical(child$ref, ref), identical(child$n, 42L))
+}
+
+# Capturing the call frame also publishes the bindings inside it. Changes
+# made through the original frame remain visible to the published closure.
+capture <- function(e, x) {
+    f <- function() x
+    e$read <- f
+    x <- x + 1L
+    list(f, e$read())
+}
+for (fn in list(capture, compiler::cmpfun(capture))) {
+    result <- wait(background(fn, target, 41L))
+    invisible(gc())
+    stopifnot(identical(target$read, result[[1L]]), identical(result[[2L]], 42L),
+              identical(target$read(), 42L))
+}
+
+# Replacing a binding must not invoke its earlier value.
+called <- FALSE
+delayedAssign("late", { called <<- TRUE; 1L }, assign.env = target)
+stopifnot(identical(wait(background(target$late <- 4L)), 4L),
+          identical(target$late, 4L), !called)
+makeActiveBinding("hook", function(value) called <<- TRUE, target)
+lockBinding("late", target)
+locked <- new.env()
+lockEnvironment(locked)
+rejected <- function(f) inherits(tryCatch(wait(f), error = identity), "thread_error")
+stopifnot(rejected(background(target$hook <- list(1L))),
+          rejected(background(target$late <- NULL)),
+          rejected(background(locked$new <- TRUE)),
+          rejected(background(assign("key", 42, envir = emptyenv()))),
+          !called, identical(target$late, 4L))
+
+# Publishing a binding is a side effect. It remains visible after
+# cancellation or a later error, even when the job returns no heap.
+job <- background({
+    target$pending <- list(rep(2.5, 65536L), list(done = FALSE))
+    repeat {}
+})
+while (!exists("pending", target, inherits = FALSE) && !resolved(job)) thread_poll()
+invisible(gc())
+stopifnot(!resolved(job), cancel(job),
+          inherits(tryCatch(wait(job), error = identity), "thread_cancelled"))
+stopifnot(rejected(background({
+    target$committed <- list(letters, c(a = 1L, b = 2L))
+    stop("later error")
+})))
+rm(job)
+invisible(gc())
+stopifnot(identical(target$pending, list(rep(2.5, 65536L), list(done = FALSE))),
+          identical(target$committed, list(letters, c(a = 1L, b = 2L))))
+
+# The key is chosen at run time. Each iteration writes a different binding.
+send <- function(i) {
+    value <- list(i, paste0("item-", i), rep(i, 1000L))
+    target[[paste0("answer", i)]] <- value
+    value
+}
+ids <- seq_len(128L)
+values <- mtlapply(ids, send)
+invisible(gc())
+stopifnot(identical(unname(mget(paste0("answer", ids), envir = target)), values))
+cat("Shared assignments, aliases, collection and cancellation passed\n")

@@ -239,8 +239,9 @@ stopifnot(identical(bad, problem))
 while (thread_info()$pending) thread_poll()
 stopifnot(identical(mtlapply(1:20, `+`, 1L), as.list(2:21)))
 
-bad <- tryCatch(mtlapply(values, function(x) x$n <- 0L), thread_error = identity)
-stopifnot(inherits(bad, "thread_error"), e$n == 42L)
+# The workers all write the same value. The order of the writes is immaterial.
+updated <- mtlapply(values, function(x) x$n <- 0L)
+stopifnot(identical(updated, rep(list(0L), length(values))), identical(e$n, 0L))
 
 # A failed batch cancels its siblings even when another map slot spins.
 other <- background(repeat {})

@@ -105,10 +105,8 @@ read_names <- function(x) names(x)
 e$a <- 1L
 stopifnot(identical(wait(background(read_names, e)), "a"))
 add_name <- function(x) { x$b <- 2L; names(x) }
-problem <- tryCatch(wait(background(add_name, e)), error = identity)
-stopifnot(inherits(problem, "thread_error"),
-          grepl("shared environment", conditionMessage(problem), fixed = TRUE),
-          identical(names(e), "a"))
+stopifnot(identical(wait(background(add_name, e)), names(e)),
+          identical(sort(names(e)), c("a", "b")), identical(e$b, 2L))
 local_names <- function() {
     env <- new.env()
     env$a <- 1L

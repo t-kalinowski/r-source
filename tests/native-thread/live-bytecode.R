@@ -140,17 +140,21 @@ job <- background(read, 4096L)
 stopifnot(identical(wait(job), 10241), thread_info(job)[["bytecode"]] == 1,
           identical(weight, 2.5))
 
-# The session owns active bindings and writes to shared environments.
+# A compiled superassignment updates a shared binding without a callback.
 called <- FALSE
 makeActiveBinding("forbidden", function() called <<- TRUE, globalenv())
 access <- compile(function() forbidden)
 write <- compile(function() weight <<- 42L)
 native <- compile(function() .Call("unsupported"))
-for (fun in list(access, write, native)) {
+for (fun in list(access, native)) {
     problem <- tryCatch(wait(background(fun)), error = identity)
     stopifnot(inherits(problem, "thread_error"))
 }
 stopifnot(!called, identical(weight, 2.5))
+job <- background(write)
+stopifnot(identical(wait(job), 42L), identical(weight, 42L),
+          thread_info(job)[["bytecode"]] == 1L)
+weight <- 2.5
 
 # Do not look up the same missing name twice for one GETVAR. The caller
 # could have created a binding by the time the second request arrives.

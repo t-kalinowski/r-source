@@ -1159,6 +1159,52 @@ attribute_hidden int R_live_read_binding(RLiveJob *job)
 }
 
 static SEXP findRootPromise(SEXP);
+static int RemoveVariable(SEXP, int, SEXP);
+
+/* Resolve the target and assign on the session thread, without running
+   a binding's getter, setter or any other user callback. */
+static void live_assign(RLiveJob *job)
+{
+    SEXP env = job->env, symbol = job->symbol;
+    int search_parents = job->mode == LIVE_SET;
+    for (;;) {
+        if (IS_USER_DATABASE(env)) {
+            job->failure = "cannot assign to a user database binding";
+            return;
+        }
+        SEXP cell = R_findVarLocInFrame(env, symbol).cell;
+        if (search_parents && !cell) {
+            env = ENCLOS(env);
+            if (env == R_EmptyEnv) {
+                env = R_GlobalEnv;
+                search_parents = 0;
+            }
+            continue;
+        }
+        if (env == R_EmptyEnv)
+            job->failure = "cannot assign in the empty environment";
+        else if (env == R_GlobalEnv && symbol == R_SeedsSymbol)
+            job->failure = "cannot assign the session's random seed";
+        else if (job->mode == LIVE_REMOVE) {
+            if (FRAME_IS_LOCKED(env) || env == R_BaseEnv || env == R_BaseNamespace)
+                job->failure = "cannot remove a binding from a locked environment";
+            else
+                job->value = RemoveVariable(symbol, R_symbolHash(PRINTNAME(symbol)), env) ?
+                    R_TrueValue : R_FalseValue;
+        }
+        else if (cell && IS_ACTIVE_BINDING(cell))
+            job->failure = "cannot write active binding";
+        else if (cell ? BINDING_IS_LOCKED(cell) : FRAME_IS_LOCKED(env))
+            job->failure = "cannot change locked binding or environment";
+        else {
+            R_live_share(job);
+            PROTECT(job->value);
+            defineVar(symbol, job->value, env);
+            UNPROTECT(1);
+        }
+        return;
+    }
+}
 
 /* Keep the value itself alive after lookup even if its last binding is
    subsequently removed. */
@@ -1166,6 +1212,11 @@ attribute_hidden void R_live_resolve(void *data)
 {
     RLiveJob *job = data;
     SEXP symbol = job->symbol, value = R_UnboundValue;
+    if (job->mode == LIVE_DEFINE || job->mode == LIVE_SET ||
+        job->mode == LIVE_REMOVE) {
+        live_assign(job);
+        return;
+    }
     if (job->mode == LIVE_NATIVE || job->mode == LIVE_EXTERNAL ||
         job->mode == LIVE_EXTERNAL2) {
         R_live_authorize_call(job);
@@ -1423,6 +1474,12 @@ static SEXP RemoveFromList(SEXP thing, SEXP list, int *found)
 
 attribute_hidden void unbindVar(SEXP symbol, SEXP rho)
 {
+#ifdef R_LIVE_HEAP
+    if (R_LIVE_FOREIGN(rho)) {
+        R_live_lookup(rho, symbol, LIVE_REMOVE);
+        return;
+    }
+#endif
     int hashcode;
     int found;
     SEXP c;
@@ -2408,7 +2465,13 @@ SEXP findFun(SEXP symbol, SEXP rho)
 
 void defineVar(SEXP symbol, SEXP value, SEXP rho)
 {
-    require_local_frame(rho);
+#ifdef R_LIVE_HEAP
+    if (R_LIVE_FOREIGN(rho)) {
+        R_live->job->value = value;
+        R_live_lookup(rho, symbol, LIVE_DEFINE);
+        return;
+    }
+#endif
     int hashcode;
     SEXP frame, c;
 
@@ -2609,6 +2672,13 @@ void setVar(SEXP symbol, SEXP value, SEXP rho)
 {
     SEXP vl;
     while (rho != R_EmptyEnv) {
+#ifdef R_LIVE_HEAP
+        if (R_LIVE_FOREIGN(rho)) {
+            R_live->job->value = value;
+            R_live_lookup(rho, symbol, LIVE_SET);
+            return;
+        }
+#endif
 	vl = setVarInFrame(rho, symbol, value);
 	if (vl != R_NilValue) return;
 	rho = ENCLOS(rho);
@@ -2730,7 +2800,10 @@ static int RemoveVariable(SEXP name, int hashcode, SEXP env)
     int found;
     SEXP list;
 
-    require_local_frame(env);
+#ifdef R_LIVE_HEAP
+    if (R_LIVE_FOREIGN(env))
+        return R_live_lookup(env, name, LIVE_REMOVE) == R_TrueValue;
+#endif
     if (env == R_BaseNamespace)
 	error(_("cannot remove variables from base namespace"));
     if (env == R_BaseEnv)

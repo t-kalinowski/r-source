@@ -35,9 +35,8 @@ job <- background(invisible(17L))
 invisible(wait(job))
 stopifnot(identical(wait(background(withVisible(wait(job)))),
                     withVisible(invisible(17L))))
-denied <- background({ e <- globalenv(); e$unauthorized <- 12L })
-stopifnot(inherits(tryCatch(wait(denied), error = identity), "thread_error"),
-          !exists("unauthorized", globalenv()))
+update <- background({ e <- globalenv(); e$answer <- 12L })
+stopifnot(identical(wait(update), 12L), identical(answer, 12L))
 
 # missing() follows the actual argument through a promise chain. It must
 # not force anything, even when the chain continues in the caller.

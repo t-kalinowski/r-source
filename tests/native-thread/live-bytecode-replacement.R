@@ -28,10 +28,10 @@ for (i in 1:4) {
 
 shared <- new.env()
 shared$n <- 3L
-bad <- compiler::cmpfun(function(e) { e$n <- 1L })
-job <- background(bad, shared)
-stopifnot(inherits(tryCatch(wait(job), error = identity), "thread_error"),
-          thread_info(job)[["bytecode"]] == 1L, identical(shared$n, 3L))
+update <- compiler::cmpfun(function(e) { e$n <- 1L })
+job <- background(update, shared)
+stopifnot(identical(wait(job), 1L), thread_info(job)[["bytecode"]] == 1L,
+          identical(shared$n, 1L))
 
 # A replacement that needs only a prefix must not copy the entire input.
 cut <- compiler::cmpfun(function(x) { length(x) <- 2L; x })

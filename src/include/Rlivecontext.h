@@ -14,7 +14,8 @@ typedef enum {
     LIVE_SUBSTITUTE, LIVE_ENV_LOCKED, LIVE_BINDING_LOCKED, LIVE_BINDING_ACTIVE,
     LIVE_OPTION, LIVE_ATTRIBUTE_CELLS, LIVE_SAME_POINTER, LIVE_COLLATION,
     LIVE_COMPARE_LANGUAGE, LIVE_DEPARSE_OP, LIVE_CHECK_COLON, LIVE_LAPACK,
-    LIVE_EXPAND_PATH, LIVE_EXTERNAL, LIVE_EXTERNAL2
+    LIVE_EXPAND_PATH, LIVE_EXTERNAL, LIVE_EXTERNAL2, LIVE_DEFINE, LIVE_SET,
+    LIVE_REMOVE
 } RLiveLookup;
 
 #ifdef R_LIVE_OWNER
@@ -29,6 +30,7 @@ attribute_hidden void R_live_retain_dll(RLiveJob *, DllInfo *);
 attribute_hidden void R_live_lapack(RLiveJob *);
 attribute_hidden void R_live_collation(RLiveJob *);
 attribute_hidden int R_live_read_binding(RLiveJob *);
+attribute_hidden void R_live_share(RLiveJob *);
 #endif
 
 struct RLiveJob {
@@ -56,8 +58,8 @@ struct RLiveJob {
     const void *collator;
     int collation;
 
-    /* One outstanding lookup, filled in by the session while the worker
-       is asleep. No worker stack or worker-owned node crosses this edge. */
+    /* One outstanding request. For assignment the session takes ownership
+       of the value while the worker is parked. */
     RLiveLookup mode;
     SEXP env, symbol, value; /* for LIVE_SAME_POINTER both keys are handles */
     const char *text;

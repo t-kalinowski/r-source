@@ -42,7 +42,6 @@ x <- list(a = 1L, b = 2L)
 stopifnot(identical(wait(background(f, x)), f(x)),
           identical(wait(background(as.vector(x))), x),
           identical(wait(background(as.name("a"))), quote(a)),
-          inherits(tryCatch(wait(background(rm(removed, envir = globalenv()))),
-                            thread_error = identity), "thread_error"),
-          identical(removed, 42L))
+          is.null(wait(background(rm(removed, envir = globalenv())))),
+          !exists("removed", globalenv(), inherits = FALSE))
 cat("Worker frame inspection, compiled source locations and matched calls passed\n")
