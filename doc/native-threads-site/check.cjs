@@ -45,6 +45,22 @@ async function main() {
             "/tests/native-thread/compatibility/";
         assert.equal(await link("Test method").getAttribute("href"), study + "README.md");
         assert.equal(await link("Results by package").getAttribute("href"), study + "results.csv");
+        const packages = page.getByRole("combobox", { name: "Look up a package" });
+        assert.equal(await packages.getByRole("option").count(), 200);
+        const result = page.getByRole("region", { name: "Tested operation" });
+        for (const [name, call, session, worker] of [
+            ["withr", /withr::with_options/, /all four/, /Matched stock R/],
+            ["dplyr", /dplyr::summarise/, /all four/, /'.Call' requires a registered/],
+            ["lubridate", /lubridate::ymd\("2024-02-29"\)/, /even when loaded first/, /'Sys.getlocale'/],
+            ["renv", /renv::dependencies/, /Load the package before/, /'file' is not supported/],
+            ["ggplot2", /p <- ggplot2::ggplot/, /all four/, /'.Call' requires a registered/]
+        ]) {
+            await packages.selectOption(name);
+            assert.match(await result.locator("pre").innerText(), call);
+            assert.match(await result.getByText("Session", { exact: true }).locator("..").innerText(), session);
+            assert.match(await result.getByText("Worker", { exact: true }).locator("..").innerText(), worker);
+        }
+        assert.equal(await packages.locator("option:checked").innerText(), "ggplot2 4.0.5");
         const examples = "https://github.com/t-kalinowski/r-source/blob/native-threads-" + version +
             "/tests/native-thread/integration/packages/README.md";
         assert.equal(await link("Native package examples").count(), 1);

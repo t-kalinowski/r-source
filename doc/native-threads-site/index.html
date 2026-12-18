@@ -220,6 +220,20 @@ now      2    3    4    5</pre>
         <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/tests/native-thread/compatibility/README.md">Test method</a>
         <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/tests/native-thread/compatibility/results.csv">Results by package</a>
       </div>
+      <div class="lookup">
+        <div class="row">
+          <label for="package">Look up a package</label>
+          <select id="package">
+@PACKAGES@
+          </select>
+        </div>
+        <div role="region" aria-label="Tested operation" aria-live="polite" aria-atomic="true">
+          <pre><code id="operation"></code></pre>
+          <p><strong>Session</strong> <span id="in-session"></span></p>
+          <p><strong>Worker</strong> <span id="in-worker"></span></p>
+        </div>
+        <p class="fine">Each result covers this expression with the test setup described in the report.</p>
+      </div>
     </div>
     <div>
       <table>
