@@ -1121,8 +1121,8 @@ static void borrow_value(RLiveJob *job, SEXP x)
     if (++job->count > job->peak_roots) job->peak_roots = job->count;
 }
 
-/* With the session asleep and the pool mutex held, a worker can follow
-   ordinary bindings without waking the session. Never allocate, expand
+/* While the session is waiting, workers can follow ordinary bindings
+   under their individual lookup locks. Never allocate, expand
    an immediate scalar, call R or change a reference count here. */
 attribute_hidden int R_live_read_binding(RLiveJob *job)
 {

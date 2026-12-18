@@ -248,11 +248,13 @@ afterward showed only the two function lookups per batch.
 
 **Why coordinate with the session?** `R_HashResize` relinks the chains.
 `BINDING_VALUE` can expand an immediate scalar. During a blocking wait,
-the session releases the pool mutex. A worker holding it can walk the
-chain and read an ordinary binding if the result is already rooted.
-The session reacquires the same mutex before resuming. A lookup that
-needs allocation, evaluation or a new root goes to the session. A
-blocking foreign call can still delay work.
+the session lets each worker walk chains and read ordinary bindings if
+the result is already rooted. Workers have separate lookup locks so
+they can do this concurrently. Before touching R state again, the
+session takes each lock in turn and ends direct access. Workers drop
+their lookup lock before using the scheduler. A lookup that needs
+allocation, evaluation or a new root goes to the session. A blocking
+foreign call can still delay work.
 
 In a 4,096-iteration interpreted loop, a single worker made 12,292
 requests and used seven roots in both cases. Letting the worker read

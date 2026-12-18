@@ -146,6 +146,8 @@ struct RTTask {
 struct RTWorker {
     pthread_t thread;
     pthread_cond_t wake;
+    pthread_mutex_t lookup;
+    int session_waiting; /* protected by lookup */
     int initialized, bootstrap, snapshot_state, index, idle, dirty, collect_requested;
     unsigned long started;
     RTTask *waiting_for;
@@ -188,7 +190,6 @@ static void future_finalizer(SEXP);
    a reader. Never hold pool_mutex over a call into the R evaluator. */
 attribute_hidden int R_live_jobs;
 static int live_readers, servicing, pause_depth, any_waiters;
-static int session_waiting; /* protected by pool_mutex */
 static int joint_required;
 static size_t young_collections, joint_collections;
 static RLivePause pause_reason;
@@ -760,23 +761,29 @@ attribute_hidden double R_live_time(void)
 attribute_hidden void R_live_request(RLiveJob *job)
 {
     RTTask *task = job->task;
+    RTWorker *worker = task->worker;
     double start = R_live_time();
-    pthread_mutex_lock(&pool_mutex);
-    if (!shutting_down && !atomic_load(&task->cancel)) {
-        if (!session_waiting || !R_live_read_binding(job)) {
+    /* Readers of the same environment need only exclude the session.
+       Release this lock before entering the scheduler. */
+    pthread_mutex_lock(&worker->lookup);
+    int read = worker->session_waiting && R_live_read_binding(job);
+    pthread_mutex_unlock(&worker->lookup);
+    if (!read) {
+        pthread_mutex_lock(&pool_mutex);
+        if (!shutting_down && !atomic_load(&task->cancel)) {
             /* Only a blocking session wait may evaluate a map argument.
                A generic session checkpoint must never run that user code. */
             if (job->map && job->mode == LIVE_PROMISE) {
                 job->pending = LIVE_MAP_DOT;
-                task->worker->waiter = job;
+                worker->waiter = job;
             } else enqueue_request_locked(job);
             park_locked(job, 0);
         }
-        double elapsed = R_live_time() - start;
-        if (!job->requests++) job->first_request_seconds = elapsed;
-        job->request_seconds += elapsed;
+        pthread_mutex_unlock(&pool_mutex);
     }
-    pthread_mutex_unlock(&pool_mutex);
+    double elapsed = R_live_time() - start;
+    if (!job->requests++) job->first_request_seconds = elapsed;
+    job->request_seconds += elapsed;
 }
 
 attribute_hidden int R_live_cancelled(RLiveJob *job)
@@ -1024,6 +1031,7 @@ static void *worker_main(void *data)
     if (worker->bootstrap)
         worker->snapshot_state = prepare_snapshot(worker) ? 1 : -1;
     pthread_cond_init(&worker->wake, NULL);
+    pthread_mutex_init(&worker->lookup, NULL);
     pthread_mutex_lock(&pool_mutex);
     worker->initialized = 1;
     pthread_cond_signal(&main_wake);
@@ -1869,6 +1877,18 @@ attribute_hidden SEXP R_live_future_value(RLiveJob *job)
 static SEXP force_map_dot(void *);
 static void release_map_dot(void *);
 
+/* With pool_mutex held, let workers read before sleeping. Reacquire
+   each lookup lock to finish all reads before touching R state again. */
+static void allow_binding_reads(int allow)
+{
+    for (int i = 0; i < launched_workers; i++) {
+        RTWorker *worker = &workers[i];
+        pthread_mutex_lock(&worker->lookup);
+        worker->session_waiting = allow;
+        pthread_mutex_unlock(&worker->lookup);
+    }
+}
+
 /* The native caller may hold a writable pointer until its callback
    returns. A future can depend on a parked reader even indirectly. */
 static void wait_for_progress(void)
@@ -1904,10 +1924,9 @@ static void wait_for_progress(void)
         return;
     }
     if (!requests && !publication_pending) {
-        /* The session cannot resume until a reader releases pool_mutex. */
-        session_waiting = 1;
+        allow_binding_reads(1);
         condition_wait(&main_wake);
-        session_waiting = 0;
+        allow_binding_reads(0);
     }
     pthread_mutex_unlock(&pool_mutex);
     R_CheckUserInterrupt();
