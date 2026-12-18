@@ -1939,6 +1939,11 @@ static SEXP findVarLoc(SEXP symbol, SEXP rho)
 	return R_NilValue;
 #else
     while (rho != R_EmptyEnv) {
+#ifdef R_LIVE_HEAP
+        /* A non-local replacement reads the value and later calls
+           setVar. Only a private cell can carry its pending flag. */
+        if (R_LIVE_FOREIGN(rho)) return R_NilValue;
+#endif
 	vl = findVarLocInFrame(rho, symbol, NULL);
 	if (vl != R_NilValue) return vl;
 	rho = ENCLOS(rho);

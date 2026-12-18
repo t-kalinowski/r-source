@@ -234,13 +234,18 @@ stopifnot(identical(wait(job), 11L))
 
 options(threads = 2L)
 
-# A non-local replacement must fail before the evaluator takes a writable
-# binding cell, even if evaluation of the index would itself have failed.
+# A non-local replacement copies the modified path. An error in the
+# index prevents the final assignment and leaves the binding alone.
 shared <- list(17L)
 replace <- function() shared[[absent]] <<- 42L
 message <- tryCatch(wait(background(replace)), thread_error = conditionMessage)
-stopifnot(grepl("shared environment", message, fixed = TRUE),
+stopifnot(grepl("absent", message, fixed = TRUE),
           identical(shared, list(17L)))
+replace <- function() shared[[1L]] <<- 42L
+old <- shared
+stopifnot(identical(wait(background(replace)), 42L),
+          identical(shared, list(42L)), identical(old, list(17L)))
+shared <- old
 
 # A privately owned binding can refer to a shared list. Only the modified
 # path needs copying. Reading and updating its nested fields are ordinary R.

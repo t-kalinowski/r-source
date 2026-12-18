@@ -53,8 +53,9 @@ job <- background(outer, x)
 stopifnot(identical(wait(job), list(c(1L, 99L, 3L, 4L), 1:4, 7L)),
           thread_info(job)[["bytecode"]] == 2L, identical(x, 1:4))
 
-forbidden <- compiler::cmpfun(function(x) { x[1L] <<- 0L })
-job <- background(forbidden, 7L)
-stopifnot(inherits(tryCatch(wait(job), error = identity), "thread_error"),
-          thread_info(job)[["bytecode"]] == 1L, identical(x, 1:4))
-cat("Compiled private replacements and shared constants passed\n")
+replace <- compiler::cmpfun(function(x) { x[1L] <<- 0L })
+saved <- x
+job <- background(replace, 7L)
+stopifnot(identical(wait(job), 0L), thread_info(job)[["bytecode"]] == 1L,
+          identical(x, c(0L, 2:4)), identical(saved, 1:4))
+cat("Compiled private and non-local replacements passed\n")
