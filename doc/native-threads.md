@@ -218,7 +218,13 @@ Assignments and removals are visible before the job finishes and survive
 later errors or cancellation.
 
 Direct workers can join path components with `file.path()`. This uses
-the job's own string buffer and leaves the working directory unchanged.
+the ordinary base primitive and leaves the working directory unchanged.
+
+Direct workers read and change the session's options with `getOption()`
+and `options()`. Each call takes effect separately. For example, if two
+jobs save and restore the same option, the last restore can overwrite
+the other job's change. A local condition handler can handle a warning
+without changing the session's `warn` setting.
 
 To update a binding only after a job succeeds, assign the result in the
 session with `x <- wait(job)`. See [native calls and shared state](native-thread-effects.md)
@@ -467,8 +473,8 @@ their summaries and the family closures in a GLM. A formula captures its transfo
 functions in its lexical environment. Application-specific classes and S4
 remain unsupported. Debugging source-file attributes are omitted.
 
-Worker session options and RNG state are not inherited from the main session.
-Every job starts unseeded. An explicit `set.seed(i)` initializes the worker's
+Snapshot workers have separate session options. Direct and snapshot
+jobs start unseeded. An explicit `set.seed(i)` initializes the worker's
 private RNG tables for that job. Mersenne-Twister and L'Ecuyer-CMRG use R's
 default normal and sample kinds. No worker writes `.Random.seed`. A
 continuation starts a new job. For reproducibility across pool widths,
@@ -549,9 +555,10 @@ The supported R API is deliberately small.
   `SHALLOW_DUPLICATE_ATTRIB` from one vector to a private vector support
   vectorized math. Coercion may return the original, read-only input.
 * `Rf_error`, `Rf_errorcall`, `Rf_warning`, `Rf_warningcall` and
-  `Rf_warningcall_immediate` run worker condition handlers. The session
-  receives any unhandled warnings on first wait, including immediate
-  warnings. `R_CheckUserInterrupt` checks cancellation and allows the
+  `Rf_warningcall_immediate` run worker condition handlers. For an
+  unhandled warning, a negative `warn` suppresses it and `warn >= 2`
+  converts it to an error. Otherwise the session receives it on first
+  wait, including immediate warnings. `R_CheckUserInterrupt` checks cancellation and allows the
   session to park this worker. `R_CheckStack` and `R_CheckStack2`
   use the current worker's stack bounds.
 * The constants `R_NilValue` and `NA_INTEGER` have session identity.

@@ -20,9 +20,10 @@ enclosing environment. It should be possible to read a million-element
 ordinary vector without allocating a second vector header, transferring the
 payload or walking the enclosing object graph.
 
-The session resolves a shared binding on demand. The worker reads the
+A worker looks up shared names as it evaluates them. It reads the
 selected object directly, without a lock around evaluation. It collects
-its own pages and gives the session those containing its result.
+its own pages. The session takes ownership of objects the worker
+publishes in a shared binding or returns as a result.
 
 **Try it.** [Download a build](https://t-kalinowski.github.io/r-source/#install)
 or [build from source](doc/native-threads.md#build)
@@ -86,19 +87,20 @@ every interpreter. Allocation and collection can still be private.
 
 | From | To | Rule while a worker runs |
 | --- | --- | --- |
-| Session | Session | Normal R references. Only the session changes shared bindings. |
+| Session | Session | Normal R references. The session applies each shared assignment and removal, including those requested by a worker. |
 | Worker | Same worker | Normal R references, mutation and copy-on-modify. |
 | Worker | Session | Borrow an existing `SEXP`. The session keeps it reachable. |
 | Session or another worker | Worker's private pages | Forbidden until ownership transfers. |
 
 1. **An in-place writer needs exclusive access.** Each allocator owns
-   disjoint pages. Check the destination before writing, including
+   disjoint nodes. Check the destination before writing, including
    through a cached binding location. Treat every foreign value as
    shared for copy-on-modify. Once the session decides to write in
    place, it cannot grant a new borrow until the write ends.
-2. **Separate the name from the value.** Only the environment owner
-   follows mutable binding cells. A reader receives the selected value.
-   It never retains a writable cell or a pointer into a hash chain.
+2. **Separate the name from the value.** Coordinate access to mutable
+   binding cells with the environment owner. A reader receives the
+   selected value. It never retains a writable shared cell or a pointer
+   into a hash chain.
 3. **Make live pointers visible to their collector.** Root the invocation
    before enqueueing. Transfer each lookup result from a protected
    session slot into the worker's roots without a gap. Cancellation is
@@ -216,6 +218,23 @@ extra read of a free variable performs one lookup. The peak root count
 stays the same when the loop length doubles. It checks rebinding of
 variables and functions across a wait, shadowing and retention over
 removal and GC. Applications choose the order of concurrent updates.
+
+**Shared assignments.** The worker evaluates the right-hand side and
+parks for one assignment. The session locates the binding in the actual
+environment chain, checks the locks and takes ownership of the reachable
+private nodes in place. A shared environment or closure keeps its
+identity. The worker may still hold references to the published nodes.
+It treats them as shared from that point on, including any previously
+private call frame. Only private binding locations may be reused by the
+bytecode evaluator.
+
+For a page with both owners, the private allocator records which slots
+have moved. The session can trace and reclaim these nodes while the
+worker continues to allocate from the remaining slots. The next session
+collection traces the worker's references as well. This covers a second
+assignment removing the first value while its producer still uses it.
+See [live-bindings.R](tests/native-thread/live-bindings.R) and
+[live-rebinding.R](tests/native-thread/live-rebinding.R).
 
 **Apply loops.** The index `i` in `lapply` and `vapply` and the name
 `dots` in `mapply` are fixed. At `d8baa3d40c` a worker asked the session
@@ -491,13 +510,14 @@ to its cells. While direct jobs exist, option updates now copy the
 pairlist spine and retain the values. `getOption` consults the owner
 on each call. A one-million-element option returns with zero
 adopted bytes. Partial-match warning switches, like the expression
-limit, are evaluator settings captured at submission. Workers cannot
-change session options. Their local `warn` starts at zero. This lets
-`table()` set `warn = 2` around a factor conversion and restore its
-prior policy. Run local handlers before discarding, deferring or
-converting an unhandled warning to an error. `getOption("warn")` and
-`options()` report the job's policy. A lexical read of `.Options`
-still returns the actual session pairlist. Both detectors passed.
+limit, are evaluator settings captured at submission. Direct workers
+pass evaluated `options()` arguments to the session. The ordinary
+handler validates the request and returns previous values with their
+visibility. Local warning handlers run first. The session's `warn`
+setting determines whether to discard, defer or convert an unhandled
+warning to an error. Overlapping `table()` calls used to restore each
+other's temporary `warn = 2`. A handler now converts warnings just
+during factor conversion, leaving the session option alone.
 
 [live-frames.R](tests/native-thread/live-frames.R) checks the worker's
 own `sys.*` stack, `match.call`, `rm` with dots and named `vapply`

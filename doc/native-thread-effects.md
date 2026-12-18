@@ -54,6 +54,18 @@ while (length(jobs)) {
 }
 ```
 
+## Session options
+
+`getOption()`, `options()` and `Rf_GetOption1` read the session's
+options. A direct worker can change them with `options()`. As with a
+binding, the change can be visible before `wait()` and survives a later
+error. Save and restore a setting in the caller when several jobs
+should share it.
+
+For example, to suppress warnings from a single expression, use
+`suppressWarnings()` around that expression. Setting `warn = -1` would
+affect every direct worker and the session.
+
 ## Calling native code
 
 ### Opt in a native routine
