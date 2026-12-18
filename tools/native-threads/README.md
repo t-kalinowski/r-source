@@ -21,8 +21,27 @@ after verifying its SHA-256 checksum. The interpreter and base packages
 come from this checkout. The packaged R includes readline, Cairo, X11,
 Tcl/Tk, memory profiling and the bundled BLAS and LAPACK. Graphical
 windows require access to a display. Java support is disabled.
-The backend needs Linux with glibc. Mac users can load the image for
-their processor in Docker Desktop.
+The backend needs Linux with glibc. The ARM64 image runs on Apple silicon
+in Docker Desktop. Use the amd64 image on Windows x64 or an Intel Mac,
+with Docker Desktop set to Linux containers. The R session in the
+container needs Linux packages.
+
+## Apple silicon
+
+For a release, download the `arm64.tar.gz` image and use the commands on
+the [homepage](https://t-kalinowski.github.io/r-source/). To try this
+checkout before publication, start Docker Desktop and run these commands
+in Terminal from the repository root.
+
+```sh
+out=$(mktemp -d)
+DOCKER_DEFAULT_PLATFORM=linux/arm64 bash tools/native-threads/build.sh 0.1.2 "$out"
+docker run --rm -it r-threads:0.1.2
+```
+
+Docker builds R and runs the distribution checks. The image stays in
+Docker and the two build files are in `$out`. The build uses the package
+manager inside Ubuntu. It leaves your macOS R installation alone.
 
 ## First release
 

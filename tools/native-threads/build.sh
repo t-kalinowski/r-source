@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Run from the repository root on a native Linux runner.
+# Run from the repository root with Docker set to Linux containers.
 set -euo pipefail
 version=${1:?usage: build.sh VERSION OUTPUT_DIR}
 output=${2:?missing output directory}
-arch=$(dpkg --print-architecture)
-name=r-threads-$version-$arch
 image=r-threads:$version
 docker build -f tools/native-threads/Dockerfile --build-arg "VERSION=$version" --output "$output" .
 docker build -f tools/native-threads/runtime.Dockerfile -t "$image" "$output"
+arch=$(docker image inspect --format '{{.Architecture}}' "$image")
+name=r-threads-$version-$arch
 docker run --rm -i "$image" Rscript --vanilla - < tests/native-thread/distribution.R
 docker run --rm -i "$image" < tests/native-thread/distribution.R
 mv "$output/r-threads.deb" "$output/$name.deb"
