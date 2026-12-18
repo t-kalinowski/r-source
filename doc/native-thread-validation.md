@@ -16,8 +16,10 @@ The [interactive guide](native-threads-guide/README.md) uses the
 [matched measurements](../tests/native-thread/evidence/2026-12-18-e4b7e5921b/README.md)
 at `e4b7e5921b`. All 160 native-thread checks passed in a minimal
 build, with the undefined behavior sanitizer and with the installed
-Ubuntu x86-64 package. The package preserved the names and symbol
-types of all 1,256 exports in the stock `libR` comparison.
+Ubuntu x86-64 package. With matching configure options, the fork
+preserved the names and symbol types of all 1,256 stock `libR`
+exports. The [binary interface comparison](../tests/native-thread/evidence/2026-12-18-e4b7e5921b/README.md#binary-interfaces)
+found three new functions and a larger internal primitive table.
 
 On six physical cores, 24 compiled loops over supplied arguments took
 28 ms with four workers versus 66 ms with stock R. Looking up a free

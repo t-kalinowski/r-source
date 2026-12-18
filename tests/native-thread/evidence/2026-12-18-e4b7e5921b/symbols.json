@@ -1,0 +1,11 @@
+{
+  "upstream_count": 1256,
+  "candidate_count": 1259,
+  "removed": [],
+  "type_changed": {},
+  "added": [
+    "R_thread_worker_collect",
+    "R_thread_worker_execute",
+    "R_thread_worker_initialize"
+  ]
+}

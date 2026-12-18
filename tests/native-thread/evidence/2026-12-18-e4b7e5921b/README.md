@@ -7,6 +7,35 @@ The host ran Ubuntu 24.04.5 LTS on Linux 6.8.0-155-generic. All twelve
 hardware threads of the Intel Core i7-8700K (six physical cores) were
 available. Other test builds were paused during measurement.
 
+## Binary interfaces
+
+The two build trees had 42 byte-identical public headers. The
+[export comparison](symbols.json) found all 1,256 stock symbols with
+their original symbol types. With debug information enabled,
+[`abidiff`](abidiff.txt) reported no removed or changed functions
+and three additions in `libR`. It found no changes in the bundled
+`libRblas` or `libRlapack`.
+
+One exported variable changed size. The internal primitive table
+[`R_FunTab`](../../../../src/main/names.c) grew from 30,760 to
+31,520 bytes on x86-64. The fork adds 18 thread operations and
+`delayedS3Method`. This table is absent from the installed headers.
+Code that relies on its length or particular entry offsets can break.
+
+These comparisons use the matched builds below. Configure options
+can also change exports. See the [distribution tests](../../compatibility/README.md)
+for results with stock package binaries.
+
+At the source root, with the two build paths set, run
+
+```sh
+diff -qr "$stock/include" "$build/include"
+python3 tests/native-thread/compare-symbols.py "$stock/lib/libR.so" "$build/lib/libR.so"
+abidiff --fail-no-debug-info "$stock/lib/libR.so" "$build/lib/libR.so"
+```
+
+`abidiff` returned 4 for the reported differences in `libR`.
+
 ## Median elapsed time in milliseconds
 
 | Workload | Stock | Width 1 | 2 | 4 | 6 | 8 |
