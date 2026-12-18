@@ -1474,12 +1474,6 @@ static SEXP RemoveFromList(SEXP thing, SEXP list, int *found)
 
 attribute_hidden void unbindVar(SEXP symbol, SEXP rho)
 {
-#ifdef R_LIVE_HEAP
-    if (R_LIVE_FOREIGN(rho)) {
-        R_live_lookup(rho, symbol, LIVE_REMOVE);
-        return;
-    }
-#endif
     int hashcode;
     int found;
     SEXP c;

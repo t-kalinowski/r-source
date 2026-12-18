@@ -2661,12 +2661,23 @@ static R_INLINE int begin_assignment(SEXP cell)
 
 static R_INLINE void end_assignment(SEXP cell)
 {
+#ifdef R_LIVE_HEAP
+    if (cell && R_LIVE_FOREIGN(cell)) return;
+#endif
     if (cell && cell != R_NilValue) SET_ASSIGNMENT_PENDING(cell, FALSE);
 }
 
 static SEXP EnsureLocal(SEXP symbol, SEXP rho, R_varloc_t *ploc)
 {
     SEXP vl;
+#ifdef R_LIVE_HEAP
+    if (R_LIVE_FOREIGN(rho)) {
+        /* The replacement will copy the value and bind the result.
+           Never take a writable location in a shared frame. */
+        ploc->cell = NULL;
+        return eval(symbol, rho);
+    }
+#endif
 
     if ((vl = R_findVarInFrame(rho, symbol)) != R_UnboundValue) {
 	vl = eval(symbol, rho);	/* for promises */
@@ -2825,6 +2836,16 @@ attribute_hidden SEXP do_if(SEXP call, SEXP op, SEXP args, SEXP rho)
 #define IS_USER_DATABASE(rho)					\
     (OBJECT((rho)) && inherits((rho), "UserDefinedDatabase"))
 
+/* A closure published since the previous instruction may have taken
+   its enclosing frame and the frame's binding cells with it. */
+static R_INLINE SEXP private_binding(SEXP cell)
+{
+#ifdef R_LIVE_HEAP
+    if (R_LIVE_FOREIGN(cell)) return R_NilValue;
+#endif
+    return cell;
+}
+
 static R_INLINE SEXP GET_BINDING_CELL(SEXP symbol, SEXP rho)
 {
 #ifdef R_LIVE_HEAP
@@ -2920,7 +2941,7 @@ attribute_hidden SEXP do_for(SEXP call, SEXP op, SEXP args, SEXP rho)
     }
 
     for (i = 0; i < n; i++) {
-
+	cell = private_binding(cell);
 	switch (val_type) {
 
 	case EXPRSXP:
@@ -3288,6 +3309,17 @@ attribute_hidden SEXP do_function(SEXP call, SEXP op, SEXP args, SEXP rho)
   nonlocal.
 */
 
+static R_INLINE SEXP replacement_target(R_varloc_t loc)
+{
+#ifdef R_LIVE_HEAP
+    /* Like a bytecode getter or setter, pass the evaluated argument
+       directly. The enclosing frame can be shared during the call. */
+    return R_mkEVPROMISE_NR(R_TmpvalSymbol, CAR(loc.cell));
+#else
+    return R_GetVarLocSymbol(loc);
+#endif
+}
+
 static SEXP evalseq(SEXP expr, SEXP rho, int forcelocal,  R_varloc_t tmploc,
 		    R_varloc_t *ploc)
 {
@@ -3315,7 +3347,7 @@ static SEXP evalseq(SEXP expr, SEXP rho, int forcelocal,  R_varloc_t tmploc,
 	PROTECT(expr);
 	PROTECT(val = evalseq(CADR(expr), rho, forcelocal, tmploc, ploc));
 	R_SetVarLocValue(tmploc, CAR(val));
-	PROTECT(nexpr = LCONS(R_GetVarLocSymbol(tmploc), CDDR(expr)));
+	PROTECT(nexpr = LCONS(replacement_target(tmploc), CDDR(expr)));
 	PROTECT(nexpr = LCONS(CAR(expr), nexpr));
 	nval = eval(nexpr, rho);
 	/* duplicate nval if it might be shared _or_ if the container,
@@ -3382,10 +3414,12 @@ static void enterAssignFcnSymbol(SEXP fun, SEXP val)
     defineVar(fun, val, R_ReplaceFunsTable);
 }
 
+#ifndef R_LIVE_HEAP
 static void tmp_cleanup(void *data)
 {
     unbindVar(R_TmpvalSymbol, (SEXP) data);
 }
+#endif
 
 /* This macro stores the current assignment target in the saved
    binding location. It duplicates if necessary to make sure
@@ -3556,8 +3590,11 @@ static SEXP applydefine(SEXP call, SEXP op, SEXP args, SEXP rho)
     if (rho == R_BaseEnv)
 	errorcall(call, _("cannot do complex assignments in base environment"));
 
-    tmploc = R_findVarLocInFrame(rho, R_TmpvalSymbol);
     SEXP oldTmpval = NULL;
+#ifdef R_LIVE_HEAP
+    tmploc.cell = CONS_NR(R_NilValue, R_NilValue);
+#else
+    tmploc = R_findVarLocInFrame(rho, R_TmpvalSymbol);
     if (tmploc.cell == NULL) {
 	defineVar(R_TmpvalSymbol, R_NilValue, rho);
 	tmploc = R_findVarLocInFrame(rho, R_TmpvalSymbol);
@@ -3572,6 +3609,7 @@ static SEXP applydefine(SEXP call, SEXP op, SEXP args, SEXP rho)
 	    error(_("existing `*tmp*` binding is an active binding"));
 	PROTECT(oldTmpval);
     }
+#endif
     PROTECT(tmploc.cell);
 
     /* Now set up a context to remove it when we are done, even in the
@@ -3579,8 +3617,10 @@ static SEXP applydefine(SEXP call, SEXP op, SEXP args, SEXP rho)
      */
     begincontext(&cntxt, CTXT_CCODE, call, R_BaseEnv, R_BaseEnv,
 		 R_NilValue, R_NilValue);
+#ifndef R_LIVE_HEAP
     cntxt.cend = &tmp_cleanup;
     cntxt.cenddata = rho;
+#endif
 
     /*  Do a partial evaluation down through the LHS. */
     R_varloc_t lhsloc;
@@ -3613,7 +3653,7 @@ static SEXP applydefine(SEXP call, SEXP op, SEXP args, SEXP rho)
 		error(_("invalid function in complex assignment"));
 	}
 	SET_TEMPVARLOC_FROM_CAR(tmploc, lhs);
-	PROTECT(rhs = replaceCall(tmp, R_TmpvalSymbol, CDDR(expr), rhsprom));
+	PROTECT(rhs = replaceCall(tmp, replacement_target(tmploc), CDDR(expr), rhsprom));
 	rhs = eval(rhs, rho);
 	SET_PRVALUE(rhsprom, rhs);
 	SET_PRCODE(rhsprom, rhs); /* not good but is what we have been doing */
@@ -3644,7 +3684,7 @@ static SEXP applydefine(SEXP call, SEXP op, SEXP args, SEXP rho)
     SET_TEMPVARLOC_FROM_CAR(tmploc, lhs);
     SEXP lhsSym = CDR(lhs);
 
-    PROTECT(expr = replaceCall(afun, R_TmpvalSymbol, CDDR(expr), rhsprom));
+    PROTECT(expr = replaceCall(afun, replacement_target(tmploc), CDDR(expr), rhsprom));
     SEXP value = eval(expr, rho);
 
     end_assignment(lhsloc.cell);
@@ -3662,10 +3702,12 @@ static SEXP applydefine(SEXP call, SEXP op, SEXP args, SEXP rho)
     R_Visible = FALSE;
 
     endcontext(&cntxt); /* which does not run the remove */
+#ifndef R_LIVE_HEAP
     if (oldTmpval == NULL)
 	unbindVar(R_TmpvalSymbol, rho);
     else
 	R_SetVarLocValue(tmploc, oldTmpval);
+#endif
     UNPROTECT(nprot);
 #ifdef OLD_RHS_NAMED
     /* we do not duplicate the value, so to be conservative mark the
@@ -5847,7 +5889,7 @@ typedef R_bcstack_t * R_binding_cache_t;
 #  define VCACHE(i) GETSTACK_SXPVAL_PTR(vcache + (i))
 #  define GET_CACHED_BINDING_CELL(vcache, sidx) \
     (vcache ? VCACHE(CACHEIDX(sidx)) : R_NilValue)
-#  define GET_SMALLCACHE_BINDING_CELL(vcache, sidx) VCACHE(sidx)
+#  define GET_SMALLCACHE_BINDING_CELL(vcache, sidx) private_binding(VCACHE(sidx))
 
 #  define SET_CACHED_BINDING(vcache, sidx, cell) \
     do { if (vcache) VCACHE(CACHEIDX(sidx)) = (cell); } while (0)
@@ -5872,7 +5914,7 @@ typedef void *R_binding_cache_t;
 static R_INLINE SEXP GET_BINDING_CELL_CACHE(SEXP symbol, SEXP rho,
 					    R_binding_cache_t vcache, int idx)
 {
-    SEXP cell = GET_CACHED_BINDING_CELL(vcache, idx);
+    SEXP cell = private_binding(GET_CACHED_BINDING_CELL(vcache, idx));
     /* The value returned by GET_CACHED_BINDING_CELL is either a
        binding cell or R_NilValue.  TAG(R_NilValue) is R_NilValue, and
        that will not equal symbol. So a separate test for cell !=
@@ -7996,7 +8038,7 @@ static SEXP bcEval_loop(struct bcEval_locals *ploc)
 	  pc = codebase + label;
 	  int type = loopinfo->type;
 	  SEXP seq = GET_FOR_LOOP_SEQ();
-	  SEXP cell = GET_FOR_LOOP_BINDING();
+	  SEXP cell = private_binding(GET_FOR_LOOP_BINDING());
 	  SEXP value = NULL;
 	  /* As in do_for, read first. An ALTREP callback can also
 	     expand an immediate binding, changing its tag. */

@@ -65,16 +65,44 @@ for (fn in list(link, compiler::cmpfun(link))) {
 # Capturing the call frame also publishes the bindings inside it. Changes
 # made through the original frame remain visible to the published closure.
 capture <- function(e, x) {
+    old <- x
     f <- function() x
     e$read <- f
     x <- x + 1L
-    list(f, e$read())
+    list(f, e$read(), old)
 }
 for (fn in list(capture, compiler::cmpfun(capture))) {
     result <- wait(background(fn, target, 41L))
     invisible(gc())
     stopifnot(identical(target$read, result[[1L]]), identical(result[[2L]], 42L),
-              identical(target$read(), 42L))
+              identical(target$read(), 42L), identical(result[[3L]], 41L))
+}
+
+# A loop may have saved the old location of its index before an escaping
+# closure made the frame shared. Each later iteration updates that binding.
+index <- function(e) {
+    for (i in 1:5)
+        if (i == 2L) e$read <- function() i
+    list(i, e$read())
+}
+for (fn in list(index, compiler::cmpfun(index))) {
+    stopifnot(identical(wait(background(fn, target)), list(5L, 5L)),
+              identical(target$read(), 5L))
+}
+
+# Replacement must also work inside a frame that has already escaped.
+revise <- function(e, x) {
+    old <- x
+    e$first <- function() x
+    x[1L] <- x[1L] + 5L
+    e$second <- function() x
+    list(x, old, e$first(), e$second())
+}
+for (fn in list(revise, compiler::cmpfun(revise))) {
+    expected <- fn(new.env(), 1:3)
+    stopifnot(identical(wait(background(fn, target, 1:3)), expected),
+              identical(target$first(), expected[[1L]]),
+              identical(target$second(), expected[[1L]]))
 }
 
 # Replacing a binding must not invoke its earlier value.
