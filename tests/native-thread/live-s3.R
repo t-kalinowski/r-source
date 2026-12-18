@@ -34,10 +34,9 @@ stopifnot(identical(wait(background(y[c(4L, 1L)])), y[c(4L, 1L)]),
           identical(wait(background(unclass, f)), unclass(f)), is.factor(f),
           identical(wait(background(.Primitive("sum"))), sum))
 old <- getOption("digits")
-denied <- tryCatch(wait(background(.Primitive(".Internal")(options(digits = 3L)))),
-                   error = identity)
-stopifnot(inherits(denied, "thread_error"), grepl("options", denied$message),
-          identical(getOption("digits"), old))
+job <- background(.Primitive(".Internal")(options(digits = 3L)))
+stopifnot(identical(wait(job), list(digits = old)), identical(getOption("digits"), 3L))
+options(digits = old)
 
 syntax <- list(quote(if (ok) x), quote(while (ok) x), quote(for (i in x) i),
                call("=", quote(x), 1), quote(x <- 1), quote((x)), quote({ x }), quote(f(x)))

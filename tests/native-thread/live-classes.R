@@ -56,6 +56,7 @@ for (fn in list(handle, compiler::cmpfun(handle)))
     stopifnot(identical(mtlapply(1:12, fn), lapply(1:12, fn)))
 
 warn <- warningCondition("borrowed", origin = e, class = "custom_warning")
+options(warn = 0L)
 f <- background(warning, warn)
 seen <- list()
 withCallingHandlers(wait(f), custom_warning = function(w) {
@@ -63,6 +64,7 @@ withCallingHandlers(wait(f), custom_warning = function(w) {
     invokeRestart("muffleWarning")
 })
 stopifnot(identical(seen, list(warn)), identical(wait(f), "borrowed"))
+options(warn = 2L)
 recover <- function(i) withRestarts(invokeRestart("retry", i), retry = function(x) x + 1L)
 stopifnot(identical(wait(background(recover, 41L)), 42L))
 cat("Worker condition constructors, typed signalling, restarts and copying passed\n")

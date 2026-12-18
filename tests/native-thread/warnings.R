@@ -1,4 +1,4 @@
-options(threads = 2L, warn = 2)
+options(threads = 2L, warn = 0L)
 seen <- list()
 observe <- function(expr) {
     withCallingHandlers(expr, warning = function(w) {
@@ -31,6 +31,8 @@ stopifnot(identical(result, as.list(1:6)),
           identical(sort(vapply(seen, conditionMessage, "")), paste0("item", 1:6)))
 # The main interpreter's warning policy applies on delivery.
 f <- background({ warning("strict"); 7L })
+while (!resolved(f)) thread_poll()
+options(warn = 2L)
 promoted <- tryCatch(wait(f), error = identity)
 stopifnot(inherits(promoted, "error"), grepl("strict", conditionMessage(promoted)),
           identical(wait(f), 7L))

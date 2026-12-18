@@ -122,11 +122,12 @@ stopifnot(identical(wait(job), list(42L, 12L, name = 12L)),
 # the worker gate. An error does not trigger re-execution on the session.
 indirect <- compile(function(fun) fun("unsupported"))
 settings <- compile(function() .Internal(options(worker_option = 123L)))
-for (job in list(background(indirect, .Call), background(settings))) {
-    stopifnot(inherits(tryCatch(wait(job), error = identity), "thread_error"),
-              thread_info(job)[["bytecode"]] > 0)
-}
-stopifnot(is.null(getOption("worker_option")))
+job <- background(indirect, .Call)
+stopifnot(inherits(tryCatch(wait(job), error = identity), "thread_error"),
+          thread_info(job)[["bytecode"]] > 0)
+job <- background(settings)
+stopifnot(identical(withVisible(wait(job)), withVisible(invisible(list(worker_option = NULL)))),
+          identical(getOption("worker_option"), 123L), thread_info(job)[["bytecode"]] > 0)
 
 # Private binding cells can shadow names in the actual enclosing environment.
 weight <- 2.5

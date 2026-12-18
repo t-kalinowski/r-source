@@ -21,6 +21,7 @@ observe <- function(expr) {
 
 # Handled warnings stay on the worker. The session receives the others in
 # order, once, even when a calling handler waits again on the same job.
+options(warn = 0L)
 report <- function(i) {
     suppressWarnings(warning("local"))
     warning("first ", i)
@@ -54,17 +55,23 @@ stopifnot(inherits(problem, "thread_error"), identical(conditionMessage(problem)
 # value without consuming or replaying its predecessor's warnings.
 f <- background({ warning("strict"); 7L })
 stopifnot(identical(wait(then(f, identity)), 7L))
+options(warn = 2L)
 problem <- tryCatch(wait(f), error = identity)
 stopifnot(inherits(problem, "error"), grepl("strict", conditionMessage(problem)),
           identical(wait(f), 7L))
 
+stopifnot(identical(wait(background(getOption("warn"))), 2L))
+promoted <- tryCatch(wait(background(warning("at source"))), thread_error = identity)
+stopifnot(inherits(promoted, "thread_error"),
+          identical(conditionMessage(promoted), "(converted from warning) at source"))
+options(warn = 0L)
 seen <- list()
 out <- observe(mtlapply(1:8, function(i) { warning("item ", i); i }))
 stopifnot(identical(out, as.list(1:8)),
           identical(sort(vapply(seen, conditionMessage, "")), paste0("item ", 1:8)))
 
-# A job starts in deferred mode independently of the session. Base
-# functions such as table() temporarily promote warnings to errors.
+# Each change affects the session. Run the two policies in sequence to
+# ensure each computation sees its own update until it restores the old value.
 policy <- function(mode) {
     old <- options(warn = mode)
     on.exit(options(old))
@@ -75,9 +82,8 @@ policy <- function(mode) {
     options(old)
     list(old, from_r, from_c, handled, current, options("warn"))
 }
-jobs <- list(background(policy, 2L), background(policy, -1L))
-strict <- wait(jobs[[1L]])
-quiet <- wait(jobs[[2L]])
+strict <- wait(background(policy, 2L))
+quiet <- wait(background(policy, -1L))
 stopifnot(identical(strict[[1L]], list(warn = 0L)),
           grepl("converted from warning", strict[[2L]], fixed = TRUE),
           grepl("converted from warning", strict[[3L]], fixed = TRUE),
@@ -85,8 +91,7 @@ stopifnot(identical(strict[[1L]], list(warn = 0L)),
           identical(strict[[6L]], strict[[1L]]),
           identical(quiet, list(list(warn = 0L), TRUE, NaN, "catch", -1L,
                                 list(warn = 0L))),
-          identical(getOption("warn"), 2L))
-stopifnot(identical(wait(background(getOption("warn"))), 0L))
+          identical(getOption("warn"), 0L))
 
 nest <- function() {
     old <- options(warn = 2L)

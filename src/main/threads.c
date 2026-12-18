@@ -731,7 +731,7 @@ attribute_hidden void R_live_service(void)
         /* The producer may still hold individual nodes of a published
            graph even after a subsequent write removes the binding. */
         if (job->mode == LIVE_DEFINE || job->mode == LIVE_SET ||
-            job->mode == LIVE_PROMISE_RESULT)
+            job->mode == LIVE_PROMISE_RESULT || job->mode == LIVE_OPTIONS)
             joint_required = 1;
         finish_request(job);
     }

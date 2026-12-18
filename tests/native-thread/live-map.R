@@ -208,6 +208,7 @@ nested <- function(run) {
         })
     stopifnot(calls == 1L, identical(out, c(list(1L), rep(list(e), 11L))))
 }
+options(warn = 0L)
 nested(function() mtlapply(1:3, identity))
 nested(function() wait(background(as.list, 1:3)))
 nested(function() {
@@ -215,6 +216,7 @@ nested(function() {
     stopifnot(wait_any(list(f)) == 1L)
     wait(f)
 })
+options(warn = 2L)
 
 calls <- 0L
 late <- mtlapply(1:13, function(i, y) function() y, y = {

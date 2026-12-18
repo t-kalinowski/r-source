@@ -128,12 +128,9 @@ static SEXP makeErrorCall(SEXP fun)
 SEXP GetOption1(SEXP tag)
 {
 #ifdef R_LIVE_OWNER
-    /* Package calls must see the worker's warning policy and borrow
-       other options through the owner of the session's option list. */
     if (R_live) return R_live_api.get_option(tag);
 #endif
 #ifdef R_LIVE_HEAP
-    if (streql(CHAR(PRINTNAME(tag)), "warn")) return ScalarInteger(R_live->context->warn);
     return R_live_lookup(R_BaseEnv, tag, LIVE_OPTION);
 #else
     SEXP opt = SYMVALUE(Options());
@@ -520,6 +517,17 @@ static int warning_level(SEXP value)
 /* This needs to manage R_Visible */
 attribute_hidden SEXP do_options(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
+#ifdef R_LIVE_HEAP
+    /* The arguments have already been evaluated. Keep the option list
+       and the interpreter settings it controls under one owner. */
+    RLiveJob *job = R_live->job;
+    job->value = args;
+    SEXP answer = PROTECT(R_live_lookup(R_BaseEnv, op, LIVE_OPTIONS));
+    if (inherits(answer, "error")) R_signalErrorCondition(answer, call);
+    R_Visible = job->visible;
+    UNPROTECT(1);
+    return answer;
+#else
     SEXP names, value, options;
 
     /* Locate the options values in the symbol table.
@@ -527,9 +535,7 @@ attribute_hidden SEXP do_options(SEXP call, SEXP op, SEXP args, SEXP rho)
        frame.
        */
 
-#ifndef R_LIVE_HEAP
     options = SYMVALUE(Options());
-#endif
 
     /* This code is not re-entrant and people have used it in
        finalizers.
@@ -543,21 +549,12 @@ attribute_hidden SEXP do_options(SEXP call, SEXP op, SEXP args, SEXP rho)
 	/* This is the zero argument case.
 	   We alloc up a vector list and write the system values into it.
 	*/
-#ifdef R_LIVE_HEAP
-        options = PROTECT(R_live_lookup(R_BaseEnv, install(".Options"), LIVE_FRAME));
-#endif
 	int n = length(options);
 	PROTECT(value = allocVector(VECSXP, n));
 	PROTECT(names = allocVector(STRSXP, n));
 	for (int i = 0; i < n; i++) {
 	    SET_STRING_ELT(names, i, PRINTNAME(TAG(options)));
-#ifdef R_LIVE_HEAP
-            SEXP tag = TAG(options);
-            SET_VECTOR_ELT(value, i, streql(CHAR(PRINTNAME(tag)), "warn") ?
-                           ScalarInteger(R_live->context->warn) : CAR(options));
-#else
 	    SET_VECTOR_ELT(value, i, duplicate(CAR(options)));
-#endif
 	    options = CDR(options);
 	}
 	SEXP sind = PROTECT(allocVector(INTSXP, n));
@@ -571,9 +568,6 @@ attribute_hidden SEXP do_options(SEXP call, SEXP op, SEXP args, SEXP rho)
 	    SET_VECTOR_ELT(value2, i, VECTOR_ELT(value, indx[i]));
 	}
 	setAttrib(value2, R_NamesSymbol, names2);
-#ifdef R_LIVE_HEAP
-        UNPROTECT(1);
-#endif
 	UNPROTECT(5);
 	R_Visible = TRUE;
 	return value2;
@@ -629,15 +623,6 @@ attribute_hidden SEXP do_options(SEXP call, SEXP op, SEXP args, SEXP rho)
 	}
 
 	if (*CHAR(namei)) { /* name = value  ---> assignment */
-#ifdef R_LIVE_HEAP
-            /* The worker queues unhandled warnings for the caller by
-               default. Only its own warning policy can be changed. */
-            if (!streql(CHAR(namei), "warn") || argi == R_NilValue)
-                R_live_fail("cannot change session options in a shared-heap worker");
-            SET_STRING_ELT(names, i, namei);
-            SET_VECTOR_ELT(value, i, ScalarInteger(R_live->context->warn));
-            R_live->context->warn = warning_level(argi);
-#else
 	    SEXP tag = installTrChar(namei);
 	    SET_STRING_ELT(names, i, namei);
 
@@ -966,7 +951,6 @@ attribute_hidden SEXP do_options(SEXP call, SEXP op, SEXP args, SEXP rho)
 	    else {
 		SET_VECTOR_ELT(value, i, SetOption(tag, duplicate(argi)));
 	    }
-#endif
 	}
 	else { /* querying arg */
 	    const char *tag;
@@ -986,4 +970,5 @@ attribute_hidden SEXP do_options(SEXP call, SEXP op, SEXP args, SEXP rho)
     UNPROTECT(3); /* value, names, argnames */
     R_Visible = visible;
     return value;
+#endif
 }

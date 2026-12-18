@@ -15,6 +15,6 @@ if (mode == "worker") {
     print(answer)
     stopifnot(identical(answer, c(in_R = 1L, in_C = 1L, ordinary = 42L)),
               thread_info(job)[["native_calls"]] == 2,
-              identical(.Call(read_option, quote(warn)), 2L))
+              identical(.Call(read_option, quote(warn)), 1L))
 }
 cat("Session warn =", .Call(read_option, quote(warn)), "\n")

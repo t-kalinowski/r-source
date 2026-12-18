@@ -76,12 +76,12 @@ stopifnot(identical(wait(background(stats::median)), med),
           identical(wait(background(stats:::median.default)), stats:::median.default),
           identical(wait(background(as.call, quote(f(x)))), quote(f(x))))
 old <- getOption("digits")
-failure <- tryCatch(wait(background(do.call(base::options, list(digits = 4L)))),
-                    error = conditionMessage)
+previous <- wait(background(do.call(base::options, list(digits = 4L))))
 absent <- tryCatch(wait(background(unloadedThreadPackage::run())), error = conditionMessage)
-stopifnot(grepl("options", failure, fixed = TRUE), identical(getOption("digits"), old),
+stopifnot(identical(previous, list(digits = old)), identical(getOption("digits"), 4L),
           grepl("namespace", absent, fixed = TRUE),
           !"unloadedThreadPackage" %in% loadedNamespaces())
+options(previous)
 registry <- function() list(isNamespaceLoaded("stats"),
                             isNamespaceLoaded("unloadedThreadPackage"),
                             loadedNamespaces())

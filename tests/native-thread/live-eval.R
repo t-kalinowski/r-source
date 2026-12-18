@@ -34,6 +34,7 @@ stopifnot(identical(wait(background(evaluate_in, quote(y <- 1L), e)), 1L),
           identical(wait(background(evaluate_in, quote(x <- 2L), e)), 2L),
           identical(e$y, 1L), identical(e$x, 2L))
 job <- background(evaluate_in, quote(options(digits = 3L)), e)
-stopifnot(inherits(tryCatch(wait(job), error = identity), "thread_error"),
-          identical(getOption("digits"), old), thread_info()$snapshot_workers == 0L)
+stopifnot(identical(wait(job), list(digits = old)),
+          identical(getOption("digits"), 3L), thread_info()$snapshot_workers == 0L)
+options(digits = old)
 cat("Worker eval, substitution, lexical parents and ownership checks passed\n")

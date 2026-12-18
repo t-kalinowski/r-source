@@ -39,6 +39,7 @@ stopifnot(identical(mtlapply(1:1000, "identity"), as.list(1:1000)))
 
 # Let a warning handler collect and re-enter the scheduler while the
 # outer map is still waiting. An escaping handler must cancel siblings.
+options(warn = 0L)
 observed <- 0L
 warn_once <- function(i) {
     if (i == 1L) warning("first batch")
@@ -60,6 +61,7 @@ while (thread_info()$pending) thread_poll()
 thread_poll()
 stopifnot(identical(conditionMessage(escaped), "leave map"),
           thread_info()$live_tasks == 1L, identical(wait(retained), 42L))
+options(warn = 2L)
 
 failed <- try(mtlapply(1:100, function(x) {
     if (x == 25L) stop("element error")

@@ -2134,8 +2134,9 @@ R_InsertRestartHandlers(RCNTXT *cptr, const char *cname)
 static void live_default_warning(SEXP cond, SEXP msg, SEXP call)
 {
     RLiveContext *ctx = R_live->context;
-    if (ctx->warn < 0) return;
-    if (ctx->warn >= 2)
+    int warn = asInteger(GetOption1(install("warn")));
+    if (warn < 0) return;
+    if (warn >= 2)
         errorcall(call, _("(converted from warning) %s"), translateChar(STRING_ELT(msg, 0)));
     ctx->warnings = CONS(cond, ctx->warnings);
 }

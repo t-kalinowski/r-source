@@ -1,7 +1,7 @@
 options(threads = 1L, threads.direct = TRUE, warn = 2, worker.answer = 1L,
         worker.remove = "before", warnPartialMatchDollar = FALSE)
 
-# Package code should see the same option as getOption() in its interpreter.
+# Package code, R code and the session all read the same options.
 library(nativecompat)
 native_read <- function() {
     options(warn = 1L)
@@ -11,7 +11,8 @@ native_read <- function() {
 reader <- background(native_read)
 stopifnot(identical(wait(reader), list(1L, 1L, 1L, NULL)),
           thread_info(reader)[["native_calls"]] == 3,
-          identical(native_option(quote(warn)), 2L))
+          identical(native_option(quote(warn)), 1L), identical(getOption("warn"), 1L))
+options(warn = 2L)
 
 # A supplied pairlist is a value. The name and getOption() are read
 # when the worker executes. Occupy the only slot to order the change.
@@ -48,9 +49,38 @@ updated <- background({
     x[[1L]] <- 42
     x[[1L]]
 })
-bad <- tryCatch(wait(background(options(worker.answer = 0L))), error = identity)
-stopifnot(identical(wait(updated), 42), getOption("worker.vector")[[1L]] == 0,
-          inherits(bad, "thread_error"), getOption("worker.answer") == 2L)
+stopifnot(identical(wait(updated), 42), getOption("worker.vector")[[1L]] == 0)
+
+# Assign, read and remove options using the ordinary name and list forms.
+# The return value is the previous setting and can restore it from either side.
+change <- function(e) {
+    before <- options(worker.answer = list(e, 1:4), worker.created = NULL)
+    list(before, options("worker.answer"), options()$worker.answer,
+         getOption("worker.created", 99L))
+}
+for (fn in list(change, compiler::cmpfun(change))) {
+    old <- .Options
+    job <- background(fn, e)
+    answer <- wait(job)
+    original <- list(worker.answer = 2L, worker.created = 4L)
+    replacement <- list(e, 1:4)
+    stopifnot(identical(answer, list(original, list(worker.answer = replacement),
+                                     replacement, 99L)),
+              identical(getOption("worker.answer"), replacement),
+              identical(old$worker.answer, 2L), identical(old$worker.created, 4L))
+    restore <- background(options, original)
+    stopifnot(identical(withVisible(wait(restore)),
+                        withVisible(invisible(list(worker.answer = replacement,
+                                                   worker.created = NULL)))),
+              identical(options("worker.answer", "worker.created"), original))
+}
+digits <- getOption("digits")
+invalid <- function() tryCatch(options(digits = -1L), error = conditionMessage)
+stopifnot(identical(wait(background(invalid)), invalid()),
+          identical(getOption("digits"), digits))
+bad <- background({options(worker.committed = TRUE); stop("after setting option")})
+stopifnot(inherits(tryCatch(wait(bad), error = identity), "thread_error"),
+          isTRUE(getOption("worker.committed")))
 
 # New and removed options change links in the pairlist. A reader keeping
 # the original list alive must see an intact list through a full GC.

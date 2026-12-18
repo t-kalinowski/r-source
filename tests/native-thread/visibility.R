@@ -16,6 +16,7 @@ stopifnot(identical(withVisible(wait(f)), expected),
                     withVisible(invisible(43L))))
 
 # A warning handler may perform another wait and change visibility.
+options(warn = 0L)
 w <- background({ warning("hidden"); invisible(NULL) })
 value <- withCallingHandlers(withVisible(wait(w)), warning = function(e) {
     stopifnot(identical(conditionMessage(e), "hidden"),

@@ -1206,12 +1206,36 @@ static void live_assign(RLiveJob *job)
     }
 }
 
+static SEXP live_options(void *data)
+{
+    RLiveJob *job = data;
+    SEXP result = do_options(R_NilValue, job->symbol, job->value, R_BaseEnv);
+    job->visible = R_Visible;
+    return result;
+}
+
+static SEXP live_option_error(SEXP condition, void *data)
+{
+    return condition;
+}
+
 /* Keep the value itself alive after lookup even if its last binding is
    subsequently removed. */
 attribute_hidden void R_live_resolve(void *data)
 {
     RLiveJob *job = data;
     SEXP symbol = job->symbol, value = R_UnboundValue;
+    if (job->mode == LIVE_OPTIONS) {
+        R_live_share(job);
+        PROTECT(job->value);
+        Rboolean visible = R_Visible;
+        value = PROTECT(R_tryCatchError(live_options, job, live_option_error, NULL));
+        R_Visible = visible;
+        borrow_value(job, value);
+        job->value = value;
+        UNPROTECT(2);
+        return;
+    }
     if (job->mode == LIVE_DEFINE || job->mode == LIVE_SET ||
         job->mode == LIVE_REMOVE) {
         live_assign(job);

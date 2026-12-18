@@ -4,9 +4,10 @@ rejects <- function(f, reason) {
     stopifnot(is.character(message), grepl(reason, message, fixed = TRUE))
 }
 
-bad <- function() .Internal(options(example = 1))
-rejects(background(bad), "options")
-stopifnot(is.null(getOption("example")))
+old <- getOption("digits")
+bad <- function() .Internal(options(digits = -1L))
+rejects(background(bad), "digits")
+stopifnot(identical(getOption("digits"), old))
 
 # Errors raised in a primitive itself must use the executing worker's
 # escape context. A successful subsequent invocation restores visibility.
