@@ -164,9 +164,9 @@ Follow a direct call in the current implementation.
    already evaluated promises to `applyClosure`. This also handles a
    symbol passed as data.
 2. Lookup starts in private R frames. At a shared frame,
-   [`R_live_lookup`](src/main/live.c) asks the session to run
-   [`R_live_resolve`](src/main/envir.c). The session traverses
-   the actual environments and roots the result before waking the worker.
+   [`R_live_lookup`](src/main/live.c) searches the actual environments.
+   The session handles the first loan of each object and any lookup
+   that could allocate or run R code.
 3. [`R_live_collect`](src/main/memory.c#L1320) traces worker allocations
    only. The session [parks direct workers](src/main/threads.c#L624)
    around joint collections and unaudited native calls.
@@ -228,10 +228,18 @@ for `.Internal`, `[[` and `i` before the change. Tracing `R_live_resolve`
 afterward showed only the two function lookups per batch.
 
 **Why coordinate with the session?** `R_HashResize` relinks the chains.
-`BINDING_VALUE` can expand an immediate scalar. A worker can wait
-until the session services the request. The session handles requests
-while evaluating R, waiting on futures and running an event loop. A
-blocking foreign call can delay work.
+`BINDING_VALUE` can expand an immediate scalar. During a blocking wait,
+the session releases the pool mutex. A worker holding it can walk the
+chain and read an ordinary binding if the result is already rooted.
+The session reacquires the same mutex before resuming. A lookup that
+needs allocation, evaluation or a new root goes to the session. A
+blocking foreign call can still delay work.
+
+In a 4,096-iteration interpreted loop, a single worker made 12,292
+requests and used seven roots in both cases. Letting the worker read
+while the session waited cut the session's voluntary context switches
+from 12,292 to six and elapsed time from 122 ms to 3 ms (medians of
+five warm runs on one Linux x86-64 host).
 
 ## What belongs to an interpreter
 

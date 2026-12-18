@@ -377,10 +377,10 @@ between session collections, excluding the initial call. \code{collections}
 counts private garbage collections, excluding the final scan for surviving
 objects. \code{bytecode} counts entries into the worker bytecode evaluator.
 \code{native_calls} counts direct native calls authorized by the session.
-For a finished direct job, \code{requests} counts all round trips to
-the session, including interning and other operations besides lookups.
-\code{first_request_seconds} measures the first round trip, if any.
-\code{request_seconds} totals elapsed time for all round trips, including
+For a finished direct job, \code{requests} counts all shared operations,
+including interning and ordinary reads handled while the session waits.
+\code{first_request_seconds} measures the first request, if any.
+\code{request_seconds} totals elapsed time for all requests, including
 scheduling delays. \code{collection_seconds} totals time in private
 collections. These times for different jobs can overlap.
 After a successful call, \code{adopted_pages} counts small-object pages

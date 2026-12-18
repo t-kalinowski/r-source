@@ -1121,10 +1121,47 @@ static void borrow_value(RLiveJob *job, SEXP x)
     if (++job->count > job->peak_roots) job->peak_roots = job->count;
 }
 
+/* With the session asleep and the pool mutex held, a worker can follow
+   ordinary bindings without waking the session. Never allocate, expand
+   an immediate scalar, call R or change a reference count here. */
+attribute_hidden int R_live_read_binding(RLiveJob *job)
+{
+    if (job->mode != LIVE_FRAME && job->mode != LIVE_VALUE &&
+        job->mode != LIVE_FUNCTION) return 0;
+    SEXP *roots = job->borrowed;
+    size_t n = job->slots;
+    if (!job->count || !roots[borrow_slot(roots, n, job->env)]) return 0;
+    SEXP symbol = job->symbol, value = R_UnboundValue;
+    for (SEXP env = job->env; env != R_EmptyEnv; env = ENCLOS(env)) {
+        if (OBJECT(env) || (env == R_GlobalEnv && symbol == R_SeedsSymbol))
+            return 0;
+        SEXP cell = R_findVarLocInFrame(env, symbol).cell;
+        if (cell) {
+            if (IS_ACTIVE_BINDING(cell) || BNDCELL_TAG(cell)) return 0;
+            value = TYPEOF(cell) == SYMSXP ? SYMVALUE(cell) : CAR0(cell);
+            if (TYPEOF(value) == PROMSXP) {
+                if (PROMISE_TAG(value) || !PROMISE_IS_EVALUATED(value) ||
+                    LEVELS(value) == PROMISE_METHOD_MASK) return 0;
+                value = PRVALUE0(value);
+            }
+            if (job->mode != LIVE_FUNCTION || isFunction(value) ||
+                value == R_MissingArg) break;
+            value = R_UnboundValue;
+        }
+        if (job->mode == LIVE_FRAME) break;
+    }
+    /* An object that has not yet been lent needs a session GC root. */
+    if (value != R_UnboundValue && value != R_NilValue &&
+        !roots[borrow_slot(roots, n, value)]) return 0;
+    ++job->lookups;
+    job->value = value;
+    return 1;
+}
+
 static SEXP findRootPromise(SEXP);
 
-/* Only the session follows mutable hash chains. Keep the value itself
-   alive after lookup even if its last binding is subsequently removed. */
+/* Keep the value itself alive after lookup even if its last binding is
+   subsequently removed. */
 attribute_hidden void R_live_resolve(void *data)
 {
     RLiveJob *job = data;

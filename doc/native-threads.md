@@ -231,9 +231,10 @@ and group boundaries in private storage. The permutation returned by
 
 Workers evaluate a supported compiled body as bytecode. They select
 the stored expression before execution if a body contains other
-instructions. They ask the session to service shared binding lookups,
-including cold lazy loads in already loaded namespaces. This can stall
-while the caller is in native code. Workers resolve both variables and
+instructions. While the session waits, a worker can read ordinary
+bindings directly. The session handles requests that need new GC roots
+or lazy loads in already loaded namespaces. This can stall while the
+caller is in native code. Workers resolve both variables and
 functions at each use. A read that races with rebinding may see either
 value. Pass stable inputs explicitly when ordering matters.
 

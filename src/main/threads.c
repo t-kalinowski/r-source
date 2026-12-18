@@ -188,6 +188,7 @@ static void future_finalizer(SEXP);
    a reader. Never hold pool_mutex over a call into the R evaluator. */
 attribute_hidden int R_live_jobs;
 static int live_readers, servicing, pause_depth, any_waiters;
+static int session_waiting; /* protected by pool_mutex */
 static int joint_required;
 static size_t young_collections, joint_collections;
 static RLivePause pause_reason;
@@ -757,13 +758,15 @@ attribute_hidden void R_live_request(RLiveJob *job)
     double start = R_live_time();
     pthread_mutex_lock(&pool_mutex);
     if (!shutting_down && !atomic_load(&task->cancel)) {
-        /* Only a blocking session wait may evaluate a map argument.
-           A generic session checkpoint must never run that user code. */
-        if (job->map && job->mode == LIVE_PROMISE) {
-            job->pending = LIVE_MAP_DOT;
-            task->worker->waiter = job;
-        } else enqueue_request_locked(job);
-        park_locked(job, 0);
+        if (!session_waiting || !R_live_read_binding(job)) {
+            /* Only a blocking session wait may evaluate a map argument.
+               A generic session checkpoint must never run that user code. */
+            if (job->map && job->mode == LIVE_PROMISE) {
+                job->pending = LIVE_MAP_DOT;
+                task->worker->waiter = job;
+            } else enqueue_request_locked(job);
+            park_locked(job, 0);
+        }
         double elapsed = R_live_time() - start;
         if (!job->requests++) job->first_request_seconds = elapsed;
         job->request_seconds += elapsed;
@@ -1894,7 +1897,12 @@ static void wait_for_progress(void)
         R_CheckUserInterrupt();
         return;
     }
-    if (!requests && !publication_pending) condition_wait(&main_wake);
+    if (!requests && !publication_pending) {
+        /* The session cannot resume until a reader releases pool_mutex. */
+        session_waiting = 1;
+        condition_wait(&main_wake);
+        session_waiting = 0;
+    }
     pthread_mutex_unlock(&pool_mutex);
     R_CheckUserInterrupt();
     R_live_service();
