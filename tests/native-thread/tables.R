@@ -29,4 +29,17 @@ compute <- function() {
 }
 job <- background(compute())
 stopifnot(identical(wait(job), compute()), thread_info(job)[["worker_copy_bytes"]] == 0)
+
+# table() should turn factor conversion warnings into errors without
+# changing the session's warning policy, even inside an S3 method.
+options(warn = 0L)
+as.character.table_probe <- function(x, ...) {
+    if (getOption("warn") != 0L) stop("table() changed warn")
+    warning("bad labels")
+}
+probe <- structure(1:3, class = "table_probe")
+convert <- function(x) tryCatch(table(x), error = conditionMessage)
+stopifnot(identical(convert(probe), "(converted from warning) bad labels"),
+          identical(wait(background(convert, probe)), convert(probe)),
+          identical(getOption("warn"), 0L))
 cat("Summaries, cut, tabulation, proportions and table dispatch passed\n")

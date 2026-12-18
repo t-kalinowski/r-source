@@ -78,11 +78,13 @@ table <- function (..., exclude = if (useNA=="no") c(NA, NaN),
             ## excluded levels to missing, which is different
             ## from the <NA> factor level, but these
             ## excluded levels must NOT EVER be tabulated.
-            op <- options(warn = 2) ## prevent nonsensical factor() creation: turn warnings into errors
-            on.exit(options(op))
-            a <- # NB: this excludes first, unlike the is.factor() case
-                factor(a, exclude = exclude)
-            options(op)
+            ## Treat conversion warnings as errors without changing the
+            ## warning policy for other computations in this session.
+            a <- withCallingHandlers(factor(a, exclude = exclude),
+                warning = function(w)
+                    stop(simpleError(gettextf("(converted from warning) %s",
+                                              conditionMessage(w)),
+                                     conditionCall(w))))
         }
 
 	## if(doNA)
