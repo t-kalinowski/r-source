@@ -15,8 +15,9 @@ or compatibility on another platform.
 
 Each row used 200 fresh `Rscript --vanilla` sessions. A match means the
 uncompressed R serialization of the selected result was byte-for-byte
-identical to the stock result. All 1,024 serializations common to versions
-0.1.0 and 0.1.1 were identical.
+identical to the stock result. Versions 0.1.1 and 0.1.2 produced the same
+1,028 serialized values, including the stock references. They also produced
+the same errors. All 1,024 values common to 0.1.0 and 0.1.1 matched.
 
 | Scenario | Attached | Matched stock |
 | --- | ---: | ---: |
@@ -61,8 +62,15 @@ and [examples for package authors](../integration/packages/README.md).
 ## Binary checks
 
 We compared [Posit's stock R 4.6.2](https://cdn.posit.co/r/ubuntu-2404/pkgs/r-4.6.2_1_amd64.deb)
-with the `r-threads:0.1.1` image (`f3457a12c726`) built at `e4b7e5921b`.
-The earlier comparison used the `r-threads:0.1.0` image (`e009aabd3c7e`).
+with the `r-threads:0.1.2` image (`cb96772fba6a`) built at `0a637ae952`.
+Earlier runs used 0.1.1 (`f3457a12c726` at `e4b7e5921b`) and 0.1.0
+(`e009aabd3c7e`).
+
+The fork exports all 1,258 symbols in Posit's `libR.so`. Version 0.1.2
+enables X11 and memory profiling, restoring `R_setX11Routines` and
+`Rf_memtrace_report`. Of 153 data symbols, only the internal primitive
+table `R_FunTab` changed size. None of the libraries below imports it
+directly.
 
 Stock R installed
 240 [Posit Package Manager binaries](https://packagemanager.posit.co/cran/__linux__/noble/2026-12-16/src/contrib/PACKAGES.gz)
@@ -74,7 +82,10 @@ used its bundled implementations.
 
 - 101 of the 200 packages shipped 102 shared objects directly under `libs/`.
   All loaded with eager symbol resolution. The harness explicitly loaded
-  the optional askpass dialog and processx client libraries.
+  the optional askpass dialog and processx client libraries. The 102 libraries
+  imported 453 distinct symbols from stock R, including 32 data objects.
+  The fork retained their names and symbol types, and all 32 data objects
+  retained their sizes.
 - With all 200 namespaces resident, [registration checks](registry.R) found
   the same 2,949 native routine names, interfaces and argument counts on both
   interpreters. The 97 libraries with registrations exposed 2,833 `.Call`,
@@ -103,7 +114,7 @@ only approximate use.
 ## Reproduce
 
 Use x86-64 Linux with Docker, Bash, Python 3.11 or later, curl, dpkg-deb,
-and a local `r-threads:0.1.1` image. From this directory, choose an unused
+and a local `r-threads:0.1.2` image. From this directory, choose an unused
 output directory and run
 
 ```sh

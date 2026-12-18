@@ -10,6 +10,13 @@ It separates calls in an idle session, calls alongside a running job
 and calls on a worker. The [per-package results](../tests/native-thread/compatibility/results.csv)
 include versions and worker errors.
 
+The 0.1.2 Ubuntu package enables X11 and memory profiling. Its `libR.so`
+exports all 1,258 symbols in Posit's R 4.6.2 for Ubuntu, including all
+453 directly imported by the 102 package libraries. Of 42 installed
+headers, 41 were byte-identical. Only the revision and corresponding
+file version in `Rversion.h` differed (90784 in Posit's build and 90785
+in the fork). The minimal builds below omit both optional features.
+
 ## Direct workers
 
 The [interactive guide](native-threads-guide/README.md) uses the
