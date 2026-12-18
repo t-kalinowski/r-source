@@ -1344,14 +1344,6 @@ static void live_mark_roots(RLiveInterpreter *interpreter)
         if (p->tag == RAWMEM_TAG) p += p->u.ival;
         else if (!p->tag || IS_PARTIAL_SXP_TAG(p->tag)) live_mark(p->u.sxpval, h);
     }
-    for (size_t i = 0; i < sizeof(c->values) / sizeof(*c->values); ++i) {
-        live_mark(c->values[i].env, h);
-        live_mark(c->values[i].symbol, h);
-        live_mark(c->values[i].value, h);
-        live_mark(c->functions[i].env, h);
-        live_mark(c->functions[i].symbol, h);
-        live_mark(c->functions[i].value, h);
-    }
 }
 #endif
 

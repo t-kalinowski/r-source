@@ -75,10 +75,9 @@ function invocations always use the shared heap. An error never causes
 the expression to run again in another interpreter.
 
 These calls use the session heap. Free variables are resolved through the
-actual enclosing environments when execution reaches them. A worker can
-reuse a value until its next evaluation checkpoint and a function for
-the duration of an invocation. There is no
-guarantee of a stable view or immediate visibility of later assignments.
+actual enclosing environments each time execution reaches them. A read
+that races with an assignment may see either value. A worker can continue
+using a value it already obtained after the binding changes.
 Pass a value as an argument if its binding may change. A worker can modify
 its own frames, install active and delayed bindings, lock them and
 return a closure over them. It cannot change a shared frame. A shared
@@ -372,8 +371,8 @@ in more than one job.
 For a direct invocation, \code{direct} is 1. \code{waiting} is 1
 while the worker is suspended in \code{wait} or \code{wait_any}. \code{lookups}
 counts requests to resolve bindings in session environments. Local reads
-and cache hits require no such request. \code{peak_roots} counts the most
-distinct session objects handed to a job as lookup results or cache keys
+require no such request. \code{peak_roots} counts the most
+distinct session objects lent to a job
 between session collections, excluding the initial call. \code{collections}
 counts private garbage collections, excluding the final scan for surviving
 objects. \code{bytecode} counts entries into the worker bytecode evaluator.

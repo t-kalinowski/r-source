@@ -168,9 +168,6 @@ attribute_hidden void R_live_checkpoint(void)
 
 attribute_hidden void R_thread_eval_interrupt(struct RCNTXT *owner)
 {
-    /* A loop over local data can keep its operators for this invocation. */
-    RLiveContext *c = R_live->context;
-    memset(c->values, 0, sizeof(c->values));
     R_CheckUserInterrupt();
 }
 
@@ -307,32 +304,16 @@ attribute_hidden void R_live_init_evaluator(void)
     R_live_init_bytecode();
 }
 
-/* Private bindings have already been checked. Only cache the session's
-   answer, never a location in its mutable hash chains. */
+/* Each evaluation resolves the shared name anew. The session keeps
+   earlier results alive independently of the binding. */
 attribute_hidden SEXP R_live_lookup(SEXP env, SEXP symbol, RLiveLookup mode)
 {
-    RLiveContext *c = R_live->context;
-    RLiveBinding *cache = mode == LIVE_FUNCTION ? c->functions : c->values;
-    size_t n = sizeof(c->values) / sizeof(*c->values);
-    size_t first = (((uintptr_t)symbol >> 4) ^ ((uintptr_t)env >> 4) ^ mode) % n;
-    size_t i = first;
-    do {
-        RLiveBinding *entry = &cache[i];
-        if (!entry->symbol) break;
-        if (entry->symbol == symbol && entry->env == env && entry->mode == mode)
-            return entry->value;
-        i = (i + 1) % n;
-    } while (i != first);
     RLiveJob *job = R_live->job;
     job->env = env;
     job->symbol = symbol;
     job->mode = mode;
     job->failure = NULL;
     R_live_request(job);
-    /* The worker may edit a private vector of mget keys in place. */
-    if (mode != LIVE_MGET && !job->failure &&
-        job->value != R_UnboundValue && job->value != R_MissingArg)
-        cache[i] = (RLiveBinding){env, symbol, job->value, mode};
     R_live_checkpoint();
     if (job->failure && !isSymbol(symbol))
         R_live_fail("%s", job->failure);

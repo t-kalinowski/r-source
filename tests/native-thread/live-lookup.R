@@ -54,8 +54,9 @@ stopifnot(identical(wait(background(shadow)), list(2.5, 7)),
           identical(wait(background(masked)), list(11L, 3L, 11L)),
           identical(wait(background(pair)), list(2.5, 9, 2.5)))
 
-# A shared read costs a lookup on first use and after a refresh, never
-# one request and one additional session root per loop iteration.
+# An extra free variable in the loop means one extra lookup per
+# iteration. Repeated references to the same object need only one root.
+invisible(compiler::enableJIT(0L))
 repeat_read <- function(n) {
     total <- 0
     for (i in seq_len(n)) total <- total + weight
@@ -74,14 +75,11 @@ read_cost <- function(n, local = FALSE) {
 short <- read_cost(4096L)
 long <- read_cost(8192L)
 stopifnot(short[["direct"]] == 1, long[["direct"]] == 1,
-          long[["lookups"]] < 8192L / 8,
+          short[["lookups"]] - read_cost(4096L, TRUE)[["lookups"]] == 4096L,
+          long[["lookups"]] - read_cost(8192L, TRUE)[["lookups"]] == 8192L,
           long[["peak_roots"]] == short[["peak_roots"]])
 
-# A loop over arguments alone does not need to ask the session to
-# rediscover its operators at every interrupt check.
-stopifnot(read_cost(4096L, TRUE)[["lookups"]] == read_cost(8192L, TRUE)[["lookups"]])
-
-# Wait for a refresh in a running invocation, then break the only
+# Wait for the reader to reach its loop, then break the only
 # session binding to the saved value. No elapsed-time assumptions.
 gate <- TRUE
 save_value <- function() {
@@ -113,4 +111,27 @@ delayed <- function() {
     x
 }
 stopifnot(identical(wait(background(delayed)), 2))
+
+# Re-evaluate the same symbols after a wait. The session makes the
+# changes while the reader is parked, so no reads race the assignments.
+options(threads = 2L)
+read_twice <- function(gate) {
+    held <- value
+    first <- operation()
+    wait(gate)
+    list(held, value, first, operation())
+}
+for (fn in list(read_twice, compiler::cmpfun(read_twice))) {
+    go <- FALSE
+    value <- 10L
+    operation <- function() 1L
+    producer <- background({ while (!go) {} ; TRUE })
+    reader <- background(fn, producer)
+    while (!resolved(reader) && !thread_info(reader)[["waiting"]]) thread_poll()
+    stopifnot(thread_info(reader)[["waiting"]] == 1)
+    value <- 20L
+    operation <- function() 2L
+    go <- TRUE
+    stopifnot(identical(wait(reader), list(10L, 20L, 1L, 2L)))
+}
 cat("Explicit arguments and live lexical lookup across collection passed\n")

@@ -67,11 +67,6 @@ struct RLiveJob {
     int pending;
 };
 
-typedef struct {
-    SEXP env, symbol, value;
-    RLiveLookup mode;
-} RLiveBinding;
-
 struct RLiveContext {
     struct RCNTXT *global, *toplevel, *session, *exit;
     struct RPRSTACK *pending;
@@ -81,7 +76,6 @@ struct RLiveContext {
     SEXP bcbody, translations, current, returned, source, handlers, restarts, warnings;
     int bccount;
     int depth, limit, keep, bcactive, gc_enabled, in_gc, jit;
-    RLiveBinding values[32], functions[32];
     void *latin1, *utf8, *ucsmb, *ucsutf8, *latin1_wide, *utf8_wide;
     struct R_PrintData *printing;
     struct RLiveEncoder *encoder;

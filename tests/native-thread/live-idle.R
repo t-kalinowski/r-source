@@ -53,8 +53,8 @@ for (compiled in c(FALSE, TRUE)) {
     stopifnot(finalized)
 }
 
-# Every transfer passes through the host's native wait. Looking up a
-# function once must suffice across trips to this loop.
+# Every transfer passes through the host's native wait. The event loop
+# must not cause extra lookups.
 calculate <- function(n, weight) {
     total <- 0
     for (i in seq_len(n)) total <- total + weight

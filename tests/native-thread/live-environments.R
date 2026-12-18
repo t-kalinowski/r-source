@@ -215,8 +215,9 @@ for (fn in list(select, compiler::cmpfun(select)))
     stopifnot(identical(wait(background(fn, frame)), fn(frame)))
 
 # Reading a whole frame should hand over the selected values together.
-# Doubling its size needs no more session requests or separate roots,
-# including when a missing-key callback precedes the selected bindings.
+# Doubling its size needs no more requests for the frame or separate
+# roots, even when a missing-key callback precedes the selected bindings.
+invisible(compiler::enableJIT(0L))
 frame_cost <- function(fn, n) {
     values <- setNames(as.list(seq_len(n)), paste0("key", seq_len(n)))
     frame <- list2env(values, parent = emptyenv())
@@ -226,10 +227,14 @@ frame_cost <- function(fn, n) {
 }
 resume <- function(x) mget(c("none", ls(x, sorted = FALSE), "other"),
                            x, ifnotfound = list(identity))
-for (fn in list(function(x) as.list(x), function(x) eapply(x, identity),
+for (fn in list(function(x) as.list(x),
                 function(x) mget(ls(x, sorted = FALSE), x),
                 function(x) mget(c("none", ls(x, sorted = FALSE), "none"),
                                  x, ifnotfound = list(NULL)),
                 resume, compiler::cmpfun(resume)))
     stopifnot(identical(frame_cost(fn, 256L), frame_cost(fn, 512L)))
+# eapply evaluates `[[` once per element after reading the frame.
+each <- function(x) eapply(x, identity)
+stopifnot(identical(frame_cost(each, 512L) - frame_cost(each, 256L),
+                    c(requests = 256, peak_roots = 0)))
 cat("Dynamic lookup, private frame changes and environment mapping passed\n")

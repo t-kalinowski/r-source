@@ -36,7 +36,7 @@ explicit calls alone. Check `thread_info(job)[["direct"]]`.
 | Priority | What drives it |
 | --- | --- |
 | [Preserve copy-on-modify](#a-counterexample-to-checking-uniqueness-only-once) | A caller's assignment must leave a vector already passed to a worker unchanged. Default element and attribute setters defer new readers. |
-| [Reduce shared lookup costs](#lookup-design) | Implemented. The 4,096-iteration loop went from 4,101 to 22 requests and retained seven distinct roots. |
+| [Shared lookup](#lookup-design) | Resolve every name at the point of use. Repeated reads of the same value share a GC root. |
 | [Trace worker roots during shared GC](#collect-at-the-owner) | Old generations and native writers require joint tracing. Young collections can leave workers running. Workers collect private pages independently. |
 | [Run worker bytecode](#bytecode-is-a-separate-execution-path) | Implemented for arithmetic and control flow. Six workers took 6.4–7.0 ms on a loop stock R completed serially in 32.8 ms. |
 
@@ -164,9 +164,8 @@ Follow a direct call in the current implementation.
    already evaluated promises to `applyClosure`. This also handles a
    symbol passed as data.
 2. Lookup starts in private R frames. At a shared frame,
-   [`R_live_lookup`](src/main/live.c#L131) checks the worker's cache.
-   On a miss it parks and asks the session to run
-   [`R_live_resolve`](src/main/envir.c#L1015). The session traverses
+   [`R_live_lookup`](src/main/live.c) asks the session to run
+   [`R_live_resolve`](src/main/envir.c). The session traverses
    the actual environments and roots the result before waking the worker.
 3. [`R_live_collect`](src/main/memory.c#L1320) traces worker allocations
    only. The session [parks direct workers](src/main/threads.c#L624)
@@ -191,61 +190,32 @@ then `s`. Each call returned 10,240 for `n = 4096L` and `weight = 2.5`.
 Wall time covers submission through all waits. These are medians of five
 warm batches on one i7-8700K with a four-thread pool. Each job does the full
 loop. The existing `libR.so` SHA-256 starts with `e0d75a4e00479322`.
-Each extra lookup adds a session allocation and a synchronization point.
-
-I also kept a single job in `repeat { weight }`, sampled
-`thread_info(job)[["lookups"]]` and `gc()[1L, "used"]` while running,
-then cancelled and waited. Another 100,000 requests for the **same**
-value retained 100,008 additional session Ncells after collection. The
-count dropped back near baseline after cancellation. This is the cost
-of the current per-lookup root list. Deduplication matters independently
-of how frequently a lookup cache expires.
+In that build each extra lookup added a session allocation and a
+synchronization point. In a separate run, another 100,000 reads of the
+same object retained 100,008 additional Ncells until cancellation.
 
 ## Lookup design
 
-**Resolve on demand.** Keep the session resolver on cache misses. That
-avoids adding locks to every serial assignment and avoids teaching a
-second thread to walk hash chains while R can resize them.
-
 For `function(y) y + x`, the worker starts in a private call frame whose
 parent is the closure's `CLOENV`. A supplied `y` is a forced promise.
-The operator `+` has its own function lookup. No lookup of `x` occurs
-until the evaluator needs it. Always check private frames first, even
-if a previous call found the same name in the shared cache.
+The operator `+` has its own function lookup. The worker looks up `x`
+only when the evaluator needs it. Each reference starts again in the
+current frame. A frame-only lookup stops there. A value lookup follows
+parents. A function lookup skips non-functions and respects missing
+arguments.
 
-1. Search the private part of the environment chain as R normally would.
-   At the first shared frame, key the cache by that frame's identity,
-   the interned symbol and the lookup mode. A frame-only lookup stops in
-   that frame. A value lookup follows parents. A function lookup skips
-   non-functions and respects a missing argument.
-2. On a hit return the borrowed pointer. On a miss use `R_live_request`.
-   The session resolves the name, protects the response in the job,
-   then signals the worker under the pool mutex. No other worker
-   has to stop. Never run R while holding the pool mutex.
-3. Cache ordinary successful reads only. Keep misses, errors, active
-   bindings and unforced promises out of the cache. Reject unsupported
-   bindings only if reached. Treat `...` and `..n` as R argument mechanisms.
-4. Expire value and frame entries at the worker's periodic
-   `R_thread_eval_interrupt`. Function entries can last for the invocation
-   so loops over local arguments keep their operators. Both caches
-   retain rooted values across a native pause. A binding can change,
-   but a previously selected value remains usable. The two 32-entry
-   caches are private to one invocation.
-   Polling an R variable is unsuitable for application synchronization.
+The session records distinct objects handed to a worker in a C table
+cleared on every session collection. It contains no mapping from names
+to values. A worker may still hold an earlier value on its stack or
+inside a local list after a symbol has been rebound. A young pass
+promotes the entries. A joint trace keeps only reachable values.
+`thread_info(job)[["peak_roots"]]` gives the high-water count.
 
-Cache eviction only drops the cache's own reference. A worker may still
-have the old value on its stack or inside a local list. The session
-visits both at GC. It records distinct handoffs in a C table cleared
-on every session collection. `thread_info(job)[["peak_roots"]]` gives
-the high-water count. A young pass promotes the entries. A joint trace
-keeps only reachable values.
-
-On fresh builds the same free-variable loop took 31.0 ms before caching
-and 1.6 ms after it (five warm batches, one job). Four jobs took 80.8 ms
-and 2.9 ms respectively. Doubling the loop from 4,096 to 8,192 iterations
-increased median requests from 22 to 39 and left the peak at seven
-roots. [live-lookup.R](tests/native-thread/live-lookup.R) checks the
-counts, shadowing and retention over removal and GC without timing tests.
+[live-lookup.R](tests/native-thread/live-lookup.R) checks that each
+extra read of a free variable performs one lookup. The peak root count
+stays the same when the loop length doubles. It checks rebinding of
+variables and functions across a wait, shadowing and retention over
+removal and GC. Applications choose the order of concurrent updates.
 
 **Apply loops.** The index `i` in `lapply` and `vapply` and the name
 `dots` in `mapply` are fixed. At `d8baa3d40c` a worker asked the session
@@ -257,19 +227,11 @@ remain. A two-worker map of 200 increments made eight requests each
 for `.Internal`, `[[` and `i` before the change. Tracing `R_live_resolve`
 afterward showed only the two function lookups per batch.
 
-**Why keep a session request on a miss?** `R_HashResize` relinks the
-chains. `BINDING_VALUE` can expand an immediate scalar. Symbol hash
-computation, active bindings and promise forcing can also write. A
-version check after following ordinary C pointers cannot make those reads
-safe. The proposed cache contains values whose lifetime is already secured.
-It contains no location that the owner can unlink.
-
-The cost is progress on cold names. A worker can wait until the session
-services the request. The session must service requests while evaluating
-R, waiting on futures and running an event loop. A blocking foreign call
-can still delay work. If cold misses dominate after measurement, first
-investigate direct lookup in genuinely immutable, already resolved
-bindings. A locked environment alone is insufficient.
+**Why coordinate with the session?** `R_HashResize` relinks the chains.
+`BINDING_VALUE` can expand an immediate scalar. A worker can wait
+until the session services the request. The session handles requests
+while evaluating R, waiting on futures and running an event loop. A
+blocking foreign call can delay work.
 
 ## What belongs to an interpreter
 
@@ -519,7 +481,7 @@ reader also passed in the session.
 in-place writer. Passing `.Options` to a queued call exposed later edits
 to its cells. While direct jobs exist, option updates now copy the
 pairlist spine and retain the values. `getOption` consults the owner
-through the value cache. A one-million-element option returns with zero
+on each call. A one-million-element option returns with zero
 adopted bytes. Partial-match warning switches, like the expression
 limit, are evaluator settings captured at submission. Workers cannot
 change session options. Their local `warn` starts at zero. This lets
@@ -542,7 +504,7 @@ intact and uses the ordinary list behavior. Both detectors passed.
 `eval.parent`, `expression` and `substitute` on worker frames and shared
 environments. To substitute a shared promise the session returns its
 original expression, even when the value is already known. This lookup
-has its own cache key. It bypasses neither the active binding restriction
+bypasses neither the active binding restriction
 nor the write checks when the result is evaluated. Both detectors passed.
 
 [live-matching.R](tests/native-thread/live-matching.R) exercises

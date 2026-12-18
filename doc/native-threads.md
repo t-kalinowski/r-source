@@ -209,7 +209,7 @@ a future handle (including inside a closure) are unsupported.
 
 The build compiles a second copy of selected runtime files. Worker
 code uses an interpreter-local context, protection stack, error state,
-bytecode stack, lookup caches and allocation pages. The session keeps
+bytecode stack and allocation pages. The session keeps
 its usual exported symbols. A worker can read original object headers,
 including those of ordinary large inputs. Writes must target private
 storage. A worker can change a private environment and return a closure
@@ -233,9 +233,9 @@ Workers evaluate a supported compiled body as bytecode. They select
 the stored expression before execution if a body contains other
 instructions. They ask the session to service shared binding lookups,
 including cold lazy loads in already loaded namespaces. This can stall
-while the caller is in native code. A worker can reuse a value through
-its next checkpoint and a function for the invocation. Pass stable
-inputs explicitly when ordering matters.
+while the caller is in native code. Workers resolve both variables and
+functions at each use. A read that races with rebinding may see either
+value. Pass stable inputs explicitly when ordering matters.
 
 The worker traces private pages independently. The session can collect
 young objects concurrently using temporary roots for new loans.
