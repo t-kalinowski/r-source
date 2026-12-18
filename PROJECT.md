@@ -1699,14 +1699,37 @@ together with `PROJECT.md`.
 ### Current validation
 
 The Ubuntu 24.04 x86-64 [distribution build](tools/native-threads/README.md)
-based on `88ea74c8e9` registers `print.thread_future` in base's S3 table.
-It passed all 158 native-thread checks, including the optional tests
-with an existing R 4.6 library and its system dependencies. Upstream
-`make check-all` passed with `Status: OK` for all 29 base and recommended
-package checks.
+of 0.1.2 at `0a637ae952` passed all 160 native-thread checks, including
+the optional tests with an existing R 4.6 library. Upstream `make check-all`
+passed with `Status: OK` for all 29 base and recommended package checks.
+The demos counted 14 more base functions and `datetime2.R` printed a
+platform-specific time zone label. The installed build also passed checks
+for X11, Tcl/Tk, memory profiling and installation alongside stock R
+with rig.
 
-On ARM64, a full-system QEMU guest built R under Ubuntu 24.04. A clean
-guest installed the Debian package and an unprivileged user ran the
+Eight workers made 12,800 shared updates in interpreted and compiled
+code. A further 16 cases exercised publication under forced collection.
+Helgrind and Memcheck reported zero errors on a concurrent replacement
+test with `tracemem()` and `Rprofmem()` active in the session. See the
+[validation notes](doc/native-thread-validation.md) for measurements
+and limitations.
+
+In a [separate comparison of 200 packages](tests/native-thread/compatibility/README.md),
+both interpreters loaded the same 102 shared libraries and saw identical
+registrations for 2,949 native routines. All 200 selected operations
+matched stock R in the session both before submitting work and after
+`wait()`. Two packages encountered the restriction on changing the
+locale when loaded and used during a job. Of the same
+operations, 31 succeeded on direct workers in 0.1.1 and 0.1.2, up
+from 27 in 0.1.0. The four additional matches were calls in withr,
+askpass, globals and jquerylib.
+
+### Earlier builds
+
+The distribution based on `88ea74c8e9` registered `print.thread_future`
+in base's S3 table and passed 158 checks on x86-64. On ARM64, a
+full-system QEMU guest built R under Ubuntu 24.04. A clean guest
+installed the Debian package and an unprivileged user ran the
 [distribution checks](tests/native-thread/distribution.R) through both
 `R` and `Rscript`, started eight workers and ran the
 [homepage comparison](doc/native-threads-site/compare.R). The build
@@ -1714,15 +1737,6 @@ guest also passed the snapshot tests in
 [thread-core.R](tests/native-thread/thread-core.R). For each architecture,
 the R installation in the Docker archive matched the extracted Debian
 package. These checks did not exercise Docker Desktop on a Mac.
-
-In a [separate comparison of 200 packages](tests/native-thread/compatibility/README.md),
-both interpreters loaded the same 102 shared libraries and saw identical
-registrations for 2,949 native routines. All 200 selected operations
-matched stock R on the caller with no jobs running. During a job, two
-packages encountered the restriction on changing the locale. Of the
-same operations, 31 succeeded on direct workers in 0.1.1, up from 27
-in 0.1.0. The four additional matches were calls in withr, askpass,
-globals and jquerylib.
 
 After changing `vapply()`, all 157 checks passed. The map test passed
 six times at each of the four JIT levels. Both detectors reported
