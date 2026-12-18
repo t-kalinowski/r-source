@@ -78,10 +78,19 @@ These calls use the session heap. Free variables are resolved through the
 actual enclosing environments each time execution reaches them. A read
 that races with an assignment may see either value. A worker can continue
 using a value it already obtained after the binding changes.
-Pass a value as an argument if its binding may change. A worker can modify
-its own frames, install active and delayed bindings, lock them and
-return a closure over them. It cannot change a shared frame. A shared
-environment passed as an argument keeps its identity.
+Pass a value as an argument to select it at submission. A worker can
+modify its own frames, install active and delayed bindings, lock them
+and return a closure over them.
+
+\strong{Shared state.} An environment passed as an argument keeps its
+identity. A direct worker can assign any value it produces to an
+ordinary binding in a shared environment, including \code{.GlobalEnv}.
+The session applies each assignment or removal separately. For example,
+two workers evaluating \code{out$n <- out$n + 1L} can read the same
+value of \code{out$n}. Use \code{wait} to order dependent operations.
+A completed write survives a later error or cancellation. To publish
+only after success, use \code{out$result <- wait(job)} in the caller.
+
 Workers can use \code{lapply}, \code{vapply}, \code{mapply} and
 \code{rapply} to iterate within a job.
 Direct workers can list names with \code{ls} or \code{objects}
@@ -93,17 +102,18 @@ Hidden bindings are skipped unless \code{all.names = TRUE}.
 With \code{mget}, the worker can request several named values from a
 shared frame together. A function supplied in \code{ifnotfound} runs
 on the worker before the next lookup.
-\code{getOption} reads the session's values with the same caching rules
-as a free variable, except for \code{warn}. Each direct invocation starts
-with \code{warn = 0L}. The worker may set this option locally. Negative
-values suppress unhandled warnings, values of two or more convert them
-to errors, and zero and one queue them for delivery at \code{wait}.
-Workers cannot change session options. The expression limit and partial
-matching warning settings are copied at submission.
+\code{getOption} and \code{options} read and update the session's
+options. This includes \code{warn}. Negative values suppress unhandled
+warnings, values of two or more convert them to errors, and zero and
+one queue them for delivery at \code{wait}. The expression limit and
+partial matching warning settings used by the evaluator are copied at
+submission. Use \code{file.path} to join path components. Only the
+session can change the working directory.
 
 This experimental path supports a subset of base operations and requires
-\code{shared = TRUE}. It rejects reads of shared active bindings and
-unforced shared user promises,
+\code{shared = TRUE}. It rejects access to shared active bindings,
+forcing unforced shared user promises, assignments to the session's
+\code{.Random.seed}, writes through a user database,
 method calls on shared ALTREP objects other than base compact sequences,
 deferred numeric strings and base attribute wrappers over supported storage,
 and arbitrary native callbacks. A registered \code{.Call} routine
@@ -117,8 +127,9 @@ Poisson regression, optimization and numerical integration. R callbacks
 run on the worker performing the computation.
 The session can fetch lazy exports and their private helpers from
 namespaces that are already loaded. Load a package in the caller
-before referring to it on a worker. Shared lookups run at session safe points, so
-a long native call in the session can delay progress.
+before referring to it on a worker. The session handles shared updates
+and lookups that require its help at safe points. A long native call
+in the session can delay progress.
 Ordinary errors and warnings run worker-local handlers. An uncaught
 error runs exit actions and retains its message and classes at \code{wait}.
 Unhandled warnings are delivered at the first session wait. Cancellation and
@@ -402,6 +413,13 @@ a <- background(sum(1:100))
 b <- background(sum(101:200))
 wait(background(wait(a) + wait(b)))
 mtlapply(1:4, function(x) x * x)
+out <- new.env(parent = emptyenv())
+job <- background({
+    out$values <- list(x = 1:4, total = sum(1:4))
+    NULL
+})
+wait(job)
+out$values
 mtlapply(1:4, function(i) {
     set.seed(i)
     mean(stats::rnorm(10000L))

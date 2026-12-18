@@ -21,6 +21,20 @@ stopifnot(wait(job) == 1000000, sum(x) == 1000009,
           thread_info(job)[["direct"]] == 1,
           wait(then(job, sqrt)) == 1000)
 
+out <- new.env(parent = emptyenv())
+job <- background({
+    values <- 1:4
+    out$result <- list(values = values, path = file.path("results", "test"))
+    out$read <- function() values
+    values <- values + 1L
+    options(threads.example = out)
+})
+previous <- wait(job)
+stopifnot(identical(getOption("threads.example"), out),
+          identical(out$result, list(values = 1:4, path = "results/test")),
+          identical(out$read(), 2:5))
+options(previous)
+
 minutes <- faithful$waiting
 resample <- function(i) {
     set.seed(i)
