@@ -41,7 +41,7 @@ done
 for test in live-lookup live-ownership live-boundaries live-conditions live-concurrent live-native \
             live-access live-publication live-strings live-roots live-completion live-bytecode live-bytecode-replacement \
             live-generations live-gc live-messages live-dependencies live-wait live-idle live-host-events live-expressions live-map \
-            live-calls live-environments live-bindings live-frames live-eval live-options live-attributes live-matrices live-matching \
+            live-calls live-environments live-bindings live-rebinding live-frames live-eval live-options live-attributes live-matrices live-matching \
             live-formula live-terms live-model-frame live-model-matrix live-cases \
             live-sequences live-sort live-radix live-dataframes live-groups live-time live-random live-math live-lapack live-character live-regex \
             live-handlers live-warnings live-classes live-s3 live-dll live-references live-lazy live-stats live-regression live-locale live-format live-sprintf; do
