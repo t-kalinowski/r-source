@@ -36,10 +36,17 @@ options(warn = 0L)
 as.character.table_probe <- function(x, ...) {
     if (getOption("warn") != 0L) stop("table() changed warn")
     warning("bad labels")
+    as.character(unclass(x))
 }
 probe <- structure(1:3, class = "table_probe")
 convert <- function(x) tryCatch(table(x), error = conditionMessage)
+handled <- function(x) {
+    list(tryCatch(table(x), warning = conditionMessage),
+         suppressWarnings(table(x)))
+}
 stopifnot(identical(convert(probe), "(converted from warning) bad labels"),
           identical(wait(background(convert, probe)), convert(probe)),
+          identical(handled(probe), list("bad labels", table(x = 1:3))),
+          identical(wait(background(handled, probe)), handled(probe)),
           identical(getOption("warn"), 0L))
 cat("Summaries, cut, tabulation, proportions and table dispatch passed\n")

@@ -81,10 +81,13 @@ table <- function (..., exclude = if (useNA=="no") c(NA, NaN),
             ## Treat conversion warnings as errors without changing the
             ## warning policy for other computations in this session.
             a <- withCallingHandlers(factor(a, exclude = exclude),
-                warning = function(w)
+                warning = function(w) {
+                    ## Let calling code catch or muffle the warning first.
+                    signalCondition(w)
                     stop(simpleError(gettextf("(converted from warning) %s",
                                               conditionMessage(w)),
-                                     conditionCall(w))))
+                                     conditionCall(w)))
+                })
         }
 
 	## if(doNA)
