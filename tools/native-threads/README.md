@@ -18,8 +18,9 @@ The Docker build takes the 15 recommended package sources and the
 prebuilt base-package vignette PDFs from the
 [R 4.6.2 tarball](https://cran.r-project.org/src/base/R-4/R-4.6.2.tar.gz)
 after verifying its SHA-256 checksum. The interpreter and base packages
-come from this checkout. The packaged R includes readline, Cairo and
-the bundled BLAS and LAPACK. It omits X11, Tcl/Tk and Java support.
+come from this checkout. The packaged R includes readline, Cairo, X11,
+Tcl/Tk, memory profiling and the bundled BLAS and LAPACK. Graphical
+windows require access to a display. Java support is disabled.
 The backend needs Linux with glibc. Mac users can load the image for
 their processor in Docker Desktop.
 
@@ -42,8 +43,8 @@ their processor in Docker Desktop.
    branch tip, run
 
    ```sh
-   git tag native-threads-0.1.1
-   git push fork refs/tags/native-threads-0.1.1
+   git tag native-threads-0.1.2
+   git push fork refs/tags/native-threads-0.1.2
    ```
 
    Use a new `native-threads-X.Y.Z` tag for each release. Both builds
@@ -61,12 +62,12 @@ Node.js, npm and Chrome. Choose an output directory outside the checkout.
 
 ```sh
 out=$(mktemp -d)
-tools/native-threads/build.sh 0.1.1 "$out/assets"
-tools/native-threads/site.sh 0.1.1 "$out/site"
+tools/native-threads/build.sh 0.1.2 "$out/assets"
+tools/native-threads/site.sh 0.1.2 "$out/site"
 npm install --prefix "$out" --no-audit --no-fund playwright@1.62.1
 export NODE_PATH="$out/node_modules"
 export CHROME=$(command -v google-chrome)
-node doc/native-threads-site/check.cjs "$out/site" 0.1.1
+node doc/native-threads-site/check.cjs "$out/site" 0.1.2
 node doc/native-threads-guide/check.cjs
 ```
 

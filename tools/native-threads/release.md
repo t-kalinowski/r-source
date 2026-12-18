@@ -44,8 +44,11 @@ docker run --rm -it -v "$PWD:/work:ro" -w /work r-threads:@VERSION@
 options(threads = 4L)
 unlist(mtlapply(1:4, function(i) i^2))
 # [1] 1 4 9 16
+job <- background(sum, 1:10)
+wait(job)
+# [1] 55
 thread_info()
 ?background
 ```
 
-The builds include R's base and [recommended packages](https://cran.r-project.org/src/base/R-4/R-4.6.2.tar.gz) and help. They use the bundled BLAS and LAPACK and omit X11, Tcl/Tk and Java support. See `SHA256SUMS` for checksums of the four downloads.
+The builds include R's base and [recommended packages](https://cran.r-project.org/src/base/R-4/R-4.6.2.tar.gz), help and memory profiling. They use the bundled BLAS and LAPACK. X11 and Tcl/Tk windows require a display. The default Docker commands start a terminal session without a display. Java support is disabled. See `SHA256SUMS` for checksums of the four downloads.

@@ -37,6 +37,10 @@ async function main() {
         const release = "https://github.com/t-kalinowski/r-source/releases/download/native-threads-" + version;
         await page.goto(url);
         assert.equal(await button("Copy shared binding example").count(), 1);
+        assert.equal(await page.getByText("Trace the copy in the session").count(), 1);
+        await page.getByText("Trace the copy in the session").click();
+        await page.getByText("tracemem(x)", {exact: true}).waitFor();
+        assert.equal(await link("Explore copy-on-modify").getAttribute("href"), "guide.html#ownership");
         await link("Try the prototype").click();
         assert.equal(page.url(), url + "#install");
         await link("Packages").click();

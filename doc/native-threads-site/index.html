@@ -118,6 +118,11 @@
         <h3>Keep working in the session</h3>
         <p><code>background(sum, x)</code> passes the current value of <code>x</code> to a worker and returns a future. Change the first element in the session, then collect the original sum with <code>wait()</code>.</p>
         <p>Spelling this <code>background(sum(x))</code> changes the timing. The worker looks up <code>x</code> when it evaluates the expression, so it could see the new value.</p>
+        <details>
+          <summary>Trace the copy in the session</summary>
+          <p>Run <code>tracemem(x)</code> just before submitting the job. When R duplicates the vector for the assignment, it prints the old and new addresses. Use <code>untracemem(x)</code> to stop tracing. This trace covers the session only.</p>
+          <div class="links"><a href="guide.html#ownership">Explore copy-on-modify</a></div>
+        </details>
       </div>
       <div class="snippet">
         <div class="row"><span>R console</span><button aria-label="Copy background example">Copy</button></div>
