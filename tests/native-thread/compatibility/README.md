@@ -19,10 +19,11 @@ identical to the stock result. Versions 0.1.1 and 0.1.2 produced the same
 1,028 serialized values, including the stock references. They also produced
 the same errors. All 1,024 values common to 0.1.0 and 0.1.1 matched.
 
-On 19 December 2026, we repeated all six scenarios on the 0.1.3 preview
-(`4ee7de0fa5`) using the same package binaries. All 1,028 serialized values
-matched 0.1.2 byte for byte. The same operations failed with the same
-errors, and all 2,949 native registrations were unchanged.
+On 19 December 2026, we repeated all six scenarios on two 0.1.3 previews
+(`4ee7de0fa5` and `8f93a531c6`) using the same package binaries. Both runs
+matched all 1,028 serialized values from 0.1.2 byte for byte. The same
+operations failed with the same errors, and all 2,949 native registrations
+were unchanged.
 
 | Scenario | Attached | Matched stock |
 | --- | ---: | ---: |
