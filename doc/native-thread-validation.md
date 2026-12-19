@@ -19,13 +19,20 @@ in the fork). The minimal builds below omit both optional features.
 
 ## Direct workers
 
-The [homepage examples](../tests/native-thread/evidence/examples-0.1.2/README.md)
-compare 1, 2, 4, 6 and 8 threads with `lapply()` in the 0.1.2 image.
-At eight workers the π map ran 4.01 times as fast as `lapply()` and
-eight separate futures ran 4.05 times as fast. The bootstrap took
-55.7 ms with eight workers and 4.1 ms with `lapply()`. Timings include
-collecting the answers. Each example returned the same values at all
-five settings.
+The [homepage examples](../tests/native-thread/evidence/examples-4ee7de0fa5/README.md)
+compare 1, 2, 4, 6 and 8 threads with `lapply()` in the 0.1.3 preview.
+At eight workers the π map ran 4.23 times as fast as `lapply()` and
+eight separate futures ran 4.18 times as fast. The bootstrap took
+4.08 ms with `lapply()`, 3.21 ms with four workers and 4.14 ms with eight.
+Timings include collecting the answers. Each example returned the same
+values at all five settings.
+
+The [bootstrap profile](../tests/native-thread/evidence/examples-4ee7de0fa5/README.md#what-changed)
+traced much of the previous slowdown to workers waking the session
+during S3 dispatch for `mean()`. With eight workers, the median number
+of requests that needed the session fell from 6,739 to 248. Rerunning
+both images on the same machine gave 36.32 ms in 0.1.2 and 4.14 ms in
+the preview. Both ran the same seeded R code.
 
 The [interactive guide](native-threads-guide/README.md) uses the
 [matched measurements](../tests/native-thread/evidence/2026-12-18-e4b7e5921b/README.md)

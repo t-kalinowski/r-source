@@ -20,32 +20,34 @@ page <- readLines("doc/native-threads-site/index.html")
 page <- gsub("@VERSION@", version, page, fixed = TRUE)
 page[page == "@PACKAGES@"] <- paste(options[order(tolower(results$package))], collapse = "\n")
 
-# The examples compare with lapply in the downloaded image.
+# The examples compare with lapply in the same image.
 evidence <- "tests/native-thread/evidence"
-files <- file.path(evidence, "examples-0.1.2", sprintf("run%d.csv", 1:3))
+examples <- file.path(evidence, "examples-4ee7de0fa5")
+page <- gsub("@EXAMPLES@", examples, page, fixed = TRUE)
+files <- file.path(examples, sprintf("run%d.csv", 1:3))
 samples <- do.call(rbind, lapply(files, read.csv))
 times <- aggregate(samples[-(1:2)], samples["threads"], median)
 widths <- c(0L, 1L, 2L, 4L, 6L, 8L)
 stopifnot(identical(times$threads, widths), all(table(samples$threads) == 15L))
 times$pi_futures[1L] <- times$pi_map[1L]
 
-timings <- function(label, ms) {
+timings <- function(label, ms, digits = 1L) {
     speedup <- round(ms[1L] / ms, 2)
     buttons <- sprintf('<button aria-label="Use %d %s">%d</button>',
                        widths, ifelse(widths == 1L, "thread", "threads"), widths)
     buttons[1L] <- "lapply"
     rows <- sprintf(paste0(
         '<tr><th scope="row">%s</th>',
-        '<td><span class="elapsed"><i style="--length:%.2f%%"></i>%.1f ms</span></td>',
+        '<td><span class="elapsed"><i style="--length:%.2f%%"></i>%.*f ms</span></td>',
         '<td class="%s">%.2f×</td></tr>'),
-        buttons, 100 * ms / max(ms), ms, ifelse(speedup < 1, "slower", ""), speedup)
+        buttons, 100 * ms / max(ms), digits, ms, ifelse(speedup < 1, "slower", ""), speedup)
     paste(c(sprintf('<table class="timings" aria-label="%s">', label),
             '<thead><tr><th>Threads</th><th>Elapsed</th><th>Speedup</th></tr></thead>',
             '<tbody>', rows, '</tbody></table>'), collapse = "\n")
 }
 page[page == "@PI_MAP@"] <- timings("Estimate π with mtlapply", times$pi_map)
 page[page == "@PI_FUTURES@"] <- timings("Estimate π with eight futures", times$pi_futures)
-page[page == "@BOOTSTRAP@"] <- timings("Bootstrap 200 means", times$bootstrap)
+page[page == "@BOOTSTRAP@"] <- timings("Bootstrap 200 means", times$bootstrap, 2L)
 
 # The guide compares a separate pair of builds with matching configure flags.
 stock_rows <- vapply(widths, function(n) {

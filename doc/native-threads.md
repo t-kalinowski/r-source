@@ -28,8 +28,8 @@ The [200-package comparison](../tests/native-thread/compatibility/README.md)
 used the same installed R 4.6 binaries on Ubuntu 24.04 x86-64. All 200
 selected operations matched stock R before submitting work and after
 waiting for it. During a job, loading `renv` and calling `lubridate::ymd()`
-tried to change the process locale and failed. On 0.1.2, 31 of the 200
-operations ran successfully on a direct worker.
+tried to change the process locale and failed. On both 0.1.2 and the
+0.1.3 preview, 31 of the 200 operations ran successfully on a direct worker.
 
 The serial interpreter retains the upstream evaluator, `SEXPREC` and
 `RCNTXT` layouts and public C API. Each native activation records its
@@ -116,12 +116,13 @@ mean(unlist(reference))  # 3.141506
 
 At one thread, `mtlapply()` runs in the session. In three runs of the
 [comparison script](native-threads-site/compare.R) on a six-core i7-8700K,
-the median time fell from 96.7 ms at one thread to 51.7, 29.7, 29.4 and
-24.0 ms at two, four, six and eight. Bootstrapping 200 means from
-`faithful$waiting` took 4.1 ms at one thread and 55.7 ms at eight.
+the median time fell from 96.4 ms at one thread to 49.4, 28.7, 28.7 and
+22.7 ms at two, four, six and eight. Bootstrapping 200 means from
+`faithful$waiting` took 4.11 ms at one thread, 3.21 ms at four and
+4.14 ms at eight.
 The script also times individual futures and prints speedups relative
 to `lapply()`.
-See the [measurements](../tests/native-thread/evidence/examples-0.1.2/README.md)
+See the [measurements](../tests/native-thread/evidence/examples-4ee7de0fa5/README.md)
 for all 15 samples per setting.
 
 ## R API

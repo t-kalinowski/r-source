@@ -8,7 +8,7 @@ Each image installs the exact package offered for download. The
 session options. The build then reloads the Docker archive, starts eight
 workers and runs the [snapshot tests](../../tests/native-thread/thread-core.R).
 
-The site build reads the [example times](../../tests/native-thread/evidence/examples-0.1.2/README.md),
+The site build reads the [example times](../../tests/native-thread/evidence/examples-4ee7de0fa5/README.md),
 [matched stock comparison](../../tests/native-thread/evidence/2026-12-18-e4b7e5921b/README.md)
 and [package results](../../tests/native-thread/compatibility/README.md).
 It reads the package expressions without evaluating them. Chromium checks

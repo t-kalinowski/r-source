@@ -156,9 +156,9 @@ mean(unlist(values))</code></pre>
     <div class="chapter">
       <div>
         <h3>Bootstrap a mean in parallel</h3>
-        <p>Here more workers cost time. Each of the 200 resamples contains only 272 waiting times between Old Faithful eruptions. The entire serial map takes about 4 ms.</p>
+        <p>Each of the 200 resamples contains 272 waiting times between Old Faithful eruptions. The whole job takes about 4 ms with <code>lapply()</code>. Read the data in the session first so the worker can use it.</p>
 @BOOTSTRAP@
-        <p class="fine">Read the data in the session first. A worker can’t force the lazy dataset binding. <code>mtlapply()</code> returns the results in input order.</p>
+        <p class="fine">In 0.1.2, workers repeatedly woke the session to find the S3 method for <code>mean()</code>. They can now look up existing names while the session waits. <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/@EXAMPLES@/README.md#what-changed">Bootstrap profile</a></p>
       </div>
       <div class="snippet">
         <div class="row"><span>R console</span><button aria-label="Copy map example">Copy</button></div>
@@ -178,7 +178,7 @@ round(limits, 2)</code></pre>
 69.38 72.54</pre>
       </div>
     </div>
-    <p class="fine measure-note">Medians of 15 runs after warmup on Ubuntu 24.04, Intel i7-8700K, six cores and twelve hardware threads. Timings include submitting and collecting the results. <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/tests/native-thread/evidence/examples-0.1.2/README.md">Samples and method</a> · <a href="#timings">Time these examples yourself</a></p>
+    <p class="fine measure-note">Medians of 15 runs after warmup on Ubuntu 24.04, Intel i7-8700K, six cores and twelve hardware threads. Timings include submitting and collecting the results. <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/@EXAMPLES@/README.md">Samples and method</a> · <a href="#timings">Time these examples yourself</a></p>
     <div class="chapter">
       <div>
         <h3>Keep working in the session</h3>

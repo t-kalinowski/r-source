@@ -42,21 +42,23 @@ async function main() {
         const bootstrap = table("Bootstrap 200 means");
         const widths = ["1", "2", "4", "6", "8"];
         const data = "https://github.com/t-kalinowski/r-source/blob/native-threads-" + version +
-            "/tests/native-thread/evidence/examples-0.1.2/README.md";
+            "/tests/native-thread/evidence/examples-4ee7de0fa5/README.md";
         assert.equal(await link("Samples and method").getAttribute("href"), data);
+        assert.equal(await link("Bootstrap profile").getAttribute("href"), data + "#what-changed");
         assert.equal(await link("See the π example").count(), 1);
         await link("See the π example").click();
         assert.equal(page.url(), url + "#simulation");
         for (const t of [map, bootstrap]) {
             assert.deepEqual(await t.getByRole("rowheader").allTextContents(), ["lapply", ...widths]);
         }
-        await bootstrap.getByText("55.7 ms").waitFor();
-        await bootstrap.getByText("0.07×").waitFor();
+        const row = (t, n) => t.getByRole("row").filter({has: button("Use " + n + " threads")});
+        assert.deepEqual(await row(bootstrap, 4).getByRole("cell").allTextContents(), ["3.21 ms", "1.27×"]);
+        assert.deepEqual(await row(bootstrap, 8).getByRole("cell").allTextContents(), ["4.14 ms", "0.99×"]);
         await table("Median elapsed time in milliseconds").getByText("93").waitFor();
-        for (const [mode, t, n, time] of [["8 futures", futures, 8, "23.8 ms"],
-                                          ["One map", map, 4, "29.7 ms"]]) {
+        for (const [mode, t, n, time] of [["8 futures", futures, 8, "23.0 ms"],
+                                          ["One map", map, 4, "28.7 ms"]]) {
             await button(mode).click();
-            await t.getByText(time).waitFor();
+            await row(t, n).getByText(time).waitFor();
             await t.getByRole("button", {name: "Use " + n + " threads"}).click();
             await button("Copy simulation example").click();
             const code = await page.evaluate(() => navigator.clipboard.readText());

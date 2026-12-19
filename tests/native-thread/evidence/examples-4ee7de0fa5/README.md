@@ -12,7 +12,7 @@ serial. For tiny maps the fastest choice was still `lapply()`.
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Estimate π with mtlapply | 96.2 | 96.4 | 49.4 | 28.7 | 28.7 | 22.7 |
 | Estimate π with eight futures | 96.2 | 92.7 | 49.3 | 28.7 | 29.6 | 23.0 |
-| Bootstrap 200 means | 4.1 | 4.1 | 5.2 | 3.2 | 3.4 | 4.1 |
+| Bootstrap 200 means | 4.08 | 4.11 | 5.18 | 3.21 | 3.39 | 4.14 |
 | 24 compiled loops | 62.2 | 62.0 | 50.4 | 26.2 | 21.9 | 21.6 |
 | 24 loops reading a free variable | 243.3 | 240.3 | 241.7 | 124.7 | 87.1 | 91.1 |
 | 40 maps of 200 increments | 3.3 | 3.3 | 8.0 | 12.2 | 20.6 | 28.8 |
