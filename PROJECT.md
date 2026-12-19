@@ -161,20 +161,22 @@ consumer needs it. Prior snapshot benchmarks say little about direct calls.
 
 Follow a direct call in the current implementation.
 
-1. [`submit_call`](src/main/threads.c#L1399) preserves a call and result
-   box. [`run_call`](src/main/live.c#L185) passes supplied values as
+1. [`submit_call`](src/main/threads.c#L1644) preserves a call and result
+   box. [`run_call`](src/main/live.c#L431) passes supplied values as
    already evaluated promises to `applyClosure`. This also handles a
    symbol passed as data.
 2. Lookup starts in private R frames. At a shared frame,
-   [`R_live_lookup`](src/main/live.c) searches the actual environments.
-   The session handles the first loan of each object and any lookup
-   that could allocate or run R code.
-3. [`R_live_collect`](src/main/memory.c#L1320) traces worker allocations
-   only. The session [parks direct workers](src/main/threads.c#L624)
+   [`R_live_lookup`](src/main/live.c#L313) starts a fresh search through
+   the actual environments. While the session waits, the worker can
+   [read a binding](src/main/envir.c#L1153) and retain the value directly.
+   The session handles lookups that need to allocate an R object or
+   run R code.
+3. [`R_live_collect`](src/main/memory.c#L1442) traces worker allocations
+   only. The session [parks direct workers](src/main/threads.c#L849)
    around joint collections and unaudited native calls.
-4. [`R_live_finish_heap`](src/main/memory.c#L1352) traces the result.
-   [`reap_main`](src/main/threads.c#L471) calls
-   [`R_live_adopt`](src/main/memory.c#L1375) to link surviving allocations
+4. [`R_live_finish_heap`](src/main/memory.c#L1453) traces the result.
+   [`reap_main`](src/main/threads.c#L614) calls
+   [`R_live_adopt`](src/main/memory.c#L1569) to link surviving allocations
    into the session heap. A session result needs no worker pages.
 
 ### Cost of a free variable in a loop
