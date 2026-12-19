@@ -178,11 +178,12 @@ mean(unlist(values))</code></pre>
 minutes &lt;- faithful$waiting<span id="repeat-data"></span>
 resample &lt;- function(i) {
     set.seed(i)
-    draw &lt;- sample(minutes,
-                   replace = TRUE)
+    draw &lt;- sample(
+        minutes, replace = TRUE)
     mean(draw)
 }
-means &lt;- <b>mtlapply</b>(1:200, resample)
+means &lt;- <b>mtlapply</b>(1:200,
+                  resample)
 limits &lt;- quantile(unlist(means),
                    c(.025, .975))
 round(limits, 2)</code></pre>
