@@ -60,4 +60,10 @@ thread_info()
 ?background
 ```
 
+## Try different worker counts
+
+The [π simulation and bootstrap](https://t-kalinowski.github.io/r-source/#simulation) show the same work at 1, 2, 4, 6 and 8 threads. On a six-core i7-8700K the simulation took 96.5 ms with `lapply()`, 29.7 ms with four workers and 24.0 ms with eight. The smaller bootstrap took 4.1, 23.5 and 55.7 ms respectively. These are medians of 15 runs after warmup in the 0.1.2 build.
+
+[Download compare.R](https://t-kalinowski.github.io/r-source/compare.R) to measure both examples on your machine. The script checks the results against `lapply()` in the same build and prints the times and speedups.
+
 The builds include R's base and [recommended packages](https://cran.r-project.org/src/base/R-4/R-4.6.2.tar.gz), help and memory profiling. They use the bundled BLAS and LAPACK. X11 and Tcl/Tk windows require a display. The default Docker commands start a terminal session without a display. Java support is disabled. See `SHA256SUMS` for checksums of the four downloads.

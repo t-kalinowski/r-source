@@ -43,10 +43,27 @@ Here I passed x as an argument. R keeps that vector alive and treats
 it as shared. Even if I change x before the worker starts, wait()
 returns the original sum.
 
-On a six-core Linux machine, 24 byte-compiled loops of 131,072 additions
-took 66 ms with stock lapply() and 28 ms with four workers. Looking
-up a free variable on every addition took 245 ms and 122 ms. Forty
-small maps went from 3 ms to 15 ms (medians of five runs after warmup).
+I timed both APIs on the same eight batches of 250,000 random points
+to estimate pi. I also tried bootstrapping the mean of faithful$waiting
+with 200 resamples, and running 24 byte-compiled R loops of 131,072
+additions apiece. Each loop either takes the number to add as an
+argument or looks it up in its enclosing environment on every addition.
+
+Here are median elapsed times in milliseconds over 15 runs after
+warmup on a six-core i7-8700K running Linux.
+
+    Threads             lapply     1     2     4     6     8
+    Pi, mtlapply          96.5  96.7  51.7  29.7  29.4  24.0
+    Pi, eight futures     96.5  97.4  51.5  29.6  29.9  23.8
+    Bootstrap, mtlapply    4.1   4.1  13.7  23.5  29.9  55.7
+    Loop, argument        59.2  58.9  53.3  29.5  24.0  23.9
+    Loop, free variable  242.7 242.9 237.4 124.2  93.9 118.8
+
+The lapply column uses the same R build. At one thread mtlapply()
+runs in the caller. With eight workers the simulation ran about four
+times as fast. For the bootstrap I'd stick with lapply().
+
+The homepage has the code and a separate comparison with stock R 4.6.2.
 
 Environments have reference semantics. If out is a shared environment,
 a worker can do out$result <- list(x = x, total = sum(x)). The worker
