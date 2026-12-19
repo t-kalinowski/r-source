@@ -19,6 +19,14 @@ in the fork). The minimal builds below omit both optional features.
 
 ## Direct workers
 
+The [homepage examples](../tests/native-thread/evidence/examples-0.1.2/README.md)
+compare 1, 2, 4, 6 and 8 threads with `lapply()` in the 0.1.2 image.
+At eight workers the π map ran 4.01 times as fast as `lapply()` and
+eight separate futures ran 4.05 times as fast. The bootstrap took
+55.7 ms with eight workers and 4.1 ms with `lapply()`. Timings include
+collecting the answers. Each example returned the same values at all
+five settings.
+
 The [interactive guide](native-threads-guide/README.md) uses the
 [matched measurements](../tests/native-thread/evidence/2026-12-18-e4b7e5921b/README.md)
 at `e4b7e5921b`. All 160 native-thread checks passed in a minimal

@@ -88,6 +88,42 @@ start a separate pool in each link map, even for a job that never performs
 matrix arithmetic. For pthread OpenBLAS, set `OPENBLAS_NUM_THREADS=1` **before**
 starting R. This setting also limits BLAS parallelism on the main thread.
 
+## Choosing a worker count
+
+Keep the inputs fixed as you change the number of workers. This example
+estimates π from eight batches of 250,000 random points. The seed belongs
+to the batch, so the answer stays the same whichever worker runs it.
+
+```r
+trial <- function(i) {
+    set.seed(i)
+    x <- runif(250000)
+    y <- runif(250000)
+    4 * mean(x*x + y*y <= 1)
+}
+reference <- lapply(1:8, trial)
+for (n in c(1L, 2L, 4L, 6L, 8L)) {
+    options(threads = n)
+    times <- replicate(6, {
+        t <- system.time(values <- mtlapply(1:8, trial))
+        stopifnot(identical(values, reference))
+        t[["elapsed"]]
+    })
+    cat("threads =", n, "  ", 1000 * median(times[-1]), "ms after warmup\n")
+}
+mean(unlist(reference))  # 3.141506
+```
+
+At one thread, `mtlapply()` runs in the session. In three runs of the
+[comparison script](native-threads-site/compare.R) on a six-core i7-8700K,
+the median time fell from 96.7 ms at one thread to 51.7, 29.7, 29.4 and
+24.0 ms at two, four, six and eight. Bootstrapping 200 means from
+`faithful$waiting` took 4.1 ms at one thread and 55.7 ms at eight.
+The script also times individual futures and prints speedups relative
+to `lapply()`.
+See the [measurements](../tests/native-thread/evidence/examples-0.1.2/README.md)
+for all 15 samples per setting.
+
 ## R API
 
 ```r
