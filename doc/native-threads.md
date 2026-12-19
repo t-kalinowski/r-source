@@ -158,7 +158,7 @@ wait(left) + wait(right)
 | `then(future, FUN, ...)` | Schedule a dependency without occupying a worker while its predecessor runs. A failed or cancelled predecessor gives the dependent future a `thread_dependency_error`. |
 | `mtlapply(X, FUN, ...)` | Run ordinary `lapply` on the calling thread at width one. Parallel batches preserve order, names and list results. Direct batches force additional arguments on demand once in the caller. Each snapshot batch has its own promises. |
 | `thread_status(future)` | Report queued, running, succeeded, failed, or cancelled. |
-| `thread_info(future = NULL)` | Report backend/pool state, or capture/result memory counters for one future. |
+| `thread_info(future = NULL)` | Report pool state and cumulative request counts, or memory, lookup and timing counters for one future. |
 | `thread_event_fd(future = NULL)` | Borrow a descriptor for one future or for the whole pool. Do not read or close it. |
 | `thread_events()` | Watch multiple futures on one descriptor. Add a future and optional data with `add()`, retrieve completed registrations with `poll()`, and count remaining futures with `pending()`. |
 | `thread_poll()` | Service shared lookups, publish completed jobs, drain notifications and release resources in the session. |
@@ -279,8 +279,9 @@ and group boundaries in private storage. The permutation returned by
 Workers evaluate a supported compiled body as bytecode. They select
 the stored expression before execution if a body contains other
 instructions. While the session waits, a worker can read ordinary
-bindings directly. The session handles requests that need new GC roots
-or lazy loads in already loaded namespaces. This can stall while the
+bindings directly and keep already shared values alive. The session
+handles reference count changes, new symbols and lazy loads in
+already loaded namespaces. This can stall while the
 caller is in native code. Workers resolve both variables and
 functions at each use. A read that races with rebinding may see either
 value. Pass stable inputs explicitly when ordering matters.

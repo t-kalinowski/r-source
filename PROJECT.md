@@ -206,9 +206,9 @@ current frame. A frame-only lookup stops there. A value lookup follows
 parents. A function lookup skips non-functions and respects missing
 arguments.
 
-The session records distinct objects handed to a worker in a C table
-cleared on every session collection. It contains no mapping from names
-to values. A worker may still hold an earlier value on its stack or
+Each job records the distinct objects it borrows in a C table cleared
+on every session collection. It contains no mapping from names to
+values. A worker may still hold an earlier value on its stack or
 inside a local list after a symbol has been rebound. A young pass
 promotes the entries. A joint trace keeps only reachable values.
 `thread_info(job)[["peak_roots"]]` gives the high-water count.
@@ -248,13 +248,21 @@ afterward showed only the two function lookups per batch.
 
 **Why coordinate with the session?** `R_HashResize` relinks the chains.
 `BINDING_VALUE` can expand an immediate scalar. During a blocking wait,
-the session lets each worker walk chains and read ordinary bindings if
-the result is already rooted. Workers have separate lookup locks so
-they can do this concurrently. Before touching R state again, the
-session takes each lock in turn and ends direct access. Workers drop
-their lookup lock before using the scheduler. A lookup that needs
-allocation, evaluation or a new root goes to the session. A blocking
-foreign call can still delay work.
+workers can walk chains, follow parent environments and probe R's
+symbol and string tables. Each reader can add a GC root to its own
+table when the object's reference count is already saturated. Symbols
+are permanent. Interned strings still need a root. Inserting a new name,
+changing a reference count, allocating an R object or evaluating a
+promise requires the session. A blocking foreign call can delay work.
+
+Workers have separate lookup locks so they can read concurrently.
+Before touching R state again, the session takes each lock in turn and
+ends direct access. Workers drop their lookup lock before entering the
+scheduler. If the session started waiting in between, the worker can
+try the read again. The session wakes readers together after processing
+the pending requests. To measure the effect, take differences of the
+`requests` and `session_requests` counters in `thread_info()` around a
+map. The second counts only operations that needed the session thread.
 
 In a 4,096-iteration interpreted loop, a single worker made 12,292
 requests and used seven roots in both cases. Letting the worker read
