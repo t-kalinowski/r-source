@@ -168,6 +168,14 @@ middle. Each starts a direct job on every worker, waits for them all
 and checks that the pool is idle before beginning the same serial work.
 The runner checks results against stock R across all modes.
 
+To profile the homepage bootstrap, run
+`Rscript --vanilla tests/native-thread/bootstrap-benchmark.R 8 7` for seven
+timed maps at eight workers. Repeat with 0 for `lapply` and with 1, 2, 4
+and 6 for `mtlapply`. The script checks each result against serial R.
+It also times the component operations separately. Compare
+`session_requests` with `requests` to see how many shared operations
+needed the session thread. Run in a fresh process with no unrelated jobs.
+
 Run the separate snapshot benchmark with fresh processes for each pool size.
 
 ```sh

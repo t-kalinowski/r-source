@@ -390,6 +390,9 @@ objects. \code{bytecode} counts entries into the worker bytecode evaluator.
 \code{native_calls} counts direct native calls authorized by the session.
 For a finished direct job, \code{requests} counts all shared operations,
 including interning and ordinary reads handled while the session waits.
+\code{session_requests} counts the subset that needed the session thread.
+With no future, \code{thread_info()} reports cumulative totals for both
+counters across completed direct jobs, including \code{mtlapply} batches.
 \code{first_request_seconds} measures the first request, if any.
 \code{request_seconds} totals elapsed time for all requests, including
 scheduling delays. \code{collection_seconds} totals time in private

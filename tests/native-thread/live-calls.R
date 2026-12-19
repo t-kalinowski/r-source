@@ -11,6 +11,30 @@ for (i in 1:2) {
 }
 options(threads = 3L)
 
+# Count a completed future once, even after a second wait. A write to
+# a shared environment always needs the session, regardless of timing.
+totals <- function() unlist(thread_info()[c("requests", "session_requests")])
+record <- function(box) {
+    box$value <- 42L
+    box$value
+}
+before <- totals()
+box <- new.env()
+job <- background(record, box)
+stopifnot(identical(wait(job), 42L), identical(wait(job), box$value))
+cost <- thread_info(job)[c("requests", "session_requests")]
+stopifnot(identical(totals() - before, cost),
+          cost[["requests"]] >= cost[["session_requests"]],
+          cost[["session_requests"]] >= 1)
+
+# Maps have no future to inspect. Their batches contribute to the same totals.
+before <- totals()
+boxes <- lapply(1:32, function(i) new.env())
+stopifnot(identical(mtlapply(boxes, record), rep(list(42L), length(boxes))))
+cost <- totals() - before
+stopifnot(cost[["requests"]] >= cost[["session_requests"]],
+          cost[["session_requests"]] >= length(boxes))
+
 build <- function(i) {
     local <- new.env(parent = emptyenv())
     local$count <- i

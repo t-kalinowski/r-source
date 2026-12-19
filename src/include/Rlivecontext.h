@@ -42,7 +42,7 @@ struct RLiveJob {
     SEXP *borrowed;
     size_t count, slots;
     size_t lookups, peak_roots, collections, adopted_pages, adopted_bytes, bytecode;
-    size_t requests, peak_heap_bytes;
+    size_t requests, session_requests, peak_heap_bytes;
     double first_request_seconds, request_seconds, collection_seconds;
     DllInfo **libraries; /* membership and lifetime managed by the session */
     size_t library_count, native_calls;

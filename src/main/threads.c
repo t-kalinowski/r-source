@@ -192,6 +192,7 @@ attribute_hidden int R_live_jobs;
 static int live_readers, servicing, pause_depth, any_waiters;
 static int joint_required;
 static size_t young_collections, joint_collections;
+static size_t completed_requests, completed_session_requests;
 static RLivePause pause_reason;
 static double parked_at, park_seconds, gc_pause_seconds, native_pause_seconds;
 static atomic_int live_paused, requests_pending, publication_pending;
@@ -578,6 +579,8 @@ static void publish_live(RTTask *task)
     job->libraries = NULL;
     free(job->borrowed);
     job->borrowed = NULL;
+    completed_requests += job->requests;
+    completed_session_requests += job->session_requests;
     --R_live_jobs;
     pthread_mutex_lock(&pool_mutex);
     --publishing;
@@ -771,6 +774,7 @@ attribute_hidden void R_live_request(RLiveJob *job)
     if (!read) {
         pthread_mutex_lock(&pool_mutex);
         if (!shutting_down && !atomic_load(&task->cancel)) {
+            ++job->session_requests;
             /* Only a blocking session wait may evaluate a map argument.
                A generic session checkpoint must never run that user code. */
             if (job->map && job->mode == LIVE_PROMISE) {
@@ -2366,7 +2370,8 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
                                "collections", "adopted_pages", "adopted_bytes",
                                "peak_roots", "bytecode", "native_calls", "requests",
                                "first_request_seconds", "request_seconds",
-                               "collection_seconds", "peak_heap_bytes", "waiting"};
+                               "collection_seconds", "peak_heap_bytes", "waiting",
+                               "session_requests"};
         int n = (int) (sizeof(labels) / sizeof(*labels));
         SEXP result = PROTECT(allocVector(REALSXP, n));
         SEXP names = PROTECT(allocVector(STRSXP, n));
@@ -2396,6 +2401,7 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
         REAL(result)[18] = done ? (double)job->peak_heap_bytes : NA_REAL;
         REAL(result)[19] = job && task->state == RT_RUNNING &&
             job->pending == LIVE_RESULT;
+        REAL(result)[20] = done ? (double)job->session_requests : NA_REAL;
         pthread_mutex_unlock(&pool_mutex);
         setAttrib(result, R_NamesSymbol, names);
         UNPROTECT(2);
@@ -2405,7 +2411,8 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
                            "experimental", "pinned_bytes", "detached_bytes", "live_tasks",
                            "snapshot_bytes", "snapshot_workers",
                            "young_collections", "joint_collections", "park_seconds",
-                           "gc_pause_seconds", "native_pause_seconds"};
+                           "gc_pause_seconds", "native_pause_seconds",
+                           "requests", "session_requests"};
     int n = (int) (sizeof(labels) / sizeof(*labels));
     SEXP result = PROTECT(allocVector(VECSXP, n));
     SEXP names = PROTECT(allocVector(STRSXP, n));
@@ -2429,6 +2436,8 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
     SET_VECTOR_ELT(result, 12, ScalarReal(park_seconds));
     SET_VECTOR_ELT(result, 13, ScalarReal(gc_pause_seconds));
     SET_VECTOR_ELT(result, 14, ScalarReal(native_pause_seconds));
+    SET_VECTOR_ELT(result, 15, ScalarReal((double)completed_requests));
+    SET_VECTOR_ELT(result, 16, ScalarReal((double)completed_session_requests));
     UNPROTECT(2);
     return result;
 }
