@@ -680,10 +680,10 @@ static int condition_wait(pthread_cond_t *condition)
     return pthread_cond_timedwait(condition, &pool_mutex, &until);
 }
 
-static void finish_request(RLiveJob *job)
+static void finish_requests(RLiveJob **jobs, int count)
 {
     pthread_mutex_lock(&pool_mutex);
-    job->pending = LIVE_IDLE;
+    for (int i = 0; i < count; ++i) jobs[i]->pending = LIVE_IDLE;
     pthread_cond_broadcast(&live_wake);
     pthread_mutex_unlock(&pool_mutex);
 }
@@ -726,6 +726,11 @@ attribute_hidden void R_live_service(void)
     requests = NULL;
     requests_pending = 0;
     pthread_mutex_unlock(&pool_mutex);
+    /* Each worker has at most one outstanding request. Waking the whole
+       pool after every reply would send the first readers back to the
+       queue while the session was still busy with the rest. */
+    RLiveJob *done[RT_MAX_WORKERS];
+    int count = 0;
     while (list) {
         RLiveJob *job = list;
         list = job->next;
@@ -737,8 +742,9 @@ attribute_hidden void R_live_service(void)
         if (job->mode == LIVE_DEFINE || job->mode == LIVE_SET ||
             job->mode == LIVE_PROMISE_RESULT || job->mode == LIVE_OPTIONS)
             joint_required = 1;
-        finish_request(job);
+        done[count++] = job;
     }
+    if (count) finish_requests(done, count);
     servicing = 0;
 }
 
@@ -2054,7 +2060,7 @@ static void release_map_dot(void *data)
     if (!job->value && !job->failure)
         job->failure = "interrupted evaluation of map argument";
     forcing_dot = NULL;
-    finish_request(job);
+    finish_requests(&job, 1);
 }
 
 /* The session and direct workers hold pool_mutex. A snapshot can
