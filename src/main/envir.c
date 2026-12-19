@@ -1100,21 +1100,25 @@ static size_t borrow_slot(SEXP *table, size_t n, SEXP x)
     return i;
 }
 
-/* The session and a reader holding its lookup lock have exclusive
-   access to this job's root table. Only the session may change the
-   object's reference count or raise an allocation error. */
-static int record_root(RLiveJob *job, SEXP x, bool session)
+static bool needs_mark(SEXP x)
+{
+#ifdef SWITCH_TO_REFCNT
+    return REFCNT(x) != REFCNTMAX;
+#else
+    return NAMED(x) != NAMEDMAX;
+#endif
+}
+
+/* A worker treats every foreign object as shared. While the session
+   waits, only the worker touches this job's roots. Leave reference count
+   changes to the session before it can modify any of these objects. */
+static int record_root(RLiveJob *job, SEXP x, RLiveJob **unmarked)
 {
     if (x == R_NilValue) return 1;
     SEXP *table = job->borrowed;
     size_t n = job->slots;
     size_t i = n ? borrow_slot(table, n, x) : 0;
     if (n && table[i]) return 1;
-#ifdef SWITCH_TO_REFCNT
-    if (!session && REFCNT(x) != REFCNTMAX) return 0;
-#else
-    if (!session && NAMED(x) != NAMEDMAX) return 0;
-#endif
     if (job->count == n / 2) {
         size_t size = n ? 2 * n : 16;
         SEXP *next = calloc(size, sizeof(*next));
@@ -1126,7 +1130,13 @@ static int record_root(RLiveJob *job, SEXP x, bool session)
         job->slots = size;
         i = borrow_slot(table, size, x);
     }
-    if (session) MARK_NOT_MUTABLE(x);
+    if (!unmarked) MARK_NOT_MUTABLE(x);
+    else if (*unmarked != job && needs_mark(x)) {
+        /* A worker executes one job at a time, so it can only add
+           its current job to the head of its own list. */
+        job->unmarked_next = *unmarked;
+        *unmarked = job;
+    }
     table[i] = x;
     if (++job->count > job->peak_roots) job->peak_roots = job->count;
     return 1;
@@ -1134,13 +1144,13 @@ static int record_root(RLiveJob *job, SEXP x, bool session)
 
 static void borrow_value(RLiveJob *job, SEXP x)
 {
-    if (!record_root(job, x, true)) error("cannot record a shared-heap lookup");
+    if (!record_root(job, x, NULL)) error("cannot record a shared-heap lookup");
 }
 
 /* While the session is waiting, workers can read its tables under
    their individual lookup locks. Never allocate R objects, expand an immediate
    scalar, run user code or change a reference count here. */
-attribute_hidden int R_live_try_read(RLiveJob *job)
+attribute_hidden int R_live_try_read(RLiveJob *job, RLiveJob **unmarked)
 {
     if (job->mode == LIVE_INSTALL) {
         job->value = R_live_find_symbol(job->text);
@@ -1149,7 +1159,7 @@ attribute_hidden int R_live_try_read(RLiveJob *job)
     if (job->mode == LIVE_STRING) {
         /* Unlike symbols, interned strings can be collected. */
         SEXP s = internChar(job->text, job->length, job->encoding, false);
-        if (s == R_NilValue || !record_root(job, s, false)) return 0;
+        if (s == R_NilValue || !record_root(job, s, unmarked)) return 0;
         job->value = s;
         return 1;
     }
@@ -1176,7 +1186,7 @@ attribute_hidden int R_live_try_read(RLiveJob *job)
         if (job->mode == LIVE_FRAME) break;
     }
     if (value != R_UnboundValue &&
-        (!record_root(job, job->env, false) || !record_root(job, value, false)))
+        (!record_root(job, job->env, unmarked) || !record_root(job, value, unmarked)))
         return 0;
     ++job->lookups;
     job->value = value;

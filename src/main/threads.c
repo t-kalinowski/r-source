@@ -148,6 +148,7 @@ struct RTWorker {
     pthread_cond_t wake;
     pthread_mutex_t lookup;
     int session_waiting; /* written with both locks, read with either */
+    RLiveJob *unmarked; /* jobs that first borrowed an object while waiting */
     int initialized, bootstrap, snapshot_state, index, idle, dirty, collect_requested;
     unsigned long started;
     RTTask *waiting_for;
@@ -789,7 +790,7 @@ attribute_hidden void R_live_request(RLiveJob *job)
  retry:
     pthread_mutex_lock(&worker->lookup);
     int waiting = worker->session_waiting;
-    int read = waiting && R_live_try_read(job);
+    int read = waiting && R_live_try_read(job, &worker->unmarked);
     pthread_mutex_unlock(&worker->lookup);
     if (!read) {
         pthread_mutex_lock(&pool_mutex);
@@ -1922,6 +1923,15 @@ static void allow_binding_reads(int allow)
         pthread_mutex_lock(&worker->lookup);
         worker->session_waiting = allow;
         pthread_mutex_unlock(&worker->lookup);
+    }
+    /* All table reads must finish before changing a shared header.
+       This includes completed batches still awaiting publication. */
+    if (!allow) for (int i = 0; i < launched_workers; ++i) {
+        RTWorker *worker = &workers[i];
+        for (RLiveJob *job = worker->unmarked; job; job = job->unmarked_next)
+            for (size_t j = 0; j < job->slots; ++j)
+                if (job->borrowed[j]) MARK_NOT_MUTABLE(job->borrowed[j]);
+        worker->unmarked = NULL;
     }
 }
 

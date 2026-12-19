@@ -29,7 +29,7 @@ attribute_hidden void R_live_authorize_call(RLiveJob *);
 attribute_hidden void R_live_retain_dll(RLiveJob *, DllInfo *);
 attribute_hidden void R_live_lapack(RLiveJob *);
 attribute_hidden void R_live_collation(RLiveJob *);
-attribute_hidden int R_live_try_read(RLiveJob *);
+attribute_hidden int R_live_try_read(RLiveJob *, RLiveJob **);
 attribute_hidden SEXP R_live_find_symbol(const char *);
 attribute_hidden void R_live_share(RLiveJob *);
 #endif
@@ -41,6 +41,7 @@ struct RLiveJob {
     RLiveHeap *heap;
     RLiveInterpreter *interpreter; /* inspect only while parked */
     SEXP *borrowed;
+    RLiveJob *unmarked_next;
     size_t count, slots;
     size_t lookups, peak_roots, collections, adopted_pages, adopted_bytes, bytecode;
     size_t requests, session_requests, peak_heap_bytes;

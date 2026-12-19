@@ -26,6 +26,17 @@ stopifnot(identical(mtlapply(1:200, read_payload), expected))
 cost <- totals() - before
 stopifnot(cost[["requests"]] >= 200, cost[["session_requests"]] == 0)
 
+# A replacement is read from the current binding even on the first
+# lookup. A later replacement in the session must leave the result alone.
+payload <- list(x = rep.int(7L, 20L), y = "new")
+before <- totals()
+fresh <- mtlapply(1:200, read_payload)
+cost <- totals() - before
+payload$x[1] <- 0L
+invisible(gc())
+stopifnot(identical(fresh, rep(list(list(x = rep.int(7L, 20L), y = "new")), 200L)),
+          cost[["session_requests"]] == 0)
+
 record <- function(box) {
     box$value <- 42L
     box$value
