@@ -668,7 +668,7 @@ static void drain_notifications(void *unused)
     reap_main();
 }
 
-static int condition_wait(pthread_cond_t *condition)
+static struct timespec wait_deadline(void)
 {
     struct timespec until;
     clock_gettime(CLOCK_REALTIME, &until);
@@ -677,6 +677,12 @@ static int condition_wait(pthread_cond_t *condition)
         ++until.tv_sec;
         until.tv_nsec -= 1000000000;
     }
+    return until;
+}
+
+static int condition_wait(pthread_cond_t *condition)
+{
+    struct timespec until = wait_deadline();
     return pthread_cond_timedwait(condition, &pool_mutex, &until);
 }
 
@@ -1660,8 +1666,12 @@ static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, RTMap *map)
     task->shared = task->handle = 1;
     task->event_fd = -1;
     atomic_init(&task->cancel, 0);
-    if (map) map->tasks[map->submitted++] = task;
-    else R_SetExternalPtrAddr(future, task);
+    if (map) {
+        /* The session is still constructing the other calls. Make the
+           whole map runnable together once it can yield the tables. */
+        task->remaining = 1;
+        map->tasks[map->submitted++] = task;
+    } else R_SetExternalPtrAddr(future, task);
     ++R_live_jobs;
     /* The outer native scope may have started with no direct jobs.
        Close admission before queueing its first one. Only leaving
@@ -1907,9 +1917,25 @@ static void allow_binding_reads(int allow)
     }
 }
 
+/* Successful map batches have no independent observers. Keep reading
+   through their completions until the session has work to do. Errors,
+   warnings, lazy arguments and public futures still need prompt service. */
+static int collecting_batches(int left)
+{
+    if (!publishing || publishing >= left || requests ||
+        main_releases || reap_tasks) return 0;
+    for (RTTask *task = handoffs.head; task; task = task->queue_next)
+        if (!task->live->map || task->outcome != RT_SUCCESS ||
+            task->live->has_warnings) return 0;
+    for (int i = 0; i < launched_workers; ++i)
+        if (workers[i].waiter && workers[i].waiter->pending == LIVE_MAP_DOT)
+            return 0;
+    return 1;
+}
+
 /* The native caller may hold a writable pointer until its callback
    returns. A future can depend on a parked reader even indirectly. */
-static void wait_for_progress(void)
+static void wait_for_progress(int batches)
 {
     if (forcing_dot) {
         pthread_mutex_unlock(&pool_mutex);
@@ -1942,8 +1968,12 @@ static void wait_for_progress(void)
         return;
     }
     if (!requests && !publication_pending) {
+        /* Partial completions must not delay the next interrupt check. */
+        struct timespec until = wait_deadline();
         allow_binding_reads(1);
-        condition_wait(&main_wake);
+        do {
+            if (pthread_cond_timedwait(&main_wake, &pool_mutex, &until)) break;
+        } while (collecting_batches(batches));
         allow_binding_reads(0);
     }
     pthread_mutex_unlock(&pool_mutex);
@@ -2009,7 +2039,7 @@ SEXP attribute_hidden do_thread_wait(SEXP call, SEXP op, SEXP args, SEXP rho)
     RTTask *task = get_future(future);
     pthread_mutex_lock(&pool_mutex);
     while (!terminal(task->state)) {
-        wait_for_progress();
+        wait_for_progress(0);
         pthread_mutex_lock(&pool_mutex);
     }
     pthread_mutex_unlock(&pool_mutex);
@@ -2112,7 +2142,7 @@ attribute_hidden R_xlen_t R_live_wait_any(RLiveJob *job, RTTask **tasks, R_xlen_
     return first;
 }
 
-static R_xlen_t wait_for_any(RTTask **tasks, R_xlen_t n)
+static R_xlen_t wait_for_any(RTTask **tasks, R_xlen_t n, int batches)
 {
     for (;;) {
         pthread_mutex_lock(&pool_mutex);
@@ -2122,7 +2152,7 @@ static R_xlen_t wait_for_any(RTTask **tasks, R_xlen_t n)
             reap_main();
             return found;
         }
-        wait_for_progress();
+        wait_for_progress(batches);
     }
 }
 
@@ -2142,7 +2172,7 @@ SEXP attribute_hidden do_thread_wait_any(SEXP call, SEXP op, SEXP args, SEXP rho
             future_task(future);
     }
     R_xlen_t found = R_thread_worker ? first_completed(tasks, n) :
-        wait_for_any(tasks, n);
+        wait_for_any(tasks, n, 0);
     UNPROTECT(1);
     return ScalarReal((double) found + 1);
 }
@@ -2151,9 +2181,17 @@ static SEXP run_map(void *data)
 {
     RTMap *map = data;
     SEXP args = map->args;
-    if (direct_evaluation())
+    if (direct_evaluation()) {
         submit_map(CAR(args), CADR(args), CADDR(args), map);
-    else
+        pthread_mutex_lock(&pool_mutex);
+        for (int i = 0; i < map->submitted; i++) {
+            RTTask *task = map->tasks[i];
+            task->remaining = 0;
+            enqueue_locked(&ready, task);
+        }
+        dispatch_locked();
+        wait_for_progress(map->submitted);
+    } else
         submit(CAR(args), CADR(args), 1, CADDR(args), map);
 
     /* Deliver conditions in completion order and keep values in input
@@ -2162,7 +2200,7 @@ static SEXP run_map(void *data)
     int n = map->submitted;
     memcpy(pending, map->tasks, n * sizeof(*pending));
     for (int left = n; left; left--) {
-        R_xlen_t i = wait_for_any(pending, n);
+        R_xlen_t i = wait_for_any(pending, n, left);
         SEXP value = read_result(map->call, pending[i], R_NilValue);
         SET_VECTOR_ELT(map->parts, i, value);
         pending[i] = NULL;

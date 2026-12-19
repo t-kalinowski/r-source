@@ -14,6 +14,18 @@ options(threads = 3L)
 # Count a completed future once, even after a second wait. A write to
 # a shared environment always needs the session, regardless of timing.
 totals <- function() unlist(thread_info()[c("requests", "session_requests")])
+
+# Reading an already shared binding needs no session work, including
+# when another batch of the same map finishes.
+payload <- list(x = 1:20, y = "unchanged")
+read_payload <- function(i) payload
+expected <- rep(list(payload), 200L)
+stopifnot(identical(mtlapply(1:200, read_payload), expected))
+before <- totals()
+stopifnot(identical(mtlapply(1:200, read_payload), expected))
+cost <- totals() - before
+stopifnot(cost[["requests"]] >= 200, cost[["session_requests"]] == 0)
+
 record <- function(box) {
     box$value <- 42L
     box$value
