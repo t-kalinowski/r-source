@@ -1,8 +1,8 @@
 # Separate the amount of work per replicate from the number of replicates.
-# Rscript --vanilla tests/native-thread/bootstrap-scaling.R 1 scaling1.csv
+# Optionally pass a run number and CSV filename to keep the raw observations.
 args <- commandArgs(TRUE)
-stopifnot(length(args) == 2L, exists("mtlapply"))
-block <- as.integer(args[1L])
+stopifnot(length(args) %in% c(0L, 2L), exists("mtlapply"))
+block <- if (length(args)) as.integer(args[1L]) else 1L
 stopifnot(block > 0L)
 options(threads.direct = TRUE, warn = 2L)
 widths <- c(0L, 1L, 2L, 4L, 6L, 8L)
@@ -49,6 +49,13 @@ for (times in c(1L, 4L, 16L, 64L)) {
     }
 }
 values <- do.call(rbind, records)
-write.csv(values, args[2L], row.names = FALSE)
-print(aggregate(cbind(ms, requests, session_requests, cpu_ms, gc_ms) ~ n + size + workers,
-                values, median), digits = 4L)
+if (length(args)) write.csv(values, args[2L], row.names = FALSE)
+med <- aggregate(ms ~ n + size + workers, values, median)
+med <- med[order(med$n, med$size, med$workers), ]
+rows <- unique(with(med, paste(n, "x", size)))
+times <- matrix(med$ms, nrow = length(rows), byrow = TRUE,
+                dimnames = list(rows, c("lapply", sort(widths[widths > 0L]))))
+cat("Resamples x observations, median ms after warmup\n")
+print(round(times, 2))
+cat("\nSpeedup vs lapply in this R build (above 1 is faster)\n")
+print(round(times[, 1L] / times, 2))
