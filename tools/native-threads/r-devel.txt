@@ -53,15 +53,17 @@ Here are median elapsed times in milliseconds over 15 runs after
 warmup on a six-core i7-8700K running Linux.
 
     Threads             lapply     1     2     4     6     8
-    Pi, mtlapply          96.5  96.7  51.7  29.7  29.4  24.0
-    Pi, eight futures     96.5  97.4  51.5  29.6  29.9  23.8
-    Bootstrap, mtlapply    4.1   4.1  13.7  23.5  29.9  55.7
-    Loop, argument        59.2  58.9  53.3  29.5  24.0  23.9
-    Loop, free variable  242.7 242.9 237.4 124.2  93.9 118.8
+    Pi, mtlapply          96.2  96.4  49.4  28.7  28.7  22.7
+    Pi, eight futures     96.2  92.7  49.3  28.7  29.6  23.0
+    Bootstrap, mtlapply   4.08  4.11  5.18  3.21  3.39  4.14
+    Loop, argument        62.2  62.0  50.4  26.2  21.9  21.6
+    Loop, free variable  243.3 240.3 241.7 124.7  87.1  91.1
 
 The lapply column uses the same R build. At one thread mtlapply()
 runs in the caller. With eight workers the simulation ran about four
-times as fast. For the bootstrap I'd stick with lapply().
+times as fast. The bootstrap saved less than a millisecond at four
+workers and took about as long as lapply() at eight. For now I call
+set.seed(i) inside each replicate before drawing random numbers.
 
 The homepage has the code and a separate comparison with stock R 4.6.2.
 
