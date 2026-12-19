@@ -1,8 +1,13 @@
 # Random numbers in threaded R
 
-**Design proposal.** The [current implementation](native-threads.md#captured-and-private-state)
-still requires an explicit seed in a worker. The examples in the next
-section describe the proposed behavior.
+**Proposal.** Set the seed once in the session. Give each map element,
+future or continuation its own stream. A call to `set.seed()` inside that
+computation affects only its own draws. Reserve the streams at submission
+so the choice of stream is independent of worker count and execution order.
+
+The [current implementation](native-threads.md#captured-and-private-state)
+still requires an explicit seed in a worker. The next examples describe
+the proposal.
 
 ## What a user would write
 
@@ -215,10 +220,10 @@ common. Checking only the first value of each job would miss this.
 I tested the scheduling rule with a [standalone R model](../tests/native-thread/evidence/rng-streams.R)
 that assigns the proposed states to ordinary forked processes. All 200
 bootstrap means and the next five session draws matched with one, two,
-four and eight processes, with
-the inputs scheduled in reverse order and with dynamic scheduling. I tried
-both parent kinds and varied the number of draws by element. This tests
-the policy on stock R, independently of the threaded implementation.
+four and eight processes, including reversed input order and dynamic
+scheduling. I tried both parent kinds and varied the number of draws by
+element. This tests the policy on stock R, independently of the threaded
+implementation.
 
 The script also compares sequences of 1,000 uniforms after eight successive
 maps of twelve elements each. It includes draws from the parent and, for
