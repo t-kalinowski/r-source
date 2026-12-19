@@ -173,8 +173,16 @@ To profile the homepage bootstrap, run
 timed maps at eight workers. Repeat with 0 for `lapply` and with 1, 2, 4
 and 6 for `mtlapply`. The script checks each result against serial R.
 It also times the component operations separately. Compare
-`session_requests` with `requests` to see how many shared operations
-needed the session thread. Run in a fresh process with no unrelated jobs.
+`session_requests` with `requests` to see how many operations, such as
+looking up a function or following an enclosing environment, went to the
+session. Run in a fresh process with no unrelated jobs.
+
+To vary the work per replicate, run
+`Rscript --vanilla tests/native-thread/bootstrap-scaling.R 1 scaling1.csv`.
+It holds the map at 200 means and repeats the 272 waiting times 1, 4, 16
+and 64 times. A separate map takes 2,000 samples of the original size.
+Each size runs with `lapply()` and 1, 2, 4, 6 and 8 threads. The first
+argument identifies the run. Even runs reverse the order of worker counts.
 
 Run the separate snapshot benchmark with fresh processes for each pool size.
 
