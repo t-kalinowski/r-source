@@ -1100,17 +1100,25 @@ static size_t borrow_slot(SEXP *table, size_t n, SEXP x)
     return i;
 }
 
-static void borrow_value(RLiveJob *job, SEXP x)
+/* The session and a reader holding its lookup lock have exclusive
+   access to this job's root table. Only the session may change the
+   object's reference count or raise an allocation error. */
+static int record_root(RLiveJob *job, SEXP x, bool session)
 {
-    if (x == R_NilValue) return;
+    if (x == R_NilValue) return 1;
     SEXP *table = job->borrowed;
     size_t n = job->slots;
     size_t i = n ? borrow_slot(table, n, x) : 0;
-    if (n && table[i]) return;
+    if (n && table[i]) return 1;
+#ifdef SWITCH_TO_REFCNT
+    if (!session && REFCNT(x) != REFCNTMAX) return 0;
+#else
+    if (!session && NAMED(x) != NAMEDMAX) return 0;
+#endif
     if (job->count == n / 2) {
         size_t size = n ? 2 * n : 16;
         SEXP *next = calloc(size, sizeof(*next));
-        if (!next) error("cannot record a shared-heap lookup");
+        if (!next) return 0;
         for (size_t j = 0; j < n; ++j)
             if (table[j]) next[borrow_slot(next, size, table[j])] = table[j];
         free(table);
@@ -1118,13 +1126,19 @@ static void borrow_value(RLiveJob *job, SEXP x)
         job->slots = size;
         i = borrow_slot(table, size, x);
     }
-    MARK_NOT_MUTABLE(x);
+    if (session) MARK_NOT_MUTABLE(x);
     table[i] = x;
     if (++job->count > job->peak_roots) job->peak_roots = job->count;
+    return 1;
+}
+
+static void borrow_value(RLiveJob *job, SEXP x)
+{
+    if (!record_root(job, x, true)) error("cannot record a shared-heap lookup");
 }
 
 /* While the session is waiting, workers can read its tables under
-   their individual lookup locks. Never allocate, expand an immediate
+   their individual lookup locks. Never allocate R objects, expand an immediate
    scalar, run user code or change a reference count here. */
 attribute_hidden int R_live_try_read(RLiveJob *job)
 {
@@ -1132,19 +1146,15 @@ attribute_hidden int R_live_try_read(RLiveJob *job)
         job->value = R_live_find_symbol(job->text);
         return job->value != R_NilValue;
     }
-    SEXP *roots = job->borrowed;
-    size_t n = job->slots;
-    if (!job->count) return 0;
     if (job->mode == LIVE_STRING) {
         /* Unlike symbols, interned strings can be collected. */
         SEXP s = internChar(job->text, job->length, job->encoding, false);
-        if (s == R_NilValue || !roots[borrow_slot(roots, n, s)]) return 0;
+        if (s == R_NilValue || !record_root(job, s, false)) return 0;
         job->value = s;
         return 1;
     }
     if (job->mode != LIVE_FRAME && job->mode != LIVE_VALUE &&
         job->mode != LIVE_FUNCTION && job->mode != LIVE_PARENT) return 0;
-    if (!roots[borrow_slot(roots, n, job->env)]) return 0;
     SEXP symbol = job->symbol, value = R_UnboundValue;
     if (job->mode == LIVE_PARENT) value = ENCLOS(job->env);
     else for (SEXP env = job->env; env != R_EmptyEnv; env = ENCLOS(env)) {
@@ -1165,9 +1175,9 @@ attribute_hidden int R_live_try_read(RLiveJob *job)
         }
         if (job->mode == LIVE_FRAME) break;
     }
-    /* An object that has not yet been lent needs a session GC root. */
-    if (value != R_UnboundValue && value != R_NilValue &&
-        !roots[borrow_slot(roots, n, value)]) return 0;
+    if (value != R_UnboundValue &&
+        (!record_root(job, job->env, false) || !record_root(job, value, false)))
+        return 0;
     ++job->lookups;
     job->value = value;
     return 1;
