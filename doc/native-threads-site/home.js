@@ -4,26 +4,35 @@ const get = id => document.getElementById(id);
 const release = get("release").href;
 const version = document.body.dataset.version;
 
-function choices(id, select) {
-    const buttons = get(id).querySelectorAll("button");
+function choices(selector, select) {
+    const buttons = [...document.querySelectorAll(selector)];
     for (const button of buttons) {
         button.onclick = () => {
-            for (const other of buttons) other.setAttribute("aria-pressed", other === button);
+            for (const other of buttons) {
+                other.setAttribute("aria-pressed", other.textContent === button.textContent);
+            }
             select(button.textContent);
         };
     }
-    get(id).querySelector('[aria-pressed="true"]').click();
+    buttons.find(b => b.getAttribute("aria-pressed") === "true").click();
 }
 
-// Illustrate one legal assignment of eight calls, without implying a timing.
-choices("workers", value => {
+const mapRows = [...get("pi-map").querySelectorAll("tbody tr")];
+get("reference").textContent = mapRows[0].cells[1].textContent;
+
+// The schedule is illustrative. The times come from the recorded map.
+choices("#workers button, .timings button", value => {
     const n = Number(value);
+    for (const label of document.querySelectorAll(".count")) label.textContent = value;
+    const selected = mapRows.find(row => row.cells[0].textContent === value);
+    get("duration").textContent = selected.cells[1].textContent;
+    get("gain").textContent = selected.cells[2].textContent;
     const colors = ["#087467", "#265a99", "#be592a", "#805394",
                     "#99711c", "#196e86", "#a8415d", "#527440"];
     const paths = [];
     const nodes = [];
     const step = Math.min(59, 232 / (n - 1));
-    const calls = 8 / n;
+    const calls = Math.ceil(8 / n);
     for (let lane = 0; lane < n; lane++) {
         const y = 142 + step * (lane - (n - 1) / 2);
         const ink = colors[lane];
@@ -32,6 +41,7 @@ choices("workers", value => {
         for (let i = 0; i < calls; i++) {
             const x = 270 + (i - (calls - 1) / 2) * Math.min(135, 352 / calls);
             const index = i * n + lane + 1;
+            if (index > 8) break;
             const width = n === 1 ? 38 : 60;
             const height = n === 8 ? 26 : 34;
             nodes.push(`<g transform="translate(${x},${y})">
@@ -45,9 +55,20 @@ choices("workers", value => {
         '<circle cx="29" cy="142" r="9"/><circle cx="511" cy="142" r="9"/>' +
         '<text x="29" y="173">1:8</text><text x="511" y="173">list</text>';
     get("setting").textContent = "options(threads = " + n + "L)";
-    get("explanation").textContent = n === 1 ? "Serial lapply in the session." :
-        "One possible schedule with " + n + " workers. Results keep their input order.";
+    get("explanation").textContent = n === 1 ? "Serial map in the session." :
+        "One possible schedule on " + n + " workers.";
 });
+
+choices("#method button", value => {
+    const jobs = value === "8 futures";
+    get("pi-map").hidden = get("map-call").hidden = jobs;
+    get("pi-futures").hidden = get("future-calls").hidden = !jobs;
+    get("method-note").textContent = jobs ?
+        "Submit all eight calls before waiting. At one thread, a single worker runs them in turn." :
+        "At one thread, mtlapply() runs in the session. At six, two batches still have to wait for a worker.";
+});
+
+document.querySelector('a[href="#timings"]').onclick = () => { get("timings").open = true; };
 
 const processor = get("processor");
 const workdir = '-v "${PWD}:/work:ro" -w /work r-threads:' + version;
@@ -80,7 +101,7 @@ function installer() {
         `Quit with q(). Docker removes the container and its files on exit. To delete the image, run docker image rm r-threads:${version}.`;
 }
 
-choices("platform", platform => {
+choices("#platform button", platform => {
     const options = platform === "macOS" ?
         [["Apple silicon", "arm64"], ["Intel Mac", "amd64"]] :
         platform === "Windows" ? [["Intel / AMD x64", "amd64"]] :
@@ -109,7 +130,7 @@ packages.onchange();
 for (const button of document.querySelectorAll(".snippet button")) {
     button.onclick = async () => {
         const code = button.closest(".snippet").querySelector("code");
-        await navigator.clipboard.writeText(code.textContent);
+        await navigator.clipboard.writeText(code.innerText);
         button.textContent = "Copied";
         setTimeout(() => { button.textContent = "Copy"; }, 1800);
     };

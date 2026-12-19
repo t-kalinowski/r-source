@@ -1,4 +1,4 @@
-# Render the recorded operations without evaluating them or loading the packages.
+# Render recorded times and package results without running the experiments.
 version <- commandArgs(trailingOnly = TRUE)
 results <- read.csv("tests/native-thread/compatibility/results.csv",
                     colClasses = "character", na.strings = character())
@@ -19,4 +19,41 @@ options <- with(results, sprintf(
 page <- readLines("doc/native-threads-site/index.html")
 page <- gsub("@VERSION@", version, page, fixed = TRUE)
 page[page == "@PACKAGES@"] <- paste(options[order(tolower(results$package))], collapse = "\n")
+
+# The examples compare with lapply in the downloaded image.
+evidence <- "tests/native-thread/evidence"
+files <- file.path(evidence, "examples-0.1.2", sprintf("run%d.csv", 1:3))
+samples <- do.call(rbind, lapply(files, read.csv))
+times <- aggregate(samples[-(1:2)], samples["threads"], median)
+widths <- c(0L, 1L, 2L, 4L, 6L, 8L)
+stopifnot(identical(times$threads, widths), all(table(samples$threads) == 15L))
+times$pi_futures[1L] <- times$pi_map[1L]
+
+timings <- function(label, ms) {
+    speedup <- round(ms[1L] / ms, 2)
+    buttons <- sprintf('<button aria-label="Use %d %s">%d</button>',
+                       widths, ifelse(widths == 1L, "thread", "threads"), widths)
+    buttons[1L] <- "lapply"
+    rows <- sprintf(paste0(
+        '<tr><th scope="row">%s</th>',
+        '<td><span class="elapsed"><i style="--length:%.2f%%"></i>%.1f ms</span></td>',
+        '<td class="%s">%.2f×</td></tr>'),
+        buttons, 100 * ms / max(ms), ms, ifelse(speedup < 1, "slower", ""), speedup)
+    paste(c(sprintf('<table class="timings" aria-label="%s">', label),
+            '<thead><tr><th>Threads</th><th>Elapsed</th><th>Speedup</th></tr></thead>',
+            '<tbody>', rows, '</tbody></table>'), collapse = "\n")
+}
+page[page == "@PI_MAP@"] <- timings("Estimate π with mtlapply", times$pi_map)
+page[page == "@PI_FUTURES@"] <- timings("Estimate π with eight futures", times$pi_futures)
+page[page == "@BOOTSTRAP@"] <- timings("Bootstrap 200 means", times$bootstrap)
+
+# The guide compares a separate pair of builds with matching configure flags.
+stock_rows <- vapply(widths, function(n) {
+    path <- file.path(evidence, "2026-12-18-e4b7e5921b", "parallel", sprintf("w%d.csv", n))
+    run <- read.csv(path)
+    ms <- function(name) median(run$elapsed_ms[run$workload == name])
+    sprintf('<tr><th scope="row">%s</th><td>%.0f</td><td>%.0f</td><td>%.0f</td></tr>',
+            if (n) n else "Stock R", ms("map_argument"), ms("map_lexical"), ms("map_tiny"))
+}, "")
+page[page == "@STOCK@"] <- paste(stock_rows, collapse = "\n")
 writeLines(page)

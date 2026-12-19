@@ -8,11 +8,15 @@ Each image installs the exact package offered for download. The
 session options. The build then reloads the Docker archive, starts eight
 workers and runs the [snapshot tests](../../tests/native-thread/thread-core.R).
 
-The site build uses the image to render the [recorded package results](../../tests/native-thread/compatibility/README.md).
-It reads the expressions without evaluating them. Chromium checks the
-package selector, downloads and [interactive guide](../../doc/native-threads-guide/README.md).
+The site build reads the [example times](../../tests/native-thread/evidence/examples-0.1.2/README.md),
+[matched stock comparison](../../tests/native-thread/evidence/2026-12-18-e4b7e5921b/README.md)
+and [package results](../../tests/native-thread/compatibility/README.md).
+It reads the package expressions without evaluating them. Chromium checks
+the worker counts, both ways to run the simulation, package selector,
+downloads and [interactive guide](../../doc/native-threads-guide/README.md).
 The browser test runs the copied examples and the downloaded timing script
-in the image.
+in the image. It checks the answers and output format. The displayed
+times always come from the recorded measurements.
 
 The Docker build takes the 15 recommended package sources and the
 prebuilt base-package vignette PDFs from the

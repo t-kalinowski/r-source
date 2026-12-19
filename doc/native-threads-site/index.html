@@ -46,14 +46,20 @@
         <div class="row">
           <span class="worker-label">Threads</span>
           <div class="choices" role="group" aria-label="Thread count" id="workers">
-            <button>1</button><button>2</button><button aria-pressed="true">4</button><button>8</button>
+            <button>1</button><button>2</button><button aria-pressed="true">4</button><button>6</button><button>8</button>
           </div>
         </div>
       </div>
       <svg viewBox="0 0 540 284" role="img" id="schedule" aria-label="One possible schedule for eight calls"></svg>
-      <figcaption aria-live="polite">
-        <code id="setting"></code>
-        <span id="explanation"></span>
+      <figcaption>
+        <div class="result" aria-live="polite">
+          <div><code id="setting"></code><span id="explanation"></span></div>
+          <strong><span id="duration"></span><span id="gain"></span></strong>
+        </div>
+        <div class="row context">
+          <span>2 million points · <span id="reference"></span> with <code>lapply()</code></span>
+          <a href="#simulation">See the π example</a>
+        </div>
       </figcaption>
     </figure>
   </section>
@@ -111,7 +117,68 @@
 
   <section id="examples">
     <p class="label">02 <span>/</span> Examples</p>
-    <h2>Run your first job</h2>
+    <h2>How many workers help?</h2>
+    <p class="measure-note">Select a thread count to change the R code. Each row shows a measured time for the same work on a six-core CPU. Speedup compares with <code>lapply()</code> in this build. Above 1× is faster.</p>
+    <div class="chapter" id="simulation">
+      <div>
+        <h3>Estimate π in eight batches</h3>
+        <p>Each call draws 250,000 random points in a unit square. Four times the fraction inside the quarter circle estimates π. The eight seeds stay the same at every worker count.</p>
+        <div class="choices" id="method" role="group" aria-label="Simulation method">
+          <button aria-pressed="true">One map</button><button>8 futures</button>
+        </div>
+        <div id="pi-map">
+@PI_MAP@
+        </div>
+        <div id="pi-futures" hidden>
+@PI_FUTURES@
+        </div>
+        <p class="fine" id="method-note"></p>
+      </div>
+      <div class="snippet">
+        <div class="row"><span>R console</span><button aria-label="Copy simulation example">Copy</button></div>
+        <pre><code>options(threads = <span class="count">4</span>L)
+
+f &lt;- function(i) {
+    set.seed(i)
+    x &lt;- runif(250000)
+    y &lt;- runif(250000)
+    4 * mean(x*x + y*y &lt;= 1)
+}
+
+<span id="map-call">values &lt;- <b>mtlapply</b>(1:8, f)</span><span id="future-calls" hidden>jobs &lt;- lapply(1:8, function(i) {
+    <b>background</b>(f, i)
+})
+values &lt;- lapply(jobs, <b>wait</b>)</span>
+mean(unlist(values))</code></pre>
+        <pre class="output">[1] 3.141506</pre>
+      </div>
+    </div>
+    <div class="chapter">
+      <div>
+        <h3>Bootstrap a mean in parallel</h3>
+        <p>Here more workers cost time. Each of the 200 resamples contains only 272 waiting times between Old Faithful eruptions. The entire serial map takes about 4 ms.</p>
+@BOOTSTRAP@
+        <p class="fine">Read the data in the session first. A worker can’t force the lazy dataset binding. <code>mtlapply()</code> returns the results in input order.</p>
+      </div>
+      <div class="snippet">
+        <div class="row"><span>R console</span><button aria-label="Copy map example">Copy</button></div>
+        <pre><code>options(threads = <span class="count">4</span>L)
+minutes &lt;- faithful$waiting
+resample &lt;- function(i) {
+    set.seed(i)
+    draw &lt;- sample(minutes,
+                   replace = TRUE)
+    mean(draw)
+}
+means &lt;- <b>mtlapply</b>(1:200, resample)
+limits &lt;- quantile(unlist(means),
+                   c(.025, .975))
+round(limits, 2)</code></pre>
+        <pre class="output"> 2.5% 97.5%
+69.38 72.54</pre>
+      </div>
+    </div>
+    <p class="fine measure-note">Medians of 15 runs after warmup on Ubuntu 24.04, Intel i7-8700K, six cores and twelve hardware threads. Timings include submitting and collecting the results. <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/tests/native-thread/evidence/examples-0.1.2/README.md">Samples and method</a> · <a href="#timings">Time these examples yourself</a></p>
     <div class="chapter">
       <div>
         <h3>Keep working in the session</h3>
@@ -133,30 +200,6 @@ c(worker = <b>wait</b>(job),
   session = sum(x))</code></pre>
         <pre class="output"> worker session
 1000000 1000009</pre>
-      </div>
-    </div>
-    <div class="chapter">
-      <div>
-        <h3>Bootstrap a mean in parallel</h3>
-        <p>Estimate the mean wait between Old Faithful eruptions in 200 resamples. Read the data in the session first. A worker can’t force the lazy dataset binding.</p>
-        <p><code>mtlapply()</code> returns a list in input order. Seeding each resample by index makes the result independent of scheduling. Try changing the pool size from four to two.</p>
-      </div>
-      <div class="snippet">
-        <div class="row"><span>R console</span><button aria-label="Copy map example">Copy</button></div>
-        <pre><code>options(threads = 4L)
-minutes &lt;- faithful$waiting
-resample &lt;- function(i) {
-    set.seed(i)
-    draw &lt;- sample(minutes,
-                   replace = TRUE)
-    mean(draw)
-}
-means &lt;- <b>mtlapply</b>(1:200, resample)
-limits &lt;- quantile(unlist(means),
-                   c(.025, .975))
-round(limits, 2)</code></pre>
-        <pre class="output"> 2.5% 97.5%
-69.38 72.54</pre>
       </div>
     </div>
     <div class="chapter">
@@ -187,24 +230,23 @@ now      2    3    4    5</pre>
   <section id="performance" class="chapter">
     <div>
       <p class="label">03 <span>/</span> Performance</p>
-      <h2>When does it help?</h2>
-      <p>Start with independent, CPU-intensive calls. For short calls, scheduling and collecting the results can take longer than the computation.</p>
+      <h2>How does it compare with stock R?</h2>
+      <p>Each of 24 compiled loops adds a number 131,072 times. The first passes the number as an argument. The second looks it up in the enclosing environment on each iteration.</p>
+      <p>Lookup was fastest at six workers. For 40 small maps of 200 increments each, stock <code>lapply()</code> beat every parallel run.</p>
       <a class="secondary" href="guide.html#performance">Explore the measurements →</a>
     </div>
     <div>
       <table>
-        <caption>Median elapsed time</caption>
-        <thead><tr><th scope="col">Workload</th><th scope="col">Stock R</th><th scope="col">4 workers</th></tr></thead>
+        <caption>Median elapsed time in milliseconds</caption>
+        <thead><tr><th scope="col">Threads</th><th scope="col">Argument</th><th scope="col">Lookup</th><th scope="col">Small maps</th></tr></thead>
         <tbody>
-          <tr><th scope="row">24 loops of 131,072 additions</th><td>66 ms</td><td>28 ms</td></tr>
-          <tr><th scope="row">Same loops with a free variable</th><td>245 ms</td><td>122 ms</td></tr>
-          <tr><th scope="row">40 maps of 200 increments</th><td>3 ms</td><td>15 ms</td></tr>
+@STOCK@
         </tbody>
       </table>
       <p class="fine">Five runs after warmup on a six-core Intel i7-8700K running Ubuntu 24.04. Stock R 4.6.2 used <code>lapply()</code>. The <a href="https://github.com/t-kalinowski/r-source/tree/native-threads-@VERSION@/tests/native-thread/evidence/2026-12-18-e4b7e5921b">benchmark build</a> used <code>mtlapply()</code> with the same byte-compiled functions.</p>
-      <details>
+      <details id="timings">
         <summary>Run these timings on your computer</summary>
-        <p><a href="compare.R" download>Download compare.R</a> and run it from the download directory. It checks the answers and times both <code>lapply()</code> and <code>mtlapply()</code> in the fork. The table above uses a separate stock R build for its serial column.</p>
+        <p><a href="compare.R" download>Download compare.R</a> and run it from the download directory. It checks the answers and prints times and speedups at 1, 2, 4, 6 and 8 threads for all five workloads, including both ways of estimating π. It uses <code>lapply()</code> in the fork as the reference. The stock row above comes from a separate build.</p>
         <div class="snippet">
           <div class="row"><span>Terminal</span><button aria-label="Copy timing command">Copy</button></div>
           <pre><code id="compare"></code></pre>

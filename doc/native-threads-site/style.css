@@ -68,7 +68,14 @@ figure code { font-size: 16px; font-weight: 600; color: var(--ink) }
   background: radial-gradient(circle, #d3d9d8 .9px, transparent 1px) center / 16px 16px;
   font: bold 14px var(--mono); text-anchor: middle; fill: var(--ink);
 }
-figcaption { display: flex; gap: 18px; align-items: center; color: var(--muted); font-size: 14px; line-height: 1.45; min-height: 3em }
+figcaption { color: var(--muted); font-size: 14px; line-height: 1.45 }
+.result { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 0; border-block: 1px solid var(--line) }
+.result strong { display: flex; align-items: center; gap: 12px; font-variant-numeric: tabular-nums; white-space: nowrap }
+#duration { color: var(--ink); font-size: 22px; font-weight: 620; letter-spacing: -.035em }
+#gain { padding: 3px 8px; background: #dceee6; color: var(--teal); border-radius: 5px; font-size: 16px }
+#explanation { display: block }
+.context { margin-top: 10px; gap: 5px 12px }
+.context code { font-size: 13px }
 #setting { font: 550 14px/1.5 var(--mono); color: var(--teal); white-space: nowrap }
 .links { gap: 7px 20px; margin-top: 24px; font-size: 15px; font-weight: 550 }
 .setup { padding: 24px 28px; background: white; border: 1px solid var(--line); border-radius: 12px }
@@ -84,6 +91,9 @@ details[open] summary { margin-bottom: 10px }
 details + h3 { margin-top: 28px }
 #examples .chapter { margin-top: 35px }
 #examples .chapter + .chapter { margin-top: 48px }
+.measure-note { max-width: 76ch }
+#method { margin-top: 16px }
+#simulation { scroll-margin-top: 16px }
 code, pre { font-family: var(--mono) }
 p code { color: #0b5a52; font-size: .92em; overflow-wrap: anywhere }
 .snippet { background: #102c39; color: #f0fbfc; border-radius: 9px; overflow: hidden }
@@ -99,7 +109,18 @@ caption { text-align: left; font-size: 20px; font-weight: 630; letter-spacing: -
 th, td { padding: 12px 6px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line) }
 th:first-child { text-align: left; font-weight: 470; white-space: normal; padding-left: 0 }
 thead th, thead th:first-child { font-size: 14px; color: var(--muted); font-weight: 570 }
-td:last-child { color: var(--teal); font-weight: 600 }
+.timings { font-size: 15px; margin-top: 10px }
+.timings th, .timings td { padding-block: 5px }
+.timings th:first-child { width: 4.8em }
+.timings td:last-child { width: 5em; font-weight: 620; color: var(--teal) }
+.timings td.slower { color: #9b431b }
+.timings button { width: 3em; padding: 3px; border: 1px solid var(--line); border-radius: 5px; font-weight: 600 }
+.timings button:hover { border-color: var(--teal) }
+.timings [aria-pressed=true] { background: var(--ink); color: white; border-color: var(--ink) }
+.elapsed { display: grid; grid-template-columns: 1fr 5em; align-items: center }
+.elapsed i { width: var(--length); background: var(--teal); height: 8px; border-radius: 0 3px 3px 0 }
+tr:first-child .elapsed i { background: #829497 }
+.timings tr:has(.slower) i { background: #be592a }
 .fine { margin-top: 18px }
 .lookup { margin-top: 26px; font-size: 15px }
 .lookup label { color: var(--ink); font-weight: 620; font-size: 17px }
@@ -115,7 +136,6 @@ footer { padding: 22px 0 34px }
   .choices button, select { font-size: 13px; padding: 7px 10px }
   .actions { gap: 16px }
   .primary, .secondary { font-size: 15px; gap: 9px }
-  figcaption { flex-direction: column; gap: 5px; align-items: start; min-height: 4.8em }
 }
 @media (max-width: 900px) {
   .wrap { max-width: 680px }
@@ -129,7 +149,6 @@ footer { padding: 22px 0 34px }
   .github { padding-left: 18px }
   figure { padding: 0; max-width: 545px; width: 100%; margin: auto }
   #schedule { margin: 6px 0 }
-  figcaption { min-height: 3em }
   #examples .chapter { margin-top: 22px }
   #examples .chapter + .chapter { margin-top: 38px }
 }
@@ -149,7 +168,11 @@ footer { padding: 22px 0 34px }
   figure code { font-size: 14px }
   #workers button { min-width: 30px; font-size: 14px }
   #schedule { font-size: 18px }
-  figcaption { min-height: 4.8em }
+  .result strong { flex-direction: column; gap: 2px; align-items: end }
+  #duration { font-size: 19px }
+  #gain { font-size: 14px }
+  .timings { font-size: 14px }
+  #performance th { white-space: normal }
   .setup { padding: 14px }
   .setup > .row { gap: 12px }
   .choices button { padding: 8px 7px; font-size: 12px }

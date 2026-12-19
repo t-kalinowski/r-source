@@ -36,6 +36,35 @@ async function main() {
         const url = "http://127.0.0.1:" + server.address().port + "/r-source/";
         const release = "https://github.com/t-kalinowski/r-source/releases/download/native-threads-" + version;
         await page.goto(url);
+        const table = name => page.getByRole("table", { name, exact: true });
+        const map = table("Estimate π with mtlapply");
+        const futures = table("Estimate π with eight futures");
+        const bootstrap = table("Bootstrap 200 means");
+        const widths = ["1", "2", "4", "6", "8"];
+        const data = "https://github.com/t-kalinowski/r-source/blob/native-threads-" + version +
+            "/tests/native-thread/evidence/examples-0.1.2/README.md";
+        assert.equal(await link("Samples and method").getAttribute("href"), data);
+        assert.equal(await link("See the π example").count(), 1);
+        await link("See the π example").click();
+        assert.equal(page.url(), url + "#simulation");
+        for (const t of [map, bootstrap]) {
+            assert.deepEqual(await t.getByRole("rowheader").allTextContents(), ["lapply", ...widths]);
+        }
+        await bootstrap.getByText("55.7 ms").waitFor();
+        await bootstrap.getByText("0.07×").waitFor();
+        await table("Median elapsed time in milliseconds").getByText("93").waitFor();
+        for (const [mode, t, n, time] of [["8 futures", futures, 8, "23.8 ms"],
+                                          ["One map", map, 4, "29.7 ms"]]) {
+            await button(mode).click();
+            await t.getByText(time).waitFor();
+            await t.getByRole("button", {name: "Use " + n + " threads"}).click();
+            await button("Copy simulation example").click();
+            const code = await page.evaluate(() => navigator.clipboard.readText());
+            assert.ok(code.startsWith("options(threads = " + n + "L)"));
+            assert.equal(code.includes("background("), t === futures);
+            assert.equal(code.includes("mtlapply("), t === map);
+            run(code + "\nstopifnot(length(values) == 8L, abs(mean(unlist(values)) - 3.141506) < 1e-10)\n");
+        }
         assert.equal(await button("Copy shared binding example").count(), 1);
         assert.equal(await page.getByText("Trace the copy in the session").count(), 1);
         await page.getByText("Trace the copy in the session").click();
@@ -90,7 +119,8 @@ async function main() {
         assert.equal(mount.split("\n").length, 1);
         await button("Ubuntu 24.04").click();
         assert.equal(await button("Copy Docker mount command").count(), 0);
-        await page.getByText("Run these timings on your computer").click();
+        await link("Time these examples yourself").click();
+        await link("Download compare.R").waitFor();
         await page.getByText("Install with rig", { exact: true }).click();
 
         for (const width of [1440, 820, 390, 320]) {
@@ -100,9 +130,16 @@ async function main() {
             const { top, bottom } = menu.at(-1);
             assert.ok(menu.slice(0, -1).some(r => r.top < bottom && r.bottom > top),
                 "The GitHub link wrapped onto a line by itself");
-            for (const n of [1, 2, 4, 8]) {
-                await button(String(n)).click();
+            for (const [index, n] of widths.entries()) {
+                await button(n).click();
                 await page.getByText("options(threads = " + n + "L)", { exact: true }).waitFor();
+                const row = map.getByRole("row").nth(index + 2);
+                assert.equal(await row.getByRole("button").getAttribute("aria-pressed"), "true");
+                for (const value of await row.getByRole("cell").allTextContents())
+                    await page.getByRole("figure").getByText(value, {exact: true}).waitFor();
+                const labels = await page.getByRole("figure").locator("svg text").allTextContents();
+                assert.deepEqual(labels.filter(x => x.startsWith("f(")).sort(),
+                    Array.from({length: 8}, (_, i) => "f(" + (i + 1) + ")"));
             }
             for (const [platform, arch, format] of [
                 ["Ubuntu 24.04", "amd64", "deb"], ["Ubuntu 24.04", "arm64", "deb"],
