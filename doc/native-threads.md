@@ -517,6 +517,10 @@ continuation starts a new job. For reproducibility across pool widths,
 pass a seed with each input and call `set.seed()` inside `FUN`. At width
 one, `mtlapply()` retains normal serial RNG side effects.
 
+The [proposal for automatic RNG streams](native-thread-rng.md) describes
+how a session seed could drive a reproducible map across worker counts.
+It has not been implemented.
+
 Error messages, deferred warnings, GC reporting, timing and torture
 controls are reset after each job, including after a nonlocal exit.
 The first `wait()` on a future signals that job's unhandled warnings on the
