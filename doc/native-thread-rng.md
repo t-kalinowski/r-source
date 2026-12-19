@@ -8,7 +8,8 @@ section describe the proposed behavior.
 
 ```r
 bootstrap <- function(workers) {
-    options(threads = workers)
+    old <- options(threads = workers)
+    on.exit(options(old))
     minutes <- faithful$waiting
     set.seed(42)
     means <- mtlapply(1:200, function(i) mean(sample(minutes, replace = TRUE)))
@@ -56,6 +57,14 @@ stream even when its predecessor fails and the continuation never runs.
 * If a replicate needs to survive reordering, subsetting or retrying in a
   separate call, supply a stable seed with that replicate. Positions alone
   cannot identify a data set across two different calls.
+
+An exact match to an existing serial simulation is a different requirement.
+If the first iteration draws until convergence, the starting point of
+the second is unknown until the first finishes. For a bootstrap, one can
+draw the resampling indices serially, then parallelize the expensive fits.
+Use explicit mode below to preserve the caller's next draw too. If the
+fit itself draws a variable number of times, retain the serial loop for
+an exact replay.
 
 A lock around `set.seed()` would protect the update, but a different worker
 could draw the very next value. Locking every draw would let the scheduler
@@ -203,12 +212,26 @@ common. Checking only the first value of each job would miss this.
    and unsupported generator settings. Nested submissions remain outside
    the current contract.
 
-I tested the scheduling rule with an R model that assigns the proposed
-states to ordinary forked processes. All 200 bootstrap means and the next
-five session draws matched with one, two, four and eight processes, with
+I tested the scheduling rule with a [standalone R model](../tests/native-thread/evidence/rng-streams.R)
+that assigns the proposed states to ordinary forked processes. All 200
+bootstrap means and the next five session draws matched with one, two,
+four and eight processes, with
 the inputs scheduled in reverse order and with dynamic scheduling. I tried
 both parent kinds and varied the number of draws by element. This tests
 the policy on stock R, independently of the threaded implementation.
+
+The script also compares sequences of 1,000 uniforms after eight successive
+maps of twelve elements each. It includes draws from the parent and, for
+CMRG, repeats the experiment with a second parent one stream away. The
+control recovered a 998-draw overlap. With the proposed reservation I found
+no run of eight identical draws at any offset in 4,656 pairs for
+Mersenne-Twister and 18,721 pairs for CMRG.
+
+To reproduce on Unix with stock R, run this from the source directory.
+
+```sh
+Rscript --vanilla tests/native-thread/evidence/rng-streams.R
+```
 
 Before adopting the conversion, check the resulting streams together and
 across successive submissions with established statistical test batteries.
