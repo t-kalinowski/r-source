@@ -142,10 +142,20 @@ async function main() {
         const download = page.waitForEvent("download");
         await link("Download compare.R").click();
         const output = run(await readFile(await (await download).path()));
-        assert.match(output, /lapply\s+mtlapply/);
-        assert.match(output, /Compiled loops/);
-        assert.match(output, /Free variable/);
-        assert.match(output, /Small maps/);
+        const [elapsed, speedup] = output.split("Speedup vs lapply");
+        assert.ok(speedup, "Report speedup as well as elapsed time");
+        for (const table of [elapsed, speedup]) {
+            assert.match(table, /lapply\s+1\s+2\s+4\s+6\s+8\s*\n/);
+            for (const example of ["Pi with mtlapply", "Pi with futures", "Bootstrap",
+                                   "Compiled loops", "Free variable", "Small maps"]) {
+                const row = table.split("\n").find(line => line.startsWith(example));
+                assert.ok(row, example);
+                const cells = row.slice(example.length).trim().split(/\s+/).map(Number);
+                assert.equal(cells.length, 6);
+                assert.ok(cells.every(Number.isFinite));
+                if (table === speedup) assert.equal(cells[0], 1);
+            }
+        }
         await link("Interactive guide").click();
         await page.getByRole("heading", { name: "When does R look up x?" }).waitFor();
         assert.deepEqual(errors, []);
