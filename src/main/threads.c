@@ -801,7 +801,8 @@ attribute_hidden void R_live_request(RLiveJob *job)
 {
     RTTask *task = job->task;
     RTWorker *worker = task->worker;
-    double start = R_live_time();
+    /* Only futures expose per-job durations. Maps report counts. */
+    double start = job->map ? 0 : R_live_time();
  retry:
     if (!worker->reading || !R_live_try_read(job, &worker->unmarked)) {
         pthread_mutex_lock(&pool_mutex);
@@ -823,9 +824,12 @@ attribute_hidden void R_live_request(RLiveJob *job)
         }
         pthread_mutex_unlock(&pool_mutex);
     }
-    double elapsed = R_live_time() - start;
-    if (!job->requests++) job->first_request_seconds = elapsed;
-    job->request_seconds += elapsed;
+    ++job->requests;
+    if (!job->map) {
+        double elapsed = R_live_time() - start;
+        if (job->requests == 1) job->first_request_seconds = elapsed;
+        job->request_seconds += elapsed;
+    }
 }
 
 attribute_hidden int R_live_cancelled(RLiveJob *job)
