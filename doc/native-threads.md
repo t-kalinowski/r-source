@@ -28,7 +28,7 @@ The [200-package comparison](../tests/native-thread/compatibility/README.md)
 used the same installed R 4.6 binaries on Ubuntu 24.04 x86-64. All 200
 selected operations matched stock R before submitting work and after
 waiting for it. During a job, loading `renv` and calling `lubridate::ymd()`
-tried to change the process locale and failed. Only 27 of the 200
+tried to change the process locale and failed. On 0.1.2, 31 of the 200
 operations ran successfully on a direct worker.
 
 The serial interpreter retains the upstream evaluator, `SEXPREC` and
