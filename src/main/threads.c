@@ -147,7 +147,7 @@ struct RTWorker {
     pthread_t thread;
     pthread_cond_t wake;
     pthread_mutex_t lookup;
-    int session_waiting; /* protected by lookup */
+    int session_waiting; /* written with both locks, read with either */
     int initialized, bootstrap, snapshot_state, index, idle, dirty, collect_requested;
     unsigned long started;
     RTTask *waiting_for;
@@ -774,11 +774,19 @@ attribute_hidden void R_live_request(RLiveJob *job)
     double start = R_live_time();
     /* Readers of the same environment need only exclude the session.
        Release this lock before entering the scheduler. */
+ retry:
     pthread_mutex_lock(&worker->lookup);
-    int read = worker->session_waiting && R_live_try_read(job);
+    int waiting = worker->session_waiting;
+    int read = waiting && R_live_try_read(job);
     pthread_mutex_unlock(&worker->lookup);
     if (!read) {
         pthread_mutex_lock(&pool_mutex);
+        /* The session may have gone to sleep while we were acquiring
+           the pool lock. Try the read before waking it up again. */
+        if (!waiting && worker->session_waiting) {
+            pthread_mutex_unlock(&pool_mutex);
+            goto retry;
+        }
         if (!shutting_down && !atomic_load(&task->cancel)) {
             ++job->session_requests;
             /* Only a blocking session wait may evaluate a map argument.
