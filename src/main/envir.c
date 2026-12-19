@@ -991,6 +991,8 @@ static Rboolean mget_needs_eval(SEXP value)
 }
 #endif
 
+static SEXP internChar(const char *, int, cetype_t, bool);
+
 #ifdef R_LIVE_OWNER
 static SEXP live_binding(RLiveJob *job, SEXP env, SEXP symbol)
 {
@@ -1121,18 +1123,31 @@ static void borrow_value(RLiveJob *job, SEXP x)
     if (++job->count > job->peak_roots) job->peak_roots = job->count;
 }
 
-/* While the session is waiting, workers can follow ordinary bindings
-   under their individual lookup locks. Never allocate, expand
-   an immediate scalar, call R or change a reference count here. */
-attribute_hidden int R_live_read_binding(RLiveJob *job)
+/* While the session is waiting, workers can read its tables under
+   their individual lookup locks. Never allocate, expand an immediate
+   scalar, run user code or change a reference count here. */
+attribute_hidden int R_live_try_read(RLiveJob *job)
 {
-    if (job->mode != LIVE_FRAME && job->mode != LIVE_VALUE &&
-        job->mode != LIVE_FUNCTION) return 0;
+    if (job->mode == LIVE_INSTALL) {
+        job->value = R_live_find_symbol(job->text);
+        return job->value != R_NilValue;
+    }
     SEXP *roots = job->borrowed;
     size_t n = job->slots;
-    if (!job->count || !roots[borrow_slot(roots, n, job->env)]) return 0;
+    if (!job->count) return 0;
+    if (job->mode == LIVE_STRING) {
+        /* Unlike symbols, interned strings can be collected. */
+        SEXP s = internChar(job->text, job->length, job->encoding, false);
+        if (s == R_NilValue || !roots[borrow_slot(roots, n, s)]) return 0;
+        job->value = s;
+        return 1;
+    }
+    if (job->mode != LIVE_FRAME && job->mode != LIVE_VALUE &&
+        job->mode != LIVE_FUNCTION && job->mode != LIVE_PARENT) return 0;
+    if (!roots[borrow_slot(roots, n, job->env)]) return 0;
     SEXP symbol = job->symbol, value = R_UnboundValue;
-    for (SEXP env = job->env; env != R_EmptyEnv; env = ENCLOS(env)) {
+    if (job->mode == LIVE_PARENT) value = ENCLOS(job->env);
+    else for (SEXP env = job->env; env != R_EmptyEnv; env = ENCLOS(env)) {
         if (OBJECT(env) || (env == R_GlobalEnv && symbol == R_SeedsSymbol))
             return 0;
         SEXP cell = R_findVarLocInFrame(env, symbol).cell;
@@ -5424,6 +5439,12 @@ SEXP mkCharLenCE(const char *name, int len, cetype_t enc)
 #elif defined(R_LIVE_OWNER)
     if (R_live) return R_live_api.intern(name, len, enc);
 #endif
+    return internChar(name, len, enc, true);
+}
+
+/* A read-only probe leaves misses and error reporting to the session. */
+static SEXP internChar(const char *name, int len, cetype_t enc, bool create)
+{
     SEXP cval, chain;
     unsigned int hashcode;
     int need_enc;
@@ -5440,6 +5461,7 @@ SEXP mkCharLenCE(const char *name, int len, cetype_t enc)
     case CE_ANY:
 	break;
     default:
+	if (!create) return R_NilValue;
 	error(_("unknown encoding: %d"), enc);
     }
     for (int slen = 0; slen < len; slen++) {
@@ -5447,6 +5469,7 @@ SEXP mkCharLenCE(const char *name, int len, cetype_t enc)
 	if (!name[slen]) embedNul = TRUE;
     }
     if (embedNul) {
+	if (!create) return R_NilValue;
 	SEXP c;
 	/* This is tricky: we want to make a reasonable job of
 	   representing this string, and EncodeString() is the most
@@ -5487,7 +5510,7 @@ SEXP mkCharLenCE(const char *name, int len, cetype_t enc)
 	    break;
 	}
     }
-    if (cval == R_NilValue) {
+    if (create && cval == R_NilValue) {
 	/* no cached value; need to allocate one and add to the cache */
 	PROTECT(cval = allocCharsxp(len));
 	if (len) memcpy(CHAR_RW(cval), name, len);

@@ -1321,6 +1321,21 @@ attribute_hidden void InitNames(void)
 }
 
 
+static SEXP findSymbol(const char *name, int i)
+{
+    for (SEXP p = R_SymbolTable[i]; p != R_NilValue; p = CDR(p))
+	if (strcmp(name, CHAR(PRINTNAME(CAR(p)))) == 0) return CAR(p);
+    return R_NilValue;
+}
+
+#ifdef R_LIVE_OWNER
+/* Installed symbols are permanently rooted. Only the session can add one. */
+attribute_hidden SEXP R_live_find_symbol(const char *name)
+{
+    return findSymbol(name, R_Newhashpjw(name) % HSIZE);
+}
+#endif
+
 /*  install - probe the symbol table */
 /*  If "name" is not found, it is installed in the symbol table.
     The symbol corresponding to the string "name" is returned. */
@@ -1337,9 +1352,8 @@ SEXP install(const char *name)
 
     hashcode = R_Newhashpjw(name);
     i = hashcode % HSIZE;
-    /* Check to see if the symbol is already present;  if it is, return it. */
-    for (sym = R_SymbolTable[i]; sym != R_NilValue; sym = CDR(sym))
-	if (strcmp(name, CHAR(PRINTNAME(CAR(sym)))) == 0) return (CAR(sym));
+    sym = findSymbol(name, i);
+    if (sym != R_NilValue) return sym;
     /* Create a new symbol node and link it into the table. */
     if (*name == '\0')
 	error(_("attempt to use zero-length variable name"));
@@ -1366,9 +1380,8 @@ SEXP installNoTrChar(SEXP charSXP)
 
     hashcode = R_symbolHash(charSXP);
     i = hashcode % HSIZE;
-    /* Check to see if the symbol is already present;  if it is, return it. */
-    for (sym = R_SymbolTable[i]; sym != R_NilValue; sym = CDR(sym))
-	if (strcmp(CHAR(charSXP), CHAR(PRINTNAME(CAR(sym)))) == 0) return (CAR(sym));
+    sym = findSymbol(CHAR(charSXP), i);
+    if (sym != R_NilValue) return sym;
     /* Create a new symbol node and link it into the table. */
     int len = LENGTH(charSXP);
     if (len == 0)

@@ -29,7 +29,8 @@ attribute_hidden void R_live_authorize_call(RLiveJob *);
 attribute_hidden void R_live_retain_dll(RLiveJob *, DllInfo *);
 attribute_hidden void R_live_lapack(RLiveJob *);
 attribute_hidden void R_live_collation(RLiveJob *);
-attribute_hidden int R_live_read_binding(RLiveJob *);
+attribute_hidden int R_live_try_read(RLiveJob *);
+attribute_hidden SEXP R_live_find_symbol(const char *);
 attribute_hidden void R_live_share(RLiveJob *);
 #endif
 

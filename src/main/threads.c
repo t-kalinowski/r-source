@@ -769,7 +769,7 @@ attribute_hidden void R_live_request(RLiveJob *job)
     /* Readers of the same environment need only exclude the session.
        Release this lock before entering the scheduler. */
     pthread_mutex_lock(&worker->lookup);
-    int read = worker->session_waiting && R_live_read_binding(job);
+    int read = worker->session_waiting && R_live_try_read(job);
     pthread_mutex_unlock(&worker->lookup);
     if (!read) {
         pthread_mutex_lock(&pool_mutex);
