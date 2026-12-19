@@ -34,7 +34,10 @@ were unchanged.
 | `active` · Attach and call from the session while a job runs | 199 | 198 |
 | `worker` · Attach in the session, then call on a direct worker | 200 | 31 |
 
-Two caller operations tried to change the process locale during a job.
+On both previews, 199 caller probes matched stock R when we attached the
+package before starting a job. When we attached it during the job, 198
+matched. Two caller operations tried to change the process locale during
+a job.
 
 - `library(renv)` failed during a job. Loading it first allowed
   `renv::dependencies()` to scan a script while the job ran.
