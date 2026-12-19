@@ -95,6 +95,22 @@ Keep `seed` and `rng` available to functions receiving `...`. There is no
 need for a new argument on each entry point, a global-lock mode, a pool
 seed, or a separate API for drawing random numbers.
 
+For example, a caller with an existing list of replicate seeds could
+scope the setting to one function. The option applies to other submissions
+in that session while the function runs.
+
+```r
+replay <- function(seeds, x) {
+    old <- options(threads.rng = "explicit")
+    on.exit(options(old))
+    force(x)
+    mtlapply(seeds, function(s) {
+        set.seed(s, "Mersenne-Twister")
+        mean(sample(x, replace = TRUE))
+    })
+}
+```
+
 These rules cover draws made **by the computation**. An argument evaluated
 in the session still uses the session RNG. Put the draw in `FUN` if it
 should happen once per element. For example, passing `x = runif(1)` in
@@ -186,6 +202,13 @@ common. Checking only the first value of each job would miss this.
    worker `set.seed(NULL)`, direct access to the session's `.Random.seed`
    and unsupported generator settings. Nested submissions remain outside
    the current contract.
+
+I tested the scheduling rule with an R model that assigns the proposed
+states to ordinary forked processes. All 200 bootstrap means and the next
+five session draws matched with one, two, four and eight processes, with
+the inputs scheduled in reverse order and with dynamic scheduling. I tried
+both parent kinds and varied the number of draws by element. This tests
+the policy on stock R, independently of the threaded implementation.
 
 Before adopting the conversion, check the resulting streams together and
 across successive submissions with established statistical test batteries.
