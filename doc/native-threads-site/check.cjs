@@ -40,9 +40,12 @@ async function main() {
         const map = table("Estimate π with mtlapply");
         const futures = table("Estimate π with eight futures");
         const bootstrap = table("Bootstrap 200 means");
+        const size = page.getByRole("combobox", { name: "Values per resample" });
+        assert.equal(await size.count(), 1);
+        assert.equal(await size.inputValue(), "272");
         const widths = ["1", "2", "4", "6", "8"];
         const data = "https://github.com/t-kalinowski/r-source/blob/native-threads-" + version +
-            "/tests/native-thread/evidence/examples-4ee7de0fa5/README.md";
+            "/tests/native-thread/evidence/examples-8f93a531c6/README.md";
         assert.equal(await link("Samples and method").getAttribute("href"), data);
         assert.equal(await link("Bootstrap profile").getAttribute("href"), data + "#what-changed");
         assert.equal(await link("See the π example").count(), 1);
@@ -52,11 +55,26 @@ async function main() {
             assert.deepEqual(await t.getByRole("rowheader").allTextContents(), ["lapply", ...widths]);
         }
         const row = (t, n) => t.getByRole("row").filter({has: button("Use " + n + " threads")});
-        assert.deepEqual(await row(bootstrap, 4).getByRole("cell").allTextContents(), ["3.21 ms", "1.27×"]);
-        assert.deepEqual(await row(bootstrap, 8).getByRole("cell").allTextContents(), ["4.14 ms", "0.99×"]);
+        assert.deepEqual(await row(bootstrap, 4).getByRole("cell").allTextContents(), ["2.56 ms", "1.59×"]);
+        assert.deepEqual(await row(bootstrap, 8).getByRole("cell").allTextContents(), ["2.02 ms", "2.01×"]);
+        const timings = new Set();
+        for (const n of [1088, 4352, 17408, 272]) {
+            await size.selectOption(String(n));
+            const t = row(bootstrap, 8);
+            timings.add(await t.getByRole("cell").first().innerText());
+            await t.getByRole("button").click();
+            await button("Copy map example").click();
+            const code = await page.evaluate(() => navigator.clipboard.readText());
+            assert.ok(code.startsWith("options(threads = 8L)"));
+            const result = run(code + "\nstopifnot(length(minutes) == " + n +
+                ", identical(means, lapply(1:200, resample)))\n");
+            const output = await page.getByRole("status", {name: "Bootstrap output"}).innerText();
+            assert.deepEqual(result.trim().split(/\s+/), output.trim().split(/\s+/));
+        }
+        assert.equal(timings.size, 4);
         await table("Median elapsed time in milliseconds").getByText("93").waitFor();
-        for (const [mode, t, n, time] of [["8 futures", futures, 8, "23.0 ms"],
-                                          ["One map", map, 4, "28.7 ms"]]) {
+        for (const [mode, t, n, time] of [["8 futures", futures, 8, "23.5 ms"],
+                                          ["One map", map, 4, "29.2 ms"]]) {
             await button(mode).click();
             await row(t, n).getByText(time).waitFor();
             await t.getByRole("button", {name: "Use " + n + " threads"}).click();
@@ -123,6 +141,15 @@ async function main() {
         assert.equal(await button("Copy Docker mount command").count(), 0);
         await link("Time these examples yourself").click();
         await link("Download compare.R").waitFor();
+        const scaling = link("Download bootstrap-scaling.R");
+        assert.equal(await scaling.count(), 1);
+        const sizesDownload = page.waitForEvent("download");
+        await scaling.click();
+        const bySize = run(await readFile(await (await sizesDownload).path()));
+        assert.match(bySize, /lapply\s+1\s+2\s+4\s+6\s+8\s*\n/);
+        for (const sample of [272, 1088, 4352, 17408])
+            assert.ok(bySize.includes("200 x " + sample + " "), sample);
+        assert.ok(bySize.includes("2000 x 272 "));
         await page.getByText("Install with rig", { exact: true }).click();
 
         for (const width of [1440, 820, 390, 320]) {

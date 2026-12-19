@@ -8,13 +8,14 @@ Each image installs the exact package offered for download. The
 session options. The build then reloads the Docker archive, starts eight
 workers and runs the [snapshot tests](../../tests/native-thread/thread-core.R).
 
-The site build reads the [example times](../../tests/native-thread/evidence/examples-4ee7de0fa5/README.md),
+The site build reads the [example times](../../tests/native-thread/evidence/examples-8f93a531c6/README.md),
 [matched stock comparison](../../tests/native-thread/evidence/2026-12-18-e4b7e5921b/README.md)
 and [package results](../../tests/native-thread/compatibility/README.md).
 It reads the package expressions without evaluating them. Chromium checks
-the worker counts, both ways to run the simulation, package selector,
-downloads and [interactive guide](../../doc/native-threads-guide/README.md).
-The browser test runs the copied examples and the downloaded timing script
+the worker counts, both ways to run the simulation, all four bootstrap
+sample sizes, package selector, downloads and
+[interactive guide](../../doc/native-threads-guide/README.md).
+The browser test runs the copied examples and both downloaded timing scripts
 in the image. It checks the answers and output format. The displayed
 times always come from the recorded measurements.
 
@@ -39,8 +40,8 @@ in Terminal from the repository root.
 
 ```sh
 out=$(mktemp -d)
-DOCKER_DEFAULT_PLATFORM=linux/arm64 bash tools/native-threads/build.sh 0.1.2 "$out"
-docker run --rm -it r-threads:0.1.2
+DOCKER_DEFAULT_PLATFORM=linux/arm64 bash tools/native-threads/build.sh 0.1.3 "$out"
+docker run --rm -it r-threads:0.1.3
 ```
 
 Docker builds R and runs the distribution checks. The image stays in
@@ -66,8 +67,8 @@ manager inside Ubuntu. It leaves your macOS R installation alone.
    branch tip, run
 
    ```sh
-   git tag native-threads-0.1.2
-   git push fork refs/tags/native-threads-0.1.2
+   git tag native-threads-0.1.3
+   git push fork refs/tags/native-threads-0.1.3
    ```
 
    Use a new `native-threads-X.Y.Z` tag for each release. Both builds
@@ -85,12 +86,12 @@ Node.js, npm and Chrome. Choose an output directory outside the checkout.
 
 ```sh
 out=$(mktemp -d)
-tools/native-threads/build.sh 0.1.2 "$out/assets"
-tools/native-threads/site.sh 0.1.2 "$out/site"
+tools/native-threads/build.sh 0.1.3 "$out/assets"
+tools/native-threads/site.sh 0.1.3 "$out/site"
 npm install --prefix "$out" --no-audit --no-fund playwright@1.62.1
 export NODE_PATH="$out/node_modules"
 export CHROME=$(command -v google-chrome)
-node doc/native-threads-site/check.cjs "$out/site" 0.1.2
+node doc/native-threads-site/check.cjs "$out/site" 0.1.3
 node doc/native-threads-guide/check.cjs
 ```
 

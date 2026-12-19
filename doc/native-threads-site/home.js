@@ -68,6 +68,19 @@ choices("#method button", value => {
         "At one thread, mtlapply() runs in the session. At six, two batches still have to wait for a worker.";
 });
 
+const size = get("sample-size");
+size.onchange = () => {
+    for (const panel of document.querySelectorAll("[data-size]")) {
+        panel.hidden = panel.dataset.size !== size.value;
+    }
+    const copies = Number(size.value) / 272;
+    get("repeat-data").textContent = copies === 1 ? "" : `\nminutes <- rep.int(minutes, ${copies}L)`;
+    get("limits").textContent = size.selectedOptions[0].dataset.limits;
+    get("size-note").hidden = copies > 1;
+    get("repeat-note").hidden = copies === 1;
+};
+size.onchange();
+
 document.querySelector('a[href="#timings"]').onclick = () => { get("timings").open = true; };
 
 const processor = get("processor");

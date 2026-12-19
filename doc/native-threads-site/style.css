@@ -93,6 +93,7 @@ details + h3 { margin-top: 28px }
 #examples .chapter + .chapter { margin-top: 48px }
 .measure-note { max-width: 76ch }
 #method { margin-top: 16px }
+.sample-size { display: flex; align-items: center; gap: 12px; font-size: 15px; margin-top: 16px }
 #simulation { scroll-margin-top: 16px }
 code, pre { font-family: var(--mono) }
 p code { color: #0b5a52; font-size: .92em; overflow-wrap: anywhere }

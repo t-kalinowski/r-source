@@ -22,7 +22,7 @@ page[page == "@PACKAGES@"] <- paste(options[order(tolower(results$package))], co
 
 # The examples compare with lapply in the same image.
 evidence <- "tests/native-thread/evidence"
-examples <- file.path(evidence, "examples-4ee7de0fa5")
+examples <- file.path(evidence, "examples-8f93a531c6")
 page <- gsub("@EXAMPLES@", examples, page, fixed = TRUE)
 files <- file.path(examples, sprintf("run%d.csv", 1:3))
 samples <- do.call(rbind, lapply(files, read.csv))
@@ -47,7 +47,21 @@ timings <- function(label, ms, digits = 1L) {
 }
 page[page == "@PI_MAP@"] <- timings("Estimate π with mtlapply", times$pi_map)
 page[page == "@PI_FUTURES@"] <- timings("Estimate π with eight futures", times$pi_futures)
-page[page == "@BOOTSTRAP@"] <- timings("Bootstrap 200 means", times$bootstrap, 2L)
+files <- file.path(examples, sprintf("scaling%d.csv", 1:3))
+scaling <- do.call(rbind, lapply(files, read.csv))
+larger <- subset(scaling, n == 200L & size > 272L)
+stopifnot(all(with(larger, table(workers, size)) == 15L))
+panels <- vapply(c(272L, 1088L, 4352L, 17408L), function(n) {
+    ms <- times$bootstrap
+    if (n > 272L) {
+        group <- aggregate(ms ~ workers, larger[larger$size == n, ], median)
+        stopifnot(identical(group$workers, widths))
+        ms <- group$ms
+    }
+    sprintf('<div data-size="%d"%s>%s</div>', n, if (n == 272L) "" else " hidden",
+            timings("Bootstrap 200 means", ms, 2L))
+}, "")
+page[page == "@BOOTSTRAP@"] <- paste(panels, collapse = "\n")
 
 # The guide compares a separate pair of builds with matching configure flags.
 stock_rows <- vapply(widths, function(n) {
