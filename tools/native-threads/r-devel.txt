@@ -27,8 +27,9 @@ that returns results in input order.
 All four calls can read the same vector without copying or serializing
 it. The function keeps its enclosing environment. Each time a worker
 evaluates x, it looks up that symbol using R's usual lexical scoping
-rules. There's no need to predict which names a function will use or
-to export them to the workers.
+rules. While the caller waits for the map, workers can read ordinary
+bindings without taking a lock on each lookup. There's no need to
+predict which names a function will use or to export them to the workers.
 
 The second entry point is a futures API. background() returns a
 future, so I can keep working until I need the result.
@@ -53,17 +54,17 @@ Here are median elapsed times in milliseconds over 15 runs after
 warmup on a six-core i7-8700K running Linux.
 
     Threads             lapply     1     2     4     6     8
-    Pi, mtlapply          96.2  96.4  49.4  28.7  28.7  22.7
-    Pi, eight futures     96.2  92.7  49.3  28.7  29.6  23.0
-    Bootstrap, mtlapply   4.08  4.11  5.18  3.21  3.39  4.14
-    Loop, argument        62.2  62.0  50.4  26.2  21.9  21.6
-    Loop, free variable  243.3 240.3 241.7 124.7  87.1  91.1
+    Pi, mtlapply          98.1  97.1  49.9  29.2  29.4  23.1
+    Pi, eight futures     98.1  94.3  50.0  29.0  30.0  23.5
+    Bootstrap, mtlapply   4.07  4.14  4.37  2.56  2.03  2.02
+    Loop, argument        69.3  69.0  50.6  26.3  21.0  20.6
+    Loop, free variable  247.6 242.6 172.2  89.1  61.0  67.9
 
 The lapply column uses the same R build. At one thread mtlapply()
 runs in the caller. With eight workers the simulation ran about four
-times as fast. The bootstrap saved less than a millisecond at four
-workers and took about as long as lapply() at eight. For now I call
-set.seed(i) inside each replicate before drawing random numbers.
+times as fast and the bootstrap about twice as fast. Each resample
+has only 272 observations. For now I call set.seed(i) inside each
+replicate before drawing random numbers.
 
 The homepage has the code and a separate comparison with stock R 4.6.2.
 
@@ -76,10 +77,11 @@ and native calls still pause workers.
 
 I tried one operation each from 200 CRAN packages on Ubuntu x86-64
 using the same binaries as stock R. All 200 matched stock R in an
-idle session and after wait(). During a job, two packages ran into
-restrictions on changing the locale. Inside a worker, 31 operations
-matched stock R. For 81, the first obstacle was a native routine
-without a worker registration.
+idle session and after wait(). During a job, 199 matched if I loaded
+the packages beforehand and 198 if I loaded them during the job.
+The failures involved changing the locale. Inside a worker, 31
+operations matched stock R. For 81, the first obstacle was a native
+routine without a worker registration.
 
 Package authors can opt in individual reentrant routines. A subset
 of the C API, including R_getVar() and Rf_defineVar(), works in the

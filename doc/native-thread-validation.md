@@ -10,7 +10,8 @@ It separates calls in an idle session, calls alongside a running job
 and calls on a worker. The [per-package results](../tests/native-thread/compatibility/results.csv)
 include versions and worker errors.
 
-The 0.1.2 Ubuntu package enables X11 and memory profiling. Its `libR.so`
+The 0.1.2 and 0.1.3 preview Ubuntu packages enable X11 and memory
+profiling. Each `libR.so`
 exports all 1,258 symbols in Posit's R 4.6.2 for Ubuntu, including all
 453 directly imported by the 102 package libraries. Of 42 installed
 headers, 41 were byte-identical. Only the revision and corresponding
@@ -19,20 +20,31 @@ in the fork). The minimal builds below omit both optional features.
 
 ## Direct workers
 
-The [homepage examples](../tests/native-thread/evidence/examples-4ee7de0fa5/README.md)
+The [homepage examples](../tests/native-thread/evidence/examples-8f93a531c6/README.md)
 compare 1, 2, 4, 6 and 8 threads with `lapply()` in the 0.1.3 preview.
-At eight workers the π map ran 4.23 times as fast as `lapply()` and
+At eight workers the π map ran 4.25 times as fast as `lapply()` and
 eight separate futures ran 4.18 times as fast. The bootstrap took
-4.08 ms with `lapply()`, 3.21 ms with four workers and 4.14 ms with eight.
+4.07 ms with `lapply()`, 2.56 ms with four workers and 2.02 ms with eight.
 Timings include collecting the answers. Each example returned the same
 values at all five settings.
 
-The [bootstrap profile](../tests/native-thread/evidence/examples-4ee7de0fa5/README.md#what-changed)
-traced much of the previous slowdown to workers waking the session
-during S3 dispatch for `mean()`. With eight workers, the median number
-of requests that needed the session fell from 6,739 to 248. Rerunning
-both images on the same machine gave 36.32 ms in 0.1.2 and 4.14 ms in
-the preview. Both ran the same seeded R code.
+The [bootstrap profile](../tests/native-thread/evidence/examples-8f93a531c6/README.md#what-changed)
+traced much of the slowdown to workers waking the session during S3
+dispatch for `mean()`. A warmed eight-worker map now handles all 14,429
+operations directly. Rerunning the same seeded R code on the same machine
+gave 58.40 ms in 0.1.2, 4.25 ms at `4ee7de0fa5` and 2.02 ms at
+`8f93a531c6`. Increasing the size of each resample from 272 to 17,408
+observations increased the eight-worker speedup to 5.43×.
+
+At `8f93a531c6`, all 160 native-thread tests passed in a minimal build,
+under UBSan and with the installed Ubuntu x86-64 package. Upstream
+`make check-all` passed, including 29 package checks. Five Helgrind
+tests and seven direct-only Memcheck runs reported zero errors.
+The mixed test in `live-lookup.R` still produced Memcheck diagnostics
+when it started a snapshot interpreter. A single snapshot of `42L`
+reproduced reports starting in libc initialization under `dlmopen`.
+
+## Earlier comparison with stock R
 
 The [interactive guide](native-threads-guide/README.md) uses the
 [matched measurements](../tests/native-thread/evidence/2026-12-18-e4b7e5921b/README.md)

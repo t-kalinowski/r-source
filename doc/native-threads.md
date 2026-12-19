@@ -116,14 +116,14 @@ mean(unlist(reference))  # 3.141506
 
 At one thread, `mtlapply()` runs in the session. In three runs of the
 [comparison script](native-threads-site/compare.R) on a six-core i7-8700K,
-the median time fell from 96.4 ms at one thread to 49.4, 28.7, 28.7 and
-22.7 ms at two, four, six and eight. Bootstrapping 200 means from
-`faithful$waiting` took 4.11 ms at one thread, 3.21 ms at four and
-4.14 ms at eight.
+the median time fell from 97.1 ms at one thread to 49.9, 29.2, 29.4 and
+23.1 ms at two, four, six and eight. Bootstrapping 200 means from
+`faithful$waiting` took 4.14 ms at one thread, 2.56 ms at four and
+2.02 ms at eight.
 The script also times individual futures and prints speedups relative
 to `lapply()`.
-See the [measurements](../tests/native-thread/evidence/examples-4ee7de0fa5/README.md)
-for all 15 samples per setting.
+See the [measurements](../tests/native-thread/evidence/examples-8f93a531c6/README.md)
+for all 15 samples per setting and the effect of resample size.
 
 ## R API
 
