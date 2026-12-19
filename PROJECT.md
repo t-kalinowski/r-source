@@ -246,23 +246,27 @@ remain. A two-worker map of 200 increments made eight requests each
 for `.Internal`, `[[` and `i` before the change. Tracing `R_live_resolve`
 afterward showed only the two function lookups per batch.
 
-**Why coordinate with the session?** `R_HashResize` relinks the chains.
-`BINDING_VALUE` can expand an immediate scalar. During a blocking wait,
-workers can walk chains, follow parent environments and probe R's
-symbol and string tables. Each reader can add a GC root to its own
-table when the object's reference count is already saturated. Symbols
-are permanent. Interned strings still need a root. Inserting a new name,
-changing a reference count, allocating an R object or evaluating a
-promise requires the session. A blocking foreign call can delay work.
+**Reading shared bindings.** During a blocking wait, each worker can
+walk chains, follow parent environments and probe R's symbol and string
+tables without taking a lock per lookup. Each use resolves the name
+again. A worker records the objects it borrows as GC roots in its own
+job. Symbols are permanent. Interned strings still need a root.
 
-Workers have separate lookup locks so they can read concurrently.
-Before touching R state again, the session takes each lock in turn and
-ends direct access. Workers drop their lookup lock before entering the
-scheduler. If the session started waiting in between, the worker can
-try the read again. The session wakes readers together after processing
-the pending requests. To measure the effect, take differences of the
-`requests` and `session_requests` counters in `thread_info()` around a
-map. The second counts only operations that needed the session thread.
+The session starts all batches of a direct map together. A worker
+joins the read phase when it starts work or first needs a lookup.
+Successful batches can finish without waking the session until the
+last one. A warning, a failure or a request for session work wakes it
+sooner. When the session resumes it closes admission and waits for
+readers to reach a checkpoint, park or finish. It marks newly borrowed
+values as shared before it can modify them. All of this uses the
+existing scheduler lock at those transitions.
+
+The boundary is a possible write. For example, `R_HashResize` relinks
+the chains and `BINDING_VALUE` can expand an immediate scalar. A new
+symbol or a lazy load still needs the session. A lookup can also queue
+when the session is running other code. To measure this, take differences
+of the `requests` and `session_requests` counters in `thread_info()`
+around a map. The second counts the subset sent to the session.
 
 In a 4,096-iteration interpreted loop, a single worker made 12,292
 requests and used seven roots in both cases. Letting the worker read

@@ -279,13 +279,14 @@ and group boundaries in private storage. The permutation returned by
 
 Workers evaluate a supported compiled body as bytecode. They select
 the stored expression before execution if a body contains other
-instructions. While the session waits, a worker can read ordinary
-bindings directly and keep already shared values alive. The session
-handles reference count changes, new symbols and lazy loads in
-already loaded namespaces. This can stall while the
-caller is in native code. Workers resolve both variables and
-functions at each use. A read that races with rebinding may see either
-value. Pass stable inputs explicitly when ordering matters.
+instructions. While the session waits, workers look up ordinary
+bindings directly, without taking a lock per lookup. They resolve
+variables and functions at each use and keep the values they use alive.
+Before resuming, the session marks newly borrowed values as shared.
+New symbols and lazy loads in already loaded namespaces still need
+the session. Lookups can also wait when the caller is running other
+code. A read that races with rebinding may see either value. Pass
+stable inputs explicitly when ordering matters.
 
 The worker traces private pages independently. The session can collect
 young objects concurrently using temporary roots for new loans.

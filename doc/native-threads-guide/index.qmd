@@ -74,7 +74,7 @@ description: An interactive guide to the experimental Linux native-thread implem
 ### How the shared heap works
 
 1. **One object space.** Direct calls share the session's symbols, environments and object headers. The build compiles the evaluator twice inside one `libR`. The serial evaluator and existing packages keep their usual global variables. Worker code uses thread-local state for evaluation, protection, contexts, stack limits and error recovery.
-2. **Independent evaluation.** The queue lock is released before R runs. Each worker runs R expressions or bytecode in private call frames. While the session waits, workers can look up ordinary bindings and keep an already shared object alive. The session handles changes to reference counts, new symbols and lazy loading.
+2. **Independent evaluation.** Each worker runs R expressions or bytecode in private call frames. While the session waits, workers look up ordinary bindings without taking a lock per read. They keep the values alive. The session marks them as shared before it resumes. It handles new symbols and lazy loading.
 3. **Separate allocation pages.** A worker collects its own pages and stops tracing at shared objects. Shared values count as already referenced for copy-on-modify. For a shared assignment the session takes ownership of the value and updates the binding. It can collect young objects while workers run. Older generations and unaudited native writes require coordination.
 4. **Return by adoption.** The worker traces from its result. The caller takes ownership of surviving storage, links it into R's generation lists and releases temporary roots. Pointers to returned vectors and environments stay valid. No serialization, proxy header or ALTREP view is needed for this transfer.
 
