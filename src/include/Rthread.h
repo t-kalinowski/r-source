@@ -30,6 +30,7 @@ attribute_hidden void R_thread_native_barrier(void);
 attribute_hidden void R_thread_trust_finalizer(R_CFinalizer_t);
 attribute_hidden void R_thread_trust_altrep_class(SEXP);
 void R_thread_run_polled_events(int);
+int R_thread_has_polled_events(void);
 
 /* The main callback is absent in worker libR instances. Do not reject
  * internal ALTREP methods or finalizers belonging to a worker heap. */

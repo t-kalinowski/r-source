@@ -177,6 +177,7 @@ static unsigned long started_sequence, completed_sequence;
 static RTTask *all_tasks, *reap_tasks;
 static RTQueue ready, handoffs;
 static int publishing;
+static int waiting_batches; /* direct map completions still needed by this wait */
 static int live_tasks;
 static RTRelease *main_releases;
 static int notification_pipe[2] = {-1, -1};
@@ -421,6 +422,16 @@ static void finish_task_locked(RTTask *first, RTState state)
         for (RTWatch *w = task->watches; w; w = w->sibling)
             ready_watch_locked(w);
     }
+    /* Successful batches have no independent observers. While the
+       session waits for a map, only its last such completion needs a
+       notification. Deliver warnings, failures and futures immediately. */
+    if (waiting_batches && first->state == RT_PUBLISHING &&
+        first->live->map && state == RT_SUCCESS && !first->live->has_warnings &&
+        --waiting_batches) {
+        dispatch_locked();
+        return;
+    }
+    waiting_batches = 0;
     if (any_waiters) pthread_cond_broadcast(&live_wake);
     dispatch_locked();
     pthread_cond_signal(&main_wake);
@@ -668,7 +679,7 @@ static void drain_notifications(void *unused)
     reap_main();
 }
 
-static struct timespec wait_deadline(void)
+static int condition_wait(pthread_cond_t *condition)
 {
     struct timespec until;
     clock_gettime(CLOCK_REALTIME, &until);
@@ -677,12 +688,6 @@ static struct timespec wait_deadline(void)
         ++until.tv_sec;
         until.tv_nsec -= 1000000000;
     }
-    return until;
-}
-
-static int condition_wait(pthread_cond_t *condition)
-{
-    struct timespec until = wait_deadline();
     return pthread_cond_timedwait(condition, &pool_mutex, &until);
 }
 
@@ -760,6 +765,7 @@ static void park_locked(RLiveJob *job, int any)
 {
     unsigned long before = completed_sequence;
     --live_readers;
+    waiting_batches = 0;
     pthread_cond_signal(&main_wake);
     while (live_paused || (job->pending && (!any || before == completed_sequence)))
         pthread_cond_wait(&live_wake, &pool_mutex);
@@ -1118,9 +1124,11 @@ static void *worker_main(void *data)
             finish_task_locked(task, cancellation_requested(task) ? RT_CANCELLED :
                                ok ? RT_SUCCESS : RT_FAILED);
         }
-        pthread_mutex_unlock(&pool_mutex);
-        notify_main();
-        pthread_mutex_lock(&pool_mutex);
+        if (!waiting_batches) {
+            pthread_mutex_unlock(&pool_mutex);
+            notify_main();
+            pthread_mutex_lock(&pool_mutex);
+        }
     }
 }
 
@@ -1917,22 +1925,6 @@ static void allow_binding_reads(int allow)
     }
 }
 
-/* Successful map batches have no independent observers. Keep reading
-   through their completions until the session has work to do. Errors,
-   warnings, lazy arguments and public futures still need prompt service. */
-static int collecting_batches(int left)
-{
-    if (!publishing || publishing >= left || requests ||
-        main_releases || reap_tasks) return 0;
-    for (RTTask *task = handoffs.head; task; task = task->queue_next)
-        if (!task->live->map || task->outcome != RT_SUCCESS ||
-            task->live->has_warnings) return 0;
-    for (int i = 0; i < launched_workers; ++i)
-        if (workers[i].waiter && workers[i].waiter->pending == LIVE_MAP_DOT)
-            return 0;
-    return 1;
-}
-
 /* The native caller may hold a writable pointer until its callback
    returns. A future can depend on a parked reader even indirectly. */
 static void wait_for_progress(int batches)
@@ -1968,12 +1960,15 @@ static void wait_for_progress(int batches)
         return;
     }
     if (!requests && !publication_pending) {
-        /* Partial completions must not delay the next interrupt check. */
-        struct timespec until = wait_deadline();
+        waiting_batches = batches;
         allow_binding_reads(1);
         do {
-            if (pthread_cond_timedwait(&main_wake, &pool_mutex, &until)) break;
-        } while (collecting_batches(batches));
+            condition_wait(&main_wake);
+            /* An idle interrupt poll need not interrupt a read. Hand
+               control back for an interrupt, event hook or time limit. */
+        } while (waiting_batches && !R_interrupts_pending && !ptr_R_ProcessEvents &&
+                 !R_thread_has_polled_events() && cpuLimit <= 0 && elapsedLimit <= 0);
+        waiting_batches = 0;
         allow_binding_reads(0);
     }
     pthread_mutex_unlock(&pool_mutex);
@@ -2181,7 +2176,8 @@ static SEXP run_map(void *data)
 {
     RTMap *map = data;
     SEXP args = map->args;
-    if (direct_evaluation()) {
+    int direct = direct_evaluation();
+    if (direct) {
         submit_map(CAR(args), CADR(args), CADDR(args), map);
         pthread_mutex_lock(&pool_mutex);
         for (int i = 0; i < map->submitted; i++) {
@@ -2200,7 +2196,7 @@ static SEXP run_map(void *data)
     int n = map->submitted;
     memcpy(pending, map->tasks, n * sizeof(*pending));
     for (int left = n; left; left--) {
-        R_xlen_t i = wait_for_any(pending, n, left);
+        R_xlen_t i = wait_for_any(pending, n, direct ? left : 0);
         SEXP value = read_result(map->call, pending[i], R_NilValue);
         SET_VECTOR_ELT(map->parts, i, value);
         pending[i] = NULL;
