@@ -1147,9 +1147,9 @@ static void borrow_value(RLiveJob *job, SEXP x)
     if (!record_root(job, x, NULL)) error("cannot record a shared-heap lookup");
 }
 
-/* While the session is waiting, workers can read its tables under
-   their individual lookup locks. Never allocate R objects, expand an immediate
-   scalar, run user code or change a reference count here. */
+/* While the session is waiting, workers can read its tables directly.
+   Never allocate R objects, expand an immediate scalar, run user code
+   or change a reference count here. */
 attribute_hidden int R_live_try_read(RLiveJob *job, RLiveJob **unmarked)
 {
     if (job->mode == LIVE_INSTALL) {

@@ -146,8 +146,7 @@ struct RTTask {
 struct RTWorker {
     pthread_t thread;
     pthread_cond_t wake;
-    pthread_mutex_t lookup;
-    int session_waiting; /* written with both locks, read with either */
+    int reading; /* this worker can read until its next checkpoint */
     RLiveJob *unmarked; /* jobs that first borrowed an object while waiting */
     int initialized, bootstrap, snapshot_state, index, idle, dirty, collect_requested;
     unsigned long started;
@@ -192,6 +191,8 @@ static void future_finalizer(SEXP);
    a reader. Never hold pool_mutex over a call into the R evaluator. */
 attribute_hidden int R_live_jobs;
 static int live_readers, servicing, pause_depth, any_waiters;
+static atomic_int session_waiting;
+static int table_readers;
 static int joint_required;
 static size_t young_collections, joint_collections;
 static size_t completed_requests, completed_session_requests;
@@ -760,11 +761,27 @@ attribute_hidden void R_live_service(void)
     servicing = 0;
 }
 
+/* Only the worker changes its own permission, always under pool_mutex.
+   A job can make any number of reads without acquiring another lock. */
+static void start_lookups_locked(RTWorker *worker)
+{
+    worker->reading = 1;
+    ++table_readers;
+}
+
+static void end_lookups_locked(RTWorker *worker)
+{
+    if (!worker->reading) return;
+    worker->reading = 0;
+    if (!--table_readers && !session_waiting) pthread_cond_signal(&main_wake);
+}
+
 /* A selector rechecks its list only after a new completion. All
    parked readers, including cancelled ones, must wait out a GC. */
 static void park_locked(RLiveJob *job, int any)
 {
     unsigned long before = completed_sequence;
+    end_lookups_locked(((RTTask *)job->task)->worker);
     --live_readers;
     waiting_batches = 0;
     pthread_cond_signal(&main_wake);
@@ -785,18 +802,12 @@ attribute_hidden void R_live_request(RLiveJob *job)
     RTTask *task = job->task;
     RTWorker *worker = task->worker;
     double start = R_live_time();
-    /* Readers of the same environment need only exclude the session.
-       Release this lock before entering the scheduler. */
  retry:
-    pthread_mutex_lock(&worker->lookup);
-    int waiting = worker->session_waiting;
-    int read = waiting && R_live_try_read(job, &worker->unmarked);
-    pthread_mutex_unlock(&worker->lookup);
-    if (!read) {
+    if (!worker->reading || !R_live_try_read(job, &worker->unmarked)) {
         pthread_mutex_lock(&pool_mutex);
-        /* The session may have gone to sleep while we were acquiring
-           the pool lock. Try the read before waking it up again. */
-        if (!waiting && worker->session_waiting) {
+        /* The session may have started waiting during this evaluation. */
+        if (!worker->reading && session_waiting) {
+            start_lookups_locked(worker);
             pthread_mutex_unlock(&pool_mutex);
             goto retry;
         }
@@ -820,8 +831,11 @@ attribute_hidden void R_live_request(RLiveJob *job)
 attribute_hidden int R_live_cancelled(RLiveJob *job)
 {
     RTTask *task = job->task;
-    if (atomic_load_explicit(&live_paused, memory_order_relaxed)) {
+    RTWorker *worker = task->worker;
+    if (atomic_load_explicit(&live_paused, memory_order_relaxed) ||
+        (worker->reading && !atomic_load_explicit(&session_waiting, memory_order_relaxed))) {
         pthread_mutex_lock(&pool_mutex);
+        end_lookups_locked(worker);
         if (live_paused) park_locked(job, 0);
         pthread_mutex_unlock(&pool_mutex);
     }
@@ -1062,7 +1076,6 @@ static void *worker_main(void *data)
     if (worker->bootstrap)
         worker->snapshot_state = prepare_snapshot(worker) ? 1 : -1;
     pthread_cond_init(&worker->wake, NULL);
-    pthread_mutex_init(&worker->lookup, NULL);
     pthread_mutex_lock(&pool_mutex);
     worker->initialized = 1;
     pthread_cond_signal(&main_wake);
@@ -1107,6 +1120,7 @@ static void *worker_main(void *data)
             if (task->live) {
                 worker->started = ++started_sequence;
                 ++live_readers;
+                if (session_waiting) start_lookups_locked(worker);
             }
             else start_read_locked(task);
             pthread_mutex_unlock(&pool_mutex);
@@ -1117,7 +1131,10 @@ static void *worker_main(void *data)
             task->result_shared_bytes = R_thread_graph_shared_bytes(task->result);
             task->result_snapshot_bytes = R_thread_graph_bytes(task->result);
             pthread_mutex_lock(&pool_mutex);
-            if (task->live) --live_readers;
+            if (task->live) {
+                end_lookups_locked(worker);
+                --live_readers;
+            }
             else {
                 readers -= task->borrows_main;
                 worker->dirty = worker->snapshot_state > 0;
@@ -1914,19 +1931,15 @@ attribute_hidden SEXP R_live_future_value(RLiveJob *job)
 static SEXP force_map_dot(void *);
 static void release_map_dot(void *);
 
-/* With pool_mutex held, let workers read before sleeping. Reacquire
-   each lookup lock to finish all reads before touching R state again. */
-static void allow_binding_reads(int allow)
+/* With pool_mutex held, close admission. A worker returns permission
+   at its next checkpoint, on parking or when it finishes. */
+static void end_binding_reads(void)
 {
-    for (int i = 0; i < launched_workers; i++) {
-        RTWorker *worker = &workers[i];
-        pthread_mutex_lock(&worker->lookup);
-        worker->session_waiting = allow;
-        pthread_mutex_unlock(&worker->lookup);
-    }
+    session_waiting = 0;
+    while (table_readers) pthread_cond_wait(&main_wake, &pool_mutex);
     /* All table reads must finish before changing a shared header.
        This includes completed batches still awaiting publication. */
-    if (!allow) for (int i = 0; i < launched_workers; ++i) {
+    for (int i = 0; i < launched_workers; ++i) {
         RTWorker *worker = &workers[i];
         for (RLiveJob *job = worker->unmarked; job; job = job->unmarked_next)
             for (size_t j = 0; j < job->slots; ++j)
@@ -1971,7 +1984,7 @@ static void wait_for_progress(int batches)
     }
     if (!requests && !publication_pending) {
         waiting_batches = batches;
-        allow_binding_reads(1);
+        session_waiting = 1;
         do {
             condition_wait(&main_wake);
             /* An idle interrupt poll need not interrupt a read. Hand
@@ -1979,7 +1992,7 @@ static void wait_for_progress(int batches)
         } while (waiting_batches && !R_interrupts_pending && !ptr_R_ProcessEvents &&
                  !R_thread_has_polled_events() && cpuLimit <= 0 && elapsedLimit <= 0);
         waiting_batches = 0;
-        allow_binding_reads(0);
+        end_binding_reads();
     }
     pthread_mutex_unlock(&pool_mutex);
     R_CheckUserInterrupt();
