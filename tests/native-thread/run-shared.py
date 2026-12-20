@@ -1,4 +1,4 @@
-"""Time the same fixed work on pristine R and the direct pool."""
+"""Time the same fixed work on pristine R and the worker pool."""
 
 import argparse
 import csv
@@ -26,7 +26,7 @@ def main() -> None:
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
-    for width in (0, 1, 2, 4, 6, 8):
+    for width in range(6):
         rows = measure(args.candidate if width else args.stock, width, args.output)
         print(f"width {width} (0 uses stock R)", flush=True)
         for key in dict.fromkeys(row["workload"] for row in rows):

@@ -1,5 +1,4 @@
-# Exercise every slot with limited loader capacity. All workers run
-# inside the session's original libR.
+# Fill the pool before shrinking it with work still running.
 options(threads = 8L, warn = 2)
 spin <- function() repeat {}
 jobs <- lapply(seq_len(8L), function(i) background(spin))
@@ -28,4 +27,4 @@ options(threads = 8L)
 add <- function(x) x + 1L
 stopifnot(identical(wait(background(add, 1L)), 2L),
           thread_info()$workers == 8L)
-cat("Direct workers started independently of loader capacity\n")
+cat("Pool resized with all eight workers occupied\n")

@@ -2,8 +2,8 @@
 args <- commandArgs(trailingOnly = TRUE)
 stopifnot(length(args) == 1L)
 width <- as.integer(args)
-stopifnot(width %in% c(0L, 1L, 2L, 4L, 6L, 8L))
-options(threads = max(1L, width), threads.direct = TRUE, warn = 2)
+stopifnot(width %in% 0:5)
+options(threads = max(1L, width), warn = 2)
 invisible(compiler::enableJIT(0))
 map <- if (width) mtlapply else lapply
 samples <- 5L
@@ -16,11 +16,7 @@ record <- function(workload, sample, elapsed, units, jobs = NULL, before = NULL)
         field <- status[startsWith(status, paste0(key, ":"))]
         as.double(strsplit(field, "[[:space:]]+")[[1L]][[2L]])
     }
-    if (length(jobs)) {
-        info <- do.call(rbind, lapply(jobs, thread_info))
-        stopifnot(all(info[, "direct"] == 1), all(info[, "input_snapshot_bytes"] == 0),
-                  all(info[, "result_snapshot_bytes"] == 0))
-    }
+    if (length(jobs)) info <- do.call(rbind, lapply(jobs, thread_info))
     total <- function(key) if (length(jobs)) sum(info[, key]) else NA_real_
     if (width) after <- thread_info()
     delta <- function(key) if (!is.null(before)) after[[key]] - before[[key]] else NA_real_
@@ -28,6 +24,7 @@ record <- function(workload, sample, elapsed, units, jobs = NULL, before = NULL)
         workload, threads = width, sample, units,
         elapsed_ms = 1000 * elapsed[["elapsed"]], cpu_ms = 1000 * sum(elapsed[1:2]),
         rss_kib = kib("VmRSS"), peak_kib = kib("VmHWM"),
+        session_requests = total("session_requests"),
         requests = total("requests"), request_ms = 1000 * total("request_seconds"),
         first_request_us = if (length(jobs)) 1e6 * median(info[, "first_request_seconds"]) else NA_real_,
         collections = total("collections"), collection_ms = 1000 * total("collection_seconds"),
@@ -61,7 +58,7 @@ tiny <- compiler::cmpfun(function(i) i + 1L)
 
 measure <- function(name, fn, n, expected) {
     explicit <- name == "argument"
-    sizes <- rep(n, 24L)
+    sizes <- rep(n, 60L)
     answer <- rep(list(expected), length(sizes))
     submit <- if (explicit) function(n) background(fn, n, weight) else function(n) background(fn, n)
     for (i in 0:samples) {
@@ -157,6 +154,5 @@ if (width) {
         record("produce_32MB", i, elapsed, 1L, list(job))
         rm(value, job, jobs, values)
     }
-    stopifnot(thread_info()$snapshot_workers == 0L)
 }
 write.csv(do.call(rbind, records), row.names = FALSE)

@@ -14,5 +14,4 @@ mv "$output/r-threads.deb" "$output/$name.deb"
 docker save "$image" | gzip > "$output/$name.tar.gz"
 docker load -i "$output/$name.tar.gz"
 docker run --rm -i "$image" Rscript --vanilla - < tests/native-thread/startup.R
-docker run --rm -i "$image" Rscript --vanilla -e \
-    'options(threads.direct = FALSE); source(file("stdin"))' < tests/native-thread/thread-core.R
+docker run --rm -i "$image" Rscript --vanilla - < tests/native-thread/thread-core.R

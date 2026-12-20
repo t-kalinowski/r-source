@@ -4,7 +4,7 @@ args <- commandArgs(TRUE)
 stopifnot(length(args) == 1L, exists("mtlapply"))
 width <- as.integer(args[1L])
 stopifnot(width > 1L)
-options(threads = width, threads.direct = TRUE, warn = 2L)
+options(threads = width, warn = 2L)
 minutes <- faithful$waiting
 resample <- function(i) {
     set.seed(i)

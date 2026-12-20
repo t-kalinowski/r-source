@@ -2,7 +2,7 @@
 args <- commandArgs(trailingOnly = TRUE)
 stopifnot(length(args) == 1L)
 width <- as.integer(args)
-stopifnot(width %in% c(0L, 1L, 2L, 4L, 6L, 8L))
+stopifnot(width %in% 0:5)
 options(threads = max(width, 1L), warn = 2)
 invisible(compiler::enableJIT(0))
 add <- compiler::cmpfun(function(n, weight) {
@@ -10,7 +10,7 @@ add <- compiler::cmpfun(function(n, weight) {
     for (i in seq_len(n)) total <- total + weight
     total
 })
-sizes <- rep(131072L, 12L)
+sizes <- rep(131072L, 60L)
 expected <- as.list(sizes * 2.5)
 
 batch <- function() {

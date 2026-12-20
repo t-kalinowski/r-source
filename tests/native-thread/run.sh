@@ -23,7 +23,7 @@ env -u GLIBC_TUNABLES timeout 30 "$thread_rscript" --vanilla \
 env -u GLIBC_TUNABLES timeout 30 "$thread_candidate" --vanilla --slave \
   -f "$thread_tests/startup.R" >> "$thread_results/startup.log" 2>&1
 echo "PASS startup"
-GLIBC_TUNABLES=glibc.rtld.nns=3 timeout 30 "$thread_rscript" --vanilla \
+timeout 30 "$thread_rscript" --vanilla \
   "$thread_tests/live-pool.R" > "$thread_results/live-pool.log" 2>&1
 echo "PASS shared-heap pool"
 

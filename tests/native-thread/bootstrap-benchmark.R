@@ -4,7 +4,7 @@ stopifnot(length(args) == 2L)
 width <- as.integer(args[1L])
 runs <- as.integer(args[2L])
 stopifnot(width >= 0L, runs > 0L)
-options(threads = max(1L, width), threads.direct = TRUE, warn = 2)
+options(threads = max(1L, width), warn = 2)
 map <- if (width) mtlapply else lapply
 minutes <- faithful$waiting
 cases <- list(
