@@ -49,6 +49,8 @@ async function main() {
             "/tests/native-thread/evidence/examples-668a9d7600/README.md";
         assert.equal(await link("Samples and method").getAttribute("href"), data);
         assert.equal(await link("Bootstrap profile").getAttribute("href"), data + "#what-changed");
+        assert.equal(await link("Waiting and polling").getAttribute("href"),
+                     data + "#futures-and-the-foreground-session");
         assert.equal(await link("See the π example").count(), 1);
         await link("See the π example").click();
         assert.equal(page.url(), url + "#simulation");
