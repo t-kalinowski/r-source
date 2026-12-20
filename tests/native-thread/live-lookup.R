@@ -17,6 +17,15 @@ stopifnot(cancel(block), identical(wait(argument), 2), identical(wait(lexical), 
 # Only the value of x needs a root. The session always owns .GlobalEnv.
 stopifnot(thread_info(lexical)[["peak_roots"]] == 1L)
 
+# A primitive is already held for the life of the session. Rebinding
+# the same name to an ordinary closure must still lend the new value.
+read_alias <- function() alias
+for (alias in list(length, `if`, function() 42L)) {
+    job <- background(read_alias)
+    stopifnot(identical(wait(job), alias),
+              thread_info(job)[["peak_roots"]] == as.integer(!is.primitive(alias)))
+}
+
 # Bindings in a closure are looked up only on the branch taken.
 forced <- FALSE
 makeActiveBinding("unused", function() {

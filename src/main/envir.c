@@ -1133,16 +1133,10 @@ static bool needs_mark(SEXP x)
 /* A worker treats every foreign object as shared. While the session
    waits, only the worker touches this job's roots. Leave reference count
    changes to the session before it can modify any of these objects. */
-static int record_root(RLiveJob *job, SEXP x, RLiveJob **unmarked)
+static int add_root(RLiveJob *job, SEXP x, RLiveJob **unmarked, size_t i)
 {
-    /* These environments already have permanent roots in the session.
-       Their bindings still need ordinary reads and lifetime tracking. */
-    if (x == R_NilValue || x == R_GlobalEnv || x == R_BaseEnv ||
-        x == R_BaseNamespace || x == R_EmptyEnv) return 1;
     SEXP *table = job->borrowed;
     size_t n = job->slots;
-    size_t i = n ? borrow_slot(table, n, x) : 0;
-    if (n && table[i]) return 1;
     if (job->count == n / 2) {
         size_t size = n ? 2 * n : 16;
         SEXP *next = calloc(size, sizeof(*next));
@@ -1164,6 +1158,20 @@ static int record_root(RLiveJob *job, SEXP x, RLiveJob **unmarked)
     table[i] = x;
     if (++job->count > job->peak_roots) job->peak_roots = job->count;
     return 1;
+}
+
+static R_INLINE int record_root(RLiveJob *job, SEXP x, RLiveJob **unmarked)
+{
+    /* Check the actual object after each lookup. A binding that refers to
+       a permanent object now can refer to a collectable one next time. */
+    if (x == R_NilValue) return 1;
+    if (TYPEOF(x) == ENVSXP && (x == R_GlobalEnv || x == R_BaseEnv ||
+        x == R_BaseNamespace || x == R_EmptyEnv)) return 1;
+    if (isPrimitive(x) && R_live_permanent_primitive(x)) return 1;
+    size_t n = job->slots;
+    size_t i = n ? borrow_slot(job->borrowed, n, x) : 0;
+    if (n && job->borrowed[i]) return 1;
+    return add_root(job, x, unmarked, i);
 }
 
 static void borrow_value(RLiveJob *job, SEXP x)

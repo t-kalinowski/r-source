@@ -37,11 +37,20 @@
 /* InitNames fills every cache slot before workers start. All interpreters
    read the same permanent objects, including during NextMethod dispatch. */
 #ifndef R_LIVE_HEAP
+static SEXP PrimCache = NULL;
+
+#ifdef R_LIVE_OWNER
+/* Old workspace formats can also contain separately allocated primitives. */
+attribute_hidden bool R_live_permanent_primitive(SEXP x)
+{
+    return ((SEXP *) STDVEC_DATAPTR(PrimCache))[PRIMOFFSET(x)] == x;
+}
+#endif
+
 attribute_hidden SEXP mkPRIMSXP(int offset, int eval)
 {
     SEXP result;
     SEXPTYPE type = eval ? BUILTINSXP : SPECIALSXP;
-    static SEXP PrimCache = NULL;
     static int FunTabSize = 0;
     
     if (PrimCache == NULL) {
