@@ -161,14 +161,14 @@ consumer needs it. Prior snapshot benchmarks say little about direct calls.
 
 Follow a direct call in the current implementation.
 
-1. [`submit_call`](src/main/threads.c#L1644) preserves a call and result
+1. [`submit_call`](src/main/threads.c#L1653) preserves a call and result
    box. [`run_call`](src/main/live.c#L431) passes supplied values as
    already evaluated promises to `applyClosure`. This also handles a
    symbol passed as data.
 2. Lookup starts in private R frames. At a shared frame,
    [`R_live_lookup`](src/main/live.c#L313) starts a fresh search through
    the actual environments. While the session waits, the worker can
-   [read a binding](src/main/envir.c#L1153) and retain the value directly.
+   [read a binding](src/main/envir.c#L1179) and retain the value directly.
    The session handles lookups that need to allocate an R object or
    run R code.
 3. [`R_live_collect`](src/main/memory.c#L1442) traces worker allocations
@@ -253,6 +253,14 @@ walk chains, follow parent environments and probe R's symbol and string
 tables without taking a lock per lookup. Each use resolves the name
 again. A worker records the objects it borrows as GC roots in its own
 job. Symbols are permanent. Interned strings still need a root.
+
+An unforced S3 registration can forward to `get(method, envir = home)`.
+The worker can [follow that registration](src/main/envir.c#L1039)
+on each use when the two arguments and the target are already available.
+It leaves the registration alone. Replacing the target changes the
+next lookup. [live-s3.R](tests/native-thread/live-s3.R) checks this
+and runs the parallel bootstrap before a serial call can force the
+registration of `mean.default`.
 
 The session starts all batches of a direct map together. A worker
 joins the read phase when it starts work or first needs a lookup.
@@ -1602,10 +1610,14 @@ exit paths both release the pause. A blocking wait inside that scope
 still fails. Helgrind reported zero errors on the expanded test.
 
 The [host fixture](tests/native-thread/live-idle.R) submits a job in the
-same native frame that waits for its lookup. It uses the new base C
-callable `R_ThreadWait_v1` to release the pause around the blocking
-system call alone. It cannot release a pause held by an enclosing
-native frame. Helgrind reported zero errors. See the
+same native frame that calls `poll()`. The base C callable
+`R_ThreadWait_v1` releases the pause around the blocking system call
+and lets workers read bindings directly. The loop with 4,096 additions
+performs the same 12,292 lookups as with `wait()`. Previously each one
+woke the host. Now all run on the worker. The host regains control only
+after workers have parked and R has marked the objects they borrowed.
+The callable cannot release a pause held by an enclosing native frame.
+See the
 [host contract](tests/native-thread/integration/README.md) and
 [later 1.4.8 patch](tests/native-thread/integration/later.patch).
 
@@ -1617,14 +1629,13 @@ the same set for three batches of nine continuations. Each batch reads
 a new shared value. Every pair of registrations arrived in order and
 no jobs remained after collection.
 
-The same host can collect before each return to R. A worker calls
-`fun(payload)` with `list` supplied as `fun`. After answering the one
-shared lookup, the session drops the binding and collects while the
-worker is still parked. On the next wakeup the session collects before
-adopting the list. Both the pending reply and the finished list kept
-the environment alive. Its finalizer ran after dropping the list and
-the future. The interpreted and compiled cases passed 15 times and
-under Memcheck and Helgrind.
+The same host can collect before each return to R. A worker reads an
+option holding an environment and wraps it in a list. This still needs
+one reply from the session. The host removes the option and collects
+before the worker can consume the reply. On the next wakeup it collects
+again before adopting the list. Both the pending reply and the finished
+list keep the environment alive. Its finalizer runs after dropping the
+list and the future.
 
 With two slots the host also runs a producer and a reader. The
 reader calls `wait_any(list(sibling, parent))` where the sibling

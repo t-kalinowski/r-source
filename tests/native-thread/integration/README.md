@@ -34,7 +34,10 @@ host_wait idle = (host_wait) R_GetCCallable("base", "R_ThreadWait_v1");
 
 Use it only for a blocking OS wait, with no writable R pointers held.
 The callback cannot call R, touch R data, jump out or throw across
-the boundary. R restores the pause before `idle` returns 1. A return
+the boundary. During the wait, workers can look up ordinary bindings
+without waking the host. Keep watching the pool descriptor for writes,
+lazy loading and publication. R restores the pause and marks borrowed
+objects as shared before `idle` returns 1. A return
 of 0 means the wait was refused, for example when another native frame
 owns the pause. Report that error to the caller. See the stock-built
 [host fixture](../fixtures/threadpolicy/src/policy.c).

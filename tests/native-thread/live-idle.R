@@ -13,37 +13,43 @@ job <- native_idle(fd, function() {
     f
 })
 thread_poll()
-stopifnot(identical(wait(job), 42L), thread_info(job)[["lookups"]] > 0)
+stopifnot(identical(wait(job), 42L), thread_info(job)[["lookups"]] > 0,
+          thread_info(job)[["session_requests"]] == 0)
 
-# The only shared lookup is the argument to a locally supplied builtin.
-# Drop the binding after answering it, while the worker is still parked.
-# The next wakeup carries a private list containing that same environment.
-pack <- function(fun) fun(payload)
+# A plain binding no longer wakes the host. Use an option to test the
+# lifetime of a reply that the session must supply. Remove its sole
+# reference and collect before the parked worker can read the reply.
+pack <- function(fun, read) fun(read("worker.payload"))
 for (compiled in c(FALSE, TRUE)) {
     fn <- if (compiled) compiler::cmpfun(pack) else pack
     finalized <- FALSE
     payload <- new.env(parent = emptyenv())
     payload$id <- 42L
     reg.finalizer(payload, function(e) finalized <<- TRUE)
+    options(worker.payload = payload)
+    rm(payload)
     before <- thread_info()$joint_collections
     hosted <- native_idle(fd, function() {
-        job <<- background(fn, list)
+        job <<- background(fn, list, getOption)
         thread_poll()
         job
     }, function() {
         thread_poll()
         if (resolved(job)) return(TRUE)
-        stopifnot(thread_info(job)[["lookups"]] == 1, !is.null(payload))
-        payload <<- NULL
+        stopifnot(thread_info(job)[["lookups"]] == 2,
+                  is.environment(getOption("worker.payload")))
+        options(worker.payload = NULL)
         invisible(gc())
         stopifnot(!finalized)
         FALSE
     }, collect = TRUE)
     result <- wait(hosted)
     info <- thread_info(hosted)
-    # The compiler emits bytecode for both the call and its argument.
-    stopifnot(is.null(payload), !finalized, identical(result[[1L]]$id, 42L),
-              info[["bytecode"]] == if (compiled) 2L else 0L,
+    # getOption itself is compiled. Compiling pack also emits bytecode
+    # for the call and its argument.
+    stopifnot(is.null(getOption("worker.payload")), !finalized,
+              identical(result[[1L]]$id, 42L), info[["session_requests"]] == 1,
+              info[["bytecode"]] == if (compiled) 3L else 1L,
               info[["adopted_pages"]] > 0,
               thread_info()$joint_collections >= before + 3L)
     rm(job, hosted, result)
@@ -53,22 +59,38 @@ for (compiled in c(FALSE, TRUE)) {
     stopifnot(finalized)
 }
 
-# Every transfer passes through the host's native wait. The event loop
-# must not cause extra lookups.
-calculate <- function(n, weight) {
+# Reading weight on each iteration adds 4,096 lookups. None of them
+# should wake a host sleeping in poll().
+weight <- 2
+lexical <- function(n) {
     total <- 0
     for (i in seq_len(n)) total <- total + weight
     total
 }
-control <- background(calculate, 4096L, 2)
-stopifnot(identical(wait(control), 8192))
-hosted <- native_idle(fd, function() job <<- background(calculate, 4096L, 2),
-                      function() {
-                          thread_poll()
-                          resolved(job)
-                      })
-stopifnot(identical(wait(hosted), 8192),
-          thread_info(hosted)[["lookups"]] == thread_info(control)[["lookups"]])
+supplied <- function(n, weight) {
+    total <- 0
+    for (i in seq_len(n)) total <- total + weight
+    total
+}
+check_host <- function(fn, ...) {
+    control <- background(fn, 4096L, ...)
+    stopifnot(identical(wait(control), 8192))
+    job <- NULL
+    hosted <- native_idle(fd, function() {
+        job <<- background(fn, 4096L, ...)
+        thread_poll()
+        job
+    }, function() {
+        thread_poll()
+        resolved(job)
+    })
+    stopifnot(identical(wait(hosted), 8192))
+    info <- thread_info(hosted)
+    stopifnot(info[["lookups"]] == thread_info(control)[["lookups"]],
+              info[["session_requests"]] == 0)
+    info[["lookups"]]
+}
+stopifnot(check_host(lexical) - check_host(supplied, weight) == 4096L)
 
 # No native caller may give up an outer scope's writable pointers.
 job <- NULL
@@ -81,11 +103,12 @@ stopifnot(inherits(problem, "error"),
 
 # The host holds neither producer handle. The reader and parent
 # occupy both slots, so the sibling must wait for publication.
-# Release the parent only after the reader has parked in wait_any().
+# Ask the host for a turn with a write. Simply reading 'released'
+# cannot wake poll(). Release the parent only after wait_any() parks.
 options(threads = 2L)
 invisible(compiler::enableJIT(0L))
 produce <- function(x) {
-    while (!released) {}
+    while (!released) requested <<- TRUE
     list(x)
 }
 select <- function(jobs) {
@@ -94,6 +117,7 @@ select <- function(jobs) {
 }
 finish <- function(x) list(index = x[[1L]], value = x[[2L]][[1L]])
 for (fn in list(select, compiler::cmpfun(select))) {
+    requested <- FALSE
     released <- FALSE
     payload <- new.env(parent = emptyenv())
     events <- thread_events()
@@ -109,13 +133,13 @@ for (fn in list(select, compiler::cmpfun(select))) {
         thread_poll()
         if (!released) {
             stopifnot(!resolved(reader))
-            if (!thread_info(reader)[["waiting"]]) return(FALSE)
+            if (!requested || !thread_info(reader)[["waiting"]]) return(FALSE)
             stopifnot(!native_readable(events$fd), events$pending() == 1L)
             released <<- TRUE
         }
         native_readable(events$fd)
     }, collect = TRUE)
-    stopifnot(released, resolved(reader), resolved(chain),
+    stopifnot(requested, released, resolved(reader), resolved(chain),
               identical(events$poll(), list("child")),
               identical(wait(chain), list(index = 2, value = payload)),
               thread_info()$snapshot_workers == 0L)

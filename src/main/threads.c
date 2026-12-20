@@ -884,6 +884,8 @@ attribute_hidden void R_live_resume(void)
     pthread_mutex_unlock(&pool_mutex);
 }
 
+static void end_binding_reads(void);
+
 /* Called by a cooperating event loop on the session thread. The host
    must hold no writable R pointers and must return normally without
    calling R. Only the outer native frame can make that guarantee. */
@@ -893,9 +895,16 @@ attribute_hidden int R_thread_host_wait(void (*block)(void *), void *data)
     if (pause_depth) {
         if (pause_depth != 1 || R_thread_native_parent->previous || R_live_writer)
             return 0;
+        /* Let the workers read bindings from the moment they resume.
+           Restore the pause and mark their borrowed values before the
+           host can use any writable R pointer again. */
+        session_waiting = 1;
         R_live_resume();
         block(data);
         R_live_pause(LIVE_PAUSE_NATIVE);
+        pthread_mutex_lock(&pool_mutex);
+        end_binding_reads();
+        pthread_mutex_unlock(&pool_mutex);
     }
     else block(data);
     return 1;
