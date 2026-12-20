@@ -86,6 +86,28 @@ stock <- do.call(rbind, lapply(files, read.csv))
 stopifnot(nrow(stock) == 15L, all(stock$threads == 0L))
 # The profile is a separate five-runner experiment on the same inputs.
 phases <- read.csv(file.path(examples, "phases.csv"))
+cases <- c(bootstrap = "200 resamples × 272 values", more = "2,000 resamples × 272 values",
+           larger = "200 resamples × 17,408 values", pi = "Estimate π",
+           argument = "Add an argument", lookup = "Look up a free variable",
+           uneven = "Long calls first", tiny = "200 increments")
+page[page == "@PHASE_OPTIONS@"] <- paste(sprintf('<option value="%s">%s</option>',
+                                                names(cases), cases), collapse = "\n")
+phaseTable <- function(work) {
+    x <- subset(phases, name == work & threads == 5L)
+    stopifnot(nrow(x) == 15L)
+    # Use the same observation for all parts so they add up to the total.
+    row <- x[order(x$total)[8L], ]
+    labels <- c("Start", "Worker loop", "Spread", "Finish", "Total")
+    ms <- unlist(row[c("start", "loop", "spread", "finish", "total")])
+    pct <- 100 * ms / row$total
+    cells <- sprintf(paste0('<tr><th scope="row">%s</th>',
+        '<td><span class="elapsed"><i style="--length:%.2f%%"></i>%.3f ms</span></td>',
+        '<td>%.1f%%</td></tr>'), labels, pct, ms, pct)
+    paste(c(sprintf('<tbody data-case="%s"%s>', work,
+                    if (work == "bootstrap") "" else " hidden"), cells, '</tbody>'),
+          collapse = "\n")
+}
+page[page == "@PHASES@"] <- paste(vapply(names(cases), phaseTable, ""), collapse = "\n")
 outside <- function(work) {
     x <- subset(phases, name == work & threads == 5L)
     stopifnot(nrow(x) == 15L)

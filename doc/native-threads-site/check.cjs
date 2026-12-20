@@ -170,6 +170,26 @@ async function main() {
             }
         }
         assert.equal(await link("Read the profile").getAttribute("href"), data + "#why-isnt-speedup-linear");
+        const breakdown = page.getByText("Where does one map spend its time?", {exact: true});
+        assert.equal(await breakdown.count(), 1);
+        await breakdown.click();
+        const workload = page.getByRole("combobox", { name: "Five-worker map" });
+        assert.equal(await workload.inputValue(), "bootstrap");
+        const phaseTable = table("Elapsed time inside one map");
+        for (const name of new Set(phases.map(r => r.name))) {
+            await workload.selectOption(name);
+            const runs = phases.filter(r => r.name === name && r.threads === 5).sort((a,b) => a.total - b.total);
+            assert.equal(runs.length, 15);
+            const observed = runs[7];
+            assert.deepEqual(await phaseTable.getByRole("rowheader").allTextContents(),
+                ["Start", "Worker loop", "Spread", "Finish", "Total"]);
+            assert.deepEqual(await phaseTable.getByRole("cell").allTextContents(),
+                ["start", "loop", "spread", "finish", "total"].flatMap(k =>
+                    [observed[k].toFixed(3) + " ms", (100 * observed[k] / observed.total).toFixed(1) + "%"]));
+        }
+        assert.equal(await link("How workers coordinate").getAttribute("href"),
+            data + "#what-do-the-workers-have-to-coordinate");
+        await breakdown.click();
         const cost = page.getByRole("status", {name: "Bootstrap scaling"});
         assert.equal(await cost.count(), 1);
         const timings = new Set();

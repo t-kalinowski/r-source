@@ -143,6 +143,13 @@ choices("#curves button", name => {
     get("finding").textContent = note;
 });
 
+const phaseCase = get("phase-case");
+phaseCase.onchange = () => {
+    for (const body of document.querySelectorAll("[data-case]"))
+        body.hidden = body.dataset.case !== phaseCase.value;
+};
+phaseCase.onchange();
+
 const size = get("sample-size");
 size.onchange = () => {
     for (const panel of document.querySelectorAll("[data-size]")) {

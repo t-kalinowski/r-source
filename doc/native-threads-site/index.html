@@ -220,6 +220,7 @@ counts() - before</code></pre>
             </tbody>
           </table>
           <p>At one thread <code>mtlapply()</code> runs in the session. To measure one worker, we sent the entire <code>lapply()</code> call as a single item. All counts include dispatch and collection.</p>
+          <p>In a separate two-worker profile the workers executed 33.46 million instructions between them. The session added 0.16 million to start the map and collect the results.</p>
           <p>Waking a sleeping thread can take time even when it executes few instructions. <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/@EXAMPLES@/README.md#instruction-counts">How we measured the work</a></p>
         </details>
       </div>
@@ -279,8 +280,8 @@ now      2    3    4    5</pre>
       <div>
         <p class="label">03 <span>/</span> Performance</p>
         <h2>Why isn’t speedup linear?</h2>
-        <p>Start with the CPU. Five independent stock R processes doing the same work on separate cores each took 8–11% longer than one running alone. The reported clock dropped from 4.7 to 4.4 GHz.</p>
-        <p>Each map also has to wake workers, keep borrowed objects alive and put the answers back in order.</p>
+        <p>Five independent stock R processes doing the same work on separate cores each took 7–12% longer than one running alone. The reported clock dropped from 4.7 to 4.4 GHz.</p>
+        <p>The session wakes the workers, then waits. Each free worker claims the next input by incrementing one shared counter. The last worker to finish determines when the session can return the answers in order.</p>
         <p id="finding" role="status" aria-label="Scaling interpretation"
            data-small="@SMALL_OVERHEAD@" data-large="@LARGE_OVERHEAD@" data-visits="@FUTURE_VISITS@"></p>
         <a class="secondary" href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/@EXAMPLES@/README.md#why-isnt-speedup-linear">Read the profile</a>
@@ -294,6 +295,19 @@ now      2    3    4    5</pre>
         </div>
         <svg id="growth" viewBox="0 0 540 262" role="img"></svg>
         <p class="fine">Threads · Speedup over <code>lapply()</code> in the same build. Each point uses the median elapsed time over 15 runs after warmup.</p>
+        <details id="coordination">
+          <summary>Where does one map spend its time?</summary>
+          <label for="phase-case">Five-worker map</label>
+          <select id="phase-case">
+@PHASE_OPTIONS@
+          </select>
+          <table class="instructions" aria-label="Elapsed time inside one map">
+            <thead><tr><th scope="col">Stage</th><th scope="col">Elapsed</th><th scope="col">Share</th></tr></thead>
+@PHASES@
+          </table>
+          <p>Start includes waking the pool. The loop time is the average across workers. Spread is the extra time from starting and finishing at different times. Finish includes returning results to the session.</p>
+          <p>These stages come from the middle run by elapsed time out of 15 in a separate diagnostic build. <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/@EXAMPLES@/README.md#what-do-the-workers-have-to-coordinate">How workers coordinate</a></p>
+        </details>
       </div>
     </div>
     <div class="chapter">
