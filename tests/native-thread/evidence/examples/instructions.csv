@@ -1,0 +1,11 @@
+workload,threads,instructions
+boot,1,34228332
+boot,2,39896798
+free,1,139587319
+free,2,123830290
+local,1,38009183
+local,2,38241355
+pi,1,15428621
+pi,2,17711573
+tiny,1,1219798
+tiny,2,1464335

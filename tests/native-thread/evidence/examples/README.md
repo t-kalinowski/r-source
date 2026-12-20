@@ -1,27 +1,133 @@
 # Timing the homepage examples
 
-These are local measurements of runtime `0ba22a93c0` on Ubuntu 24.04 x86-64.
-The CPU was an Intel Core i7-8700K with six physical cores and two hardware
-threads per core. The OS could place the session and workers on logical
-CPUs 0 through 5, one per physical core. No worker was pinned individually.
+These are local measurements of runtime `5e28d7be65` on Ubuntu 24.04
+x86-64. The Intel Core i7-8700K has six physical cores and two hardware
+threads per core. The OS could schedule the session and workers on CPUs
+0 through 5, one per physical core. No individual worker was pinned.
 
-Each table shows the median of 15 observations from three R sessions.
-Each observation includes submission, scheduling, evaluation and collection.
-The scripts warm up each case and compare every timed result with `lapply()`.
-A zero in the threads column denotes `lapply()` in the same executable.
-With one thread, `mtlapply()` uses the session and futures use one worker.
+The [homepage driver](../../../../doc/native-threads-site/compare.R)
+includes submission, scheduling, evaluation and collection. Each row
+below uses the median of 15 observations after warmup, five from each
+of three R sessions. Each timed result is checked against `lapply()`.
+A width of zero in `run*.csv` identifies `lapply()` in the same build.
+At one thread `mtlapply()` uses the caller and futures use one worker.
 
-- `run*.csv` covers the six workloads and two ways to estimate π.
-- `stock*.csv` uses the same functions with stock R 4.6.2. The two builds
-  can differ in compiler and library settings. Use the within-build
-  comparison to isolate the effect of changing the number of workers.
-- `scaling*.csv` varies both the number and size of the bootstrap samples.
-  The even run measures thread counts in reverse order.
+| Fixed input | `lapply()` ms | 1 | 2 | 3 | 4 | 5 | 5 threads ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Estimate π, 60 calls | 140.62 | 1.00× | 1.93× | 2.77× | 3.57× | 4.28× | 32.82 |
+| Same work, 60 futures | 140.62 | 0.97× | 1.62× | 2.25× | 2.73× | 3.22× | 43.70 |
+| Bootstrap 200 means | 4.08 | 1.00× | 1.51× | 2.13× | 2.71× | 3.19× | 1.28 |
+| Add an argument | 55.65 | 1.00× | 1.70× | 2.50× | 3.28× | 4.00× | 13.93 |
+| Look up a free variable | 241.56 | 1.00× | 2.14× | 3.19× | 4.23× | 5.09× | 47.43 |
+| Long calls first | 58.47 | 0.99× | 1.67× | 2.49× | 3.28× | 4.03× | 14.50 |
+| 40 maps of 200 increments | 3.29 | 0.98× | 0.91× | 1.08× | 1.13× | 1.09× | 3.01 |
+
+Speedup is the serial median divided by the elapsed median. The
+`stock*.csv` files contain a separate stock R 4.6.2 baseline using
+the same inputs. Compiler settings can differ across packages.
+For an independent comparison with the same compiler and configuration,
+see the [longer loops in the guide](../2026-12-20-5e28d7be65/README.md).
+
+## Why isn't speedup linear?
+
+**A busy core runs more slowly.** In a [stock R control](cores.R) each
+process timed the entire workload locally, with its inputs already
+present. One process ran alone, then five ran concurrently on five
+separate physical cores. The order alternated. There was no thread
+pool or shared R heap in this experiment. Here are [median times](cores.csv)
+over 11 rounds, excluding startup and transfers.
+
+| Work per process | Alone | Per process with five active | Aggregate rate relative to one |
+| --- | ---: | ---: | ---: |
+| 60 compiled loops | 65.75 ms | 70.83 ms | 4.64× |
+| 2,000 small resamples | 38.89 ms | 41.97 ms | 4.63× |
+| 60 calls estimating π | 118.22 ms | 131.07 ms | 4.51× |
+
+The last column is five times the first timing divided by the second.
+Linux reported about 4.7 GHz after the solo runs and 4.4 GHz after
+the concurrent runs. The frequency samples are taken at the end of
+each call. This control estimates the size of the hardware effect.
+Clock speed alone may not explain it, and 4.5× is no hard ceiling.
+
+**Worker code does a different amount of work.** In a separate
+[control](cost.R) a single input contains the entire loop, so one real
+worker evaluates `lapply()`. It still pays for one dispatch and return.
+The compiled argument loop took [55.60 ms in the session and 62.34 ms
+on that worker](cost.csv). Multiplying the 1.12× worker cost by the
+1.08× per-core slowdown gives a rough expectation of 5 / (1.12 × 1.08)
+or 4.1× before the remaining scheduling costs. The lookup loop ran
+faster on a worker than in the session, so dividing by its slow serial
+baseline gives more than 5×. Passing an argument is faster at every width.
+
+**Every map has some work outside the loop.** Wake the runners, establish
+their private state, return the results and put them in input order.
+A single map of 200 increments only took 0.10 ms in the session in the
+control. The homepage times 40 consecutive maps so the pool stays warm.
+
+## What changed
+
+All workers take one input at a time from the same cursor. The uneven
+case puts the 60 long calls first and 1,140 short calls last. It scales
+about as well as the balanced loop. A worker can take any unclaimed input.
+An input already running stays with its worker.
+
+Workers can now read a forced `...` argument directly while the session
+waits. The first force still needs the session. The [control](cost.csv)
+recorded a median of five such requests across the five workers in both
+argument cases. The loop with a free variable made 3,145,865 shared
+operations, of which zero needed the session. Each lookup still follows
+the lexical chain at evaluation time.
+
+The [bootstrap driver](../../bootstrap-scaling.R) varies the number of
+resamples and the cost of each one independently. These are separate
+measurements from `scaling*.csv`, including a single-worker control.
+Even runs reverse the order of widths.
+
+| Resamples × values | `lapply()` | One real worker | Five workers | Speedup |
+| --- | ---: | ---: | ---: | ---: |
+| 200 × 272 | 4.06 ms | 5.24 ms | 1.33 ms | 3.05× |
+| 2,000 × 272 | 40.32 ms | 46.65 ms | 11.85 ms | 3.40× |
+| 200 × 1,088 | 10.03 ms | 11.55 ms | 2.74 ms | 3.65× |
+| 200 × 4,352 | 33.87 ms | 37.41 ms | 8.37 ms | 4.05× |
+| 200 × 17,408 | 142.05 ms | 141.07 ms | 31.06 ms | 4.57× |
+
+At five workers all 15 small bootstrap runs recorded 11,805 shared
+operations, zero requests to the session and zero time paused for a
+session GC. Just increasing the number of resamples leaves the same
+per-call overhead. More values in each resample give the workers more
+time in the sampling loop for the same number of calls to R functions.
+The repeated data are for timing only.
+
+A [Callgrind probe](region.R) bracketed one warmed map with
+[instrumentation](region.c) in the minimal shared build. For 200
+resamples of 272 values the [instruction count](instructions.csv)
+rose from 34.23 million in the caller to 39.90 million across the
+process at width two. The workers still have to find a binding, check
+that they can borrow it, and make its value visible to the collector.
+`R_live_try_read` and `record_root` alone accounted for about 1.2 and
+0.8 million instructions respectively. These are instruction counts,
+not estimates of wall time. The shorter Callgrind loop cases and the
+reduced simulation use the sizes in `region.R`.
+
+## Futures and the foreground session
+
+The simulation submits 60 futures and waits for them in input order.
+Each future has its own job state, result and completion notification.
+A map shares that setup across calls on each runner. The session also
+executes R code to submit and collect the futures. During that work,
+some lookups have to go through the session. The [control](cost.csv)
+recorded a median of 217 session requests for the 60 futures and zero
+for the map. The count depends on how the jobs overlap.
+
+If the session has nothing else to do, `wait()` lets workers read ordinary
+bindings directly while it sleeps. Repeatedly testing `resolved()` keeps
+the session running and can introduce extra requests.
 
 ## Reproduce
 
-Run from the source directory. Set `candidate` and `stock` to the two
-Rscript executables. Adjust the CPU set for the topology of the test host.
+Run from the source root. Set `candidate` and `stock` to the two
+Rscript executables. For the CPU control `pristine` is the Rscript
+from the minimal stock build. Adjust CPU numbers for the host topology.
 
 ```sh
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
@@ -32,23 +138,21 @@ do
     taskset -c 0-5 "$candidate" --vanilla tests/native-thread/bootstrap-scaling.R "$i" "scaling$i.csv"
     taskset -c 0-5 "$stock" --vanilla "$script" --stock "stock$i.csv"
 done
+e=tests/native-thread/evidence/examples
+taskset -c 0-5 "$candidate" --vanilla "$e/cost.R" cost.csv
+taskset -c 0-5 "$pristine" --vanilla "$e/cores.R" cores.csv
 ```
 
-## What changed
+For the instruction counts, set `R` to the path to the minimal fork's
+`bin/R`. The probe needs Valgrind and its development headers.
 
-Every worker requests one input at a time from the same queue.
-The uneven example puts the 60 long calls first, followed by 1,140 short
-calls. This gives all workers a chance to run the expensive calls.
-
-For the small bootstrap, each worker looks up `minutes` and dispatches
-`mean()` for each input. With the session waiting and functions already
-loaded, these operations need no session requests. They still cost work
-in the worker. Larger samples spend more of their time drawing values.
-
-## Futures and the foreground session
-
-The simulation submits 60 futures and collects them in input order.
-A future has its own expression, completion, and result. The map shares
-that setup across calls on a worker. Calling `wait()` lets workers read
-ordinary bindings directly while the session waits. Repeatedly testing
-`resolved()` keeps the session running and can introduce extra requests.
+```sh
+cp "$e"/region.* .
+"$R" CMD SHLIB region.c
+for w in 1 2
+do
+    "$R" -d "valgrind --tool=callgrind --fair-sched=yes --instr-atstart=no --callgrind-out-file=boot-$w.cg" \
+        --vanilla --slave -f region.R --args boot "$w"
+    callgrind_annotate --auto=no "boot-$w.cg"
+done
+```
