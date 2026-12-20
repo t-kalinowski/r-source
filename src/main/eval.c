@@ -6027,12 +6027,12 @@ static R_INLINE SEXP getvar(SEXP symbol, SEXP rho,
     } while(0)
 #endif
 
-/* A worker promise can publish its frame while it is being evaluated.
-   forcePromise handles that transition back to the session. */
+/* Workers must not perform a second dynamic read just to decide whether
+   to inline a promise. Only consider one already in a private cell. */
 #ifdef R_LIVE_HEAP
-# define INLINE_BC_PROMISE 0
+# define LOOKUP_INLINE_PROMISE 0
 #else
-# define INLINE_BC_PROMISE 1
+# define LOOKUP_INLINE_PROMISE 1
 #endif
 #define INLINE_GETVAR
 #ifdef INLINE_GETVAR
@@ -6046,6 +6046,7 @@ static R_INLINE SEXP getvar(SEXP symbol, SEXP rho,
    as those are rare they are handled by the getvar() call. */
 #define DO_GETVAR(dd,keepmiss) do { \
     int sidx = GETOP(); \
+    SEXP candidate = R_NilValue; \
     R_Visible = TRUE;	     \
     if (!dd && smallcache) {						\
 	SEXP cell = GET_SMALLCACHE_BINDING_CELL(vcache, sidx);		\
@@ -6055,7 +6056,7 @@ static R_INLINE SEXP getvar(SEXP symbol, SEXP rho,
 	    cell = GET_BINDING_CELL_CACHE(symbol, rho, vcache, sidx);	\
 	    /* A worker already checked the local cell. A miss needs	\
 	       ordinary lexical lookup, without another cache probe. */	\
-	    if (!INLINE_BC_PROMISE && cell == R_NilValue) {		\
+	    if (!LOOKUP_INLINE_PROMISE && cell == R_NilValue) {		\
 		BCNPUSH(getvar(symbol, rho, FALSE, keepmiss, NULL, 0));	\
 		NEXT();							\
 	    }								\
@@ -6079,6 +6080,7 @@ static R_INLINE SEXP getvar(SEXP symbol, SEXP rho,
 		value = PRVALUE(value);					\
 		type = TYPEOF(value);					\
 	    }								\
+	    else if (!LOOKUP_INLINE_PROMISE) candidate = value;		\
 	}								\
 	/* try fast handling of some types; for these the */		\
 	/* cell won't be R_NilValue or an active binding */		\
@@ -6103,13 +6105,11 @@ static R_INLINE SEXP getvar(SEXP symbol, SEXP rho,
 	}								\
     }									\
     SEXP symbol = GETCONST(constants, sidx);				\
-    /* Only an inline promise frame needs a preliminary lookup. */	\
-    SEXP value = INLINE_BC_PROMISE ?					\
-        findVarEX(symbol, rho, dd, vcache, sidx) : R_NilValue;		\
-    if (INLINE_BC_PROMISE && ! keepmiss && TYPEOF(value) == PROMSXP &&	\
-	! PRSEEN(value) && ! PROMISE_IS_EVALUATED(value) &&		\
-	TYPEOF(PRCODE(value)) == BCODESXP) {				\
-	START_BCFRAME_PROM(value);					\
+    if (LOOKUP_INLINE_PROMISE)						\
+        candidate = findVarEX(symbol, rho, dd, vcache, sidx);		\
+    SEXP code = keepmiss ? R_NilValue : inline_promise_body(candidate);	\
+    if (code != R_NilValue) {						\
+	START_BCFRAME_PROM(candidate, code);				\
 	NEXT();								\
 	/* return cleanup is in DO_GETVAR_FORCE_PROMISE_RETURN */	\
     }									\
@@ -7767,7 +7767,22 @@ static R_INLINE void finish_inline_closure_call(void)
 	NEXT();							\
     } while (0)
 
-static R_INLINE struct bcEval_locals setup_bcframe_prom(SEXP prom)
+static R_INLINE SEXP inline_promise_body(SEXP prom)
+{
+    if (TYPEOF(prom) != PROMSXP) return R_NilValue;
+#ifdef R_LIVE_HEAP
+    if (R_LIVE_FOREIGN(prom) || R_LIVE_FOREIGN(PRENV(prom))) return R_NilValue;
+#endif
+    if (PRSEEN(prom) || PROMISE_IS_EVALUATED(prom) || TYPEOF(PRCODE(prom)) != BCODESXP)
+        return R_NilValue;
+#ifdef R_LIVE_HEAP
+    return executable_body(PRCODE(prom));
+#else
+    return PRCODE(prom);
+#endif
+}
+
+static R_INLINE struct bcEval_locals setup_bcframe_prom(SEXP prom, SEXP body)
 {
     PROTECT(prom);
     SET_PRSEEN(prom, 1);
@@ -7776,15 +7791,14 @@ static R_INLINE struct bcEval_locals setup_bcframe_prom(SEXP prom)
     SET_BCFRAME_PROMISE(prom);
     PUSH_PENDING_PROMISE(prom, BCFRAME_PRSTACK());
     R_Visible = TRUE;
-    SEXP body = PRCODE(prom);
     return bcode_setup_locals(body, PRENV(prom), BCCODE(body));
 }
 
-#define START_BCFRAME_PROM(prom) do {				\
+#define START_BCFRAME_PROM(prom, code) do {				\
 	struct bcEval_locals locals =				\
-	    setup_bcframe_prom(prom);				\
+	    setup_bcframe_prom(prom, code);			\
 	SAVE_BCEVAL_LOCALS(BCFRAME_LOCALS());			\
-	RESTORE_BCEVAL_LOCALS(&locals);				\
+	LOAD_BCEVAL_LOCALS(&locals, locals.pc - 1);		\
     } while (0)
 
 static R_INLINE void finish_force_promise(void)
@@ -7793,6 +7807,15 @@ static R_INLINE void finish_force_promise(void)
     SEXP prom = BCFRAME_PROMISE();
     R_bcstack_t ubval = POP_BCFRAME(FALSE);
     BCNPUSH_STACKVAL(ubval); /* push early to protect */
+#ifdef R_LIVE_HEAP
+    if (R_LIVE_FOREIGN(prom)) {
+        /* The default published its own frame while it was running. */
+        R_live->job->value = STACKVAL_TO_SEXP(ubval);
+        R_live_lookup(prom, R_DotsSymbol, LIVE_PROMISE_RESULT);
+        UNPROTECT(1);
+        return;
+    }
+#endif
     SET_PROMISE_VALUE_FROM_STACKVAL(prom, ubval);
     SET_PRSEEN(prom, 0);
     SET_PRENV(prom, R_NilValue);
