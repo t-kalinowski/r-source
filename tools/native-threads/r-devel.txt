@@ -53,14 +53,14 @@ median elapsed times in milliseconds over 15 runs after warmup on
 a six-core i7-8700K running Linux.
 
     Threads             lapply      1      2      3      4      5
-    Pi, mtlapply         140.6  141.0   72.8   50.8   39.4   32.8
-    Pi, 60 futures       140.6  145.1   86.8   62.4   51.4   43.7
-    Bootstrap, mtlapply   4.08   4.10   2.71   1.91   1.51   1.28
+    Pi, mtlapply         139.1  139.2   67.8   47.9   37.2   31.2
+    Pi, 60 futures       139.1  136.2   79.9   58.6   47.1   40.7
+    Bootstrap, mtlapply   3.97   4.05   2.33   1.66   1.30   1.11
 
 The lapply column uses the same build. At one thread mtlapply() runs
-in the session. With five workers the small bootstrap ran 3.2 times
+in the session. With five workers the small bootstrap ran 3.6 times
 as fast. Repeating the data to make each sample 64 times larger
-brought that to 4.6 times as fast.
+brought that to 4.9 times as fast.
 
 I tried one operation each from 200 CRAN packages on Ubuntu x86-64
 with the same binaries as stock R. All 200 matched stock R in an
