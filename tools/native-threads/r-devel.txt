@@ -4,19 +4,18 @@ Subject: Multithreaded R with copy-on-modify
 Hi all,
 
 I've been working on a prototype of multithreaded R, based on R 4.6.2.
-It runs ordinary R code in parallel on native threads in one process.
+It runs R code in parallel on native threads in one process.
 
 R's copy-on-modify semantics make sharing data surprisingly
-straightforward. Suppose x is an ordinary vector. After y <- x I can
-change x[1] without changing y. The same idea works when a function
-on another thread holds the second reference.
+straightforward. After y <- x, if x is an ordinary vector, I can
+change x[1] without changing y. The same rule works when the second
+reference belongs to a function running on another thread.
 
-A global interpreter lock would serialize the CPU-bound R code I want
-to parallelize. Here each worker has its own evaluation state and
-allocation pages. It can evaluate R code without holding a global lock.
+Each worker has its own evaluation state and allocation pages. Workers
+can share the input and run CPU-bound R code in parallel without a
+global interpreter lock.
 
-There are two entry points. First, mtlapply() is a parallel lapply()
-that returns results in input order.
+There are two entry points. The first is mtlapply().
 
     options(threads = 4L)
     x <- rep(1:4, 250000)
@@ -24,15 +23,14 @@ that returns results in input order.
     unlist(counts)
     # [1] 1000000  750000  500000  250000
 
-All four calls can read the same vector without copying or serializing
-it. The function keeps its enclosing environment. Each time a worker
-evaluates x, it looks up that symbol using R's usual lexical scoping
-rules. While the caller waits for the map, workers can read ordinary
-bindings without taking a lock on each lookup. There's no need to
-predict which names a function will use or to export them to the workers.
+All four calls can read the same vector. The worker looks up x when
+it evaluates the expression, following the function's lexical scope.
+While the caller waits, ordinary lookups need no lock per read.
+There's no need to predict which names a function will use or to
+export them to the workers.
 
-The second entry point is a futures API. background() returns a
-future, so I can keep working until I need the result.
+The second is a futures API. I can keep working after calling
+background() and wait for the result when I need it.
 
     job <- background(sum, x)
     x[1] <- 10L
@@ -40,61 +38,46 @@ future, so I can keep working until I need the result.
     #  worker session
     # 2500000 2500009
 
-Here I passed x as an argument. R keeps that vector alive and treats
-it as shared. Even if I change x before the worker starts, wait()
-returns the original sum.
+I passed x as an argument, so the worker gets the original vector.
+With background(sum(x)), the worker looks up x itself.
 
-I timed both APIs on the same eight batches of 250,000 random points
-to estimate pi. I also tried bootstrapping the mean of faithful$waiting
-with 200 resamples, and running 24 byte-compiled R loops of 131,072
-additions apiece. Each loop either takes the number to add as an
-argument or looks it up in its enclosing environment on every addition.
+Environments still have reference semantics. A worker can do
+out$result <- list(x = x, total = sum(x)) in a shared environment.
+The session updates that binding. A concurrent lookup can see either
+value. Ordering is up to the caller.
 
-Here are median elapsed times in milliseconds over 15 runs after
-warmup on a six-core i7-8700K running Linux.
+I estimated pi with 60 calls drawing 50,000 points each, and
+bootstrapped the mean of faithful$waiting with 200 resamples of 272
+values. Each call uses set.seed(i) with the input index. Here are
+median elapsed times in milliseconds over 15 runs after warmup on
+a six-core i7-8700K running Linux.
 
-    Threads             lapply     1     2     4     6     8
-    Pi, mtlapply          97.6  97.8  50.0  29.1  29.0  23.1
-    Pi, eight futures     97.6  94.7  50.0  28.9  29.2  23.1
-    Bootstrap, mtlapply   4.16  4.09  4.40  2.58  2.04  2.04
-    Loop, argument        67.9  67.6  48.4  25.2  20.6  19.0
-    Loop, free variable  247.3 248.1 165.7  85.5  58.7  67.4
+    Threads             lapply      1      2      3      4      5
+    Pi, mtlapply         140.6  141.0   72.8   50.8   39.4   32.8
+    Pi, 60 futures       140.6  145.1   86.8   62.4   51.4   43.7
+    Bootstrap, mtlapply   4.08   4.10   2.71   1.91   1.51   1.28
 
-The lapply column uses the same R build. At one thread mtlapply()
-runs in the caller. With eight workers the simulation ran about four
-times as fast and the bootstrap about twice as fast. Each resample
-has only 272 observations. With two workers the bootstrap was a
-little slower than lapply(). For now I call set.seed(i) inside each
-replicate before drawing random numbers.
-
-The homepage has the code and a separate comparison with stock R 4.6.2.
-
-Environments have reference semantics. If out is a shared environment,
-a worker can do out$result <- list(x = x, total = sum(x)). The worker
-computes the value and the session updates that one binding. A read
-racing with the assignment can see either value. If the order matters,
-it's up to the application to arrange it. Some garbage collections
-and native calls still pause workers.
+The lapply column uses the same build. At one thread mtlapply() runs
+in the session. With five workers the small bootstrap ran 3.2 times
+as fast. Repeating the data to make each sample 64 times larger
+brought that to 4.6 times as fast.
 
 I tried one operation each from 200 CRAN packages on Ubuntu x86-64
-using the same binaries as stock R. All 200 matched stock R in an
+with the same binaries as stock R. All 200 matched stock R in an
 idle session and after wait(). During a job, 199 matched if I loaded
 the packages beforehand and 198 if I loaded them during the job.
-The failures involved changing the locale. Inside a worker, 31
-operations matched stock R. For 81, the first obstacle was a native
-routine without a worker registration.
+The failures involved changing the process locale.
 
-Package authors can opt in individual reentrant routines. A subset
-of the C API, including R_getVar() and Rf_defineVar(), works in the
-calling interpreter. I tried two local patches built with stock R.
-Six rlang predicates just needed a registration table. For
-matrixStats::rowMedians() and colMedians() I also had to change how
-the C code reads shared inputs.
+Inside a worker, 31 operations matched and the rest raised errors.
+For 81, the first obstacle was a native routine without a worker
+registration. I tried opting in six rlang predicates by adding a
+registration table. For matrixStats::rowMedians() and colMedians()
+I also had to change how the native code reads shared inputs.
 
-The backend requires Linux with glibc. On Ubuntu 24.04 you can install
-the fork alongside stock R with apt or rig. On macOS and Windows x64,
-you can run the Linux build in Docker Desktop. Please try it in a fresh
-session with data you can recreate.
+The backend needs Linux with glibc. There's an Ubuntu 24.04 package
+you can install alongside stock R with apt or rig, and a Docker image
+for macOS, Windows x64 and Linux. This is experimental. Please try it
+in a fresh session with data you can recreate.
 
 Downloads, examples and measurements
 https://t-kalinowski.github.io/r-source/
