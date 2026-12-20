@@ -162,9 +162,7 @@ three sessions. Each interval has its own median.
 | Read the results, put them in order and release the jobs | 4.7 |
 
 The two waits together took a median of 100 µs. They include scheduling,
-mutex acquisition and pool bookkeeping. We did not measure OS wakeup
-latency in isolation. These intervals can be optimized separately from
-the evaluator and the dynamic assignment of inputs.
+mutex acquisition and pool bookkeeping.
 
 The same test also ran a map immediately after the first, a third after
 a 10 ms pause and a fourth just after the third. All three took about
@@ -172,6 +170,12 @@ a 10 ms pause and a fourth just after the third. All three took about
 explain the difference. The bootstrap with 2,000 resamples of the
 same size spent more time in cleanup (165 µs) and publication (63 µs).
 It returned ten times as many results.
+
+**Why can a wakeup take so long?** We [measured blocked threads
+directly](wakeups/README.md). On a separate physical core, a direct
+wake took about 3 µs back-to-back and 32 µs after a 1.7 ms gap. A short
+blocking wait after a map reduced the cost of repeated calls without
+spinning.
 
 **How expensive is the shared index?** In a diagnostic build we recorded
 the sequence of inputs each runner claimed in one dynamic map. Four
