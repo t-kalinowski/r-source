@@ -6052,6 +6052,12 @@ static R_INLINE SEXP getvar(SEXP symbol, SEXP rho,
 	    /* make sure local variable cells are cached */		\
 	    SEXP symbol = GETCONST(constants, sidx);			\
 	    cell = GET_BINDING_CELL_CACHE(symbol, rho, vcache, sidx);	\
+	    /* A worker already checked the local cell. A miss needs	\
+	       ordinary lexical lookup, without another cache probe. */	\
+	    if (!INLINE_BC_FRAME && cell == R_NilValue) {		\
+		BCNPUSH(getvar(symbol, rho, FALSE, keepmiss, NULL, 0));	\
+		NEXT();							\
+	    }								\
 	}								\
 	/* handle immediate binings */					\
 	switch (BNDCELL_TAG(cell)) {					\
@@ -7538,15 +7544,17 @@ struct bcEval_locals {
 	(loc)->pc = pc;				\
     } while (0)
 
-#define RESTORE_BCEVAL_LOCALS(loc) do {		\
+#define LOAD_BCEVAL_LOCALS(loc, base) do {	\
 	body = (loc)->body;			\
-	codebase = EXEC_BCCODE(body);		\
+	codebase = (base);			\
 	constants = BCCONSTS(body);		\
 	rho = (loc)->rho;			\
 	vcache = (loc)->vcache;			\
 	smallcache = (loc)->smallcache;		\
 	pc = (loc)->pc;				\
     } while (0)
+
+#define RESTORE_BCEVAL_LOCALS(loc) LOAD_BCEVAL_LOCALS(loc, EXEC_BCCODE(body))
 
 /* Loops that cannot have their SETJMPs optimized out are bracketed by
    STARTLOOPCNTXT and ENLOOPCNTXT instructions.  The STARTLOOPCNTXT
@@ -7669,12 +7677,12 @@ static R_INLINE struct vcache_info setup_vcache(SEXP body)
 }
 
 static R_INLINE struct bcEval_locals
-bcode_setup_locals(SEXP body, SEXP rho)
+bcode_setup_locals(SEXP body, SEXP rho, BCODE *base)
 {
     struct bcEval_locals loc;
     loc.body = body;
     loc.rho = rho;
-    loc.pc = EXEC_BCCODE(body) + 1; /* pop off version */
+    loc.pc = base + 1; /* pop off version */
     struct vcache_info vcinfo = setup_vcache(body);
     loc.vcache = vcinfo.vcache;
     loc.smallcache = vcinfo.smallcache;
@@ -7694,7 +7702,8 @@ setup_bcframe_call(SEXP call, SEXP fun, SEXP args, SEXP rho)
     SET_BCFRAME_CALL(call);
     SET_BCFRAME_ARGS(args);
     R_Visible = TRUE;
-    return bcode_setup_locals(BODY(fun), newrho);
+    SEXP body = BODY(fun);
+    return bcode_setup_locals(body, newrho, EXEC_BCCODE(body));
 }
 
 #define START_BCFRAME_CALL() do {				\
@@ -7758,7 +7767,8 @@ static R_INLINE struct bcEval_locals setup_bcframe_prom(SEXP prom)
     SET_BCFRAME_PROMISE(prom);
     PUSH_PENDING_PROMISE(prom, BCFRAME_PRSTACK());
     R_Visible = TRUE;
-    return bcode_setup_locals(PRCODE(prom), PRENV(prom));
+    SEXP body = PRCODE(prom);
+    return bcode_setup_locals(body, PRENV(prom), EXEC_BCCODE(body));
 }
 
 #define START_BCFRAME_PROM(prom) do {				\
@@ -7799,14 +7809,17 @@ static SEXP bcEval(SEXP body, SEXP rho)
   /* check version and allow bytecode to be disabled for testing */
   if (R_disable_bytecode || ! R_BCVersionOK(body))
       return eval(bytecodeExpr(body), rho);
-#ifdef R_LIVE_HEAP
-# ifdef THREADED_CODE
-  if (R_LIVE_FOREIGN(rho) || live_code(body) == R_NilValue)
+#if defined(R_LIVE_HEAP) && defined(THREADED_CODE)
+  SEXP code = R_LIVE_FOREIGN(rho) ? R_NilValue : live_code(body);
+  if (code == R_NilValue)
       return eval(bytecodeExpr(body), rho);
+  BCODE *base = BCODE_PTR(code);
   ++R_live->job->bytecode;
-# else
+#else
+# ifdef R_LIVE_HEAP
   return eval(bytecodeExpr(body), rho);
 # endif
+  BCODE *base = BCCODE(body);
 #endif
 
   struct bcEval_globals globals;
@@ -7817,7 +7830,7 @@ static SEXP bcEval(SEXP body, SEXP rho)
 
   R_BCFrame = NULL;
 
-  struct bcEval_locals locals = bcode_setup_locals(body, rho);
+  struct bcEval_locals locals = bcode_setup_locals(body, rho, base);
   SEXP value = bcEval_loop(&locals);
   restore_bcEval_globals(&globals);
   return value;  
@@ -7835,7 +7848,9 @@ static SEXP bcEval_loop(struct bcEval_locals *ploc)
   R_binding_cache_t vcache;
   Rboolean smallcache;
 
-  RESTORE_BCEVAL_LOCALS(&locals);
+  /* Entry always starts just after the version word. Keep the same
+     translation used to validate and set up this frame. */
+  LOAD_BCEVAL_LOCALS(&locals, locals.pc - 1);
 
   BCODE *currentpc = NULL;
   void *oldbcpc = R_BCpc;
