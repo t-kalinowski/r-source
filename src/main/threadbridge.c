@@ -1537,10 +1537,8 @@ static void rt_lease_finalizer(SEXP ptr)
 /* Batches arrive in completion order, but mtlapply stores them in input
    order. Adopt packed results without copying their scalar payloads.
    Other batches contain ordinary local references, including NULLs. */
-SEXP attribute_hidden do_thread_combine(SEXP call, SEXP op, SEXP args, SEXP rho)
+SEXP attribute_hidden R_thread_combine(SEXP parts, SEXP labels)
 {
-    checkArity(op, args);
-    SEXP parts = CAR(args), labels = CADR(args);
     R_xlen_t count = XLENGTH(parts), length = 0;
     int type = 0;
     for (R_xlen_t i = 0; i < count; i++) {

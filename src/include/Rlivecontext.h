@@ -53,7 +53,8 @@ struct RLiveJob {
     CCODE lapack;
     char *message;
     size_t capacity;
-    int expressions, map;
+    int expressions;
+    struct RLiveMap *map;
     Rboolean partial_args, partial_dollar, partial_attr;
     MATPROD_TYPE matprod;
     int pcre_limit;
@@ -190,6 +191,7 @@ attribute_hidden double R_live_time(void);
 attribute_hidden void R_live_pause(RLivePause);
 attribute_hidden void R_live_resume(void);
 attribute_hidden void R_live_request(RLiveJob *);
+attribute_hidden R_xlen_t R_live_claim(RLiveJob *);
 attribute_hidden void R_live_vfail(const char *, va_list) __attribute__((noreturn));
 attribute_hidden SEXP R_live_lookup(SEXP, SEXP, RLiveLookup);
 attribute_hidden SEXP R_live_translate(SEXP, SEXP (*)(SEXP));

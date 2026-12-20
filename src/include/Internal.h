@@ -257,7 +257,6 @@ SEXP do_lapack(SEXP, SEXP, SEXP, SEXP);
 SEXP do_lapply(SEXP, SEXP, SEXP, SEXP);
 SEXP do_thread_prepare(SEXP, SEXP, SEXP, SEXP);
 SEXP do_thread_background(SEXP, SEXP, SEXP, SEXP);
-SEXP do_thread_combine(SEXP, SEXP, SEXP, SEXP);
 SEXP do_thread_then(SEXP, SEXP, SEXP, SEXP);
 SEXP do_thread_wait(SEXP, SEXP, SEXP, SEXP);
 SEXP do_thread_status(SEXP, SEXP, SEXP, SEXP);

@@ -89,6 +89,24 @@ attribute_hidden int R_thread_width(void)
 
 #define RT_ERROR_SIZE 4096
 
+/* A map can unwind before its last worker notices cancellation. Only
+   the session changes the reference count. The index assigns work, it
+   does not publish any data between workers. */
+struct RLiveMap {
+    _Atomic R_xlen_t next;
+    int refs;
+};
+
+attribute_hidden R_xlen_t R_live_claim(RLiveJob *job)
+{
+    return atomic_fetch_add_explicit(&job->map->next, 1, memory_order_relaxed);
+}
+
+static void drop_map(struct RLiveMap *map)
+{
+    if (map && !--map->refs) free(map);
+}
+
 typedef enum {
     RT_QUEUED, RT_RUNNING, RT_PUBLISHING, RT_SUCCESS, RT_FAILED, RT_CANCELLED
 } RTState;
@@ -660,6 +678,7 @@ static void reap_main(void)
             if (input) R_thread_graph_drop(input);
             if (result) R_thread_graph_drop(result);
             if (dead) {
+                if (dead->live) drop_map(dead->live->map);
                 free(dead->live);
                 free(dead->error);
                 free(dead);
@@ -1656,12 +1675,13 @@ static SEXP named_closure(SEXP expr, SEXP env)
     return R_NilValue;
 }
 
-/* The map owns one scheduler reference per submitted batch. Direct
-   result boxes stay in the protected parts list until they are read. */
+/* Direct workers share the next input index. Each has a separate
+   result box rooted in parts until the session collects it. */
 typedef struct {
     SEXP call, args, parts, dots;
     R_xlen_t length, size;
-    int submitted;
+    struct RLiveMap *cursor;
+    int submitted, slot;
     RTTask *tasks[RT_MAX_BATCHES];
 } RTMap;
 
@@ -1689,7 +1709,7 @@ static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, RTMap *map)
     /* Allocate the bookkeeping on this side. Returning an argument then
        needs no pages from the worker, even for a reference object. */
     SEXP box = PROTECT(allocVector(VECSXP, 3));
-    if (map) SET_VECTOR_ELT(map->parts, map->submitted, box);
+    if (map) SET_VECTOR_ELT(map->parts, map->slot, box);
     else R_SetExternalPtrProtected(future, box);
     RTTask *task = calloc(1, sizeof(*task) + (parent ? sizeof(RTLink) : 0));
     RLiveJob *job = calloc(1, sizeof(*job));
@@ -1716,15 +1736,16 @@ static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, RTMap *map)
     job->matprod = R_Matprod;
     job->pcre_limit = R_PCRE_limit_recursion;
     strcpy(job->outdec, OutDec);
-    job->map = map != NULL;
     task->shared = task->handle = 1;
     task->event_fd = -1;
     atomic_init(&task->cancel, 0);
     if (map) {
-        /* The session is still constructing the other calls. Make the
-           whole map runnable together once it can yield the tables. */
+        /* Make the runners runnable together once the session can wait. */
+        job->map = map->cursor;
+        ++job->map->refs;
         task->remaining = 1;
-        map->tasks[map->submitted++] = task;
+        map->tasks[map->slot] = task;
+        if (map->slot == map->submitted) ++map->submitted;
     } else R_SetExternalPtrAddr(future, task);
     ++R_live_jobs;
     /* The outer native scope may have started with no direct jobs.
@@ -1742,40 +1763,6 @@ static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, RTMap *map)
     pthread_mutex_unlock(&pool_mutex);
     UNPROTECT(4);
     return future;
-}
-
-/* Give each invocation a private loop frame. Only the range changes
-   between calls. The worker forwards the original dots without matching
-   their names against the batch helper's internal arguments. */
-static void submit_map(SEXP expr, SEXP env, SEXP x, RTMap *map)
-{
-    if (TYPEOF(env) != ENVSXP) error("'envir' must be an environment");
-    if (forcing_dot) error("cannot block while evaluating a parallel map argument");
-    if (R_thread_native_parent)
-        error("cannot block on a shared-heap map inside a native callback");
-    initialize_pool(R_thread_width(), 0);
-    reap_main();
-    R_xlen_t n = map->length, size = map->size;
-    int count = LENGTH(map->parts);
-    const char *names[] = {".thread_values", "FUN", ".thread_offset", ".thread_count"};
-    SEXP formals = PROTECT(allocList(4));
-    SEXP p = formals;
-    for (int i = 0; i < 4; i++, p = CDR(p)) {
-        SET_TAG(p, install(names[i]));
-        SETCAR(p, R_MissingArg);
-    }
-    SEXP batch = PROTECT(mkCLOSXP(formals, expr, R_BaseNamespace));
-    map->dots = PROTECT(R_findVarInFrame(env, R_DotsSymbol));
-    SEXP values = PROTECT(allocVector(VECSXP, 4));
-    SET_VECTOR_ELT(values, 0, x);
-    SET_VECTOR_ELT(values, 1, R_findVarInFrame(env, install("FUN")));
-    for (int i = 0; i < count; i++) {
-        R_xlen_t offset = i * size;
-        SET_VECTOR_ELT(values, 2, ScalarReal((double) offset));
-        SET_VECTOR_ELT(values, 3, ScalarReal((double) (i + 1 == count ? n - offset : size)));
-        submit_call(batch, values, NULL, map);
-    }
-    UNPROTECT(4);
 }
 
 static SEXP submit(SEXP expr, SEXP env, int shared, SEXP values, RTMap *map)
@@ -1863,18 +1850,18 @@ SEXP attribute_hidden do_thread_background(SEXP call, SEXP op, SEXP args, SEXP r
 {
     checkArity(op, args);
     if (PRIMVAL(op)) {
-        R_xlen_t size = asXLength(CADDDR(args));
         R_xlen_t n = isVector(CADDR(args)) ? xlength(CADDR(args)) : 0;
-        if (size <= 0 || !n)
-            error("invalid native thread map");
-        R_xlen_t count = 1 + (n - 1) / size;
-        if (count > RT_MAX_BATCHES) error("too many native thread batches");
+        if (!n) error("invalid native thread map");
+        int width = R_thread_width();
+        /* Only the isolated evaluator needs fixed input slices. */
+        R_xlen_t size = direct_evaluation() ? 0 : 1 + (n - 1) / (4 * width);
+        int count = size ? 1 + (n - 1) / size : (n < width ? (int)n : width);
         RTMap map = { .call = call, .args = args, .length = n, .size = size };
         map.parts = PROTECT(allocVector(VECSXP, count));
-        R_ExecWithCleanup(run_map, &map, release_map, &map);
+        SEXP result = PROTECT(R_ExecWithCleanup(run_map, &map, release_map, &map));
         reap_main();
-        UNPROTECT(1);
-        return map.parts;
+        UNPROTECT(2);
+        return result;
     }
     SEXP shared = CADDR(args);
     if (TYPEOF(shared) != LGLSXP || XLENGTH(shared) != 1 ||
@@ -2223,23 +2210,85 @@ SEXP attribute_hidden do_thread_wait_any(SEXP call, SEXP op, SEXP args, SEXP rho
     return ScalarReal((double) found + 1);
 }
 
+/* Forward the original dots without matching their names against
+   the loop helper's internal arguments. */
+static SEXP run_direct_map(RTMap *map)
+{
+    SEXP expr = CAR(map->args), env = CADR(map->args), x = CADDR(map->args);
+    if (TYPEOF(env) != ENVSXP) error("'envir' must be an environment");
+    if (forcing_dot) error("cannot block while evaluating a parallel map argument");
+    if (R_thread_native_parent)
+        error("cannot block on a shared-heap map inside a native callback");
+    initialize_pool(R_thread_width(), 0);
+    reap_main();
+    R_xlen_t n = map->length;
+    int count = LENGTH(map->parts);
+    map->cursor = malloc(sizeof(*map->cursor));
+    if (!map->cursor) error("cannot allocate map cursor");
+    atomic_init(&map->cursor->next, 0);
+    map->cursor->refs = 1;
+    SEXP result = PROTECT(allocVector(VECSXP, n));
+    const char *names[] = {".thread_values", "FUN", ".thread_offset", ".thread_count"};
+    SEXP formals = PROTECT(allocList(4));
+    SEXP p = formals;
+    for (int i = 0; i < 4; i++, p = CDR(p)) {
+        SET_TAG(p, install(names[i]));
+        SETCAR(p, R_MissingArg);
+    }
+    SEXP loop = PROTECT(mkCLOSXP(formals, expr, R_BaseNamespace));
+    map->dots = PROTECT(R_findVarInFrame(env, R_DotsSymbol));
+    SEXP values = PROTECT(allocVector(VECSXP, 4));
+    SET_VECTOR_ELT(values, 0, x);
+    SET_VECTOR_ELT(values, 1, R_findVarInFrame(env, install("FUN")));
+    SET_VECTOR_ELT(values, 2, ScalarInteger(0));
+    SET_VECTOR_ELT(values, 3, ScalarReal((double) (1 + (n - 1) / count)));
+    for (map->slot = 0; map->slot < count; ++map->slot)
+        submit_call(loop, values, NULL, map);
+    pthread_mutex_lock(&pool_mutex);
+    for (int i = 0; i < count; i++) {
+        RTTask *task = map->tasks[i];
+        task->remaining = 0;
+        enqueue_locked(&ready, task);
+    }
+    dispatch_locked();
+    wait_for_progress(count);
+
+    for (int left = count; left; ) {
+        int i = (int)wait_for_any(map->tasks, count, left);
+        RTTask *task = map->tasks[i];
+        SEXP part = read_result(map->call, task, R_NilValue);
+        SEXP indices = CAR(part), answers = CDR(part);
+        for (R_xlen_t j = 0; j < XLENGTH(indices); j++)
+            SET_VECTOR_ELT(result, (R_xlen_t)REAL(indices)[j], VECTOR_ELT(answers, j));
+        pthread_mutex_lock(&pool_mutex);
+        drop_handle_locked(task);
+        map->tasks[i] = NULL;
+        pthread_mutex_unlock(&pool_mutex);
+        /* A warning handed control to the caller before the end of
+           the input. Reuse this slot if any items remain unclaimed. */
+        if (atomic_load_explicit(&map->cursor->next, memory_order_relaxed) < n) {
+            map->slot = i;
+            submit_call(loop, values, NULL, map);
+            pthread_mutex_lock(&pool_mutex);
+            task = map->tasks[i];
+            task->remaining = 0;
+            enqueue_locked(&ready, task);
+            dispatch_locked();
+            pthread_mutex_unlock(&pool_mutex);
+        } else --left;
+    }
+    SEXP labels = CADDDR(map->args);
+    if (labels != R_NilValue) setAttrib(result, R_NamesSymbol, labels);
+    UNPROTECT(5);
+    return result;
+}
+
 static SEXP run_map(void *data)
 {
     RTMap *map = data;
+    if (!map->size) return run_direct_map(map);
     SEXP args = map->args;
-    int direct = direct_evaluation();
-    if (direct) {
-        submit_map(CAR(args), CADR(args), CADDR(args), map);
-        pthread_mutex_lock(&pool_mutex);
-        for (int i = 0; i < map->submitted; i++) {
-            RTTask *task = map->tasks[i];
-            task->remaining = 0;
-            enqueue_locked(&ready, task);
-        }
-        dispatch_locked();
-        wait_for_progress(map->submitted);
-    } else
-        submit(CAR(args), CADR(args), 1, CADDR(args), map);
+    submit(CAR(args), CADR(args), 1, CADDR(args), map);
 
     /* Deliver conditions in completion order and keep values in input
        order. Store the part directly so packed results stay lazy. */
@@ -2247,12 +2296,12 @@ static SEXP run_map(void *data)
     int n = map->submitted;
     memcpy(pending, map->tasks, n * sizeof(*pending));
     for (int left = n; left; left--) {
-        R_xlen_t i = wait_for_any(pending, n, direct ? left : 0);
+        R_xlen_t i = wait_for_any(pending, n, 0);
         SEXP value = read_result(map->call, pending[i], R_NilValue);
         SET_VECTOR_ELT(map->parts, i, value);
         pending[i] = NULL;
     }
-    return map->parts;
+    return R_thread_combine(map->parts, CADDDR(args));
 }
 
 /* On a nonlocal exit this cancels only this map's unfinished jobs.
@@ -2260,10 +2309,11 @@ static SEXP run_map(void *data)
 static void release_map(void *data)
 {
     RTMap *map = data;
+    drop_map(map->cursor);
     if (!map->submitted) return;
     pthread_mutex_lock(&pool_mutex);
     for (int i = 0; i < map->submitted; i++)
-        drop_handle_locked(map->tasks[i]);
+        if (map->tasks[i]) drop_handle_locked(map->tasks[i]);
     pthread_mutex_unlock(&pool_mutex);
     notify_main();
 }

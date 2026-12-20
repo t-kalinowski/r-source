@@ -51,9 +51,15 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
     FUN = checkArgIsSymbol(CADR(args));
     bool realIndx = n > INT_MAX;
 
-    /* A parallel map supplies a contiguous range. Keep one indexable
-       input view and let the calling interpreter assign names once. */
+    /* An isolated map supplies a range. Direct workers only use count
+       as the initial capacity of their private result vectors. */
+    PROTECT_INDEX aidx;
     R_xlen_t offset = 0;
+#ifdef R_LIVE_HEAP
+    R_xlen_t limit = n;
+    PROTECT_INDEX indices;
+    SEXP positions = R_NilValue;
+#endif
     if (PRIMVAL(op)) {
 	offset = asXLength(PROTECT(eval(CADDR(args), rho)));
 	R_xlen_t count = asXLength(PROTECT(eval(CADDDR(args), rho)));
@@ -62,7 +68,12 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 	    error("invalid native thread range");
 	n = count;
     }
-    SEXP ans = PROTECT(allocVector(VECSXP, n));
+    SEXP ans;
+    PROTECT_WITH_INDEX(ans = allocVector(VECSXP, n), &aidx);
+#ifdef R_LIVE_HEAP
+    if (PRIMVAL(op))
+	PROTECT_WITH_INDEX(positions = allocVector(REALSXP, n), &indices);
+#endif
     if (!PRIMVAL(op)) {
 	SEXP names = getAttrib(XX, R_NamesSymbol);
 	if(!isNull(names)) setAttrib(ans, R_NamesSymbol, names);
@@ -83,9 +94,27 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
     PROTECT_WITH_INDEX(loc.cell, &cidx);
 
 
-    for(R_xlen_t i = 0; i < n; i++) {
-	if (realIndx) REAL(ind)[0] = (double)(offset + i + 1);
-	else INTEGER(ind)[0] = (int)(offset + i + 1);
+    R_xlen_t i = 0;
+    for(;; i++) {
+	R_xlen_t at = offset + i;
+#ifdef R_LIVE_HEAP
+	if (PRIMVAL(op)) {
+	    /* Finish an item before claiming another. Return warnings
+	       promptly so a handler can resume or cancel the map. */
+	    if (R_live->context->warnings != R_NilValue) break;
+	    at = R_live_claim(R_live->job);
+	    if (at >= limit) break;
+	    if (i == n) {
+		n = n > limit / 2 ? limit : 2 * n;
+		REPROTECT(ans = xlengthgets(ans, n), aidx);
+		REPROTECT(positions = xlengthgets(positions, n), indices);
+	    }
+	    REAL(positions)[i] = (double) at;
+	} else
+#endif
+	if (i == n) break;
+	if (realIndx) REAL(ind)[0] = (double)(at + 1);
+	else INTEGER(ind)[0] = (int)(at + 1);
 	tmp = R_forceAndCall(R_fcall, 1, rho);
 	if (MAYBE_REFERENCED(tmp)) tmp = lazy_duplicate(tmp);
 	SET_VECTOR_ELT(ans, i, tmp);
@@ -99,6 +128,13 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 	}
     }
 
+#ifdef R_LIVE_HEAP
+    if (PRIMVAL(op)) {
+	SETLENGTH(positions, i);
+	ans = CONS(positions, ans);
+	UNPROTECT(1);
+    }
+#endif
     UNPROTECT(6);
     return ans;
 }

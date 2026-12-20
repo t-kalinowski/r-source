@@ -67,15 +67,9 @@ mtlapply <- function(X, FUN, ...) {
     if (!is.vector(X) || is.object(X)) X <- as.list(X)
     width <- .Internal(threadPrepare(FUN, X))
     if (width == 1L) return(.Internal(lapply(X, FUN)))
-    n <- length(X)
-
-    # Each batch has a private loop frame and can be cancelled independently.
-    size <- ceiling(n / (4 * width))
-    labels <- names(X)
-    parts <- .Internal(threadMap(quote(.Internal(threadLapply(
+    .Internal(threadMap(quote(.Internal(threadLapply(
         .thread_values, FUN, .thread_offset, .thread_count, ...
-    ))), environment(), X, size))
-    .Internal(threadCombine(parts, labels))
+    ))), environment(), X, names(X)))
 }
 
 print.thread_future <- function(x, ...) {

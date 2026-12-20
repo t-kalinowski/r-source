@@ -5,6 +5,23 @@ visit <- function(i) calls <<- calls + 1L
 stopifnot(identical(mtlapply(1:3, visit), as.list(1:3)), calls == 3L,
           thread_info()$workers == 0L)
 
+# While one worker holds the first input, the other must be able to
+# claim *every* later input, including the one immediately after it.
+options(threads = 2L)
+gate <- new.env(parent = emptyenv())
+gate$last <- FALSE
+gate$second <- FALSE
+visit <- function(i) {
+    if (i == 1L) {
+        while (!gate$last) {}
+        return(gate$second)
+    }
+    if (i == 2L) gate$second <- TRUE
+    if (i == 37L) gate$last <- TRUE
+    i
+}
+stopifnot(identical(mtlapply(1:37, visit), c(list(TRUE), as.list(2:37))))
+
 options(threads = 3L)
 e <- new.env(parent = emptyenv())
 e$n <- 42L
