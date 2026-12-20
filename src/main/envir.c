@@ -1007,10 +1007,10 @@ static SEXP live_binding(RLiveJob *job, SEXP env, SEXP symbol)
    is an ordinary read and returns R_UnboundValue. */
 static R_INLINE SEXP read_binding(SEXP env, SEXP symbol)
 {
-    if (OBJECT(env) || (env == R_GlobalEnv && symbol == R_SeedsSymbol))
-        return NULL;
+    if (OBJECT(env)) return NULL;
     if (env == R_BaseEnv || env == R_BaseNamespace)
         return IS_ACTIVE_BINDING(symbol) ? NULL : SYMVALUE(symbol);
+    if (env == R_GlobalEnv && symbol == R_SeedsSymbol) return NULL;
     SEXP cell = frame_binding(env, symbol);
     if (cell == R_NilValue) return R_UnboundValue;
     if (IS_ACTIVE_BINDING(cell) || BNDCELL_TAG(cell)) return NULL;
@@ -1155,10 +1155,16 @@ static R_INLINE int record_root(RLiveJob *job, SEXP x, RLiveJob **unmarked)
 {
     /* Check the actual object after each lookup. A binding that refers to
        a permanent object now can refer to a collectable one next time. */
-    if (x == R_NilValue) return 1;
-    if (TYPEOF(x) == ENVSXP && (x == R_GlobalEnv || x == R_BaseEnv ||
-        x == R_BaseNamespace || x == R_EmptyEnv)) return 1;
-    if (isPrimitive(x) && R_live_permanent_primitive(x)) return 1;
+    switch (TYPEOF(x)) {
+    case NILSXP: return 1;
+    case ENVSXP:
+        if (x == R_BaseNamespace || x == R_GlobalEnv ||
+            x == R_BaseEnv || x == R_EmptyEnv) return 1;
+        break;
+    case BUILTINSXP: case SPECIALSXP:
+        if (R_live_permanent_primitive(x)) return 1;
+        break;
+    }
     size_t n = job->slots;
     size_t i = n ? R_live_slot(job->borrowed, n, x, NULL) : 0;
     if (n && job->borrowed[i]) return 1;
@@ -1185,26 +1191,26 @@ static R_INLINE SEXP lend_value(RLiveJob *job, SEXP from, SEXP value, RLiveJob *
 attribute_hidden SEXP R_live_read_binding(RLiveJob *job, SEXP from, SEXP symbol,
                                           RLiveLookup mode, RLiveJob **unmarked)
 {
-    SEXP value = R_UnboundValue;
     for (SEXP env = from; env != R_EmptyEnv; env = ENCLOS(env)) {
-        value = read_binding(env, symbol);
+        SEXP value = read_binding(env, symbol);
         if (!value) return NULL;
-        if (TYPEOF(value) == PROMSXP && LEVELS(value) == PROMISE_METHOD_MASK) {
-            value = live_method(NULL, value);
-            if (!value) return NULL;
-        }
-        if (value != R_UnboundValue) {
+        if (TYPEOF(value) == PROMSXP) {
+            if (LEVELS(value) == PROMISE_METHOD_MASK) {
+                value = live_method(NULL, value);
+                if (!value) return NULL;
+            }
             if (TYPEOF(value) == PROMSXP) {
                 if (PROMISE_TAG(value) || !PROMISE_IS_EVALUATED(value)) return NULL;
                 value = PRVALUE0(value);
             }
-            if (mode != LIVE_FUNCTION || isFunction(value) ||
-                value == R_MissingArg) break;
-            value = R_UnboundValue;
         }
+        if (value != R_UnboundValue &&
+            (mode != LIVE_FUNCTION || isFunction(value) || value == R_MissingArg))
+            return lend_value(job, from, value, unmarked);
         if (mode == LIVE_FRAME) break;
     }
-    return lend_value(job, from, value, unmarked);
+    ++job->lookups;
+    return R_UnboundValue;
 }
 
 attribute_hidden int R_live_try_read(RLiveJob *job, RLiveJob **unmarked)
