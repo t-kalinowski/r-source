@@ -64,6 +64,50 @@ their private state, return the results and put them in input order.
 A single map of 200 increments only took 0.10 ms in the session in the
 control. The homepage times 40 consecutive maps so the pool stays warm.
 
+### Where the time goes
+
+I timed the stages of one map in a separate diagnostic build. These
+[measurements](phases.csv) use the same inputs in the minimal shared
+build with monotonic timestamps around the map, worker execution and
+each worker's entire loop. No timing call runs per input. Here are the
+five-worker medians in milliseconds over 15 runs after warmup.
+
+| Map | Start | Loop | Spread | Finish | Total |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| π | 0.098 | 32.874 | 0.287 | 0.076 | 33.402 |
+| 200 × 272 | 0.102 | 1.093 | 0.011 | 0.092 | 1.302 |
+| 2,000 × 272 | 0.117 | 10.230 | 0.019 | 1.151 | 11.526 |
+| 200 × 17,408 | 0.102 | 30.308 | 0.093 | 0.129 | 30.648 |
+| Add an argument | 0.100 | 13.573 | 0.164 | 0.047 | 13.880 |
+| Long calls first | 0.102 | 14.266 | 0.006 | 0.106 | 14.490 |
+| One map of 200 increments | 0.097 | 0.027 | 0.005 | 0.027 | 0.155 |
+
+* **Start** measures time from entering the map in C to the first
+  worker entering its input loop.
+* **Loop** is the average elapsed time spent in that loop per runner.
+  It includes evaluation, allocation, index claims and any stalls
+  during the loop.
+* **Spread** is the interval from the first loop entry to the last
+  loop exit minus the average loop duration. This accounts for workers
+  starting and finishing at different times.
+* **Finish** measures time after the last loop exits, through private
+  heap cleanup, handoff and assembly of the ordered answer. Earlier
+  runners can start cleanup while other workers are still in the loop.
+
+These parts sum to the total for each observation. Medians need not
+add up. Start and finish together cost about 0.19 ms for the small
+bootstrap. The uneven workload distributed different numbers of
+inputs to different workers but lost only about 0.006 ms to the spread
+in loop times.
+
+**How much does the pause between maps matter?** The homepage calls
+`gc()` before timing, which gives workers time to sleep. In a separate
+[experiment](continuous.R) on the unmodified packaged fork, the
+[median time](continuous.csv) for one small bootstrap with five workers
+was 1.30 ms. Twenty separate calls in a row averaged 1.18 ms per map.
+The corresponding speedups were 3.16× and 3.52× using the matching
+serial controls. The amount of work in each map stayed the same.
+
 ## What changed
 
 All workers take one input at a time from the same cursor. The uneven
@@ -140,6 +184,7 @@ do
 done
 e=tests/native-thread/evidence/examples
 taskset -c 0-5 "$candidate" --vanilla "$e/cost.R" cost.csv
+taskset -c 0-5 "$candidate" --vanilla "$e/continuous.R"
 taskset -c 0-5 "$pristine" --vanilla "$e/cores.R" cores.csv
 ```
 
