@@ -242,6 +242,32 @@ The latter map does little besides starting the work and returning it.
 The CPU can also be idle during a wakeup. Use the separate elapsed
 measurements above to estimate a speedup.
 
+### How much elapsed time did this save?
+
+We also timed the same two minimal builds without Valgrind. Here are
+[elapsed milliseconds](instruction-times.csv) for the bootstrap and
+a smaller π simulation of 60 calls drawing 4,096 points each. Each
+cell is the median of five session medians, with 12 warmed calls per
+session. The [driver](paired.R) checks each result against `lapply()`
+and reverses the order of the four modes in even rounds. We alternated
+which revision ran first. CPU affinity and compiler options matched.
+
+| Work | Build | `lapply()` | One worker | 2 workers | 5 workers |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 200 resamples | Before | 4.035 | 5.093 | 2.683 | 1.286 |
+| 200 resamples | After | 3.993 | 4.490 | 2.317 | 1.149 |
+| 2,000 resamples | Before | 40.861 | 46.178 | 24.681 | 11.970 |
+| 2,000 resamples | After | 40.361 | 40.497 | 21.328 | 9.736 |
+| 60 small simulations | Before | 13.064 | 11.893 | 6.261 | 2.778 |
+| 60 small simulations | After | 13.044 | 11.198 | 5.893 | 2.617 |
+
+The two-worker bootstrap took 13.6% less time at both sizes. With five
+workers, 200 resamples took 10.7% less time and 2,000 took 18.7% less.
+At 2,000 resamples a single worker went from 13% slower than the
+session to within 1%. At 200 resamples the difference is still about
+half a millisecond. Counting instructions alone misses the cost of
+waking a worker and waiting for it to finish.
+
 ### Rebuilding the intermediate commits
 
 We rebuilt each revision and measured the same map at widths one and
@@ -300,6 +326,25 @@ e=tests/native-thread/evidence/examples
 taskset -c 0-5 "$candidate" --vanilla "$e/cost.R" cost.csv
 taskset -c 0-5 "$candidate" --vanilla "$e/continuous.R"
 taskset -c 0-5 "$pristine" --vanilla "$e/cores.R" cores.csv
+```
+
+For the before and after timings, set `old` and `new` to the
+respective minimal builds' Rscript executables. The output gives
+the workload, number of calls, mode, median and minimum milliseconds.
+In `instruction-times.csv`, mode 0 denotes `lapply()`, −1 is a map
+of one input containing the whole loop, and 2 and 5 are map widths.
+
+```sh
+for i in 1 2 3 4 5
+do
+    if [ $((i % 2)) = 1 ]; then set -- "$new" "$old"
+    else set -- "$old" "$new"
+    fi
+    for exe in "$@"
+    do
+        taskset -c 0-5 "$exe" --vanilla "$e/paired.R" "$i"
+    done
+done
 ```
 
 For the instruction counts, set `R` to the path to the minimal build's
