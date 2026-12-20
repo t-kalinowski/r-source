@@ -22,6 +22,24 @@ visit <- function(i) {
 }
 stopifnot(identical(mtlapply(1:37, visit), c(list(TRUE), as.list(2:37))))
 
+# Force the other worker to claim every input. Discarding the results
+# must also release the unused capacity of the idle worker's index vector.
+busy <- background(repeat {})
+while (thread_status(busy) == "queued") {}
+n <- 16384L
+discard <- function() {
+    invisible(mtlapply(seq_len(n), function(i) NULL))
+    invisible(NULL)
+}
+discard()
+before <- gc()[2L, "used"]
+discard()
+after <- gc()[2L, "used"]
+stopifnot(cancel(busy), after - before < n / 8L,
+          inherits(tryCatch(wait(busy), error = identity), "thread_cancelled"))
+rm(busy)
+invisible(gc())
+
 options(threads = 3L)
 e <- new.env(parent = emptyenv())
 e$n <- 42L

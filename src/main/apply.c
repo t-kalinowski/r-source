@@ -133,6 +133,10 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 
 #ifdef R_LIVE_HEAP
     if (PRIMVAL(op)) {
+	/* The collector in the receiving heap needs the full allocation
+	   even if this worker claimed fewer inputs than expected. */
+	SET_TRUELENGTH(positions, n);
+	SET_GROWABLE_BIT(positions);
 	SETLENGTH(positions, i);
 	ans = CONS(positions, ans);
 	UNPROTECT(1);
