@@ -166,9 +166,10 @@ mean(unlist(values))</code></pre>
           </select>
         </label>
 @BOOTSTRAP@
+        <p class="scaling" role="status" aria-label="Bootstrap scaling" id="scale-note"></p>
         <p class="fine">
-          <span id="size-note">Each call looks up <code>minutes</code> and finds the method for <code>mean()</code> again. Workers can do both without waking the session.</span>
-          <span id="repeat-note" hidden>The larger samples repeat the data for timing. Use the original 272 values for a confidence interval.</span>
+          <span id="size-note">For short calls, setting up worker memory and returning 200 results takes a larger share of the time. Workers can look up <code>minutes</code> and dispatch <code>mean()</code> without waking the session.</span>
+          <span id="repeat-note" hidden>The larger samples repeat the data for timing. With more time spent sampling, setup and collection take a smaller share. Use the original 272 values for a confidence interval.</span>
           <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/@EXAMPLES@/README.md#what-changed">Bootstrap profile</a>
         </p>
       </div>
@@ -193,7 +194,7 @@ round(limits, 2)</code></pre>
         </div>
         <details>
           <summary>Count requests to the main thread</summary>
-          <p>Run this after the bootstrap, with no other jobs running. At five threads we counted 14,405 operations on session data (<code>requests</code>). Workers handled all of them directly, so <code>session_requests</code> was zero.</p>
+          <p>Run this after the bootstrap, with no other jobs running. At five threads we counted @BOOT_READS@ operations on session data (<code>requests</code>). Workers handled all of them directly, so <code>session_requests</code> was zero.</p>
           <p>The first call can ask the session to load functions or create names. At one thread, the caller runs the whole map, so both counts are zero.</p>
           <div class="snippet">
             <div class="row"><span>R console</span><button aria-label="Copy request counts">Copy</button></div>
@@ -268,16 +269,19 @@ now      2    3    4    5</pre>
       <p>Each of 60 compiled calls adds a number 52,428 times. Compare passing the number as an argument with looking it up by name on every iteration.</p>
       <p>For uneven work, all 60 long calls come first, followed by 1,140 short ones. Each free worker takes the next input. The last column times 40 maps of 200 increments, where scheduling can cost more than the work.</p>
       <a class="secondary" href="guide.html#performance">Explore the measurements →</a>
+      <details>
+        <summary>Why isn’t speedup linear?</summary>
+        <p>Start with the CPU. Five independent stock R processes doing the same work on separate cores each took 8–11% longer than one running alone. The reported clock dropped from 4.7 to 4.4 GHz.</p>
+        <p>The fork also spends time waking workers, tracking objects they borrow and returning results in order. A longer calculation spreads those costs over more work. In the small bootstrap, workers handled all @BOOT_READS@ reads and other shared operations themselves.</p>
+        <p>A larger speedup can still mean a longer wait. The lookup loop scales well because it starts out slow. Passing the value as an argument finishes sooner at every thread count. <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/@EXAMPLES@/README.md#why-isnt-speedup-linear">Read the profile</a></p>
+      </details>
     </div>
     <div>
-      <table>
-        <caption>Median elapsed time in milliseconds</caption>
-        <thead><tr><th scope="col">Threads</th><th scope="col">Argument</th><th scope="col">Lookup</th><th scope="col">Uneven</th><th scope="col">Small maps</th></tr></thead>
-        <tbody>
-@STOCK@
-        </tbody>
-      </table>
-      <p class="fine">Medians of 15 runs after warmup on the same machine. Stock R 4.6.2 used <code>lapply()</code>. The fork used <code>mtlapply()</code> with the same byte-compiled functions. Compiler settings can differ across builds.</p>
+      <div class="choices" role="group" aria-label="Performance metric" id="metric">
+        <button aria-pressed="true">Elapsed time</button><button>Speedup</button>
+      </div>
+@PERFORMANCE@
+      <p class="fine">Medians of 15 runs after warmup. Stock R 4.6.2 and the fork both ran <code>lapply()</code>. The numbered rows use <code>mtlapply()</code>. Speedups compare with <code>lapply()</code> in the fork because compiler settings can differ across builds.</p>
       <details id="timings">
         <summary>Run these timings on your computer</summary>
         <p><a href="compare.R" download>Download compare.R</a> and run it from the download directory. It checks the answers and prints times and speedups at 1, 2, 3, 4 and 5 threads for all six workloads, including both ways of estimating π. It uses <code>lapply()</code> in the fork as the reference. The stock row above comes from a separate build.</p>
@@ -285,7 +289,7 @@ now      2    3    4    5</pre>
           <div class="row"><span>Terminal</span><button aria-label="Copy timing command">Copy</button></div>
           <pre><code id="compare"></code></pre>
         </div>
-        <p><a href="bootstrap-scaling.R" download>Download bootstrap-scaling.R</a> and use that filename in the same command to try all four sample sizes. The last row also shows what happens when you take ten times as many samples of the original size.</p>
+        <p><a href="bootstrap-scaling.R" download>Download bootstrap-scaling.R</a> and use that filename in the same command to try all four sample sizes. The last row shows what happens when you take ten times as many samples of the original size.</p>
       </details>
     </div>
   </section>

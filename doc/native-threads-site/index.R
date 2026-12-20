@@ -49,6 +49,13 @@ page[page == "@PI_MAP@"] <- timings("Estimate π with mtlapply", times$pi_map)
 page[page == "@PI_FUTURES@"] <- timings("Estimate π with 60 futures", times$pi_futures)
 files <- file.path(examples, sprintf("scaling%d.csv", 1:3))
 scaling <- do.call(rbind, lapply(files, read.csv))
+control <- subset(scaling, n == 200L & method == "worker")
+stopifnot(all(table(control$size) == 15L))
+scaling <- subset(scaling, method != "worker")
+warm <- subset(scaling, n == 200L & size == 272L & workers == 5L)
+reads <- unique(warm$requests)
+stopifnot(nrow(warm) == 15L, length(reads) == 1L, all(warm$session_requests == 0L))
+page <- gsub("@BOOT_READS@", format(reads, big.mark = ","), page, fixed = TRUE)
 larger <- subset(scaling, n == 200L & size > 272L)
 stopifnot(all(with(larger, table(workers, size)) == 15L))
 panels <- vapply(c(272L, 1088L, 4352L, 17408L), function(n) {
@@ -58,7 +65,9 @@ panels <- vapply(c(272L, 1088L, 4352L, 17408L), function(n) {
         stopifnot(identical(group$workers, widths))
         ms <- group$ms
     }
-    sprintf('<div data-size="%d"%s>%s</div>', n, if (n == 272L) "" else " hidden",
+    solo <- median(control$ms[control$size == n])
+    sprintf('<div data-size="%d" data-worker="%.2f" data-ms="%s"%s>%s</div>',
+            n, solo, paste(ms, collapse = ","), if (n == 272L) "" else " hidden",
             timings("Bootstrap 200 means", ms, 2L))
 }, "")
 page[page == "@BOOTSTRAP@"] <- paste(panels, collapse = "\n")
@@ -67,10 +76,23 @@ files <- file.path(examples, sprintf("stock%d.csv", 1:3))
 stock <- do.call(rbind, lapply(files, read.csv))
 stopifnot(nrow(stock) == 15L, all(stock$threads == 0L))
 fields <- c("loops", "lexical", "uneven", "tiny")
-ms <- rbind(vapply(stock[fields], median, 0), times[-1L, fields])
-stock_rows <- with(ms, sprintf(paste0(
-    '<tr><th scope="row">%s</th><td>%.1f</td><td>%.1f</td>',
-    '<td>%.1f</td><td>%.1f</td></tr>'),
-    c("Stock R", widths[-1L]), loops, lexical, uneven, tiny))
-page[page == "@STOCK@"] <- paste(stock_rows, collapse = "\n")
+performance <- function(id, caption, labels, values, format) {
+    rows <- sprintf(paste0('<tr><th scope="row">%s</th>',
+                           paste(rep(paste0('<td>', format, '</td>'), 4), collapse = ""),
+                           '</tr>'),
+                    labels, values$loops, values$lexical, values$uneven, values$tiny)
+    paste0('<table id="', id, '"', if (id == "speedup") " hidden" else "", '>',
+           '<caption>', caption, '</caption>',
+           '<thead><tr><th scope="col">Threads</th><th scope="col">Argument</th>',
+           '<th scope="col">Lookup</th><th scope="col">Uneven</th>',
+           '<th scope="col">Small maps</th></tr></thead>\n<tbody>\n',
+           paste(rows, collapse = "\n"), '\n</tbody></table>')
+}
+ms <- rbind(vapply(stock[fields], median, 0), times[fields])
+gain <- lapply(times[fields], function(x) x[1L] / x[-1L])
+page[page == "@PERFORMANCE@"] <- paste(
+    performance("elapsed", "Median elapsed time in milliseconds",
+                c("Stock R", "lapply", widths[-1L]), ms, "%.1f"),
+    performance("speedup", "Speedup over lapply in the fork", widths[-1L], gain, "%.2f×"),
+    sep = "\n")
 writeLines(page)

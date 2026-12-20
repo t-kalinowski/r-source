@@ -20,9 +20,21 @@ function choices(selector, select) {
 const mapRows = [...get("pi-map").querySelectorAll("tbody tr")];
 get("reference").textContent = mapRows[0].cells[1].textContent;
 
+function explainScaling(n) {
+    const { ms, worker } = document.querySelector("[data-size]:not([hidden])").dataset;
+    const times = ms.split(",").map(Number);
+    const width = n === 1 ? "1 thread" : n + " threads";
+    const comparison = n === 1 ?
+        "At 1 thread, mtlapply() uses lapply() in the session." :
+        `At ${width}, linear speedup would give ${(times[0] / n).toFixed(2)} ms. We measured ${times[n].toFixed(2)} ms.`;
+    get("scale-note").textContent = comparison +
+        ` Running all 200 calls on one worker took ${worker} ms, including dispatch and return.`;
+}
+
 // The schedule is illustrative. The times come from the recorded map.
 choices("#workers button, .timings button", value => {
     const n = Number(value);
+    explainScaling(n);
     for (const label of document.querySelectorAll(".count")) label.textContent = value;
     const selected = mapRows.find(row => row.cells[0].textContent === value);
     get("duration").textContent = selected.cells[1].textContent;
@@ -69,11 +81,17 @@ choices("#method button", value => {
         "At one thread, mtlapply() runs in the session. Otherwise, each worker takes one input at a time.";
 });
 
+choices("#metric button", value => {
+    get("elapsed").hidden = value === "Speedup";
+    get("speedup").hidden = value !== "Speedup";
+});
+
 const size = get("sample-size");
 size.onchange = () => {
     for (const panel of document.querySelectorAll("[data-size]")) {
         panel.hidden = panel.dataset.size !== size.value;
     }
+    explainScaling(Number(get("workers").querySelector("[aria-pressed=true]").textContent));
     const copies = Number(size.value) / 272;
     get("repeat-data").textContent = copies === 1 ? "" : `\nminutes <- rep.int(minutes, ${copies}L)`;
     get("limits").textContent = size.selectedOptions[0].dataset.limits;

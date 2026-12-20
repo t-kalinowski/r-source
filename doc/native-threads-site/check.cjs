@@ -64,7 +64,7 @@ async function main() {
             const csv = await readFile(path.join(__dirname, "../../tests/native-thread/evidence/examples", file), "utf8");
             const [names, ...rows] = csv.trim().replaceAll('"', '').split("\n");
             const keys = names.split(",");
-            return rows.map(line => Object.fromEntries(line.split(",").map((v, i) => [keys[i], Number(v)])));
+            return rows.map(line => Object.fromEntries(line.split(",").map((v, i) => [keys[i], keys[i] === "method" ? v : Number(v)])));
         };
         const results = (await Promise.all([1,2,3].map(i => samples("run" + i + ".csv")))).flat();
         const median = (n, field) => {
@@ -80,13 +80,43 @@ async function main() {
                                  [ms.toFixed(digits) + " ms", (ref / ms).toFixed(2) + "×"]);
             }
         };
+        const metrics = ["loops", "lexical", "uneven", "tiny"];
+        assert.equal(await button("Speedup").count(), 1);
+        await button("Speedup").click();
+        const gains = table("Speedup over lapply in the fork");
+        assert.deepEqual(await gains.getByRole("rowheader").allTextContents(), widths);
+        const compare = (t, n) => t.getByRole("row").filter({
+            has: page.getByRole("rowheader", { name: String(n), exact: true })
+        }).getByRole("cell").allTextContents();
+        for (const n of widths.map(Number))
+            assert.deepEqual(await compare(gains, n), metrics.map(key =>
+                (median(0, key) / median(n, key)).toFixed(2) + "×"));
+        await button("Elapsed time").click();
+        const durationTable = table("Median elapsed time in milliseconds");
+        assert.equal(await durationTable.getByRole("columnheader", { name: "Uneven" }).count(), 1);
+        assert.deepEqual(await durationTable.getByRole("rowheader").allTextContents(),
+                         ["Stock R", "lapply", ...widths]);
+        assert.deepEqual(await compare(durationTable, "lapply"), metrics.map(key => median(0, key).toFixed(1)));
+        for (const n of widths.map(Number))
+            assert.deepEqual(await compare(durationTable, n), metrics.map(key => median(n, key).toFixed(1)));
+        await page.getByText("Why isn’t speedup linear?", {exact: true}).click();
+        assert.equal(await link("Read the profile").getAttribute("href"), data + "#why-isnt-speedup-linear");
         await checkTimes(bootstrap, "bootstrap", 2);
+        const samplesBySize = (await Promise.all(
+            [1, 2, 3].map(i => samples("scaling" + i + ".csv")))).flat();
+        const cost = page.getByRole("status", {name: "Bootstrap scaling"});
+        assert.equal(await cost.count(), 1);
         const timings = new Set();
         for (const n of [1088, 4352, 17408, 272]) {
             await size.selectOption(String(n));
             const t = row(bootstrap, 5);
             timings.add(await t.getByRole("cell").first().innerText());
             await t.getByRole("button").click();
+            const one = samplesBySize.filter(s => s.size === n && s.n === 200 && s.method === "worker");
+            assert.equal(one.length, 15);
+            const time = one.map(s => s.ms).sort((a,b) => a-b)[7];
+            assert.ok((await cost.innerText()).includes(time.toFixed(2) + " ms"));
+            assert.match(await cost.innerText(), /5 threads/);
             await button("Copy map example").click();
             const code = await clipboard();
             assert.ok(code.startsWith("options(threads = 5L)"));
@@ -104,14 +134,17 @@ async function main() {
         await button("Copy request counts").click();
         const profile = await clipboard();
         const counts = run(example + "\n" + profile).trim().split(/\s+/);
-        assert.deepEqual(counts.slice(-4), ["requests", "session_requests", "14405", "0"]);
+        const warm = samplesBySize.filter(s => s.size === 272 && s.n === 200 && s.workers === 5);
+        assert.equal(warm.length, 15);
+        const reads = warm[0].requests;
+        assert.ok(reads > 0 && warm.every(s => s.requests === reads && s.session_requests === 0));
+        assert.deepEqual(counts.slice(-4), ["requests", "session_requests", String(reads), "0"]);
+        assert.match(await counter.locator("..").innerText(), new RegExp(reads.toLocaleString("en-US")));
         await row(bootstrap, 1).getByRole("button").click();
         await button("Copy map example").click();
+        assert.match(await cost.innerText(), /in the session/);
         const serial = run(await clipboard() + "\n" + profile).trim().split(/\s+/);
         assert.deepEqual(serial.slice(-4), ["requests", "session_requests", "0", "0"]);
-        const loops = table("Median elapsed time in milliseconds");
-        assert.deepEqual(await loops.getByRole("rowheader").allTextContents(), ["Stock R", ...widths]);
-        assert.equal(await loops.getByRole("columnheader", { name: "Uneven" }).count(), 1);
         for (const [mode, t, n] of [["60 futures", futures, 5], ["One map", map, 4]]) {
             await button(mode).click();
             await checkTimes(t, t === futures ? "pi_futures" : "pi_map", 1);
@@ -188,6 +221,7 @@ async function main() {
         for (const sample of [272, 1088, 4352, 17408])
             assert.ok(bySize.includes("200 x " + sample + " "), sample);
         assert.ok(bySize.includes("2000 x 272 "));
+        assert.ok(bySize.includes("One worker running lapply"));
         await page.getByText("Install with rig", { exact: true }).click();
 
         for (const width of [1440, 820, 390, 320]) {
