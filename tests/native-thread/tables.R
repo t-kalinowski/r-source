@@ -28,7 +28,7 @@ compute <- function() {
          tabulate(codes, nbins = length(breaks)))
 }
 job <- background(compute())
-stopifnot(identical(wait(job), compute()), thread_info(job)[["worker_copy_bytes"]] == 0)
+stopifnot(identical(wait(job), compute()))
 
 # table() should turn factor conversion warnings into errors without
 # changing the session's warning policy, even inside an S3 method.

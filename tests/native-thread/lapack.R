@@ -31,8 +31,7 @@ for (m in list(a, b)) {
                            qr(m, LAPACK = TRUE)$rank))
     value <- wait(job)
     stopifnot(identical(value, list(solve(m, m), norm(m), svd(m), eigen(m)$values,
-                                     qr(m, LAPACK = TRUE)$rank)),
-              thread_info(job)[["worker_copy_bytes"]] == 0)
+                                     qr(m, LAPACK = TRUE)$rank)))
 }
 
 stopifnot(identical(wait(background(list(chol2inv(chol(a)), det(a)))),

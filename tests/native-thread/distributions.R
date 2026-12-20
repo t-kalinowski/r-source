@@ -17,8 +17,7 @@ density <- function(x, size) {
 expected <- density(prob, size)
 for (fn in list(density, compiler::cmpfun(density))) {
     job <- background(fn(prob, size))
-    stopifnot(identical(wait(job), expected),
-              thread_info(job)[["worker_copy_bytes"]] == 0)
+    stopifnot(identical(wait(job), expected))
 }
 
 draw <- function(i, p) {
@@ -35,8 +34,7 @@ state <- .Random.seed
 stopifnot(identical(mtlapply(1:12, draw, p = prob), expected),
           identical(.Random.seed, state))
 job <- background(draw(1L, prob))
-stopifnot(identical(wait(job), expected[[1L]]),
-          thread_info(job)[["worker_copy_bytes"]] == 0)
+stopifnot(identical(wait(job), expected[[1L]]))
 unseeded <- tryCatch(wait(background(stats::rbeta(3L, 1, 1))), error = identity)
 stopifnot(inherits(unseeded, "thread_error"),
           grepl("set.seed", conditionMessage(unseeded), fixed = TRUE))

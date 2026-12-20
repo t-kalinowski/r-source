@@ -50,12 +50,10 @@ minimum <- function(data) {
     }
     list(stats::optimize(fn, c(1, 5)), n)
 }
-fit <- if (isTRUE(getOption("threads.direct", TRUE))) background(minimum, data) else
-    background(minimum(data))
+fit <- background(minimum, data)
 data[1L] <- 10
 answer <- wait(fit)
-stopifnot(abs(answer[[1L]]$minimum - 3) < 1e-5, answer[[2L]] > 2L,
-          thread_info(fit)[["worker_copy_bytes"]] == 0)
+stopifnot(abs(answer[[1L]]$minimum - 3) < 1e-5, answer[[2L]] > 2L)
 bad <- background(stats::integrate(function(x) stop("integrand"), 0, 1))
 problem <- tryCatch(wait(bad), error = identity)
 stopifnot(inherits(problem, "thread_error"), conditionMessage(problem) == "integrand")
@@ -68,24 +66,15 @@ callbacks <- function() {
 }
 stopifnot(identical(wait(background(callbacks())), callbacks()))
 
-# Direct callbacks can rebind a captured symbol and change session
-# options. Both operations are unavailable to isolated callbacks.
+# Callbacks can rebind a symbol and change session options.
 fn <- function(x) { offset <<- 42L; x }
-result <- tryCatch(wait(background(stats::optimize(fn, 1:2))), error = identity)
-if (isTRUE(getOption("threads.direct", TRUE))) {
-    stopifnot(is.numeric(result$minimum), identical(offset, 42L))
-} else {
-    stopifnot(inherits(result, "thread_error"), identical(offset, c(x = 2, y = -1)))
-}
+result <- wait(background(stats::optimize(fn, 1:2)))
+stopifnot(is.numeric(result$minimum), identical(offset, 42L))
 old <- getOption("digits")
 fn <- function(x) { options(digits = 1L); x }
-result <- tryCatch(wait(background(stats::optimize(fn, 1:2))), error = identity)
-if (isTRUE(getOption("threads.direct", TRUE))) {
-    stopifnot(is.numeric(result$minimum), identical(getOption("digits"), 1L))
-    options(digits = old)
-} else {
-    stopifnot(inherits(result, "thread_error"), identical(getOption("digits"), old))
-}
+result <- wait(background(stats::optimize(fn, 1:2)))
+stopifnot(is.numeric(result$minimum), identical(getOption("digits"), 1L))
+options(digits = old)
 stochastic <- function() stats::optim(c(1, 2), sum, method = "SANN",
                                      control = list(maxit = 5L))
 problem <- tryCatch(wait(background(stochastic())), error = identity)

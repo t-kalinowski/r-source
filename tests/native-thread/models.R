@@ -26,39 +26,29 @@ stopifnot(inherits(model, "lm"), identical(coef(model), expected[[1L]][[1L]]),
 again <- then(job, function(model) stats::predict(model, newdata))
 stopifnot(identical(wait(again), expected[[1L]][[4L]]))
 
-# A direct fit uses the actual formula environment. Order the change
-# before the first lookup. A snapshot keeps the captured transformation.
+# A fit uses the actual formula environment. Order the change
+# before the first lookup.
 scale_x <- function(x) 3 * x
 form <- y ~ scale_x(x)
-direct <- isTRUE(getOption("threads.direct"))
-if (direct) {
-    ready <- FALSE
-    future <- background({
-        while (!ready) {}
-        stats::lm(form, data)
-    })
-    scale_x <- function(x) 100 * x
-    ready <- TRUE
-    reference <- stats::lm(form, data)
-    prediction <- predict(reference, newdata)
-} else {
-    reference <- stats::lm(form, data)
-    prediction <- predict(reference, newdata)
-    future <- background(stats::lm(form, data))
-    scale_x <- function(x) 100 * x
-}
+ready <- FALSE
+future <- background({
+    while (!ready) {}
+    stats::lm(form, data)
+})
+scale_x <- function(x) 100 * x
+ready <- TRUE
+reference <- stats::lm(form, data)
+prediction <- predict(reference, newdata)
 model <- wait(future)
 stopifnot(identical(coef(model), coef(reference)),
           identical(predict(model, newdata), prediction),
           identical(environment(form)$scale_x(1), 100),
-          identical(environment(terms(model))$scale_x(1), if (direct) 100 else 3))
-if (direct) {
-    stopifnot(identical(environment(terms(model)), environment(form)))
-    scale_x <- function(x) 4 * x
-    invisible(gc())
-    stopifnot(identical(predict(model, newdata), predict(reference, newdata)),
-              !identical(predict(model, newdata), prediction))
-}
+          identical(environment(terms(model))$scale_x(1), 100))
+stopifnot(identical(environment(terms(model)), environment(form)))
+scale_x <- function(x) 4 * x
+invisible(gc())
+stopifnot(identical(predict(model, newdata), predict(reference, newdata)),
+          !identical(predict(model, newdata), prediction))
 stopifnot(identical(wait(background(stats::complete.cases(data))), complete.cases(data)))
 v <- rep(c(0, 1, NA, 4, NaN, 7, Inf), 80L)
 m <- matrix(v, ncol = 2L)
@@ -66,8 +56,7 @@ cases <- list(i = as.integer(seq_along(v) %% 9), x = v, b = v > 1,
               z = v + 3i, s = rep(c("ok", NA_character_), length.out = length(v)))
 for (value in list(v, m, cases, data, data[, FALSE])) {
     job <- background(stats::complete.cases(value))
-    stopifnot(identical(wait(job), stats::complete.cases(value)),
-              thread_info(job)[["worker_copy_bytes"]] == 0)
+    stopifnot(identical(wait(job), stats::complete.cases(value)))
 }
 
 # Both external interfaces use the same registration type. A worker

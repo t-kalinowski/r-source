@@ -2,11 +2,11 @@ options(threads = 2L, warn = 2)
 
 # These expressions refer to ... without spelling it as a standalone
 # symbol. Each kind of access must request the same lexical binding.
-first <- function(...) background(..1)
-index <- function(...) background(...elt(2L))
+first <- function(...) { force(..1); background(..1) }
+index <- function(...) { force(..2); background(...elt(2L)) }
 count <- function(...) background(...length())
 labels <- function(...) background(...names())
-lookup <- function(...) mtlapply(1:3, function(i) i + ..1)
+lookup <- function(...) { force(..1); mtlapply(1:3, function(i) i + ..1) }
 factory <- function(...) background(function(i) ..1 + i)
 for (compile in list(identity, compiler::cmpfun)) {
     x <- 40L
@@ -21,18 +21,20 @@ for (compile in list(identity, compiler::cmpfun)) {
               identical(wait(compile(factory)(40L))(2L), 42L))
 }
 
-# Private promises are forced once. A nested variadic function has its
-# own dots, so it must not capture the outer connection.
+# A worker cannot force a user promise in its parent. A private dots
+# argument can be forced exactly once without touching the outer dots.
+seen <- FALSE
 use_twice <- function(...) background(identical(..1, ...elt(1L)))
-job <- use_twice({
-    if (!environmentIsLocked(environment())) stop("forced in the caller")
-    new.env()
-})
-stopifnot(wait(job))
+job <- use_twice({ seen <<- TRUE; new.env() })
+failure <- tryCatch(wait(job), thread_error = identity)
+stopifnot(inherits(failure, "thread_error"),
+          grepl("shared promise", conditionMessage(failure)), !seen)
+check <- function(...) identical(..1, ...elt(1L))
+stopifnot(wait(background(check(new.env()))))
 inner <- function(...) background((function(...) ..1 + ...length())(2L))
 con <- stdout()
 stopifnot(identical(wait(inner(con)), 3L))
-bad <- tryCatch(wait(index(1L)), error = identity)
+bad <- tryCatch(wait(background((function(...) ..2)(1L))), error = identity)
 background_value <- background(42L)
 stopifnot(inherits(bad, "thread_error"),
           identical(wait(first(wait(background_value))), 42L))

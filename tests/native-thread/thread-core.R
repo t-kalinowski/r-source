@@ -35,9 +35,9 @@ for (nm in names(cases)) {
   cat("case:", nm, "passed\n")
 }
 
-# A captured lexical environment is read-only to workers; its values are snapshots.
+# Values passed as arguments are chosen before submission.
 x <- 5L
-f <- background(x + 1L)
+f <- background(function(x) x + 1L, x)
 x <- 99L
 stopifnot(identical(wait(f), 6L), x == 99L)
 

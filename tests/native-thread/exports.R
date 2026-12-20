@@ -12,20 +12,18 @@ g <- background(function(x) nativecompat::offset_value(x))
 h <- then(g, function(fun) fun(6L))
 stopifnot(identical(wait(h), 13L), identical(wait(g)(6L), 13L))
 
-# An export belongs to the current task. A dynamic call on the same worker
-# cannot inherit a previous job's imports. Avoid running a loader at capture.
-expect_error <- function(expr, text) {
-    err <- tryCatch(expr, error = identity)
-    stopifnot(inherits(err, "error"), grepl(text, conditionMessage(err), fixed = TRUE))
-}
-expect_error(wait(background(eval(quote(nativecompat::offset_value(1L))))), "not captured")
-expect_error(wait(background(nativecompat:::double_value(2L))), "not captured")
-expect_error(wait(background(nativecompat::double_value(2L))), "not exported")
-expect_error(wait(background(nativecompat::cold_export(2L))), "resolve")
-stopifnot(identical(nativecompat::cold_export(2L), 1L),
-          identical(wait(background(nativecompat::cold_export(2L))), 1L))
-expect_error(wait(background(no_such_thread_package::foo())), "not captured")
-invisible(nativecompat::native_make)
-expect_error(wait(background(nativecompat::native_make(1L))), "external pointer")
-stopifnot(identical(wait(background(20L + 22L)), 42L))
-cat("Resolved namespace exports and per-job import isolation passed\n")
+# Dynamic and qualified lookups see the loaded namespace, including
+# a lazy export which has not yet been called in the session.
+stopifnot(identical(wait(background(eval(quote(nativecompat::offset_value(1L))))), 3L),
+          identical(wait(background(nativecompat:::double_value(2L))), 4L),
+          identical(wait(background(nativecompat::cold_export(2L))), 1L),
+          identical(wait(background(nativecompat::native_make(1L))),
+                    nativecompat::native_make(1L)))
+hidden <- tryCatch(wait(background(nativecompat::double_value(2L))), error = identity)
+absent <- tryCatch(wait(background(no_such_thread_package::foo())), error = identity)
+stopifnot(inherits(hidden, "thread_error"),
+          grepl("not an exported object", conditionMessage(hidden), fixed = TRUE),
+          inherits(absent, "thread_error"),
+          grepl("cannot load namespace", conditionMessage(absent), fixed = TRUE),
+          identical(wait(background(20L + 22L)), 42L))
+cat("Dynamic and lazy exports from loaded namespaces passed\n")

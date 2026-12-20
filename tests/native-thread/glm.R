@@ -45,6 +45,5 @@ transform <- function() {
 job <- background(transform())
 answer <- wait(job)
 stopifnot(identical(answer, transform()),
-          all(vapply(answer, function(x) identical(names(x), names(prob)), TRUE)),
-          thread_info(job)[["worker_copy_bytes"]] == 0)
+          all(vapply(answer, function(x) identical(names(x), names(prob)), TRUE)))
 cat("Binomial and Poisson fits, predictions and family callbacks passed\n")

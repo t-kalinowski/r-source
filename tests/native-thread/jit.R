@@ -1,5 +1,5 @@
 options(threads = 2L, warn = 2)
-# The closure actually executing on a worker must reflect the caller's JIT.
+# A worker runs existing bytecode. It does not compile new closures.
 probe <- function(n) {
     value <- 0
     for (i in seq_len(n)) value <- value + i
@@ -22,14 +22,14 @@ stopifnot(!compiled(uncompiled_result), identical(uncompiled_result(), 15))
 stopifnot(!compiled(wait(background(probe(10L)))))
 stopifnot(!any(vapply(mtlapply(1:3, probe), compiled, FALSE)))
 invisible(compiler::enableJIT(3L))
-compiled_result <- wait(loop_job())
-stopifnot(compiled(compiled_result), identical(compiled_result(), 15))
+cold <- wait(loop_job())
+stopifnot(!compiled(cold), identical(cold(), 15))
 direct <- function(n) {
     value <- 0
     for (i in seq_len(n)) value <- value + i
     sys.function()
 }
-stopifnot(!compiled(direct), compiled(wait(background(direct(10L)))))
+stopifnot(!compiled(direct), !compiled(wait(background(direct(10L)))))
 stopifnot(all(vapply(mtlapply(1:3, probe), compiled, FALSE)))
 
 # Preparing the function must not evaluate user code on the caller.
@@ -64,7 +64,7 @@ read_active <- function(i) {
 }
 error <- tryCatch(mtlapply(1:2, read_active), error = conditionMessage)
 stopifnot(grepl("active binding", error), !forced)
-error <- tryCatch(background(read_active(1L)), error = conditionMessage)
+error <- tryCatch(wait(background(read_active(1L))), error = conditionMessage)
 stopifnot(grepl("active binding", error), !forced)
 invisible(compiler::enableJIT(old))
 cat("Cold closures in background jobs and maps respect JIT and lazy bindings\n")

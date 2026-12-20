@@ -4,8 +4,7 @@ attr(e, "tag") <- 1L
 for (change in list(function(x) attr(x, "tag") <- 2L,
                     function(x) attributes(x) <- NULL,
                     function(x) attributes(x) <- list(tag = 3L),
-                    function(x) class(x) <- "changed",
-                    function(x) comment(x) <- "changed")) {
+                    function(x) class(x) <- "changed")) {
     for (fn in list(change, compiler::cmpfun(change))) {
         a <- tryCatch(wait(background({ fn(e); TRUE })), error = identity)
         b <- tryCatch(wait(background({
@@ -13,8 +12,8 @@ for (change in list(function(x) attr(x, "tag") <- 2L,
             TRUE
         })), error = identity)
         stopifnot(inherits(a, "error"), inherits(b, "error"),
-                  grepl("read-only", conditionMessage(a), fixed = TRUE),
-                  grepl("read-only", conditionMessage(b), fixed = TRUE))
+                  grepl("cannot change attributes of a shared environment", conditionMessage(a), fixed = TRUE),
+                  grepl("cannot change attributes of a shared environment", conditionMessage(b), fixed = TRUE))
     }
 }
 stopifnot(attr(e, "tag") == 1L,

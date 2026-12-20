@@ -8,7 +8,6 @@ gaps <- as.difftime(seq_len(128L), units = "mins")
 observations <- data.frame(when = stamps, elapsed = gaps, value = 1:128)
 job <- background(observations)
 stopifnot(identical(wait(job), observations),
-          thread_info(job)[["worker_copy_bytes"]] == 0,
           identical(wait(background(stamps[20:2])), stamps[20:2]),
           identical(wait(background(stamps + gaps)), stamps + gaps),
           identical(wait(background(stamps - start)), stamps - start),

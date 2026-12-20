@@ -36,17 +36,22 @@ err <- try(wait(background({
 })), silent = TRUE)
 stopifnot(inherits(err, "try-error"), grepl("no applicable method", err))
 bad <- structure(1, class = "application_class")
-stopifnot(inherits(try(background(bad), silent = TRUE), "try-error"))
+stopifnot(identical(wait(background(bad)), bad))
 stopifnot(identical(wait(background({
     local <- 9L
     eval(quote(local + 2L))
 })), 11L))
-forbidden <- try(wait(background(eval(quote(options(digits = 5L))))), silent = TRUE)
-stopifnot(inherits(forbidden, "try-error"), grepl("primitive 'options'", forbidden))
-locked <- try(wait(background({
-    table <- base:::.__S3MethodsTable__.
+old <- getOption("digits")
+invisible(wait(background(eval(quote(options(digits = 5L))))))
+stopifnot(identical(getOption("digits"), 5L))
+options(digits = old)
+# Explicit locks on a shared method table remain effective.
+table <- new.env(parent = emptyenv())
+table$mean.default <- mean.default
+lockBinding("mean.default", table)
+locked <- tryCatch(wait(background({
     table$mean.default <- function(x, ...) 1
-})), silent = TRUE)
-stopifnot(inherits(locked, "try-error"), grepl("locked", locked),
-          identical(wait(background(mean(1:5))), 3))
+})), error = identity)
+stopifnot(inherits(locked, "thread_error"), grepl("locked", conditionMessage(locked)),
+          identical(table$mean.default, mean.default))
 cat("Base S3 values, dispatch, private methods and isolation passed\n")
