@@ -293,6 +293,11 @@ static R_INLINE SEXP live_attrib(SEXP x)
 }
 #undef ATTRIB
 #define ATTRIB(x) live_attrib(x)
+
+/* Only ordinary vectors carry the scalar bit. After IS_SCALAR there
+   cannot be a reference object's mutable attribute list to inspect. */
+#undef IS_SIMPLE_SCALAR
+#define IS_SIMPLE_SCALAR(x, type) (IS_SCALAR(x, type) && (x)->attrib == R_NilValue)
 #endif
 #endif
 

@@ -5032,19 +5032,21 @@ static R_INLINE R_bcstack_t *bcStackScalar(R_bcstack_t *s, R_bcstack_t *v)
     }
 
     SEXP x = GETSTACK_SXPVAL_PTR(s);
+    /* The scalar bit is set by SET_STDVEC_LENGTH on ordinary vectors.
+       Once checked, the data is inline and needs no ALTREP dispatch. */
     if (IS_SIMPLE_SCALAR(x, REALSXP)) {
 	v->tag = REALSXP;
-	v->u.dval = SCALAR_DVAL(x);
+	v->u.dval = REAL0(x)[0];
 	return v;
     }
     else if (IS_SIMPLE_SCALAR(x, INTSXP)) {
 	v->tag = INTSXP;
-	v->u.ival = SCALAR_IVAL(x);
+	v->u.ival = INTEGER0(x)[0];
 	return v;
     }
     else if (IS_SIMPLE_SCALAR(x, LGLSXP)) {
 	v->tag = LGLSXP;
-	v->u.ival = SCALAR_LVAL(x);
+	v->u.ival = LOGICAL0(x)[0];
 	return v;
     }
     else {
