@@ -1337,31 +1337,31 @@ static void live_sweep(RLiveJob *job, int final)
     RLiveHeap *h = job->heap;
     live_peak(job);
     live_trace(h);
-    h->used = 0;
-    for (int i = 0; i < NUM_NODE_CLASSES; i++) {
+
+    /* The mark stack already enumerates every survivor. Gather these
+       nodes at the head of each class list and leave the rest on the
+       free list. Free tracks the last survivor until empty pages have
+       been released. This avoids walking every temporary allocation. */
+    h->nodes = h->used;
+    h->small = 0;
+    for (int i = 0; i < NUM_NODE_CLASSES; ++i)
+        h->classes[i].Free = h->classes[i].New;
+    for (size_t k = 0; k < h->used; ++k) {
+        SEXP x = h->work[k];
+        int i = NODE_CLASS(x);
         RHeapClass *c = &h->classes[i];
-        SEXP next, last = c->New;
-        for (SEXP x = NEXT_NODE(c->New); x != c->Free && x != c->New; x = next) {
-            next = NEXT_NODE(x);
-            if (MARK(x)) {
-                UNMARK_NODE(x);
-                if (final && i < NUM_SMALL_NODE_CLASSES)
-                    *live_page_retained(x) = 1;
-                last = x;
-                continue;
-            }
-            UNSNAP_NODE(x);
-            h->nodes--;
-            if (i == LARGE_NODE_CLASS) {
-                h->large -= getVecSizeInVEC(x);
-                c->AllocCount--;
-                free(x);
-            } else {
-                h->small -= NodeClassSize[i];
-                SNAP_NODE(x, c->New);
-                if (c->Free == c->New) c->Free = x;
-            }
+        UNMARK_NODE(x);
+        UNSNAP_NODE(x);
+        SNAP_NODE(x, NEXT_NODE(c->Free));
+        c->Free = x;
+        if (i < NUM_SMALL_NODE_CLASSES) {
+            h->small += NodeClassSize[i];
+            if (final) *live_page_retained(x) = 1;
         }
+    }
+    h->used = 0;
+    for (int i = 0; i < NUM_SMALL_NODE_CLASSES; ++i) {
+        RHeapClass *c = &h->classes[i];
         if (final) {
             PAGE_HEADER **link = &c->pages;
             while (*link) {
@@ -1373,8 +1373,19 @@ static void live_sweep(RLiveJob *job, int final)
                 }
             }
         }
-        c->Free = NEXT_NODE(last);
+        c->Free = NEXT_NODE(c->Free);
     }
+
+    /* Large vectors have individual allocations and no reusable slots. */
+    RHeapClass *large = &h->classes[LARGE_NODE_CLASS];
+    while (NEXT_NODE(large->Free) != large->New) {
+        SEXP x = NEXT_NODE(large->Free);
+        UNSNAP_NODE(x);
+        h->large -= getVecSizeInVEC(x);
+        large->AllocCount--;
+        free(x);
+    }
+    large->Free = large->New;
 }
 
 attribute_hidden void R_live_collect(void)
@@ -1524,16 +1535,15 @@ attribute_hidden void R_live_adopt(RLiveJob *job, SEXP result)
         int keep = (result && x != from->Free) ||
             (h->mixed && i < NUM_SMALL_NODE_CLASSES);
         if (keep) {
-            for (SEXP next; result && x != from->Free; x = next) {
-                next = NEXT_NODE(x);
-                x->sxpinfo.worker = 0;
-                SNAP_NODE(x, to->Free);
-            }
-            while (x != from->New) {
-                SEXP next = NEXT_NODE(x);
-                SNAP_NODE(x, to->New);
-                if (to->Free == to->New) to->Free = x;
-                x = next;
+            if (result)
+                for (SEXP p = x; p != from->Free; p = NEXT_NODE(p))
+                    p->sxpinfo.worker = 0;
+            /* Transfer the two contiguous ranges (survivors, then
+               reusable slots) at the session's allocation boundary. */
+            if (x != from->New) {
+                SEXP unused = result ? from->Free : x;
+                BULK_MOVE(from->New, PREV_NODE(to->Free));
+                if (unused != from->New) to->Free = unused;
             }
             to->AllocCount += from->AllocCount;
             to->PageCount += from->PageCount;
