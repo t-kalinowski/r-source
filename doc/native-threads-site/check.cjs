@@ -155,6 +155,15 @@ async function main() {
             if (name === "Estimate π") assert.ok(message.includes(visits + " requests"));
             const chart = page.getByRole("img", { name: name + " speedup", exact: false });
             const description = await chart.getAttribute("aria-label");
+            const clipped = await chart.evaluate(svg => {
+                const view = svg.viewBox.baseVal;
+                return [...svg.querySelectorAll("circle, rect, text")].filter(el => {
+                    const box = el.getBBox();
+                    return box.x < 0 || box.y < 0 || box.x + box.width > view.width ||
+                        box.y + box.height > view.height;
+                }).map(el => el.outerHTML);
+            });
+            assert.deepEqual(clipped, [], name + " must show all points and labels");
             for (const line of [first, second]) {
                 assert.ok(description.includes(line.join(", ")));
                 assert.equal(await chart.getByText(line.at(-1), {exact: true}).count(), 1);
@@ -288,14 +297,17 @@ async function main() {
             const { top, bottom } = menu.at(-1);
             assert.ok(menu.slice(0, -1).some(r => r.top < bottom && r.bottom > top),
                 "The GitHub link wrapped onto a line by itself");
+            const figure = page.getByRole("figure");
+            assert.equal(await figure.locator("#reference:visible").innerText(),
+                median(0, "pi_map").toFixed(1) + " ms");
             for (const [index, n] of widths.entries()) {
                 await button(n).click();
                 await page.getByText("options(threads = " + n + "L)", { exact: true }).waitFor();
                 const row = map.getByRole("row").nth(index + 2);
                 assert.equal(await row.getByRole("button").getAttribute("aria-pressed"), "true");
-                for (const value of await row.getByRole("cell").allTextContents())
-                    await page.getByRole("figure").getByText(value, {exact: true}).waitFor();
-                const labels = await page.getByRole("figure").locator("svg title").allTextContents();
+                assert.deepEqual(await figure.locator("#duration:visible, #gain:visible").allTextContents(),
+                    await row.getByRole("cell").allTextContents());
+                const labels = await figure.locator("svg title").allTextContents();
                 assert.deepEqual(labels.filter(x => x.startsWith("f(")).sort(),
                     Array.from({length: 60}, (_, i) => "f(" + (i + 1) + ")").sort());
             }

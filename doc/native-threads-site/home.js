@@ -107,18 +107,22 @@ const curves = {
 };
 choices("#curves button", name => {
     const {a, b, note} = curves[name];
+    const series = [b, a].map(([label, selector, column = 2]) => {
+        const rows = [...document.querySelector(selector).tBodies[0].rows].slice(-5);
+        return {label, gains: rows.map(row => row.cells[column].textContent)};
+    });
+    const ceiling = Math.ceil(Math.max(5, ...series.flatMap(s => s.gains.map(parseFloat))));
     const x = i => 40 + 105 * i;
-    const y = gain => 232 - 40 * gain;
+    const y = gain => 232 - 200 * gain / ceiling;
     const lines = [1, 2, 3, 4, 5].map((n, i) =>
-        `<path d="M40 ${y(n)}H460" stroke="var(--line)"/>
-         <text x="27" y="${y(n)+5}" text-anchor="end">${n}×</text>
-         <text x="${x(i)}" y="255" text-anchor="middle">${n}</text>`);
+        `<text x="${x(i)}" y="255" text-anchor="middle">${n}</text>`);
+    for (let n = 1; n <= ceiling; n++)
+        lines.push(`<path d="M40 ${y(n)}H460" stroke="var(--line)"/>
+            <text x="27" y="${y(n)+5}" text-anchor="end">${n}×</text>`);
     lines.push(`<path d="M40 232H460" stroke="var(--line)"/>
         <path d="M40 ${y(1)}L460 ${y(5)}" stroke="var(--muted)" stroke-width="2" stroke-dasharray="6 5"/>`);
     const description = [name + " speedup over lapply at 1 through 5 threads."];
-    function draw([label, selector, column = 2], color, circle) {
-        const rows = [...document.querySelector(selector).tBodies[0].rows].slice(-5);
-        const gains = rows.map(row => row.cells[column].textContent);
+    function draw({label, gains}, color, circle) {
         description.push(label + " " + gains.join(", ") + ".");
         const points = gains.map((value, i) => [x(i), y(parseFloat(value))]);
         const markers = points.map(([x, y]) => circle ?
@@ -130,8 +134,8 @@ choices("#curves button", name => {
             <text x="475" y="${points.at(-1)[1]+5}" font-weight="650">${gains.at(-1)}</text>
         </g>`);
     }
-    draw(b, "#b45124", false);
-    draw(a, "var(--teal)", true);
+    draw(series[0], "#b45124", false);
+    draw(series[1], "var(--teal)", true);
     get("growth").setAttribute("aria-label", description.join(" "));
     get("growth").innerHTML = `<g fill="var(--muted)">${lines.join("")}</g>`;
     get("curve-a").textContent = a[0];
