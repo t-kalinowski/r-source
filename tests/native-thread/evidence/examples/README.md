@@ -169,6 +169,37 @@ The parallel call saved 6.16 million instructions. The session saved
 another 704,000 on its own run. Both revisions handled 11,802 operations
 on session data directly and sent zero requests to the session.
 
+### How much ran on the workers?
+
+We repeated the profile with `--separate-threads=yes`. For each width,
+the table uses the run with the middle process total. The
+[per-thread counts](instruction-threads.csv) sum to Callgrind's process
+count in every run. The percentages compare the sum across the workers
+with the full serial call on the same revision. The caller column shows
+the rest of the work in the parallel call after the changes.
+
+| Workers | Workers before | vs serial | Workers after | vs serial | Caller after |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 39,392,204 | +15.10% | 33,616,670 | +0.29% | 133,968 |
+| 2 | 39,619,625 | +15.77% | 33,456,897 | -0.19% | 161,115 |
+| 3 | 39,921,810 | +16.65% | 33,568,897 | +0.15% | 165,603 |
+| 4 | 40,161,150 | +17.35% | 33,658,163 | +0.41% | 168,987 |
+| 5 | 40,429,513 | +18.13% | 33,753,932 | +0.70% | 184,793 |
+
+At two workers the session went from 161,430 to 161,115 instructions.
+Almost all the savings came from the workers. They now execute 62,942
+fewer instructions than the serial call. Some operations still cost
+more on workers and others cost less. For instance, the worker path
+for `unif_rand()` can use its private state directly. In a loop over
+local variables, checking whether a binding has become shared still
+costs instructions. A worker can publish its own frame through a
+closure, so the evaluator has to check who owns the cell on later uses.
+
+For the map of 200 increments, the workers used 1.11 million instructions
+between them, slightly less than the 1.12 million in a serial call. The
+caller added 159,357 instructions. On such a small job, dispatch and
+collection alone can erase the benefit.
+
 ### Where the work went
 
 In the first two-worker profile the worker code entered `R_live_lookup`
@@ -292,6 +323,11 @@ do
     done
 done
 ```
+
+To separate the threads, repeat the command in a different directory
+with `--separate-threads=yes`. Read the `totals:` line in each file
+ending in `.cg-01`, `.cg-02` and so on. Thread 1 is the session. In
+the one-worker control the other pool member remained idle.
 
 Use `long` for 2,000 resamples. The other cases in `region.R` use
 widths one and two. Each of these controls ran once per configuration.
