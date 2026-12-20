@@ -190,7 +190,6 @@ static DL_FUNC live_native_fn(SEXP op, int nargs, RLiveLookup mode, const char *
     job->failure = NULL;
     job->routine = NULL;
     R_live_request(job);
-    R_live_checkpoint();
     job->env = NULL;
     if (job->failure || !job->routine)
         R_live_fail("'%s' requires a registered shared routine with matching arity", entry);

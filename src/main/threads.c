@@ -591,42 +591,7 @@ attribute_hidden double R_live_time(void)
     return t.tv_sec + t.tv_nsec * 1e-9;
 }
 
-attribute_hidden void R_live_request(RLiveJob *job)
-{
-    RTTask *task = job->task;
-    RTWorker *worker = task->worker;
-    /* Only futures expose per-job durations. Maps report counts. */
-    double start = job->map ? 0 : R_live_time();
- retry:
-    if (!worker->reading || !R_live_try_read(job, &worker->unmarked)) {
-        pthread_mutex_lock(&pool_mutex);
-        /* The session may have started waiting during this evaluation. */
-        if (!worker->reading && session_waiting) {
-            start_lookups_locked(worker);
-            pthread_mutex_unlock(&pool_mutex);
-            goto retry;
-        }
-        if (!shutting_down && !atomic_load(&task->cancel)) {
-            ++job->session_requests;
-            /* Only a blocking session wait may evaluate a map argument.
-               A generic session checkpoint must never run that user code. */
-            if (job->map && job->mode == LIVE_PROMISE) {
-                job->pending = LIVE_MAP_DOT;
-                worker->waiter = job;
-            } else enqueue_request_locked(job);
-            park_locked(job, 0);
-        }
-        pthread_mutex_unlock(&pool_mutex);
-    }
-    ++job->requests;
-    if (!job->map) {
-        double elapsed = R_live_time() - start;
-        if (job->requests == 1) job->first_request_seconds = elapsed;
-        job->request_seconds += elapsed;
-    }
-}
-
-attribute_hidden int R_live_cancelled(RLiveJob *job)
+static R_INLINE void checkpoint(RLiveJob *job)
 {
     RTTask *task = job->task;
     RTWorker *worker = task->worker;
@@ -637,7 +602,74 @@ attribute_hidden int R_live_cancelled(RLiveJob *job)
         if (live_paused) park_locked(job, 0);
         pthread_mutex_unlock(&pool_mutex);
     }
-    return atomic_load(&task->cancel);
+    if (atomic_load(&task->cancel))
+        R_live_api.fail("background computation cancelled");
+}
+
+attribute_hidden void R_live_checkpoint(void)
+{
+    checkpoint(R_live->job);
+}
+
+static void session_request(RLiveJob *job)
+{
+    RTTask *task = job->task;
+    RTWorker *worker = task->worker;
+    pthread_mutex_lock(&pool_mutex);
+    /* The session may have started waiting during this evaluation. */
+    if (!worker->reading && session_waiting) {
+        start_lookups_locked(worker);
+        pthread_mutex_unlock(&pool_mutex);
+        if (R_live_try_read(job, &worker->unmarked)) return;
+        pthread_mutex_lock(&pool_mutex);
+    }
+    if (!shutting_down && !atomic_load(&task->cancel)) {
+        ++job->session_requests;
+        /* Only a blocking session wait may evaluate a map argument.
+           A generic session checkpoint must never run that user code. */
+        if (job->map && job->mode == LIVE_PROMISE) {
+            job->pending = LIVE_MAP_DOT;
+            worker->waiter = job;
+        } else enqueue_request_locked(job);
+        park_locked(job, 0);
+    }
+    pthread_mutex_unlock(&pool_mutex);
+}
+
+attribute_hidden void R_live_request(RLiveJob *job)
+{
+    RTWorker *worker = job->task->worker;
+    /* Only futures expose per-job durations. Maps report counts. */
+    double start = job->map ? 0 : R_live_time();
+    if (!worker->reading || !R_live_try_read(job, &worker->unmarked))
+        session_request(job);
+    ++job->requests;
+    if (!job->map) {
+        double elapsed = R_live_time() - start;
+        if (job->requests == 1) job->first_request_seconds = elapsed;
+        job->request_seconds += elapsed;
+    }
+    checkpoint(job);
+}
+
+/* Each evaluation resolves the shared name anew. The session keeps
+   earlier results alive independently of the binding. */
+attribute_hidden SEXP R_live_lookup(SEXP env, SEXP symbol, RLiveLookup mode)
+{
+    RLiveJob *job = R_live->job;
+    job->env = env;
+    job->symbol = symbol;
+    job->mode = mode;
+    job->failure = NULL;
+    R_live_request(job);
+    if (job->failure && !isSymbol(symbol))
+        R_live_api.fail("%s", job->failure);
+    if (job->failure)
+        R_live_api.fail("%s '%s' in a shared-heap worker", job->failure,
+                        CHAR(PRINTNAME(symbol)));
+    SEXP value = job->value;
+    job->env = job->symbol = job->value = NULL;
+    return value;
 }
 
 static void pause_readers_locked(RLivePause reason)

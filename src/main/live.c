@@ -163,12 +163,6 @@ attribute_hidden SEXP do_wrap_meta(SEXP call, SEXP op, SEXP args, SEXP env)
     return CAR(args);
 }
 
-attribute_hidden void R_live_checkpoint(void)
-{
-    if (R_live_cancelled(R_live->job))
-        R_live_fail("background computation cancelled");
-}
-
 /* Keep bytecode translations and storage behind borrowed data pointers
    reachable for the entire invocation. The two halves of the vector hold
    keys and values. A rejected bytecode body has a real key and a nil value. */
@@ -331,27 +325,6 @@ attribute_hidden void R_live_init_evaluator(void)
     R_live_init_bytecode();
 }
 
-/* Each evaluation resolves the shared name anew. The session keeps
-   earlier results alive independently of the binding. */
-attribute_hidden SEXP R_live_lookup(SEXP env, SEXP symbol, RLiveLookup mode)
-{
-    RLiveJob *job = R_live->job;
-    job->env = env;
-    job->symbol = symbol;
-    job->mode = mode;
-    job->failure = NULL;
-    R_live_request(job);
-    R_live_checkpoint();
-    if (job->failure && !isSymbol(symbol))
-        R_live_fail("%s", job->failure);
-    if (job->failure)
-        R_live_fail("%s '%s' in a shared-heap worker", job->failure,
-                    CHAR(PRINTNAME(symbol)));
-    SEXP value = job->value;
-    job->env = job->symbol = job->value = NULL;
-    return value;
-}
-
 attribute_hidden SEXP R_live_intern(const char *text, int n, cetype_t encoding)
 {
     RLiveJob *job = R_live->job;
@@ -361,7 +334,6 @@ attribute_hidden SEXP R_live_intern(const char *text, int n, cetype_t encoding)
     job->encoding = encoding;
     job->failure = NULL;
     R_live_request(job);
-    R_live_checkpoint();
     if (job->failure) R_live_fail("cannot intern string in a shared-heap worker");
     SEXP value = job->value;
     job->text = NULL;
@@ -378,7 +350,6 @@ static SEXP inspect_future(SEXP future, RLiveLookup mode)
     job->mode = mode;
     job->failure = NULL;
     R_live_request(job);
-    R_live_checkpoint();
     if (job->failure) R_live_fail("%s", job->failure);
     SEXP value = job->value;
     job->env = job->value = NULL;

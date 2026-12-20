@@ -80,7 +80,6 @@ do_lapack(SEXP call, SEXP op, SEXP args, SEXP env)
         job->mode = LIVE_LAPACK;
         job->failure = NULL;
         R_live_request(job);
-        R_live_checkpoint();
         if (job->failure) R_live_fail("%s", job->failure);
     }
     CCODE routine = job->lapack;

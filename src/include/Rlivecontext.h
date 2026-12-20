@@ -220,7 +220,6 @@ attribute_hidden void R_live_init_bytecode(void);
 attribute_hidden void R_live_collect(void);
 attribute_hidden void R_live_finish_heap(SEXP);
 attribute_hidden void R_live_checkpoint(void);
-attribute_hidden int R_live_cancelled(RLiveJob *);
 attribute_hidden void R_live_service(void);
 typedef enum { LIVE_PAUSE_NATIVE, LIVE_PAUSE_GC, LIVE_PAUSE_CLASS } RLivePause;
 attribute_hidden double R_live_time(void);
