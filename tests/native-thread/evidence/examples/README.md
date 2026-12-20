@@ -143,6 +143,36 @@ session to act during the map. Session GC can pause workers. These
 paths are separate from taking the next input. A worker can collect
 its own private heap independently.
 
+**Where does the start and finish time go?** A second diagnostic
+build split those intervals at the pool signals and the caller's
+return from its wait. Here are [median microseconds](handoff.csv)
+for a small bootstrap on five workers, after a GC, over 303 calls in
+three sessions. Each interval has its own median.
+
+| Interval | µs |
+| --- | ---: |
+| Prepare the map and queue the jobs | 6.3 |
+| Signal the workers | 8.3 |
+| End of signaling to first worker running | 56.9 |
+| First worker running to first input loop | 26.1 |
+| Last loop exit to last worker finishing cleanup | 6.7 |
+| Last worker finishing to signaling the session | 0.2 |
+| Signal to the session resuming with the pool mutex | 44.5 |
+| Service completions and publish the results | 8.7 |
+| Read the results, put them in order and release the jobs | 4.7 |
+
+The two waits together took a median of 100 µs. They include scheduling,
+mutex acquisition and pool bookkeeping. We did not measure OS wakeup
+latency in isolation. These intervals can be optimized separately from
+the evaluator and the dynamic assignment of inputs.
+
+The same test also ran a map immediately after the first, a third after
+a 10 ms pause and a fourth just after the third. All three took about
+1.08 ms, compared with 1.14 ms after a GC. A pause by itself did not
+explain the difference. The bootstrap with 2,000 resamples of the
+same size spent more time in cleanup (165 µs) and publication (63 µs).
+It returned ten times as many results.
+
 **How expensive is the shared index?** In a diagnostic build we recorded
 the sequence of inputs each runner claimed in one dynamic map. Four
 replays followed the identical sequences, twice with the shared increment
