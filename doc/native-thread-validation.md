@@ -1,6 +1,6 @@
 # Native thread validation
 
-These results cover the Linux/glibc runtime at `5e28d7be65` on Ubuntu
+These results cover the Linux/glibc runtime at `bd8c3c0f12` on Ubuntu
 24.04 x86-64. The starting point is unmodified R 4.6.2 at
 `e85781e32cde2aa7021b921ee183972bd7988448` (SVN revision 90785).
 
@@ -35,12 +35,13 @@ The packaged fork provided all 1,258 symbols exported by Posit's stock
 registrations. Among 42 installed headers only the version macros in
 `Rversion.h` differed from the Posit build.
 
-A [second comparison](../tests/native-thread/evidence/2026-12-20-5e28d7be65/README.md#binary-interfaces)
+A [second comparison](../tests/native-thread/evidence/2026-12-20-bd8c3c0f12/README.md#binary-interfaces)
 used minimal builds with matching source revisions for the version
 macros, compiler settings and configure options. All 42 installed headers
 were byte-identical and both builds exported the same 1,256 symbols.
 The internal object header and native registration record use previously
-unused space. The internal primitive table grew. Code relying on
+unused space. The bytecode stack entry has a struct tag for forward
+declarations. The internal primitive table grew. Code relying on
 private layouts or primitive offsets can break.
 
 ## How does it scale?
@@ -52,39 +53,45 @@ including submission and collection.
 
 | Workload | 2 | 3 | 4 | 5 |
 | --- | ---: | ---: | ---: | ---: |
-| 3 million points, one map | 1.93× | 2.77× | 3.57× | 4.28× |
-| Same points, 60 futures | 1.62× | 2.25× | 2.73× | 3.22× |
-| 200 resamples of 272 values | 1.51× | 2.13× | 2.71× | 3.19× |
-| 200 resamples of 17,408 values | 1.93× | 2.83× | 3.76× | 4.57× |
-| 60 compiled loops | 1.70× | 2.50× | 3.28× | 4.00× |
-| 60 long calls then 1,140 short calls | 1.67× | 2.49× | 3.28× | 4.03× |
-| 40 maps of 200 increments | 0.91× | 1.08× | 1.13× | 1.09× |
+| 3 million points, one map | 2.05× | 2.90× | 3.74× | 4.46× |
+| Same points, 60 futures | 1.74× | 2.37× | 2.95× | 3.42× |
+| 200 resamples of 272 values | 1.70× | 2.40× | 3.05× | 3.58× |
+| 200 resamples of 17,408 values | 2.07× | 3.01× | 3.99× | 4.88× |
+| 60 compiled loops | 1.88× | 2.74× | 3.59× | 4.38× |
+| 60 long calls then 1,140 short calls | 1.88× | 2.74× | 3.60× | 4.40× |
+| 40 maps of 200 increments | 0.97× | 1.11× | 1.17× | 1.14× |
 
-At width one the map uses the session. A separate control sends the
-entire loop to a single worker. The difference matters most on the
-small bootstrap. A worker has more bookkeeping to do on each call
-even when the session is asleep. In 15 warm five-worker runs the
-workers handled all 11,805 shared operations per map themselves.
+At width one the map runs in the caller. In 15 warm five-worker runs
+of the small bootstrap the workers handled all 11,805 operations on
+session data themselves. The session did no work on their behalf
+inside the loop. It still had to submit the jobs and collect the answers.
 
-The [profile and controls](../tests/native-thread/evidence/examples/README.md#why-isnt-speedup-linear)
-separate the cost of running a function on a worker from the effect of
-activating more cores. Five independent stock R processes each took
-8–11% longer to do the same work on five separate physical cores than
-one process alone.
+The [instruction profile](../tests/native-thread/evidence/examples/README.md#instruction-counts)
+compares this runtime with `bfc25110c7`. On the small bootstrap the
+extra instructions across the process fell from 16.24% to 0.29% at
+two workers and from 18.67% to 1.25% at five. In a separate timing
+build, [starting and finishing the map](../tests/native-thread/evidence/examples/README.md#where-the-time-goes)
+took 14.7% of the elapsed time on five workers for the small bootstrap
+and 0.7% for the larger one.
 
-The [matching builds](../tests/native-thread/evidence/2026-12-20-5e28d7be65/README.md)
+A [CPU control](../tests/native-thread/evidence/examples/README.md#why-isnt-speedup-linear)
+ran five independent stock R processes on separate physical cores.
+Each took 7–12% longer than one process alone. The difference depends
+on the workload.
+
+The [matching builds](../tests/native-thread/evidence/2026-12-20-bd8c3c0f12/README.md)
 use longer loops and include serial overhead with and without an idle
 pool. A compiled loop of 60 calls with 131,072 additions each took
-164 ms on stock R and 34 ms with five workers. The serial arithmetic
-test took about 4% longer on the fork than on stock R, with much the
-same result before and after starting the pool.
+164 ms on stock R, 121 ms on the fork at width one and 30 ms with
+five workers. The serial arithmetic test took about 7% less time on
+the fork with or without a pool.
 
 ## Runtime checks
 
 The upstream `make check-all` run completed successfully with all 29
 base and recommended package checks reporting `Status: OK`. The container
-ran offline. Some online repository indexes were unreachable and some
-optional documentation cross-references could not be checked.
+used local copies of the CRAN and Bioconductor indexes to check
+documentation links offline.
 
 All 119 checks in the [native thread runner](../tests/native-thread/README.md)
 passed on each of these builds.
@@ -105,10 +112,20 @@ and shutdown.
 Additional runs checked 15,360 replacements across two, four and eight
 workers, 12,800 updates at eight workers and pool reuse after both
 SIGINT and a time limit. Memcheck with origin tracking reported zero
-errors in 15 targeted runs. Under Helgrind, six runs covering strings,
-concurrent evaluation, collection, lookup, mapping and ownership
-completed with zero reported errors. These checks cannot establish
-freedom from races or memory errors.
+errors in 18 targeted runs. DRD reported zero errors in four runs.
+Eight of nine Helgrind runs had no reported errors. The string test
+passed its assertions and produced three Helgrind warnings about a
+condition broadcast inside glibc's `pthread_cond_wait`. A standalone
+pthread program with all application broadcasts under the mutex
+reproduced the warning without R. No conflicting memory accesses
+were reported. These checks cannot establish freedom from races or
+memory errors.
+
+Random draws and the resulting session state matched stock R for
+seven generators with three seeds each. We also checked bytecode
+round trips for 2,822 functions from base, stats, utils and compiler,
+and exercised publication of a frame during a default argument and
+reuse of partially occupied pages after collection.
 
 ## Native integrations
 

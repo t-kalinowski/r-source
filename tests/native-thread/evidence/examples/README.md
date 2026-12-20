@@ -1,6 +1,6 @@
 # Timing the homepage examples
 
-These are local measurements of runtime `5e28d7be65` on Ubuntu 24.04
+These are local measurements of runtime `bd8c3c0f12` on Ubuntu 24.04
 x86-64. The Intel Core i7-8700K has six physical cores and two hardware
 threads per core. The OS could schedule the session and workers on CPUs
 0 through 5, one per physical core. No individual worker was pinned.
@@ -14,19 +14,19 @@ At one thread `mtlapply()` uses the caller and futures use one worker.
 
 | Fixed input | `lapply()` ms | 1 | 2 | 3 | 4 | 5 | 5 threads ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Estimate π, 60 calls | 140.62 | 1.00× | 1.93× | 2.77× | 3.57× | 4.28× | 32.82 |
-| Same work, 60 futures | 140.62 | 0.97× | 1.62× | 2.25× | 2.73× | 3.22× | 43.70 |
-| Bootstrap 200 means | 4.08 | 1.00× | 1.51× | 2.13× | 2.71× | 3.19× | 1.28 |
-| Add an argument | 55.65 | 1.00× | 1.70× | 2.50× | 3.28× | 4.00× | 13.93 |
-| Look up a free variable | 241.56 | 1.00× | 2.14× | 3.19× | 4.23× | 5.09× | 47.43 |
-| Long calls first | 58.47 | 0.99× | 1.67× | 2.49× | 3.28× | 4.03× | 14.50 |
-| 40 maps of 200 increments | 3.29 | 0.98× | 0.91× | 1.08× | 1.13× | 1.09× | 3.01 |
+| Estimate π, 60 calls | 139.12 | 1.00× | 2.05× | 2.90× | 3.74× | 4.46× | 31.19 |
+| Same work, 60 futures | 139.12 | 1.02× | 1.74× | 2.37× | 2.95× | 3.42× | 40.66 |
+| Bootstrap 200 means | 3.97 | 0.98× | 1.70× | 2.40× | 3.05× | 3.58× | 1.11 |
+| Add an argument | 54.27 | 0.99× | 1.88× | 2.74× | 3.59× | 4.38× | 12.40 |
+| Look up a free variable | 220.24 | 1.00× | 2.96× | 4.30× | 5.67× | 7.03× | 31.34 |
+| Long calls first | 57.12 | 0.99× | 1.88× | 2.74× | 3.60× | 4.40× | 12.99 |
+| 40 maps of 200 increments | 3.28 | 0.98× | 0.97× | 1.11× | 1.17× | 1.14× | 2.88 |
 
 Speedup is the serial median divided by the elapsed median. The
 `stock*.csv` files contain a separate stock R 4.6.2 baseline using
 the same inputs. Compiler settings can differ across packages.
 For an independent comparison with the same compiler and configuration,
-see the [longer loops in the guide](../2026-12-20-5e28d7be65/README.md).
+see the [longer loops in the guide](../2026-12-20-bd8c3c0f12/README.md).
 
 ## Why isn't speedup linear?
 
@@ -39,9 +39,9 @@ over 11 rounds, excluding startup and transfers.
 
 | Work per process | Alone | Per process with five active | Aggregate rate relative to one |
 | --- | ---: | ---: | ---: |
-| 60 compiled loops | 65.75 ms | 70.83 ms | 4.64× |
-| 2,000 small resamples | 38.89 ms | 41.97 ms | 4.63× |
-| 60 calls estimating π | 118.22 ms | 131.07 ms | 4.51× |
+| 60 compiled loops | 65.79 ms | 70.85 ms | 4.64× |
+| 2,000 small resamples | 39.52 ms | 42.37 ms | 4.66× |
+| 60 calls estimating π | 118.53 ms | 132.57 ms | 4.47× |
 
 The last column is five times the first timing divided by the second.
 Linux reported about 4.7 GHz after the solo runs and 4.4 GHz after
@@ -52,12 +52,16 @@ Clock speed alone may not explain it, and 4.5× is no hard ceiling.
 **Worker code does a different amount of work.** In a separate
 [control](cost.R) a single input contains the entire loop, so one real
 worker evaluates `lapply()`. It still pays for one dispatch and return.
-The compiled argument loop took [55.60 ms in the session and 62.34 ms
-on that worker](cost.csv). Multiplying the 1.12× worker cost by the
-1.08× per-core slowdown gives a rough expectation of 5 / (1.12 × 1.08)
-or 4.1× before the remaining scheduling costs. The lookup loop ran
-faster on a worker than in the session, so dividing by its slow serial
-baseline gives more than 5×. Passing an argument is faster at every width.
+The compiled argument loop took [54.34 ms in the session and 55.79 ms
+on that worker](cost.csv). Multiplying the 1.03× worker cost by the
+1.08× per-core slowdown gives a rough expectation of 5 / (1.03 × 1.08)
+or 4.5× before the remaining scheduling costs.
+
+**Why can five workers show 7×?** The lookup loop ran in 220.45 ms in
+the session and 143.93 ms on a single worker. The worker uses fewer
+instructions to read a free variable. The ratio at five workers combines
+that advantage with parallel execution. Passing the number as an argument
+is faster at every width, including five (12.40 ms vs 31.34 ms).
 
 **Every map has some work outside the loop.** Wake the runners, establish
 their private state, return the results and put them in input order.
@@ -74,13 +78,14 @@ five-worker medians in milliseconds over 15 runs after warmup.
 
 | Map | Start | Loop | Spread | Finish | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| π | 0.098 | 32.874 | 0.287 | 0.076 | 33.402 |
-| 200 × 272 | 0.102 | 1.093 | 0.011 | 0.092 | 1.302 |
-| 2,000 × 272 | 0.117 | 10.230 | 0.019 | 1.151 | 11.526 |
-| 200 × 17,408 | 0.102 | 30.308 | 0.093 | 0.129 | 30.648 |
-| Add an argument | 0.100 | 13.573 | 0.164 | 0.047 | 13.880 |
-| Long calls first | 0.102 | 14.266 | 0.006 | 0.106 | 14.490 |
-| One map of 200 increments | 0.097 | 0.027 | 0.005 | 0.027 | 0.155 |
+| π | 0.098 | 30.807 | 0.421 | 0.062 | 31.394 |
+| 200 × 272 | 0.099 | 0.976 | 0.010 | 0.072 | 1.159 |
+| 2,000 × 272 | 0.117 | 9.045 | 0.026 | 0.282 | 9.461 |
+| 200 × 17,408 | 0.101 | 28.817 | 0.090 | 0.092 | 29.107 |
+| Add an argument | 0.085 | 12.076 | 0.103 | 0.047 | 12.321 |
+| Look up a free variable | 0.100 | 30.304 | 0.106 | 0.058 | 30.575 |
+| Long calls first | 0.100 | 12.643 | 0.005 | 0.096 | 12.843 |
+| One map of 200 increments | 0.096 | 0.025 | 0.003 | 0.026 | 0.151 |
 
 * **Start** measures time from entering the map in C to the first
   worker entering its input loop.
@@ -95,18 +100,77 @@ five-worker medians in milliseconds over 15 runs after warmup.
   runners can start cleanup while other workers are still in the loop.
 
 These parts sum to the total for each observation. Medians need not
-add up. Start and finish together cost about 0.19 ms for the small
-bootstrap. The uneven workload distributed different numbers of
-inputs to different workers but lost only about 0.006 ms to the spread
-in loop times.
+add up. Start and finish together cost a median of 0.170 ms, or 14.7%
+of the small bootstrap. The fraction falls to 0.7% for 17,408 values.
+With 200 trivial increments it rises to 81%. The uneven workload
+distributed different numbers of inputs to different workers and
+lost only about 0.005 ms to the spread in loop times.
 
 **How much does the pause between maps matter?** The homepage calls
 `gc()` before timing, which gives workers time to sleep. In a separate
-[experiment](continuous.R) on the unmodified packaged fork, the
+[experiment](continuous.R) on the packaged fork, the
 [median time](continuous.csv) for one small bootstrap with five workers
-was 1.30 ms. Twenty separate calls in a row averaged 1.18 ms per map.
-The corresponding speedups were 3.16× and 3.52× using the matching
+was 1.12 ms. Twenty separate calls in a row averaged 1.02 ms per map.
+The corresponding speedups were 3.64× and 3.94× using the matching
 serial controls. The amount of work in each map stayed the same.
+
+### What do the workers have to coordinate?
+
+```text
+Session   Prepare the map   Wait for the runners          Assemble in order
+                        \                              /
+Worker 1                 Claim → evaluate → claim → … → return
+Worker 2                 Claim → evaluate → claim → … → return
+                           ↑                    ↑
+                         One shared index for the map
+```
+
+1. The session creates one job per runner, queues the jobs under the
+   pool mutex and wakes the workers. On the small five-worker bootstrap
+   the median time from dispatch to the first worker running was 76 µs.
+2. Each worker takes one index with a relaxed atomic increment. Cores
+   have to take turns updating this counter. The worker keeps its own
+   results and their indices. Ordinary lookups check pause and cancellation
+   flags and read the current binding directly while the session waits.
+   No other thread has to act for a read to succeed.
+3. Workers report completion under the pool mutex. For a successful map
+   with no warnings, only the last one needs to wake the waiting session.
+   The session takes ownership of the results and assembles the output
+   in input order. A call already running cannot be divided among workers.
+
+A shared write or the first force of a shared promise may need the
+session to act during the map. Session GC can pause workers. These
+paths are separate from taking the next input. A worker can collect
+its own private heap independently.
+
+**How expensive is the shared index?** In a diagnostic build we recorded
+the sequence of inputs each runner claimed in one dynamic map. Four
+replays followed the identical sequences, twice with the shared increment
+and twice without. We alternated the order of the pairs and checked every
+answer against `lapply()`. The shipping scheduler always assigns work
+dynamically.
+
+The [paired observations](cursor.csv) cover three sessions at five
+workers. For each block we subtracted the average time per worker in the
+loop without the increment from the time with it. The last column gives
+the middle half of the differences. Negative observations can arise from
+timing variation.
+
+| Workload | Blocks | Median difference | Middle 50% |
+| --- | ---: | ---: | ---: |
+| 200 resamples of 272 values | 453 | 0.5 µs | −4.4 to 5.7 µs |
+| 2,000 resamples of 272 values | 303 | 4.2 µs | −19.2 to 26.1 µs |
+| 200 resamples of 17,408 values | 75 | 19.5 µs | −94.0 to 108.9 µs |
+| Estimate π | 75 | −17.1 µs | −547.8 to 272.3 µs |
+| Long calls first | 123 | −0.5 µs | −70.2 to 72.8 µs |
+| 200 increments | 453 | 0.7 µs | −1.4 to 3.6 µs |
+| 20,000 increments | 303 | 73.9 µs | 57.5 to 89.8 µs |
+
+The small bootstrap's median difference was 0.06% of loop time, well
+inside the timing variation. For 20,000 increments the difference was
+3.6%, positive in 301 of 303 blocks. This measures the cost of updating
+the counter with the work assignment held fixed. A different scheduler
+could also change the balance of work between cores.
 
 ## What changed
 
@@ -129,18 +193,18 @@ Even runs reverse the order of widths.
 
 | Resamples × values | `lapply()` | One real worker | Five workers | Speedup |
 | --- | ---: | ---: | ---: | ---: |
-| 200 × 272 | 4.06 ms | 5.24 ms | 1.33 ms | 3.05× |
-| 2,000 × 272 | 40.32 ms | 46.65 ms | 11.85 ms | 3.40× |
-| 200 × 1,088 | 10.03 ms | 11.55 ms | 2.74 ms | 3.65× |
-| 200 × 4,352 | 33.87 ms | 37.41 ms | 8.37 ms | 4.05× |
-| 200 × 17,408 | 142.05 ms | 141.07 ms | 31.06 ms | 4.57× |
+| 200 × 272 | 4.05 ms | 4.47 ms | 1.18 ms | 3.44× |
+| 2,000 × 272 | 39.61 ms | 40.58 ms | 9.54 ms | 4.15× |
+| 200 × 1,088 | 9.89 ms | 10.34 ms | 2.47 ms | 4.01× |
+| 200 × 4,352 | 33.43 ms | 34.13 ms | 7.65 ms | 4.37× |
+| 200 × 17,408 | 138.50 ms | 128.76 ms | 28.39 ms | 4.88× |
 
 At five workers all 15 small bootstrap runs recorded 11,805 shared
 operations, zero requests to the session and zero time paused for a
-session GC. Just increasing the number of resamples leaves the same
-per-call overhead. More values in each resample give the workers more
-time in the sampling loop for the same number of calls to R functions.
-The repeated data are for timing only.
+session GC. Increasing the number of resamples spreads startup and
+return across more work. Increasing the size of each resample gives
+the workers more time in the sampling loop for the same number of calls
+to R functions. The repeated data are for timing only.
 
 ## Instruction counts
 
@@ -300,7 +364,7 @@ Each future has its own job state, result and completion notification.
 A map shares that setup across calls on each runner. The session also
 executes R code to submit and collect the futures. During that work,
 some lookups have to go through the session. The [control](cost.csv)
-recorded a median of 217 session requests for the 60 futures and zero
+recorded a median of 227 session requests for the 60 futures and zero
 for the map. The count depends on how the jobs overlap.
 
 If the session has nothing else to do, `wait()` lets workers read ordinary
