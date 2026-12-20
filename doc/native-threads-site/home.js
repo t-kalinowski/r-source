@@ -87,16 +87,17 @@ choices("#metric button", value => {
 });
 
 // Use the speedups displayed in the timing tables, including hidden rows.
+const profile = get("finding").dataset;
 const curves = {
     "Bootstrap": {
         a: ["17,408 values", '[data-size="17408"] table'],
         b: ["272 values", '[data-size="272"] table'],
-        note: "Both runs return 200 means. With 272 values per sample, each call spends a larger fraction of its time evaluating R code and tracking shared values. Larger samples spend more time drawing numbers."
+        note: `Both runs return 200 means. In a separate five-worker profile, starting and finishing the map took ${profile.small} of the time for 272 values and ${profile.large} for 17,408. Larger samples spend more time drawing numbers.`
     },
     "Estimate π": {
         a: ["One map", "#pi-map table"],
         b: ["60 futures", "#pi-futures table"],
-        note: "Both runs draw the same three million points. A map shares setup across calls. Each future has its own result and notification, and workers can need the session while it’s submitting other jobs."
+        note: `Both runs draw three million points. A map shares setup across calls. The session stays busy submitting and collecting separate futures. We counted a median of ${profile.visits} requests to the session for 60 futures and zero for the map at five threads.`
     },
     "R loops": {
         a: ["Lookup", "#speedup", 2],

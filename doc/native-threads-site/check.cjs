@@ -64,7 +64,7 @@ async function main() {
             const csv = await readFile(path.join(__dirname, "../../tests/native-thread/evidence/examples", file), "utf8");
             const [names, ...rows] = csv.trim().replaceAll('"', '').split("\n");
             const keys = names.split(",");
-            return rows.map(line => Object.fromEntries(line.split(",").map((v, i) => [keys[i], keys[i] === "method" ? v : Number(v)])));
+            return rows.map(line => Object.fromEntries(line.split(",").map((v, i) => [keys[i], ["method", "name", "mode"].includes(keys[i]) ? v : Number(v)])));
         };
         const results = (await Promise.all([1,2,3].map(i => samples("run" + i + ".csv")))).flat();
         const median = (n, field) => {
@@ -113,6 +113,17 @@ async function main() {
             const ref = median(0, field === "pi_futures" ? "pi_map" : field);
             return (ref / median(Number(n), field)).toFixed(2) + "×";
         });
+        const phases = await samples("phases.csv");
+        const jobs = await samples("cost.csv");
+        const middle = values => {
+            assert.equal(values.length, 15);
+            return values.sort((a,b) => a-b)[7];
+        };
+        const outside = work => middle(phases.filter(o => o.name === work && o.threads === 5)
+            .map(o => 100 * (o.start + o.finish) / o.total)).toFixed(1) + "%";
+        const visits = middle(jobs.filter(o => o.name === "pi" && o.mode === "futures").map(o => o.session));
+        const explanation = page.getByRole("status", { name: "Scaling interpretation" });
+        assert.equal(await explanation.count(), 1);
         assert.equal(await button("Bootstrap").count(), 1);
         for (const [name, first, second] of [
             ["Estimate π", curve("pi_map"), curve("pi_futures")],
@@ -121,6 +132,10 @@ async function main() {
              curve("bootstrap")]
         ]) {
             await button(name).click();
+            const message = await explanation.innerText();
+            if (name === "Bootstrap")
+                assert.ok(message.includes(outside("bootstrap")) && message.includes(outside("larger")));
+            if (name === "Estimate π") assert.ok(message.includes(visits + " requests"));
             const chart = page.getByRole("img", { name: name + " speedup", exact: false });
             const description = await chart.getAttribute("aria-label");
             for (const line of [first, second]) {

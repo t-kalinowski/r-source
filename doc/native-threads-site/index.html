@@ -269,7 +269,8 @@ now      2    3    4    5</pre>
         <h2>Why isn’t speedup linear?</h2>
         <p>Start with the CPU. Five independent stock R processes doing the same work on separate cores each took 8–11% longer than one running alone. The reported clock dropped from 4.7 to 4.4 GHz.</p>
         <p>Each map also has to wake workers, keep borrowed objects alive and put the answers back in order.</p>
-        <p id="finding" aria-live="polite"></p>
+        <p id="finding" role="status" aria-label="Scaling interpretation"
+           data-small="@SMALL_OVERHEAD@" data-large="@LARGE_OVERHEAD@" data-visits="@FUTURE_VISITS@"></p>
         <a class="secondary" href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/@EXAMPLES@/README.md#why-isnt-speedup-linear">Read the profile</a>
       </div>
       <div>

@@ -75,6 +75,21 @@ page[page == "@BOOTSTRAP@"] <- paste(panels, collapse = "\n")
 files <- file.path(examples, sprintf("stock%d.csv", 1:3))
 stock <- do.call(rbind, lapply(files, read.csv))
 stopifnot(nrow(stock) == 15L, all(stock$threads == 0L))
+# The profile is a separate five-runner experiment on the same inputs.
+phases <- read.csv(file.path(examples, "phases.csv"))
+outside <- function(work) {
+    x <- subset(phases, name == work & threads == 5L)
+    stopifnot(nrow(x) == 15L)
+    sprintf("%.1f%%", with(x, median(100 * (start + finish) / total)))
+}
+cost <- read.csv(file.path(examples, "cost.csv"))
+jobs <- subset(cost, name == "pi" & mode == "futures")
+maps <- subset(cost, name == "pi" & mode == "map")
+stopifnot(nrow(jobs) == 15L, nrow(maps) == 15L, all(maps$session == 0L))
+page <- gsub("@SMALL_OVERHEAD@", outside("bootstrap"), page, fixed = TRUE)
+page <- gsub("@LARGE_OVERHEAD@", outside("larger"), page, fixed = TRUE)
+page <- gsub("@FUTURE_VISITS@", median(jobs$session), page, fixed = TRUE)
+
 fields <- c("loops", "lexical", "uneven", "tiny")
 performance <- function(id, caption, labels, values, format) {
     rows <- sprintf(paste0('<tr><th scope="row">%s</th>',
