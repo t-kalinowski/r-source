@@ -6027,11 +6027,12 @@ static R_INLINE SEXP getvar(SEXP symbol, SEXP rho,
     } while(0)
 #endif
 
-/* A nested body must pass its own worker instruction check in bcEval. */
+/* A worker promise can publish its frame while it is being evaluated.
+   forcePromise handles that transition back to the session. */
 #ifdef R_LIVE_HEAP
-# define INLINE_BC_FRAME 0
+# define INLINE_BC_PROMISE 0
 #else
-# define INLINE_BC_FRAME 1
+# define INLINE_BC_PROMISE 1
 #endif
 #define INLINE_GETVAR
 #ifdef INLINE_GETVAR
@@ -6054,7 +6055,7 @@ static R_INLINE SEXP getvar(SEXP symbol, SEXP rho,
 	    cell = GET_BINDING_CELL_CACHE(symbol, rho, vcache, sidx);	\
 	    /* A worker already checked the local cell. A miss needs	\
 	       ordinary lexical lookup, without another cache probe. */	\
-	    if (!INLINE_BC_FRAME && cell == R_NilValue) {		\
+	    if (!INLINE_BC_PROMISE && cell == R_NilValue) {		\
 		BCNPUSH(getvar(symbol, rho, FALSE, keepmiss, NULL, 0));	\
 		NEXT();							\
 	    }								\
@@ -6103,9 +6104,9 @@ static R_INLINE SEXP getvar(SEXP symbol, SEXP rho,
     }									\
     SEXP symbol = GETCONST(constants, sidx);				\
     /* Only an inline promise frame needs a preliminary lookup. */	\
-    SEXP value = INLINE_BC_FRAME ?					\
+    SEXP value = INLINE_BC_PROMISE ?					\
         findVarEX(symbol, rho, dd, vcache, sidx) : R_NilValue;		\
-    if (INLINE_BC_FRAME && ! keepmiss && TYPEOF(value) == PROMSXP &&	\
+    if (INLINE_BC_PROMISE && ! keepmiss && TYPEOF(value) == PROMSXP &&	\
 	! PRSEEN(value) && ! PROMISE_IS_EVALUATED(value) &&		\
 	TYPEOF(PRCODE(value)) == BCODESXP) {				\
 	START_BCFRAME_PROM(value);					\
@@ -7173,21 +7174,12 @@ static SEXP getLocTableElt(ptrdiff_t relpc, SEXP table, SEXP constants)
     return VECTOR_ELT(constants, cidx);
 }
 
-#if defined(R_LIVE_HEAP) && defined(THREADED_CODE)
-/* A worker's PC is inside its private translation. Offsets and source
-   locations must use that same stream, even in a saved context. */
-static SEXP live_code(SEXP);
-# define EXEC_BCCODE(body) BCODE_PTR(live_code(body))
-#else
-# define EXEC_BCCODE(body) BCCODE(body)
-#endif
-
 attribute_hidden ptrdiff_t R_BCRelPC(SEXP body, void *currentpc)
 {
     /* used to capture the pc offset from its codebase at the time a
        context is created */
     if (body && currentpc)
-	return *((BCODE **) currentpc) - EXEC_BCCODE(body);
+	return *((BCODE **) currentpc) - BCCODE(body);
     else
 	return -1;
 }
@@ -7212,7 +7204,7 @@ static SEXP R_findBCInterpreterLocation(RCNTXT *cptr, const char *iname)
     if (cptr && cptr->relpc > 0)
 	return getLocTableElt(cptr->relpc, ltable, constants);
 
-    BCODE *codebase = EXEC_BCCODE(body);
+    BCODE *codebase = BCCODE(body);
     ptrdiff_t relpc = (*((BCODE **)(cptr ? cptr->bcpc : R_BCpc))) - codebase;
 
     return getLocTableElt(relpc, ltable, constants);
@@ -7421,7 +7413,7 @@ static Rboolean live_instruction(int op)
     case ISCOMPLEX_OP: case ISCHARACTER_OP: case ISSYMBOL_OP:
     case ISOBJECT_OP: case ISNUMERIC_OP: case SWITCH_OP:
     /* CALL and CALLBUILTIN use PRIMFUN, which checks the actual target.
-       Closure calls enter applyClosure and validate each nested body. */
+       Each nested closure body must also pass this instruction check. */
     case GETFUN_OP: case GETGLOBFUN_OP: case GETBUILTIN_OP:
     case GETINTLBUILTIN_OP: case CHECKFUN_OP: case MAKECLOSURE_OP:
     case MAKEPROM_OP: case DOMISSING_OP: case SETTAG_OP: case DODOTS_OP:
@@ -7448,8 +7440,9 @@ static Rboolean live_instruction(int op)
 
 /* The two copies of bcEval_loop have different label addresses. Keep
    operands and offsets intact and share the original constant pool. */
-static SEXP translate_code(SEXP body)
+static SEXP translate_body(SEXP body)
 {
+    if (!R_BCVersionOK(body)) return R_NilValue;
     SEXP source = BCODE_CODE(body);
     int len = LENGTH(source);
     SEXP code = PROTECT(allocVector(INTSXP, len));
@@ -7460,22 +7453,36 @@ static SEXP translate_code(SEXP body)
         int op = R_live_opcode(pc[i].v);
         if (op < 0) R_live_fail("unknown session bytecode instruction");
         if (!live_instruction(op)) {
-            code = R_NilValue;
-            break;
+            UNPROTECT(1);
+            return R_NilValue;
         }
         pc[i].v = opinfo[op].addr;
         i += opinfo[op].argc + 1;
     }
-    UNPROTECT(1);
-    return code;
+    /* Keep the actual instruction stream with the frame. Saved PCs,
+       source locations and returns can then use ordinary R offsets.
+       Never install this body in a closure or a promise. */
+    SEXP result = PROTECT(CONS(code, BCODE_CONSTS(body)));
+    SET_TAG(result, BCODE_EXPR(body));
+    SET_TYPEOF(result, BCODESXP);
+    UNPROTECT(2);
+    return result;
 }
-
-static SEXP live_code(SEXP body)
-{
-    return R_live_translate(body, translate_code);
-}
-
 #endif
+
+static R_INLINE SEXP executable_body(SEXP body)
+{
+    if (R_disable_bytecode) return R_NilValue;
+#ifdef R_LIVE_HEAP
+# ifdef THREADED_CODE
+    return R_live_translate(body, translate_body);
+# else
+    return R_NilValue;
+# endif
+#else
+    return R_BCVersionOK(body) ? body : R_NilValue;
+#endif
+}
 
 struct bcEval_globals {
     R_bcstack_t *oldntop;
@@ -7554,7 +7561,7 @@ struct bcEval_locals {
 	pc = (loc)->pc;				\
     } while (0)
 
-#define RESTORE_BCEVAL_LOCALS(loc) LOAD_BCEVAL_LOCALS(loc, EXEC_BCCODE(body))
+#define RESTORE_BCEVAL_LOCALS(loc) LOAD_BCEVAL_LOCALS(loc, BCCODE(body))
 
 /* Loops that cannot have their SETJMPs optimized out are bracketed by
    STARTLOOPCNTXT and ENLOOPCNTXT instructions.  The STARTLOOPCNTXT
@@ -7679,6 +7686,9 @@ static R_INLINE struct vcache_info setup_vcache(SEXP body)
 static R_INLINE struct bcEval_locals
 bcode_setup_locals(SEXP body, SEXP rho, BCODE *base)
 {
+#ifdef R_LIVE_HEAP
+    ++R_live->job->bytecode;
+#endif
     struct bcEval_locals loc;
     loc.body = body;
     loc.rho = rho;
@@ -7691,7 +7701,7 @@ bcode_setup_locals(SEXP body, SEXP rho, BCODE *base)
 }
 
 static R_INLINE struct bcEval_locals
-setup_bcframe_call(SEXP call, SEXP fun, SEXP args, SEXP rho)
+setup_bcframe_call(SEXP call, SEXP fun, SEXP args, SEXP rho, SEXP body)
 {
     SEXP newrho = make_applyClosure_env(call, fun, args, rho, R_NilValue);
     PROTECT(newrho);
@@ -7702,16 +7712,15 @@ setup_bcframe_call(SEXP call, SEXP fun, SEXP args, SEXP rho)
     SET_BCFRAME_CALL(call);
     SET_BCFRAME_ARGS(args);
     R_Visible = TRUE;
-    SEXP body = BODY(fun);
-    return bcode_setup_locals(body, newrho, EXEC_BCCODE(body));
+    return bcode_setup_locals(body, newrho, BCCODE(body));
 }
 
-#define START_BCFRAME_CALL() do {				\
+#define START_BCFRAME_CALL(code) do {				\
 	BC_CHECK_SIGINT();					\
 	struct bcEval_locals locals =				\
-	    setup_bcframe_call(call, fun, args, rho);		\
+	    setup_bcframe_call(call, fun, args, rho, code);	\
 	SAVE_BCEVAL_LOCALS(BCFRAME_LOCALS());			\
-	RESTORE_BCEVAL_LOCALS(&locals);				\
+	LOAD_BCEVAL_LOCALS(&locals, locals.pc - 1);		\
     } while (0)
 
 static R_INLINE void finish_inline_closure_call(void)
@@ -7768,7 +7777,7 @@ static R_INLINE struct bcEval_locals setup_bcframe_prom(SEXP prom)
     PUSH_PENDING_PROMISE(prom, BCFRAME_PRSTACK());
     R_Visible = TRUE;
     SEXP body = PRCODE(prom);
-    return bcode_setup_locals(body, PRENV(prom), EXEC_BCCODE(body));
+    return bcode_setup_locals(body, PRENV(prom), BCCODE(body));
 }
 
 #define START_BCFRAME_PROM(prom) do {				\
@@ -7796,31 +7805,28 @@ static R_INLINE void finish_force_promise(void)
 	NEXT();							\
     } while (0)
 
-#define INLINE_CLOSURE_CALL_OK(fun)				\
-    (INLINE_BC_FRAME && !R_disable_bytecode && TYPEOF(BODY(fun)) == BCODESXP && \
-     R_BCVersionOK(BODY(fun)) && ! RDEBUG(fun) &&		\
-     ! RSTEP(fun) && ! RDEBUG(rho) &&				\
-     R_GlobalContext->callflag != CTXT_GENERIC)
+static R_INLINE SEXP inline_closure_body(SEXP fun, SEXP rho)
+{
+    SEXP body = BODY(fun);
+    if (TYPEOF(body) != BCODESXP || RDEBUG(fun) || RSTEP(fun) ||
+        RDEBUG(rho) || R_GlobalContext->callflag == CTXT_GENERIC)
+        return R_NilValue;
+    return executable_body(body);
+}
 
 static SEXP bcEval_loop(struct bcEval_locals *);
 
 static SEXP bcEval(SEXP body, SEXP rho)
 {
-  /* check version and allow bytecode to be disabled for testing */
-  if (R_disable_bytecode || ! R_BCVersionOK(body))
+#ifdef R_LIVE_HEAP
+  if (R_LIVE_FOREIGN(rho))
       return eval(bytecodeExpr(body), rho);
-#if defined(R_LIVE_HEAP) && defined(THREADED_CODE)
-  SEXP code = R_LIVE_FOREIGN(rho) ? R_NilValue : live_code(body);
+#endif
+  SEXP code = executable_body(body);
   if (code == R_NilValue)
       return eval(bytecodeExpr(body), rho);
-  BCODE *base = BCODE_PTR(code);
-  ++R_live->job->bytecode;
-#else
-# ifdef R_LIVE_HEAP
-  return eval(bytecodeExpr(body), rho);
-# endif
+  body = code;
   BCODE *base = BCCODE(body);
-#endif
 
   struct bcEval_globals globals;
   save_bcEval_globals(&globals);
@@ -8419,8 +8425,9 @@ static SEXP bcEval_loop(struct bcEval_locals *ploc)
 	  break;
 	case CLOSXP:
 	  args = CLOSURE_CALL_FRAME_ARGS();
-	  if (INLINE_CLOSURE_CALL_OK(fun)) {
-	      START_BCFRAME_CALL();
+	  SEXP callbody = inline_closure_body(fun, rho);
+	  if (callbody != R_NilValue) {
+	      START_BCFRAME_CALL(callbody);
 	      volatile SEXP vbody = body; // keep gcc -Wclobbered happy
 	      if (SETJMP(BCFRAME_CNTXT()->cjmpbuf)) {
 		  RCNTXT *pcntxt = BCFRAME_CNTXT();
