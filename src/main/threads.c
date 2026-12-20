@@ -591,12 +591,17 @@ attribute_hidden double R_live_time(void)
     return t.tv_sec + t.tv_nsec * 1e-9;
 }
 
+static R_INLINE int pause_requested(RTWorker *worker)
+{
+    return atomic_load_explicit(&live_paused, memory_order_relaxed) ||
+        (worker->reading && !atomic_load_explicit(&session_waiting, memory_order_relaxed));
+}
+
 static R_INLINE void checkpoint(RLiveJob *job)
 {
     RTTask *task = job->task;
     RTWorker *worker = task->worker;
-    if (atomic_load_explicit(&live_paused, memory_order_relaxed) ||
-        (worker->reading && !atomic_load_explicit(&session_waiting, memory_order_relaxed))) {
+    if (pause_requested(worker)) {
         pthread_mutex_lock(&pool_mutex);
         end_lookups_locked(worker);
         if (live_paused) park_locked(job, 0);
@@ -636,12 +641,12 @@ static void session_request(RLiveJob *job)
     pthread_mutex_unlock(&pool_mutex);
 }
 
-attribute_hidden void R_live_request(RLiveJob *job)
+static void dispatch_request(RLiveJob *job, int read_attempted)
 {
     RTWorker *worker = job->task->worker;
     /* Only futures expose per-job durations. Maps report counts. */
     double start = job->map ? 0 : R_live_time();
-    if (!worker->reading || !R_live_try_read(job, &worker->unmarked))
+    if (read_attempted || !worker->reading || !R_live_try_read(job, &worker->unmarked))
         session_request(job);
     ++job->requests;
     if (!job->map) {
@@ -652,16 +657,34 @@ attribute_hidden void R_live_request(RLiveJob *job)
     checkpoint(job);
 }
 
+attribute_hidden void R_live_request(RLiveJob *job)
+{
+    dispatch_request(job, 0);
+}
+
 /* Each evaluation resolves the shared name anew. The session keeps
    earlier results alive independently of the binding. */
 attribute_hidden SEXP R_live_lookup(SEXP env, SEXP symbol, RLiveLookup mode)
 {
     RLiveJob *job = R_live->job;
+    RTWorker *worker = job->task->worker;
+    /* A map can finish an ordinary read without constructing a request.
+       Poll before the read. While we hold permission, the session cannot
+       collect the result or change the binding before we return. */
+    int direct = mode <= LIVE_FUNCTION && job->map && worker->reading &&
+        !pause_requested(worker) && !atomic_load(&job->task->cancel);
+    if (direct) {
+        SEXP value = R_live_read_binding(job, env, symbol, mode, &worker->unmarked);
+        if (value) {
+            ++job->requests;
+            return value;
+        }
+    }
     job->env = env;
     job->symbol = symbol;
     job->mode = mode;
     job->failure = NULL;
-    R_live_request(job);
+    dispatch_request(job, direct);
     if (job->failure && !isSymbol(symbol))
         R_live_api.fail("%s", job->failure);
     if (job->failure)
