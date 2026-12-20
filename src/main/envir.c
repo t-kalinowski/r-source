@@ -411,17 +411,27 @@ static Rboolean R_HashExists(int hashcode, SEXP symbol, SEXP table)
 
 */
 
-static SEXP R_HashGetLoc(int hashcode, SEXP symbol, SEXP table)
+static R_INLINE SEXP R_HashGetLoc(int hashcode, SEXP symbol, SEXP table)
 {
-    SEXP chain;
-
-    /* Grab the chain from the hashtable */
-    chain = VECTOR_ELT(table, hashcode);
-    /* Retrieve the value from the chain */
+    SEXP chain = HASHCHAIN(table, hashcode);
     for (; !ISNULL(chain); chain = CDR(chain))
 	if (TAG(chain) == symbol) return chain;
-    /* If not found */
     return R_NilValue;
+}
+
+/* Search an ordinary frame after excluding base and user databases.
+   As in R_HashGet, the hash table is always an internal vector. */
+static R_INLINE SEXP frame_binding(SEXP env, SEXP symbol)
+{
+    SEXP table = HASHTAB(env);
+    if (table != R_NilValue) {
+	int hash = R_symbolHash(PRINTNAME(symbol)) % HASHSIZE(table);
+	return R_HashGetLoc(hash, symbol, table);
+    }
+    SEXP cell = FRAME(env);
+    while (cell != R_NilValue && TAG(cell) != symbol)
+	cell = CDR(cell);
+    return cell;
 }
 
 
@@ -999,10 +1009,12 @@ static R_INLINE SEXP read_binding(SEXP env, SEXP symbol)
 {
     if (OBJECT(env) || (env == R_GlobalEnv && symbol == R_SeedsSymbol))
         return NULL;
-    SEXP cell = R_findVarLocInFrame(env, symbol).cell;
-    if (!cell) return R_UnboundValue;
+    if (env == R_BaseEnv || env == R_BaseNamespace)
+        return IS_ACTIVE_BINDING(symbol) ? NULL : SYMVALUE(symbol);
+    SEXP cell = frame_binding(env, symbol);
+    if (cell == R_NilValue) return R_UnboundValue;
     if (IS_ACTIVE_BINDING(cell) || BNDCELL_TAG(cell)) return NULL;
-    return TYPEOF(cell) == SYMSXP ? SYMVALUE(cell) : CAR0(cell);
+    return CAR0(cell);
 }
 
 static SEXP method_argument(RLiveJob *job, SEXP frame, const char *key)
@@ -1612,9 +1624,6 @@ attribute_hidden void unbindVar(SEXP symbol, SEXP rho)
 
 static SEXP findVarLocInFrame(SEXP rho, SEXP symbol, Rboolean *canCache)
 {
-    int hashcode;
-    SEXP frame, c;
-
     require_local_frame(rho);
     if (rho == R_BaseEnv || rho == R_BaseNamespace)
 	return (SYMVALUE(symbol) == R_UnboundValue) ? R_NilValue : symbol;
@@ -1648,18 +1657,7 @@ static SEXP findVarLocInFrame(SEXP rho, SEXP symbol, Rboolean *canCache)
 	return(tmp);
     }
 
-    if (HASHTAB(rho) == R_NilValue) {
-	frame = FRAME(rho);
-	while (frame != R_NilValue && TAG(frame) != symbol)
-	    frame = CDR(frame);
-	return frame;
-    }
-    else {
-	c = PRINTNAME(symbol);
-	hashcode = R_symbolHash(c) % HASHSIZE(HASHTAB(rho));
-	/* Will return 'R_NilValue' if not found */
-	return R_HashGetLoc(hashcode, symbol, HASHTAB(rho));
-    }
+    return frame_binding(rho, symbol);
 }
 
 
