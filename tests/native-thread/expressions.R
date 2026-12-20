@@ -1,5 +1,4 @@
-# Run with the experimental R build; no contributed packages are required.
-options(threads = 2L)
+options(threads = 2L, warn = 2)
 pass <- function(x) cat("PASS:", x, "\n")
 
 y <- 10
@@ -30,17 +29,17 @@ g <- function(f) f(5)
 stopifnot(identical(wait(background(g(1))), 8))
 pass("function lookup skips data bindings and nonfunction formals")
 
-lazy <- function(x) background(x + 1)
+lazy <- function(x) background(function(y) y + 1, x)
 stopifnot(identical(wait(lazy(40)), 41))
 x <- numeric(10000)
 x[] <- seq_along(x)
-snapshot <- x
-pending <- background(x)
+original <- x
+pending <- background(identity, x)
 x[1] <- 999
-stopifnot(identical(wait(pending), snapshot), identical(x[1], 999))
+stopifnot(identical(wait(pending), original), identical(x[1], 999))
 z <- list(a = matrix(as.numeric(1:12), 3), b = c("hello", NA_character_))
 stopifnot(identical(wait(background(z)), z))
-pass("unforced promise, shared input copy-on-modify, matrix and string metadata")
+pass("explicit argument, shared input copy-on-modify, matrix and string metadata")
 
 ee <- new.env(parent = baseenv())
 ee$x <- 1
@@ -51,9 +50,8 @@ stopifnot(identical(wait(background(list(
     attr(ee, "label"), identical(attr(ee, "self"), ee),
     identical(ee$self, ee)
 ))), list("tag", TRUE, TRUE)))
-bad <- background(ee$x <- 9)
-stopifnot(inherits(try(wait(bad), silent = TRUE), "try-error"),
-          identical(ee$x, 1))
+update <- background(ee$x <- 9)
+stopifnot(identical(wait(update), 9), identical(ee$x, 9))
 out <- wait(background({
     u <- new.env(parent = emptyenv())
     u$n <- 1
@@ -72,7 +70,7 @@ stateful <- wait(background({
     }
 }))
 stopifnot(identical(stateful(), 1), identical(stateful(), 2))
-pass("environment attributes, aliases, cycles, locks and mutable returned state")
+pass("environment attributes, aliases, cycles and mutable returned state")
 
 ff <- eval(parse(text = paste(
     "function(n) { s <- 0;",
@@ -81,18 +79,15 @@ ff <- eval(parse(text = paste(
 fp <- compiler::cmpfun(ff)
 stopifnot(identical(wait(background(fp(1000))), fp(1000)))
 fc <- wait(background({ fp }))
-stopifnot(identical(typeof(.Internal(bodyCode(fc))), "bytecode"),
-          identical(fc(1000), fp(1000)))
-pass("compiled body transfer, receiver opcode encoding and compiler source metadata")
+stopifnot(identical(fc, fp), identical(fc(1000), fp(1000)))
+pass("compiled function and compiler source metadata")
 
-cx <- structure(1, class = "unsupported_test_class")
-stopifnot(inherits(try(background(cx), silent = TRUE), "try-error"))
-err <- try(background(.GlobalEnv$y), silent = TRUE)
-stopifnot(inherits(err, "try-error"), grepl("lexical", as.character(err)))
-stopifnot(identical(wait(background(quote(.GlobalEnv))), as.name(".GlobalEnv")))
-err <- try(wait(background(globalenv())), silent = TRUE)
-stopifnot(inherits(err, "try-error"), grepl("globalenv", as.character(err)))
-pass("class and dynamic global scope restrictions; quoted names remain data")
+cx <- structure(1, class = "application_class")
+stopifnot(identical(wait(background(cx)), cx),
+          identical(wait(background(.GlobalEnv$y)), y),
+          identical(wait(background(quote(.GlobalEnv))), as.name(".GlobalEnv")),
+          identical(wait(background(globalenv())), globalenv()))
+pass("class and global scope identity")
 
 for (iteration in seq_len(4)) {
     pending <- background({
@@ -109,4 +104,4 @@ for (iteration in seq_len(4)) {
     gc()
 }
 pass("repeated independent worker GC and transferred result lifetime")
-cat("All bridge semantics checks passed.\n")
+cat("All expression checks passed.\n")

@@ -1,10 +1,10 @@
 # Load existing package binaries unchanged. Exercise the same public
-# operations on stock R and while a detached worker is evaluating R code.
+# operations on stock R and while a worker is evaluating R code.
 options(warn = 2)
 concurrent <- identical(commandArgs(trailingOnly = TRUE), "concurrent")
 if (concurrent) {
-    options(threads = 2L, threads.direct = FALSE)
-    busy <- background(repeat {}, shared = FALSE)
+    options(threads = 2L)
+    busy <- background(repeat {})
     while (thread_status(busy) == "queued") {}
 }
 
@@ -34,14 +34,15 @@ stopifnot(identical(sums$total, c(900L, 930L)))
 
 if (concurrent) {
     stopifnot(thread_status(busy) == "running")
-    # A native reference write changes both aliases on the caller.
-    # The submitted column keeps its value from before that write.
+    # data.table changes its column by reference. A worker reading that
+    # column after the change sees the same storage as the caller.
     dt <- data.table::data.table(n = rep(3, 100000L))
     numbers <- dt$n
-    frozen <- background(numbers)
+    ready <- FALSE
+    reader <- background({ while (!ready) {}; numbers[[1L]] })
     data.table::set(dt, i = 1L, j = "n", value = 99)
-    stopifnot(thread_info(frozen)[["input_shared_bytes"]] == 8 * length(numbers),
-              dt$n[1L] == 99, numbers[1L] == 99, wait(frozen)[1L] == 3, cancel(busy))
+    ready <- TRUE
+    stopifnot(dt$n[1L] == 99, numbers[1L] == 99, wait(reader) == 99, cancel(busy))
     problem <- tryCatch(wait(busy), error = identity)
     stopifnot(inherits(problem, "thread_cancelled"),
               identical(wait(background(stats::coef(stats::lm(y ~ x, df)))),
