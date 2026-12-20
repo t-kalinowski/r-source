@@ -97,8 +97,7 @@ it would on an otherwise idle CPU.
 All 119 checks in `tests/native-thread/run.sh` passed in the build with
 both thresholds changed on this Linux x86-64 host.
 
-The evidence points to memory reuse as a practical way to improve these
-examples. We could not separate cache misses from bandwidth or other
-memory effects on this host. Large retained results or a different CPU
-may favor different collection thresholds. These experiments left the
-branch's runtime unchanged.
+The [longer runs](sustained.md#do-the-smaller-heaps-still-help) found
+a smaller benefit for π and no benefit at 20,000 resamples. We could
+not separate cache misses from bandwidth or other memory effects on
+this host. These experiments left the branch's runtime unchanged.

@@ -4,6 +4,11 @@ On the longer examples, the five workers used **4.86 to 4.95 cores** on
 average. Most of the gap from 5× came from each worker needing more CPU
 time for its share. The session was usually asleep.
 
+In [longer runs](sustained.md) with over 400 ms of serial work,
+five workers kept 4.95 to 4.99 cores busy. Those runs also measured
+one actual worker, to separate scaling from the difference between
+evaluating R code in the session and on a worker.
+
 Changing when workers [collect temporary objects](heaps.md) improved
 the π simulation and the bootstrap with 2,000 resamples in a separate
 build. The measurements below use the original collection thresholds.
