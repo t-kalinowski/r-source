@@ -5,7 +5,7 @@ future or continuation its own stream. A call to `set.seed()` inside that
 computation affects only its own draws. Reserve the streams at submission
 so the choice of stream is independent of worker count and execution order.
 
-The [current implementation](native-threads.md#captured-and-private-state)
+The [current implementation](native-threads.md#random-numbers)
 still requires an explicit seed in a worker. The next examples describe
 the proposal.
 
@@ -26,7 +26,7 @@ stopifnot(identical(bootstrap(1L), bootstrap(8L)))
 
 Give each call of `FUN` its own stream, identified by **position in X**.
 Two copies of the same input get different streams. The worker number,
-batch boundaries, work stealing and the number of draws made by previous
+the order of claims and the number of draws made by previous
 elements have no bearing on the result. A user can debug with one worker
 and then turn the parallelism back up. Ordinary `lapply()` keeps its
 single sequential stream and will generally give different numbers.
@@ -128,8 +128,8 @@ replay <- function(seeds, x) {
 These rules cover draws made **by the computation**. An argument evaluated
 in the session still uses the session RNG. Put the draw in `FUN` if it
 should happen once per element. For example, passing `x = runif(1)` in
-`...` can force a single shared promise. A snapshot can instead have a
-promise per batch. Precompute shared inputs in the session. Code that
+`...` can force a single shared promise. Precompute shared inputs in
+the session. Code that
 depends on a race over shared data or submits new work in completion order
 can still vary across runs.
 
@@ -149,8 +149,7 @@ Before the scheduler change a job could share a stream across map elements. With
 I called `set.seed()` only at position one and tried to sample at every
 position. At two workers the first four calls could draw. At four workers
 the first two could draw. At eight workers only the first could draw.
-Both direct and snapshot evaluation showed this behavior. Workers now
-discard the stream after each invocation of `FUN`. Running that experiment
+Workers now discard the stream after each invocation of `FUN`. Running that experiment
 now requires a seed at every position. The width-one path still uses the
 session for all 32.
 
@@ -200,12 +199,11 @@ common. Checking only the first value of each job would miss this.
    for position two, and so on. Jump from the saved start each time,
    independently of the actual number of draws. Factor the existing jump
    arithmetic out of [parallel](../src/library/parallel/src/rngstream.c)
-   for reuse in base. Compute batch starts by jump powers and advance
-   locally, or compute the state from the index on first use. Avoid a
-   list of seeds for every input and skip generator initialization in
+   for reuse in base. Compute the state from the index on first use.
+   Avoid a list of seeds for every input and skip generator initialization in
    elements that never draw.
-4. Make each direct and snapshot call, including a continuation, enter and
-   leave its own RNG context. Do the same around each width-one map element,
+4. Give each invocation, including a continuation, its own RNG
+   context. Do the same around each width-one map element,
    with cleanup on nonlocal exit. The session's generator, cached normal
    variate and distribution caches must be protected. Keep ordinary
    `lapply()` and the installed C API unchanged. In supported native calls,

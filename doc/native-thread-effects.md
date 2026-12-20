@@ -1,6 +1,6 @@
 # Native calls and shared state
 
-Direct workers can evaluate R in parallel because the session owns shared
+Workers can evaluate R in parallel because the session owns shared
 bindings and each job owns its evaluation state and allocations. R's
 copy-on-modify rules let a worker keep using an ordinary vector after the
 session changes its binding. Environments have reference semantics. A
@@ -34,7 +34,7 @@ the session even if all the user's code does is read.
 
 ## Writing a shared binding
 
-A direct worker can assign to a binding in an ordinary environment,
+A worker can assign to a binding in an ordinary environment,
 including `.GlobalEnv`. The right-hand side can be any R value the
 worker can produce. For example, publish a list and a closure.
 
@@ -83,14 +83,14 @@ while (length(jobs)) {
 ## Session options
 
 `getOption()`, `options()` and `Rf_GetOption1` read the session's
-options. A direct worker can change them with `options()`. As with a
+options. A worker can change them with `options()`. As with a
 binding, the change can be visible before `wait()` and survives a later
 error. Save and restore a setting in the caller when several jobs
 should share it.
 
 For example, to suppress warnings from a single expression, use
 `suppressWarnings()` around that expression. Setting `warn = -1` would
-affect every direct worker and the session.
+affect every worker and the session.
 
 ## Calling native code
 
