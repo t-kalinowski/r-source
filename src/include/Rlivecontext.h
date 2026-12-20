@@ -205,7 +205,20 @@ attribute_hidden void R_live_resume(void);
 attribute_hidden void R_live_request(RLiveJob *);
 attribute_hidden void R_live_vfail(const char *, va_list) __attribute__((noreturn));
 attribute_hidden SEXP R_live_lookup(SEXP, SEXP, RLiveLookup);
-attribute_hidden SEXP R_live_translate(SEXP, SEXP (*)(SEXP));
+#ifdef R_LIVE_HEAP
+attribute_hidden SEXP R_live_new_translation(SEXP, SEXP (*)(SEXP));
+static R_INLINE SEXP R_live_translate(SEXP key, SEXP (*translate)(SEXP))
+{
+    SEXP entries = R_live->translations;
+    if (entries != R_NilValue) {
+        size_t n = STDVEC_LENGTH(entries) / 2;
+        SEXP *table = STDVEC_DATAPTR(entries);
+        size_t i = R_live_slot(table, n, key, R_NilValue);
+        if (table[i] == key) return table[n + i];
+    }
+    return R_live_new_translation(key, translate);
+}
+#endif
 attribute_hidden SEXP R_live_string_state(SEXP);
 attribute_hidden SEXP R_live_string_elt(SEXP, R_xlen_t);
 attribute_hidden SEXP R_live_intern(const char *, int, cetype_t);

@@ -191,18 +191,11 @@ static void add_translation(RLiveInterpreter *c, SEXP key, SEXP value)
     SET_TRUELENGTH(table, used + 1);
 }
 
-attribute_hidden SEXP R_live_translate(SEXP key, SEXP (*translate)(SEXP))
+attribute_hidden SEXP R_live_new_translation(SEXP key, SEXP (*translate)(SEXP))
 {
-    RLiveInterpreter *c = R_live;
-    if (c->translations != R_NilValue) {
-        size_t n = STDVEC_LENGTH(c->translations) / 2;
-        SEXP *table = STDVEC_DATAPTR(c->translations);
-        size_t i = R_live_slot(table, n, key, R_NilValue);
-        if (table[i] == key) return table[n + i];
-    }
     PROTECT(key);
     SEXP value = PROTECT(translate(key));
-    add_translation(c, key, value);
+    add_translation(R_live, key, value);
     UNPROTECT(2);
     return value;
 }
