@@ -245,8 +245,9 @@ A collection inside a native call counts towards that call once.
 while the worker is suspended in \code{wait} or \code{wait_any}. \code{lookups}
 counts requests to resolve bindings in session environments. Local reads
 require no such request. \code{peak_roots} counts the most
-distinct session objects lent to a job
-between session collections, excluding the initial call. \code{collections}
+distinct session objects lent to a job between session collections,
+excluding the initial call and permanently rooted environments.
+\code{collections}
 counts private garbage collections, excluding the final scan for surviving
 objects. \code{bytecode} counts entries into the worker bytecode evaluator.
 \code{native_calls} counts direct native calls authorized by the session.

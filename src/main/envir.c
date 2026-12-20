@@ -1123,7 +1123,10 @@ static bool needs_mark(SEXP x)
    changes to the session before it can modify any of these objects. */
 static int record_root(RLiveJob *job, SEXP x, RLiveJob **unmarked)
 {
-    if (x == R_NilValue) return 1;
+    /* These environments already have permanent roots in the session.
+       Their bindings still need ordinary reads and lifetime tracking. */
+    if (x == R_NilValue || x == R_GlobalEnv || x == R_BaseEnv ||
+        x == R_BaseNamespace || x == R_EmptyEnv) return 1;
     SEXP *table = job->borrowed;
     size_t n = job->slots;
     size_t i = n ? borrow_slot(table, n, x) : 0;

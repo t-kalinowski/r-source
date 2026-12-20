@@ -14,6 +14,8 @@ stopifnot(!resolved(argument), !resolved(lexical))
 x <- 2
 invisible(gc())
 stopifnot(cancel(block), identical(wait(argument), 2), identical(wait(lexical), 2))
+# Only the value of x needs a root. The session always owns .GlobalEnv.
+stopifnot(thread_info(lexical)[["peak_roots"]] == 1L)
 
 # Bindings in a closure are looked up only on the branch taken.
 forced <- FALSE
