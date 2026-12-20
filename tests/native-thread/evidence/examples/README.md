@@ -202,6 +202,13 @@ inside the timing variation. For 20,000 increments the difference was
 the counter with the work assignment held fixed. A different scheduler
 could also change the balance of work between cores.
 
+**Would keeping the next input ready help?** We compared the counter
+with [three alternative schedules](dispatch.md), including a slot that
+an idle worker can take from a busy one. The five-worker bootstrap took
+1.079 ms with the counter and 1.082 ms with the session filling slots.
+Keeping workers awake briefly helped bursts of small maps at a cost in
+CPU time.
+
 ## What changed
 
 All workers take one input at a time from the same cursor. The uneven
