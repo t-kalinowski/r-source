@@ -30,6 +30,11 @@ see the [longer loops in the guide](../2026-12-20-bd8c3c0f12/README.md).
 
 ## Why isn't speedup linear?
 
+On the longer examples, five workers used 4.86–4.95 cores on average.
+The [five-worker breakdown](long-maps/README.md) measures how much
+time each worker spent on CPU, then replays the same assignments on
+one core and five to see what changed.
+
 **A busy core runs more slowly.** In a [stock R control](cores.R) each
 process timed the entire workload locally, with its inputs already
 present. One process ran alone, then five ran concurrently on five
