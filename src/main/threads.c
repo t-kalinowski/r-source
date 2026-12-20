@@ -49,8 +49,6 @@ attribute_hidden int R_thread_width(void)
 #include <sys/eventfd.h>
 #include <R_ext/eventloop.h>
 
-#define RT_ERROR_SIZE 4096
-
 static void drop_map(RLiveMap *map)
 {
     if (map && !--map->refs) free(map);
@@ -97,7 +95,7 @@ struct RTWorker {
     unsigned long started;
     RTTask *waiting_for;
     RLiveJob *waiter; /* parked for a producer or a map argument */
-    char error[RT_ERROR_SIZE];
+    RLiveStacks *stacks;
 };
 
 /* Pool state transitions are under pool_mutex. Cancellation is atomic. */
@@ -798,8 +796,8 @@ static void *worker_main(void *data)
         ++live_readers;
         if (session_waiting) start_lookups_locked(worker);
         pthread_mutex_unlock(&pool_mutex);
-        int ok = R_live_execute(&task->job, worker->error, sizeof(worker->error));
-        if (!ok) task->error = strdup(worker->error);
+        int ok = R_live_execute(&task->job, worker->stacks);
+        if (!ok) task->error = strdup(worker->stacks->error);
         pthread_mutex_lock(&pool_mutex);
         end_lookups_locked(worker);
         --live_readers;
@@ -818,6 +816,7 @@ static void *worker_main(void *data)
         pthread_mutex_lock(&pool_mutex);
     }
     pthread_mutex_unlock(&pool_mutex);
+    free(worker->stacks);
     return NULL;
 }
 
@@ -842,11 +841,19 @@ static void grow_pool(int count)
     for (; worker_count < count; ++worker_count) {
         RTWorker *worker = &workers[worker_count];
         worker->index = worker_count;
+        worker->stacks = malloc(sizeof(*worker->stacks));
+        if (!worker->stacks) {
+            status = ENOMEM;
+            break;
+        }
+        worker->stacks->start = 0;
         status = pthread_cond_init(&worker->wake, NULL);
-        if (status) break;
-        status = pthread_create(&worker->thread, &attr, worker_main, worker);
+        if (!status) {
+            status = pthread_create(&worker->thread, &attr, worker_main, worker);
+            if (status) pthread_cond_destroy(&worker->wake);
+        }
         if (status) {
-            pthread_cond_destroy(&worker->wake);
+            free(worker->stacks);
             break;
         }
     }

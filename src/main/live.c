@@ -422,7 +422,7 @@ static SEXP thread_condition(RLiveJob *job, SEXP error)
     return cond;
 }
 
-static void run_call(RLiveJob *job)
+static void run_call(RLiveJob *job, RLiveStacks *stacks)
 {
     RLiveContext *c = R_live->context;
     RCNTXT top = {0};
@@ -434,21 +434,23 @@ static void run_call(RLiveJob *job)
     c->limit = c->keep = job->expressions;
     c->gc_enabled = 1;
     c->visible = TRUE;
-    pthread_attr_t attr;
-    void *stack;
-    size_t size;
-    if (pthread_getattr_np(pthread_self(), &attr))
-        R_live_fail("cannot inspect worker stack");
-    int error_code = pthread_attr_getstack(&attr, &stack, &size);
-    pthread_attr_destroy(&attr);
-    if (error_code) R_live_fail("cannot locate worker stack");
-    c->start = (uintptr_t)stack + size;
-    c->cstack = size - size / 10;
+    if (!stacks->start) {
+        pthread_attr_t attr;
+        void *stack;
+        size_t size;
+        if (pthread_getattr_np(pthread_self(), &attr))
+            R_live_fail("cannot inspect worker stack");
+        int error_code = pthread_attr_getstack(&attr, &stack, &size);
+        pthread_attr_destroy(&attr);
+        if (error_code) R_live_fail("cannot locate worker stack");
+        stacks->start = (uintptr_t)stack + size;
+        stacks->limit = size - size / 10;
+    }
+    c->start = stacks->start;
+    c->cstack = stacks->limit;
     R_live->stack_size = R_PPSSIZE;
-    R_live->stack = malloc(R_PPSSIZE * sizeof(SEXP));
-    c->bcbase = malloc(R_BCNODESTACKSIZE * sizeof(R_bcstack_t));
-    if (!R_live->stack || !c->bcbase)
-        R_live_fail("cannot allocate worker evaluation stacks");
+    R_live->stack = stacks->protect;
+    c->bcbase = stacks->bytecode;
     c->bctop = c->bcprotect = c->bccommitted = c->bcbase;
     c->bcend = c->bcbase + R_BCNODESTACKSIZE;
     R_live->heap = job->heap = R_live_create_heap();
@@ -520,12 +522,12 @@ static SEXP invoke_call(RLiveJob *job)
     return value;
 }
 
-static void evaluate_job(RLiveJob *job)
+static void evaluate_job(RLiveJob *job, RLiveStacks *stacks)
 {
-    if (!setjmp(R_live->escape)) run_call(job);
+    if (!setjmp(R_live->escape)) run_call(job, stacks);
 }
 
-attribute_hidden int R_live_execute(RLiveJob *job, char *message, size_t capacity)
+attribute_hidden int R_live_execute(RLiveJob *job, RLiveStacks *stacks)
 {
     R_PrintData printing = {0};
     struct RLiveBuffers buffers = {
@@ -536,9 +538,9 @@ attribute_hidden int R_live_execute(RLiveJob *job, char *message, size_t capacit
                          .buffers = &buffers };
     RLiveInterpreter interpreter = { .job = job, .context = &ctx };
     job->interpreter = R_live = &interpreter;
-    job->message = message;
-    job->capacity = capacity;
-    evaluate_job(job);
+    job->message = stacks->error;
+    job->capacity = sizeof(stacks->error);
+    evaluate_job(job, stacks);
     R_FreeStringBuffer(&buffers.bind);
     R_FreeStringBuffer(&buffers.paste);
     R_FreeStringBuffer(&buffers.character);
@@ -546,8 +548,6 @@ attribute_hidden int R_live_execute(RLiveJob *job, char *message, size_t capacit
     R_live_free_encoder();
     invalidate_cached_recodings();
     job->interpreter = NULL;
-    free(R_live->stack);
-    free(R_live->context->bcbase);
     R_live = NULL;
     return job->result != NULL && !job->failed;
 }
