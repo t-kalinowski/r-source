@@ -9,7 +9,7 @@ stopifnot(package %in% names(probes), getRversion() == "4.6.2",
 setwd(tempdir())
 Sys.setenv(HOME = getwd())
 set.seed(42)
-options(threads = 2L, threads.direct = TRUE)
+options(threads = 2L)
 probe <- as.function(list(probes[[package]]), envir = .GlobalEnv)
 
 start_job <- function() {
