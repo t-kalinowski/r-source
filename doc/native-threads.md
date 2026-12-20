@@ -748,9 +748,13 @@ A nonblocking close-on-exec pipe signals shared requests, completed work
 and releases. For direct calls, watch `thread_event_fd()` in addition
 to any per-future or set descriptor and run `thread_poll()` on wakeup.
 The session must be able to service the worker before it finishes.
-It coalesces notifications when full and retries interrupted writes. R's ordinary
-input-handler loop drains the pipe; `thread_poll()` also services it. No busy
-polling is needed to detect completion.
+It coalesces notifications when full and retries interrupted writes. R's
+ordinary input loop drains the pipe. While the session is blocked in
+`select()` at the standard console or in `Sys.sleep()`, workers can
+read ordinary bindings without waking it. R finishes those reads before
+handling input or an interrupt. A future can still need the session to
+load a function or update a binding. A host with its own event loop can
+[let workers read while it waits](../tests/native-thread/integration/README.md).
 
 An event loop can use `thread_event_fd(future)` for independent subscriptions.
 The runtime allocates a Linux eventfd only on request. Registration and the

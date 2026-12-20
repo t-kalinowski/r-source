@@ -161,7 +161,7 @@ consumer needs it. Prior snapshot benchmarks say little about direct calls.
 
 Follow a direct call in the current implementation.
 
-1. [`submit_call`](src/main/threads.c#L1653) preserves a call and result
+1. [`submit_call`](src/main/threads.c#L1668) preserves a call and result
    box. [`run_call`](src/main/live.c#L431) passes supplied values as
    already evaluated promises to `applyClosure`. This also handles a
    symbol passed as data.
@@ -1567,7 +1567,15 @@ that want isolation. Never switch execution models on an error.
 
 ### The event loop has to service requests too
 
-A worker waiting for a name cannot signal completion. A host watching
+The standard console and `Sys.sleep()` can let workers read the tables
+while `select()` blocks. The read interval surrounds the temporary SIGINT
+handler. Both the normal return and the interrupt path close the interval
+before running R code. [The lifecycle test](tests/native-thread/lifecycle.R)
+holds a reader open, waits for a second job to complete and interrupts
+the sleeping session. After a rebinding and GC, the reader returns both
+the object it held and the one it finds on the next lookup.
+
+A worker waiting for a session operation cannot signal completion. A host watching
 only `thread_events()$fd` can therefore sleep forever. Integrate the
 session wakeup pipe (`thread_event_fd()` without a future) as well.
 On readability let the session run `thread_poll()`. Use the completion

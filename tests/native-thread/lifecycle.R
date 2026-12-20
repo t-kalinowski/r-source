@@ -104,6 +104,38 @@ if (scenario == "environment") {
     stopifnot(caught)
     cancel(future)
     expect_error(wait(future), "cancelled")
+} else if (scenario == "live_select") {
+    # Keep a reader running across the interrupt. The driver watches
+    # the other future's descriptor, so no delay determines readiness.
+    options(threads.direct = TRUE)
+    released <- FALSE
+    weight <- 2
+    read_twice <- function() {
+        saved <- weight
+        while (!released) {}
+        list(saved, weight)
+    }
+    reader <- background(read_twice)
+    while (!resolved(reader) && thread_info(reader)[["lookups"]] < 4) thread_poll()
+    stopifnot(!resolved(reader))
+    calculate <- function(n) {
+        total <- 0
+        for (i in seq_len(n)) total <- total + weight
+        total
+    }
+    job <- background(calculate, 4096L)
+    caught <- tryCatch({
+        cat("COMPLETION_FD=", thread_event_fd(job), "\n", sep = "")
+        Sys.sleep(Inf)
+        FALSE
+    }, interrupt = function(e) TRUE)
+    stopifnot(caught, resolved(job), identical(wait(job), 8192))
+    info <- thread_info(job)
+    stopifnot(info[["session_requests"]] < info[["lookups"]])
+    weight <- list(3L)
+    invisible(gc())
+    released <- TRUE
+    stopifnot(identical(wait(reader), list(2, weight)))
 } else if (scenario %in% c("unwind_barrier", "unwind_inner")) {
     # Throw past the routine that borrowed x. Its error handler needs the
     # caller to finish a native write before it can resume.

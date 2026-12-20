@@ -135,6 +135,7 @@ int R_SelectEx(int  n,  fd_set  *readfds,  fd_set  *writefds,
 	    tm = *timeout;
     retry:
 	if (SIGSETJMP(seljmpbuf, 1)) {
+	    R_thread_select_wait(0);
 	    myintr();
 
 	    if (timeout != NULL) {
@@ -168,14 +169,16 @@ int R_SelectEx(int  n,  fd_set  *readfds,  fd_set  *writefds,
 	    if (R_interrupts_pending)
 		myintr();
 
-	    /* install a temporary signal handler for breaking out of
-	       a blocking select */
+	    /* Keep the nonlocal jump strictly inside the idle interval.
+	       Workers must finish their reads before R handles SIGINT. */
+	    R_thread_select_wait(1);
 	    oldSigintHandler = signal(SIGINT, handleSelectInterrupt);
 
 	    /* now do the (possibly blocking) select, restore the
 	       signal handler, and return the result of the select. */
 	    val = select(n, readfds, writefds, exceptfds, timeout);
 	    signal(SIGINT, oldSigintHandler);
+	    R_thread_select_wait(0);
 	    R_interrupts_suspended = old_interrupts_suspended;
 	    return val;
 	}

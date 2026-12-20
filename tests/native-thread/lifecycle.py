@@ -20,7 +20,7 @@ import time
 
 SCENARIOS = (
     "environment", "resize", "cancellation", "shutdown", "live_shutdown", "interrupt_select",
-    "interrupt_barrier", "nested_barrier", "unwind_barrier", "unwind_inner",
+    "live_select", "interrupt_barrier", "nested_barrier", "unwind_barrier", "unwind_inner",
     "notification", "fork",
 )
 
@@ -39,6 +39,7 @@ def run(rscript: str, scenario: str, tmpdir: str, timeout: int = 25) -> None:
     output = bytearray()
     buffered = bytearray()
     notification_fd = None
+    completion: Path | None = None
     notified = False
     signal_due = None
     try:
@@ -49,6 +50,13 @@ def run(rscript: str, scenario: str, tmpdir: str, timeout: int = 25) -> None:
             if signal_due is not None and now >= signal_due:
                 os.kill(process.pid, signal.SIGINT)
                 signal_due = None
+            if completion is not None:
+                # The future's eventfd stays readable until the handle
+                # dies. Interrupt the blocked session only after delivery.
+                info = dict(line.split(":", 1) for line in completion.read_text().splitlines())
+                if int(info["eventfd-count"], 16):
+                    os.kill(process.pid, signal.SIGINT)
+                    completion = None
             if notification_fd is not None and not notified:
                 readable, _, _ = select.select([notification_fd], [], [], 0)
                 if readable:
@@ -71,6 +79,9 @@ def run(rscript: str, scenario: str, tmpdir: str, timeout: int = 25) -> None:
                     if line == b"SIGNAL_READY":
                         # Let R enter either select() or its native barrier.
                         signal_due = time.monotonic() + 0.2
+                    if line.startswith(b"COMPLETION_FD="):
+                        fd = int(line.split(b"=", 1)[1])
+                        completion = Path(f"/proc/{process.pid}/fdinfo/{fd}")
                     if line.startswith(b"NOTIFICATION_FD="):
                         fd = int(line.split(b"=", 1)[1])
                         notification_fd = os.open(

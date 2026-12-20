@@ -886,6 +886,23 @@ attribute_hidden void R_live_resume(void)
 
 static void end_binding_reads(void);
 
+static void finish_idle_wait(void)
+{
+    pthread_mutex_lock(&pool_mutex);
+    end_binding_reads();
+    pthread_mutex_unlock(&pool_mutex);
+}
+
+/* Only the session changes these guards. No R code may run between
+   entering select and returning this permission, even on SIGINT. */
+attribute_hidden void R_thread_select_wait(int entering)
+{
+    if (!R_live_jobs || R_thread_native_parent || R_live_writer ||
+        pause_depth || pool_pid != getpid()) return;
+    if (entering) session_waiting = 1;
+    else finish_idle_wait();
+}
+
 /* Called by a cooperating event loop on the session thread. The host
    must hold no writable R pointers and must return normally without
    calling R. Only the outer native frame can make that guarantee. */
@@ -902,9 +919,7 @@ attribute_hidden int R_thread_host_wait(void (*block)(void *), void *data)
         R_live_resume();
         block(data);
         R_live_pause(LIVE_PAUSE_NATIVE);
-        pthread_mutex_lock(&pool_mutex);
-        end_binding_reads();
-        pthread_mutex_unlock(&pool_mutex);
+        finish_idle_wait();
     }
     else block(data);
     return 1;
@@ -2528,6 +2543,7 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
 
 #else
 /* The serial interpreter remains buildable on unsupported platforms. */
+attribute_hidden void R_thread_select_wait(int entering) {}
 attribute_hidden RTTask *R_thread_future(SEXP future) { return NULL; }
 attribute_hidden SEXP R_thread_hold_results(RTDependency *inputs) { return NULL; }
 #define UNAVAILABLE(name) \

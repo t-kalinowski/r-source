@@ -31,7 +31,8 @@ same binaries in the candidate. It uses a temporary package library, bounded
 subprocess timeouts, and the normal GNU/Linux launchers. Logs go to `results/` by default.
 The lifecycle driver sends SIGINT only to its own subprocess and kills its own
 process group on timeout. Its notification test observes the completion pipe
-through `/proc` and `select()`.
+through `/proc` and `select()`. In `live_select` it waits for the future's
+eventfd to become readable before interrupting the sleeping session.
 
 Expressions and parallel maps use the shared heap by default. The
 runner also exercises the isolated evaluator with `threads.direct = FALSE`.
@@ -74,7 +75,7 @@ make -j4 check
 | `live-roots.R` | Reclamation of expired lookups, closure capture and list elements detached by native code. |
 | `live-generations.R` | Young session collections, promotion, joint tracing after native writes, removed bindings during a worker map and rebinding during an `mget()` callback. |
 | `live-environments.R` | Dynamic lookup, active and delayed bindings, locks, private frame changes, `ls()`, `objects()`, grouped `mget()`, `eapply()` and `as.list()` on environments. |
-| `live-idle.R` | Stock-built host servicing a lookup and a worker in `wait_any()`, joint GC at reply and publication, continuation events and enclosing native scopes. |
+| `live-idle.R` | Direct lookups while a stock-built host blocks in `poll()`, a worker in `wait_any()`, joint GC at reply and publication, continuation events and enclosing native scopes. |
 | `live-host-events.R` | A blocking host watches the pool and an event set, wakes on a late subscription and reuses the set across three batches. |
 | `live-completion.R` | FIFO publication, cancelled calls and readiness while the session defers handoffs. |
 | `live-bytecode.R` | Direct opcode execution, compiled arithmetic, stack roots and operator restrictions. |
