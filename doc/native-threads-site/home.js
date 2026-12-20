@@ -86,6 +86,58 @@ choices("#metric button", value => {
     get("speedup").hidden = value !== "Speedup";
 });
 
+// Use the speedups displayed in the timing tables, including hidden rows.
+const curves = {
+    "Bootstrap": {
+        a: ["17,408 values", '[data-size="17408"] table'],
+        b: ["272 values", '[data-size="272"] table'],
+        note: "Both runs return 200 means. With 272 values per sample, each call spends a larger fraction of its time evaluating R code and tracking shared values. Larger samples spend more time drawing numbers."
+    },
+    "Estimate π": {
+        a: ["One map", "#pi-map table"],
+        b: ["60 futures", "#pi-futures table"],
+        note: "Both runs draw the same three million points. A map shares setup across calls. Each future has its own result and notification, and workers can need the session while it’s submitting other jobs."
+    },
+    "R loops": {
+        a: ["Lookup", "#speedup", 2],
+        b: ["Argument", "#speedup", 1],
+        note: "A larger speedup can still mean a longer wait. The lookup loop starts with a slow serial time and runs fewer instructions on a worker. Passing the number as an argument finishes sooner at every thread count."
+    }
+};
+choices("#curves button", name => {
+    const {a, b, note} = curves[name];
+    const x = i => 40 + 105 * i;
+    const y = gain => 232 - 40 * gain;
+    const lines = [1, 2, 3, 4, 5].map((n, i) =>
+        `<path d="M40 ${y(n)}H460" stroke="var(--line)"/>
+         <text x="27" y="${y(n)+5}" text-anchor="end">${n}×</text>
+         <text x="${x(i)}" y="255" text-anchor="middle">${n}</text>`);
+    lines.push(`<path d="M40 232H460" stroke="var(--line)"/>
+        <path d="M40 ${y(1)}L460 ${y(5)}" stroke="var(--muted)" stroke-width="2" stroke-dasharray="6 5"/>`);
+    const description = [name + " speedup over lapply at 1 through 5 threads."];
+    function draw([label, selector, column = 2], color, circle) {
+        const rows = [...document.querySelector(selector).tBodies[0].rows].slice(-5);
+        const gains = rows.map(row => row.cells[column].textContent);
+        description.push(label + " " + gains.join(", ") + ".");
+        const points = gains.map((value, i) => [x(i), y(parseFloat(value))]);
+        const markers = points.map(([x, y]) => circle ?
+            `<circle cx="${x}" cy="${y}" r="5.5"/>` :
+            `<rect x="${x-5}" y="${y-5}" width="10" height="10"/>`);
+        lines.push(`<g fill="${color}">
+            <polyline points="${points.join(" ")}" fill="none" stroke="${color}" stroke-width="3"/>
+            ${markers.join("")}
+            <text x="475" y="${points.at(-1)[1]+5}" font-weight="650">${gains.at(-1)}</text>
+        </g>`);
+    }
+    draw(b, "#b45124", false);
+    draw(a, "var(--teal)", true);
+    get("growth").setAttribute("aria-label", description.join(" "));
+    get("growth").innerHTML = `<g fill="var(--muted)">${lines.join("")}</g>`;
+    get("curve-a").textContent = a[0];
+    get("curve-b").textContent = b[0];
+    get("finding").textContent = note;
+});
+
 const size = get("sample-size");
 size.onchange = () => {
     for (const panel of document.querySelectorAll("[data-size]")) {

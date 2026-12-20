@@ -99,11 +99,36 @@ async function main() {
         assert.deepEqual(await compare(durationTable, "lapply"), metrics.map(key => median(0, key).toFixed(1)));
         for (const n of widths.map(Number))
             assert.deepEqual(await compare(durationTable, n), metrics.map(key => median(n, key).toFixed(1)));
-        await page.getByText("Why isn’t speedup linear?", {exact: true}).click();
-        assert.equal(await link("Read the profile").getAttribute("href"), data + "#why-isnt-speedup-linear");
+        assert.equal(await page.getByText("Why isn’t speedup linear?", {exact: true}).count(), 1);
         await checkTimes(bootstrap, "bootstrap", 2);
         const samplesBySize = (await Promise.all(
             [1, 2, 3].map(i => samples("scaling" + i + ".csv")))).flat();
+        const largerMedian = n => {
+            const values = samplesBySize.filter(o => o.size === 17408 && o.workers === n &&
+                o.method !== "worker").map(o => o.ms).sort((a,b) => a-b);
+            assert.equal(values.length, 15);
+            return values[7];
+        };
+        const curve = field => widths.map(n => {
+            const ref = median(0, field === "pi_futures" ? "pi_map" : field);
+            return (ref / median(Number(n), field)).toFixed(2) + "×";
+        });
+        assert.equal(await button("Bootstrap").count(), 1);
+        for (const [name, first, second] of [
+            ["Estimate π", curve("pi_map"), curve("pi_futures")],
+            ["R loops", curve("lexical"), curve("loops")],
+            ["Bootstrap", widths.map(n => (largerMedian(0) / largerMedian(Number(n))).toFixed(2) + "×"),
+             curve("bootstrap")]
+        ]) {
+            await button(name).click();
+            const chart = page.getByRole("img", { name: name + " speedup", exact: false });
+            const description = await chart.getAttribute("aria-label");
+            for (const line of [first, second]) {
+                assert.ok(description.includes(line.join(", ")));
+                assert.equal(await chart.getByText(line.at(-1), {exact: true}).count(), 1);
+            }
+        }
+        assert.equal(await link("Read the profile").getAttribute("href"), data + "#why-isnt-speedup-linear");
         const cost = page.getByRole("status", {name: "Bootstrap scaling"});
         assert.equal(await cost.count(), 1);
         const timings = new Set();

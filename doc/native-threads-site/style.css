@@ -106,6 +106,14 @@ pre { font-size: 15px; padding: 18px 20px; white-space: pre-wrap; overflow-wrap:
 .setup pre { font-size: 14px }
 pre b { color: #9be3ca; font-weight: 650 }
 .output { color: #9be3ca; border-top: 1px solid #3b555e; padding: 13px 20px }
+#scaling { margin-bottom: 54px }
+.key { display: flex; flex-wrap: wrap; gap: 4px 24px; margin: 22px 0 4px; color: var(--ink); font-size: 15px }
+.key span { display: flex; align-items: center; gap: 7px }
+.key span::before { content: ""; width: 19px; border-top: 2px dashed var(--muted) }
+#curve-a::before, #curve-b::before { border: none; height: 11px; width: 11px; background: var(--teal); border-radius: 50% }
+#curve-b::before { border-radius: 1px; background: #b45124 }
+#growth { width: 100%; display: block; font-size: 16px; font-variant-numeric: tabular-nums }
+#scaling .fine { margin-top: 9px }
 #metric { margin-bottom: 14px }
 table { border-collapse: collapse; width: 100%; color: var(--ink); font-variant-numeric: tabular-nums }
 caption { text-align: left; font-size: 20px; font-weight: 630; letter-spacing: -.025em }
@@ -175,6 +183,8 @@ footer { padding: 22px 0 34px }
   #duration { font-size: 19px }
   #gain { font-size: 14px }
   .timings { font-size: 14px }
+  .key { font-size: 13px; column-gap: 14px }
+  #growth { font-size: 19px }
   #performance th { white-space: normal; overflow-wrap: anywhere }
   #performance th, #performance td { padding-inline: 3px }
   #performance table { table-layout: fixed }

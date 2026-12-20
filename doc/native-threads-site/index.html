@@ -262,35 +262,50 @@ now      2    3    4    5</pre>
     </div>
   </section>
 
-  <section id="performance" class="chapter">
-    <div>
-      <p class="label">03 <span>/</span> Performance</p>
-      <h2>How does it compare with stock R?</h2>
-      <p>Each of 60 compiled calls adds a number 52,428 times. Compare passing the number as an argument with looking it up by name on every iteration.</p>
-      <p>For uneven work, all 60 long calls come first, followed by 1,140 short ones. Each free worker takes the next input. The last column times 40 maps of 200 increments, where scheduling can cost more than the work.</p>
-      <a class="secondary" href="guide.html#performance">Explore the measurements →</a>
-      <details>
-        <summary>Why isn’t speedup linear?</summary>
+  <section id="performance">
+    <div class="chapter" id="scaling">
+      <div>
+        <p class="label">03 <span>/</span> Performance</p>
+        <h2>Why isn’t speedup linear?</h2>
         <p>Start with the CPU. Five independent stock R processes doing the same work on separate cores each took 8–11% longer than one running alone. The reported clock dropped from 4.7 to 4.4 GHz.</p>
-        <p>The fork also spends time waking workers, tracking objects they borrow and returning results in order. A longer calculation spreads those costs over more work. In the small bootstrap, workers handled all @BOOT_READS@ reads and other shared operations themselves.</p>
-        <p>A larger speedup can still mean a longer wait. The lookup loop scales well because it starts out slow. Passing the value as an argument finishes sooner at every thread count. <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/@EXAMPLES@/README.md#why-isnt-speedup-linear">Read the profile</a></p>
-      </details>
-    </div>
-    <div>
-      <div class="choices" role="group" aria-label="Performance metric" id="metric">
-        <button aria-pressed="true">Elapsed time</button><button>Speedup</button>
+        <p>Each map also has to wake workers, keep borrowed objects alive and put the answers back in order.</p>
+        <p id="finding" aria-live="polite"></p>
+        <a class="secondary" href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/@EXAMPLES@/README.md#why-isnt-speedup-linear">Read the profile</a>
       </div>
-@PERFORMANCE@
-      <p class="fine">Medians of 15 runs after warmup. Stock R 4.6.2 and the fork both ran <code>lapply()</code>. The numbered rows use <code>mtlapply()</code>. Speedups compare with <code>lapply()</code> in the fork because compiler settings can differ across builds.</p>
-      <details id="timings">
-        <summary>Run these timings on your computer</summary>
-        <p><a href="compare.R" download>Download compare.R</a> and run it from the download directory. It checks the answers and prints times and speedups at 1, 2, 3, 4 and 5 threads for all six workloads, including both ways of estimating π. It uses <code>lapply()</code> in the fork as the reference. The stock row above comes from a separate build.</p>
-        <div class="snippet">
-          <div class="row"><span>Terminal</span><button aria-label="Copy timing command">Copy</button></div>
-          <pre><code id="compare"></code></pre>
+      <div>
+        <div class="choices" role="group" aria-label="Compare speedups" id="curves">
+          <button aria-pressed="true">Bootstrap</button><button>Estimate π</button><button>R loops</button>
         </div>
-        <p><a href="bootstrap-scaling.R" download>Download bootstrap-scaling.R</a> and use that filename in the same command to try all four sample sizes. The last row shows what happens when you take ten times as many samples of the original size.</p>
-      </details>
+        <div class="key">
+          <span id="curve-a"></span><span id="curve-b"></span><span>Linear</span>
+        </div>
+        <svg id="growth" viewBox="0 0 540 262" role="img"></svg>
+        <p class="fine">Threads · Speedup over <code>lapply()</code> in the same build. Each point uses the median elapsed time over 15 runs after warmup.</p>
+      </div>
+    </div>
+    <div class="chapter">
+      <div>
+        <h3>How does it compare with stock R?</h3>
+        <p>Each of 60 compiled calls adds a number 52,428 times. Compare passing the number as an argument with looking it up by name on every iteration.</p>
+        <p>For uneven work, all 60 long calls come first, followed by 1,140 short ones. Each free worker takes the next input. The last column times 40 maps of 200 increments, where scheduling can cost more than the work.</p>
+        <a class="secondary" href="guide.html#performance">Explore the measurements →</a>
+      </div>
+      <div>
+        <div class="choices" role="group" aria-label="Performance metric" id="metric">
+          <button aria-pressed="true">Elapsed time</button><button>Speedup</button>
+        </div>
+@PERFORMANCE@
+        <p class="fine">Medians of 15 runs after warmup. Stock R 4.6.2 and the fork both ran <code>lapply()</code>. The numbered rows use <code>mtlapply()</code>. Speedups compare with <code>lapply()</code> in the fork because compiler settings can differ across builds.</p>
+        <details id="timings">
+          <summary>Run these timings on your computer</summary>
+          <p><a href="compare.R" download>Download compare.R</a> and run it from the download directory. It checks the answers and prints times and speedups at 1, 2, 3, 4 and 5 threads for all six workloads, including both ways of estimating π. It uses <code>lapply()</code> in the fork as the reference. The stock row above comes from a separate build.</p>
+          <div class="snippet">
+            <div class="row"><span>Terminal</span><button aria-label="Copy timing command">Copy</button></div>
+            <pre><code id="compare"></code></pre>
+          </div>
+          <p><a href="bootstrap-scaling.R" download>Download bootstrap-scaling.R</a> and use that filename in the same command to try all four sample sizes. The last row shows what happens when you take ten times as many samples of the original size.</p>
+        </details>
+      </div>
     </div>
   </section>
 
