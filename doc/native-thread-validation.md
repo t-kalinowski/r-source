@@ -20,29 +20,37 @@ in the fork). The minimal builds below omit both optional features.
 
 ## Direct workers
 
-The [homepage examples](../tests/native-thread/evidence/examples-8f93a531c6/README.md)
+The [homepage examples](../tests/native-thread/evidence/examples-668a9d7600/README.md)
 compare 1, 2, 4, 6 and 8 threads with `lapply()` in the 0.1.3 preview.
-At eight workers the π map ran 4.25 times as fast as `lapply()` and
-eight separate futures ran 4.18 times as fast. The bootstrap took
-4.07 ms with `lapply()`, 2.56 ms with four workers and 2.02 ms with eight.
+At eight workers the π map ran 4.23 times as fast as `lapply()` and
+eight separate futures ran 4.22 times as fast. The bootstrap took
+4.16 ms with `lapply()`, 2.58 ms with four workers and 2.04 ms with eight.
 Timings include collecting the answers. Each example returned the same
 values at all five settings.
 
-The [bootstrap profile](../tests/native-thread/evidence/examples-8f93a531c6/README.md#what-changed)
+The [bootstrap profile](../tests/native-thread/evidence/examples-668a9d7600/README.md#what-changed)
 traced much of the slowdown to workers waking the session during S3
-dispatch for `mean()`. A warmed eight-worker map now handles all 14,429
-operations directly. Rerunning the same seeded R code on the same machine
-gave 58.40 ms in 0.1.2, 4.25 ms at `4ee7de0fa5` and 2.02 ms at
-`8f93a531c6`. Increasing the size of each resample from 272 to 17,408
-observations increased the eight-worker speedup to 5.43×.
+dispatch for `mean()`. In 0.1.2 the same eight-worker map took 58.85 ms.
+Increasing the size of each resample from 272 to 17,408 observations
+in the preview increased the eight-worker speedup to 5.47×.
 
-At `8f93a531c6`, all 160 native-thread tests passed in a minimal build,
+Running `lapply()` first also initialized method dispatch. Without that
+step, repeated eight-worker maps took 9.96 ms at `8f93a531c6` and
+2.19 ms at `668a9d7600`. Workers now follow the delayed registration
+on each call. They handled all 14,429 operations directly in every
+repeat. The first map in a fresh process still needed the session
+to load five functions and install two symbols.
+
+At `668a9d7600`, all 160 native-thread tests passed in a minimal build,
 under UBSan and with the installed Ubuntu x86-64 package. Upstream
-`make check-all` passed, including 29 package checks. Five Helgrind
-tests and seven direct-only Memcheck runs reported zero errors.
-The mixed test in `live-lookup.R` still produced Memcheck diagnostics
-when it started a snapshot interpreter. A single snapshot of `42L`
-reproduced reports starting in libc initialization under `dlmopen`.
+`make check-all` passed, including 29 package checks. Seven Helgrind
+tests and eight direct-only Memcheck runs reported zero errors.
+
+Snapshot diagnostics remain unresolved. Memcheck reported 115 contexts
+in the mixed `live-lookup.R` test and 116 for a single snapshot of
+`42L`. Loading libc with `dlmopen` in a standalone C program reproduced
+both invalid reads and conditional branches that depend on undefined
+values. This leaves open whether some reports are specific to R.
 
 ## Earlier comparison with stock R
 

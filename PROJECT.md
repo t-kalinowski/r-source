@@ -1731,6 +1731,16 @@ together with `PROJECT.md`.
 
 ### Current validation
 
+The [0.1.3 preview at `668a9d7600`](doc/native-thread-validation.md#direct-workers)
+passed all 160 native-thread tests in the Ubuntu 24.04 x86-64 package,
+a minimal build and a UBSan build. All 29 package checks passed under
+`make check-all`. Memcheck still reports errors with the isolated
+snapshot loader. In the [bootstrap profile](tests/native-thread/evidence/examples-668a9d7600/README.md#what-changed)
+workers handled all 14,429 operations in a repeated eight-worker map
+directly, even without a serial call to initialize method dispatch.
+
+### 0.1.2
+
 The Ubuntu 24.04 x86-64 [distribution build](tools/native-threads/README.md)
 of 0.1.2 at `0a637ae952` passed all 160 native-thread checks, including
 the optional tests with an existing R 4.6 library. Upstream `make check-all`
@@ -1753,9 +1763,9 @@ registrations for 2,949 native routines. All 200 selected operations
 matched stock R in the session both before submitting work and after
 `wait()`. Two packages encountered the restriction on changing the
 locale when loaded and used during a job. Of the same
-operations, 31 succeeded on direct workers in 0.1.1 and 0.1.2, up
-from 27 in 0.1.0. The four additional matches were calls in withr,
-askpass, globals and jquerylib.
+operations, 31 succeeded on direct workers in 0.1.1, 0.1.2 and the
+0.1.3 preview, up from 27 in 0.1.0. The four additional matches were
+calls in withr, askpass, globals and jquerylib.
 
 ### Earlier builds
 

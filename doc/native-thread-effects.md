@@ -15,8 +15,8 @@ answer for a name. Each job keeps the objects it has used alive.
 
 For example, suppose a worker has evaluated `saved <- x`. A subsequent
 assignment to `x` can change what the worker finds on its next lookup.
-It still has the original object in `saved`. If that object is itself
-an environment, both references still point to the same environment.
+It still has the original object in `saved`. If the original object is
+an environment, changes to its contents remain visible through `saved`.
 
 The session needs a point where it can safely change the tables. Growing
 a hash table can move bindings from one chain to another, even if the
