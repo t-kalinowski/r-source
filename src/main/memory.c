@@ -701,8 +701,11 @@ static void live_reserve(RLiveHeap *h, size_t extra)
     if (extra > h->work_size) {
         size_t size = h->work_size ? h->work_size * 2 : 256;
         if (size < extra) size = extra;
-        SEXP *work = realloc(h->work, size * sizeof(*work));
+        /* Growth happens during allocation, between traces. The mark
+           stack is empty, so there are no entries to copy. */
+        SEXP *work = malloc(size * sizeof(*work));
         if (!work) R_live_fail("cannot allocate worker mark stack");
+        free(h->work);
         h->work = work;
         h->work_size = size;
     }
