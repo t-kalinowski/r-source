@@ -215,7 +215,7 @@ static void R_restore_globals(RCNTXT *cptr)
 	   whose evaluation has been interrupted by a jump. */
 #ifdef R_LIVE_HEAP
         /* The session unwinds promises in published frames. */
-        if (R_live_owns(R_PendingPromises->promise))
+        if (R_LIVE_PRIVATE(R_PendingPromises->promise))
 #endif
 	    SET_PRSEEN(R_PendingPromises->promise, 2);
 	R_PendingPromises = R_PendingPromises->next;

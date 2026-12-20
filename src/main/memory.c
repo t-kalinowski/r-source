@@ -269,7 +269,11 @@ static void R_gc_lite(void);
 static void mem_err_heap(R_size_t size);
 static void mem_err_malloc(R_size_t size);
 
+#ifdef R_LIVE_HEAP
+static SEXPREC UnmarkedNodeTemplate = { .sxpinfo.worker = 1 };
+#else
 static SEXPREC UnmarkedNodeTemplate;
+#endif
 #define NODE_IS_MARKED(s) (MARK(s)==1)
 #define MARK_NODE(s) (MARK(s)=1)
 #define UNMARK_NODE(s) (MARK(s)=0)
@@ -655,8 +659,6 @@ struct RLiveHeap {
     int mixed;
     Rboolean inhibit_release;
     SEXP vstack;
-    uintptr_t *index;
-    size_t capacity, entries;
     SEXP *work, *forwarded;
     size_t used, work_size;
 };
@@ -672,46 +674,24 @@ struct RLiveHeap {
 #define R_VStack R_LIVE_VAR(R_VStack, heap->vstack)
 #endif
 
-/* A small node matches its aligned page, a large node only its exact
-   address. The session can inspect the index while its owner is parked. */
-#define LIVE_PAGE_SIZE 8192
 _Static_assert(sizeof(struct sxpinfo_struct) == 8, "R node header layout");
 
-/* The unused tail of an aligned worker page has space for a flag per
-   possible node. Published nodes stay in place beside private ones. */
-typedef struct {
-    unsigned char mixed;
-    unsigned char published[LIVE_PAGE_SIZE / sizeof(SEXPREC) + 1];
-} RLivePageInfo;
-_Static_assert(R_PAGE_SIZE + sizeof(RLivePageInfo) <= LIVE_PAGE_SIZE,
-               "worker page metadata");
+/* The last byte of an aligned small-object page records whether any
+   nodes escaped to the session, at a shared assignment or final sweep. */
+#define LIVE_PAGE_SIZE 8192
+_Static_assert(R_PAGE_SIZE < LIVE_PAGE_SIZE, "worker page metadata");
 
-static R_INLINE RLivePageInfo *live_page_info(uintptr_t page)
+static R_INLINE unsigned char *live_page_retained(void *node)
 {
-    return (RLivePageInfo *)(page + R_PAGE_SIZE);
+    uintptr_t page = (uintptr_t)node & ~(uintptr_t)(LIVE_PAGE_SIZE - 1);
+    return (unsigned char *)(page + R_PAGE_SIZE);
 }
 
 #ifdef R_LIVE_OWNER
 static int mixed_heaps;
 #endif
 
-static size_t live_slot(uintptr_t key, size_t capacity)
-{
-    return ((key >> 13) * (uintptr_t)0x9e3779b1U) & (capacity - 1);
-}
-
 #ifdef R_LIVE_HEAP
-static void live_insert(RLiveHeap *h, uintptr_t key)
-{
-    size_t i = live_slot(key, h->capacity);
-    while (h->index[i]) {
-        if (h->index[i] == key) return;
-        i = (i + 1) & (h->capacity - 1);
-    }
-    h->index[i] = key;
-    h->entries++;
-}
-
 /* Reserve one mark entry per possible node before expanding this heap.
    A joint collection cannot allocate or raise an error on the worker. */
 static void live_reserve(RLiveHeap *h, size_t extra)
@@ -726,39 +706,7 @@ static void live_reserve(RLiveHeap *h, size_t extra)
         h->work = work;
         h->work_size = size;
     }
-    if (2 * h->entries < h->capacity) return;
-    size_t n = h->capacity;
-    uintptr_t *old = h->index;
-    size_t next = n ? n * 2 : 64;
-    uintptr_t *index = calloc(next, sizeof(*index));
-    if (!index) R_live_fail("cannot allocate worker page index");
-    h->index = index;
-    h->capacity = next;
-    h->entries = 0;
-    for (size_t i = 0; i < n; i++)
-        if (old[i] > 1) live_insert(h, old[i]);
-    free(old);
 }
-#endif
-
-static int live_contains(RLiveHeap *h, SEXP x)
-{
-    if (!x || !h->capacity) return 0;
-    uintptr_t addr = (uintptr_t)x, page = addr & ~(uintptr_t)(LIVE_PAGE_SIZE - 1);
-    size_t i = live_slot(addr, h->capacity);
-    while (h->index[i]) {
-        if (h->index[i] == page)
-            return !h->mixed || addr == page ||
-                !live_page_info(page)->published[(addr - page) / sizeof(SEXPREC)];
-        if (h->index[i] == (addr | 1)) return 1;
-        i = (i + 1) & (h->capacity - 1);
-    }
-    return 0;
-}
-
-#ifdef R_LIVE_HEAP
-attribute_hidden int R_live_owns(SEXP x)
-{ return live_contains(R_live->heap, x); }
 #endif
 #endif
 
@@ -1131,8 +1079,7 @@ static void GetNewPage(int node_class)
         live_reserve(R_live->heap, page_count);
         page = aligned_alloc(LIVE_PAGE_SIZE, LIVE_PAGE_SIZE);
         if (!page) R_live_fail("cannot allocate worker page");
-        memset(live_page_info((uintptr_t)page), 0, sizeof(RLivePageInfo));
-        live_insert(R_live->heap, (uintptr_t)page);
+        *live_page_retained(page) = 0;
     } else
 #endif
     page = malloc(R_PAGE_SIZE);
@@ -1305,7 +1252,7 @@ static void ForwardThreadRoot(SEXP, SEXP *);
 static void live_mark(SEXP x, RLiveHeap *h)
 {
     if (!x) return;
-    if (!live_contains(h, x)) {
+    if (R_LIVE_FOREIGN(x)) {
 #ifdef R_LIVE_OWNER
         if (h->forwarded) ForwardThreadRoot(x, h->forwarded);
 #endif
@@ -1391,10 +1338,6 @@ static void live_sweep(RLiveJob *job, int final)
     live_peak(job);
     live_trace(h);
     h->used = 0;
-    /* The free portion of each page list follows the surviving nodes.
-       Rebuild the address index because large, dead nodes return to libc. */
-    if (h->capacity) memset(h->index, 0, h->capacity * sizeof(uintptr_t));
-    h->entries = 0;
     for (int i = 0; i < NUM_NODE_CLASSES; i++) {
         RHeapClass *c = &h->classes[i];
         SEXP next, last = c->New;
@@ -1402,9 +1345,8 @@ static void live_sweep(RLiveJob *job, int final)
             next = NEXT_NODE(x);
             if (MARK(x)) {
                 UNMARK_NODE(x);
-                if (i == LARGE_NODE_CLASS) live_insert(h, (uintptr_t)x | 1);
-                else if (final)
-                    live_insert(h, (uintptr_t)x & ~(uintptr_t)(LIVE_PAGE_SIZE - 1));
+                if (final && i < NUM_SMALL_NODE_CLASSES)
+                    *live_page_retained(x) = 1;
                 last = x;
                 continue;
             }
@@ -1420,18 +1362,15 @@ static void live_sweep(RLiveJob *job, int final)
                 if (c->Free == c->New) c->Free = x;
             }
         }
-        /* Reuse empty pages between local collections. On publication
-           the index contains only pages with a surviving node. */
-        PAGE_HEADER **link = &c->pages;
-        while (*link) {
-            PAGE_HEADER *page = *link;
-            if (final && !live_contains(h, (SEXP) page) &&
-                !live_page_info((uintptr_t)page)->mixed) {
-                *link = page->next;
-                ReleasePage(page, i);
-            } else {
-                if (!final) live_insert(h, (uintptr_t)page);
-                link = &page->next;
+        if (final) {
+            PAGE_HEADER **link = &c->pages;
+            while (*link) {
+                PAGE_HEADER *page = *link;
+                if (*live_page_retained(page)) link = &page->next;
+                else {
+                    *link = page->next;
+                    ReleasePage(page, i);
+                }
             }
         }
         c->Free = NEXT_NODE(last);
@@ -1452,7 +1391,7 @@ attribute_hidden void R_live_collect(void)
 attribute_hidden void R_live_finish_heap(SEXP result)
 {
     RLiveHeap *h = R_live->heap;
-    if (!h->mixed && !live_contains(h, result)) return;
+    if (!h->mixed && R_LIVE_FOREIGN(result)) return;
     live_mark(result, h);
     RLiveJob *job = R_live->job;
     live_sweep(job, 1);
@@ -1495,9 +1434,9 @@ attribute_hidden void R_live_mark_job(RLiveJob *job, SEXP *list, int joint)
     }
 }
 
-static void live_publish_edge(SEXP x, RLiveHeap *h)
+static void live_publish_edge(SEXP x, void *unused)
 {
-    if (x && !live_contains(h, x)) INCREMENT_REFCNT(x);
+    if (x && R_LIVE_FOREIGN(x)) INCREMENT_REFCNT(x);
 }
 
 /* Transfer the graph reachable from the right-hand side. The worker is
@@ -1506,38 +1445,31 @@ static void live_publish_edge(SEXP x, RLiveHeap *h)
 attribute_hidden void R_live_share(RLiveJob *job)
 {
     RLiveHeap *h = job->heap;
-    if (!live_contains(h, job->value)) {
+    if (R_LIVE_FOREIGN(job->value)) {
         MARK_NOT_MUTABLE(job->value);
         return;
     }
-    job->interpreter->published = 1;
     live_peak(job);
     live_mark(job->value, h);
     live_trace(h);
     for (size_t k = 0; k < h->used; ++k) {
         SEXP x = h->work[k];
         int cls = NODE_CLASS(x);
-        uintptr_t addr = (uintptr_t)x;
-        if (TRACKREFS(x)) DO_CHILDREN(x, live_publish_edge, h);
+        if (TRACKREFS(x)) DO_CHILDREN(x, live_publish_edge, NULL);
         UNMARK_NODE(x);
+        x->sxpinfo.worker = 0;
         MARK_NOT_MUTABLE(x);
         UNSNAP_NODE(x);
         SNAP_NODE(x, R_GenHeap[cls].Free);
         h->classes[cls].AllocCount--;
         R_GenHeap[cls].AllocCount++;
         if (cls == LARGE_NODE_CLASS) {
-            size_t i = live_slot(addr, h->capacity);
-            while (h->index[i] != (addr | 1)) i = (i + 1) & (h->capacity - 1);
-            h->index[i] = 1; /* preserve the probe chain until rehash */
             R_size_t size = getVecSizeInVEC(x);
             h->large -= size;
             R_LargeVallocSize += size;
             job->adopted_bytes += size * sizeof(VECREC) + sizeof(SEXPREC_ALIGN);
         } else {
-            uintptr_t page = addr & ~(uintptr_t)(LIVE_PAGE_SIZE - 1);
-            RLivePageInfo *info = live_page_info(page);
-            info->published[(addr - page) / sizeof(SEXPREC)] = 1;
-            info->mixed = 1;
+            *live_page_retained(x) = 1;
             if (!h->mixed) {
                 h->mixed = 1;
                 mixed_heaps++;
@@ -1556,7 +1488,7 @@ attribute_hidden void R_live_share(RLiveJob *job)
        to know which evaluations it must unwind if the worker exits. */
     PROTECT(job->value);
     for (RPRSTACK *p = job->interpreter->context->pending; p; p = p->next) {
-        if (live_contains(h, p->promise)) continue;
+        if (R_LIVE_PRIVATE(p->promise)) continue;
         SEXP q = job->forcing;
         while (q != R_NilValue && CAR(q) != p->promise) q = CDR(q);
         if (q == R_NilValue) job->forcing = CONS(p->promise, job->forcing);
@@ -1574,7 +1506,16 @@ attribute_hidden void R_live_adopt(RLiveJob *job, SEXP result)
         if (PRSEEN(CAR(p)) == 1) SET_PRSEEN(CAR(p), 2);
     job->forcing = R_NilValue;
     live_peak(job);
-    if (result && !live_contains(h, result)) result = NULL;
+    if (result && R_LIVE_FOREIGN(result)) result = NULL;
+    /* Count edges into the session before changing any ownership bytes.
+       References within the result were already counted by the worker. */
+    if (result) {
+        for (int i = 0; i < NUM_NODE_CLASSES; i++) {
+            RHeapClass *from = &h->classes[i];
+            for (SEXP p = NEXT_NODE(from->New); p != from->Free; p = NEXT_NODE(p))
+                if (TRACKREFS(p)) DO_CHILDREN(p, live_publish_edge, NULL);
+        }
+    }
     for (int i = 0; i < NUM_NODE_CLASSES; i++) {
         RHeapClass *from = &h->classes[i], *to = &R_GenHeap[i];
         SEXP x = NEXT_NODE(from->New);
@@ -1585,7 +1526,7 @@ attribute_hidden void R_live_adopt(RLiveJob *job, SEXP result)
         if (keep) {
             for (SEXP next; result && x != from->Free; x = next) {
                 next = NEXT_NODE(x);
-                if (TRACKREFS(x)) DO_CHILDREN(x, live_publish_edge, h);
+                x->sxpinfo.worker = 0;
                 SNAP_NODE(x, to->Free);
             }
             while (x != from->New) {
@@ -1621,7 +1562,6 @@ attribute_hidden void R_live_adopt(RLiveJob *job, SEXP result)
     }
     if (h->mixed) mixed_heaps--;
     free(h->work);
-    free(h->index);
     free(h);
 }
 #endif
@@ -3525,9 +3465,6 @@ SEXP allocVector3(SEXPTYPE type, R_xlen_t length, R_allocator_t *allocator)
 		}
 		if (mem != NULL) {
 		    s = mem;
-#ifdef R_LIVE_HEAP
-                    if (R_live) live_insert(R_live->heap, (uintptr_t)s | 1);
-#endif
 		    SET_STDVEC_LENGTH(s, length);
 		    success = TRUE;
 		}

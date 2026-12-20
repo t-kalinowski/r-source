@@ -12,7 +12,6 @@ typedef struct RLiveJob RLiveJob;
 typedef struct {
     SEXP *stack;
     int stack_top, stack_size;
-    int published; /* a private frame may now belong to the session */
     RLiveContext *context;
     RLiveHeap *heap;
     RLiveJob *job;
@@ -108,12 +107,16 @@ attribute_hidden void R_live_fail(const char *, ...) __attribute__((noreturn));
 extern attribute_hidden _Thread_local RLiveInterpreter *R_live
     __attribute__((tls_model("initial-exec")));
 
+/* A worker can reach only its own private objects and session objects.
+   Publication clears this byte before any other worker can see the value.
+   Its separate storage keeps reads independent of reference counts. */
+#define R_LIVE_PRIVATE(x) ((x)->sxpinfo.worker)
+#define R_LIVE_FOREIGN(x) (!R_LIVE_PRIVATE(x))
+
 #ifdef R_LIVE_HEAP
 attribute_hidden void R_live_error(SEXP, const char *, va_list) __attribute__((noreturn));
 attribute_hidden void R_live_warning(SEXP, const char *, va_list);
 #define R_LIVE_VAR(name, field) (R_live->field)
-#define R_LIVE_FOREIGN(x) (!R_live_owns(x))
-attribute_hidden int R_live_owns(SEXP);
 #endif
 
 #endif

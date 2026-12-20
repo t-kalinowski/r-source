@@ -1948,7 +1948,7 @@ attribute_hidden SEXP R_findVar(SEXP symbol, SEXP rho)
 #ifdef R_LIVE_HEAP
     if (R_live) {
         while (rho != R_EmptyEnv) {
-            if (!R_live_owns(rho)) return R_live_lookup(rho, symbol, LIVE_VALUE);
+            if (R_LIVE_FOREIGN(rho)) return R_live_lookup(rho, symbol, LIVE_VALUE);
             vl = R_findVarInFrame(rho, symbol);
             if (vl != R_UnboundValue) return vl;
             rho = ENCLOS(rho);

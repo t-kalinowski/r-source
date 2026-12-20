@@ -151,7 +151,18 @@ struct sxpinfo_struct {
     unsigned int gccls :  3;  /* node class */
     unsigned char      :  0;
     unsigned int named : NAMED_BITS;
+#if defined(__linux__) && defined(__GLIBC__) && defined(HAVE_PTHREAD)
+    /* The immediate binding and promise tags use only the low byte of
+       extra. Keep that byte in place. The high byte is zero on every
+       session object, as it is in the ordinary interpreter. */
+# ifdef WORDS_BIGENDIAN
+    unsigned char worker, extra;
+# else
+    unsigned char extra, worker;
+# endif
+#else
     unsigned int extra : 32 - NAMED_BITS; /* used for immediate bindings */
+#endif
 }; /*		    Tot: 64 */
 
 struct vecsxp_struct {
