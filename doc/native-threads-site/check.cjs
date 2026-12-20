@@ -66,6 +66,23 @@ async function main() {
             const keys = names.split(",");
             return rows.map(line => Object.fromEntries(line.split(",").map((v, i) => [keys[i], ["method", "name", "mode"].includes(keys[i]) ? v : Number(v)])));
         };
+        const extra = page.getByText("How much extra work do the threads do?", { exact: true });
+        assert.equal(await extra.count(), 1);
+        await extra.click();
+        const work = table("Instructions for 200 resamples of 272 values");
+        const entries = (await samples("instructions.csv")).filter(r => r.name === "boot");
+        const countsByMode = ["1", "worker", "2", "3", "4", "5"].map(mode => {
+            const counts = entries.filter(r => r.mode === mode).map(r => r.after);
+            assert.equal(counts.length, 3);
+            return counts.sort((a, b) => a - b)[1];
+        });
+        assert.deepEqual(await work.getByRole("rowheader").allTextContents(),
+            ["Session", "One worker", "2 workers", "3 workers", "4 workers", "5 workers"]);
+        assert.deepEqual(await work.getByRole("cell").allTextContents(), countsByMode.flatMap((count, i) => [
+            (count / 1e6).toFixed(2) + " M",
+            i ? (100 * (count / countsByMode[0] - 1)).toFixed(2) + "%" : "—"
+        ]));
+        await extra.click();
         const results = (await Promise.all([1,2,3].map(i => samples("run" + i + ".csv")))).flat();
         const median = (n, field) => {
             const values = results.filter(o => o.threads === n).map(o => o[field]).sort((a,b) => a-b);

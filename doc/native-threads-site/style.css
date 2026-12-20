@@ -121,7 +121,8 @@ th, td { padding: 12px 6px; text-align: right; white-space: nowrap; border-botto
 th:first-child { text-align: left; font-weight: 470; white-space: normal; padding-left: 0 }
 thead th, thead th:first-child { font-size: 14px; color: var(--muted); font-weight: 570 }
 .timings { font-size: 15px; margin-top: 10px }
-.timings th, .timings td { padding-block: 5px }
+.timings th, .timings td, .instructions th, .instructions td { padding-block: 5px }
+.instructions { margin-block: 12px }
 .timings th:first-child { width: 4.8em }
 .timings td:last-child { width: 5em; font-weight: 620; color: var(--teal) }
 .timings td.slower { color: #9b431b }

@@ -210,6 +210,18 @@ means &lt;- mtlapply(1:200,
 counts() - before</code></pre>
           </div>
         </details>
+        <details>
+          <summary>How much extra work do the threads do?</summary>
+          <p>For the original 200 resamples of 272 values, we counted CPU instructions across the whole process with Callgrind. The last column compares each run with the session doing all the work.</p>
+          <table class="instructions" aria-label="Instructions for 200 resamples of 272 values">
+            <thead><tr><th scope="col">Execution</th><th scope="col">Instructions</th><th scope="col">Extra</th></tr></thead>
+            <tbody>
+@INSTRUCTIONS@
+            </tbody>
+          </table>
+          <p>At one thread <code>mtlapply()</code> runs in the session. To measure one worker, we sent the entire <code>lapply()</code> call as a single item. All counts include dispatch and collection.</p>
+          <p>Waking a sleeping thread can take time even when it executes few instructions. <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/@EXAMPLES@/README.md#instruction-counts">How we measured the work</a></p>
+        </details>
       </div>
     </div>
     <p class="fine measure-note">Medians of 15 runs after warmup on Ubuntu 24.04, Intel i7-8700K, six cores and twelve hardware threads. Timings include submitting and collecting the results. <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/@EXAMPLES@/README.md">Samples and method</a> · <a href="#timings">Time these examples yourself</a></p>

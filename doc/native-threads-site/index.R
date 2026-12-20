@@ -56,6 +56,15 @@ warm <- subset(scaling, n == 200L & size == 272L & workers == 5L)
 reads <- unique(warm$requests)
 stopifnot(nrow(warm) == 15L, length(reads) == 1L, all(warm$session_requests == 0L))
 page <- gsub("@BOOT_READS@", format(reads, big.mark = ","), page, fixed = TRUE)
+work <- subset(read.csv(file.path(examples, "instructions.csv")), name == "boot")
+executions <- c("1", "worker", as.character(2:5))
+stopifnot(setequal(work$mode, executions), all(table(work$mode) == 3L))
+counts <- vapply(executions, function(m) median(work$after[work$mode == m]), 0)
+extra <- sprintf("%.2f%%", 100 * (counts / counts[1L] - 1))
+extra[1L] <- "—"
+rows <- sprintf('<tr><th scope="row">%s</th><td>%.2f M</td><td>%s</td></tr>',
+                c("Session", "One worker", paste(2:5, "workers")), counts / 1e6, extra)
+page[page == "@INSTRUCTIONS@"] <- paste(rows, collapse = "\n")
 larger <- subset(scaling, n == 200L & size > 272L)
 stopifnot(all(with(larger, table(workers, size)) == 15L))
 panels <- vapply(c(272L, 1088L, 4352L, 17408L), function(n) {
