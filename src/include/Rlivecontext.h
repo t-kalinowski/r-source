@@ -15,6 +15,18 @@ typedef struct RLiveMap {
 } RLiveMap;
 
 typedef struct RTTask RTTask;
+
+/* Both worker roots and translations use tables of object identities.
+   Tables have power-of-two capacity and are at most half full. */
+static R_INLINE size_t R_live_slot(SEXP *table, size_t n, SEXP x, SEXP empty)
+{
+    uintptr_t key = (uintptr_t)x >> 4;
+    size_t i = (key ^ (key >> 12)) & (n - 1);
+    while (table[i] != empty && table[i] != x)
+        i = (i + 1) & (n - 1);
+    return i;
+}
+
 attribute_hidden RTTask *R_thread_future(SEXP);
 attribute_hidden R_xlen_t R_live_wait_any(RLiveJob *, RTTask **, R_xlen_t);
 attribute_hidden int R_live_event_count(SEXP);

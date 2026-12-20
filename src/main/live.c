@@ -170,17 +170,46 @@ attribute_hidden void R_live_checkpoint(void)
 }
 
 /* Keep bytecode translations and storage behind borrowed data pointers
-   reachable for the entire invocation. */
+   reachable for the entire invocation. The two halves of the vector hold
+   keys and values. A rejected bytecode body has a real key and a nil value. */
+static void add_translation(RLiveContext *c, SEXP key, SEXP value)
+{
+    SEXP table = c->translations;
+    size_t n = table == R_NilValue ? 0 : STDVEC_LENGTH(table) / 2;
+    size_t used = n ? STDVEC_TRUELENGTH(table) : 0;
+    if (used == n / 2) {
+        size_t size = n ? 2 * n : 32;
+        SEXP next = PROTECT(allocVector(VECSXP, 2 * size));
+        for (size_t i = 0; i < n; ++i) {
+            SEXP x = VECTOR_ELT(table, i);
+            if (x == R_NilValue) continue;
+            size_t j = R_live_slot(STDVEC_DATAPTR(next), size, x, R_NilValue);
+            SET_VECTOR_ELT(next, j, x);
+            SET_VECTOR_ELT(next, size + j, VECTOR_ELT(table, n + i));
+        }
+        c->translations = table = next;
+        n = size;
+        UNPROTECT(1);
+    }
+    size_t i = R_live_slot(STDVEC_DATAPTR(table), n, key, R_NilValue);
+    SET_VECTOR_ELT(table, i, key);
+    SET_VECTOR_ELT(table, n + i, value);
+    SET_TRUELENGTH(table, used + 1);
+}
+
 attribute_hidden SEXP R_live_translate(SEXP key, SEXP (*translate)(SEXP))
 {
     RLiveContext *c = R_live->context;
-    for (SEXP p = c->translations; p != R_NilValue; p = CDDR(p))
-        if (CAR(p) == key) return CADR(p);
+    if (c->translations != R_NilValue) {
+        size_t n = STDVEC_LENGTH(c->translations) / 2;
+        SEXP *table = STDVEC_DATAPTR(c->translations);
+        size_t i = R_live_slot(table, n, key, R_NilValue);
+        if (table[i] == key) return table[n + i];
+    }
     PROTECT(key);
     SEXP value = PROTECT(translate(key));
-    SEXP entry = PROTECT(CONS(value, c->translations));
-    c->translations = CONS(key, entry);
-    UNPROTECT(3);
+    add_translation(c, key, value);
+    UNPROTECT(2);
     return value;
 }
 

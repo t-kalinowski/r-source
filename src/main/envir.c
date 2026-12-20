@@ -1110,17 +1110,6 @@ static SEXP live_frame_values(RLiveJob *job)
     return values;
 }
 
-/* Record each handoff once between session collections. A young pass
-   promotes these roots. A joint pass can trace live references instead. */
-static size_t borrow_slot(SEXP *table, size_t n, SEXP x)
-{
-    uintptr_t key = (uintptr_t)x >> 4;
-    size_t i = (key ^ (key >> 12)) & (n - 1);
-    while (table[i] && table[i] != x)
-        i = (i + 1) & (n - 1);
-    return i;
-}
-
 static bool needs_mark(SEXP x)
 {
 #ifdef SWITCH_TO_REFCNT
@@ -1142,11 +1131,11 @@ static int add_root(RLiveJob *job, SEXP x, RLiveJob **unmarked, size_t i)
         SEXP *next = calloc(size, sizeof(*next));
         if (!next) return 0;
         for (size_t j = 0; j < n; ++j)
-            if (table[j]) next[borrow_slot(next, size, table[j])] = table[j];
+            if (table[j]) next[R_live_slot(next, size, table[j], NULL)] = table[j];
         free(table);
         job->borrowed = table = next;
         job->slots = size;
-        i = borrow_slot(table, size, x);
+        i = R_live_slot(table, size, x, NULL);
     }
     if (!unmarked) MARK_NOT_MUTABLE(x);
     else if (*unmarked != job && needs_mark(x)) {
@@ -1160,6 +1149,8 @@ static int add_root(RLiveJob *job, SEXP x, RLiveJob **unmarked, size_t i)
     return 1;
 }
 
+/* Record each handoff once between session collections. A young pass
+   promotes these roots. A joint pass can trace live references instead. */
 static R_INLINE int record_root(RLiveJob *job, SEXP x, RLiveJob **unmarked)
 {
     /* Check the actual object after each lookup. A binding that refers to
@@ -1169,7 +1160,7 @@ static R_INLINE int record_root(RLiveJob *job, SEXP x, RLiveJob **unmarked)
         x == R_BaseNamespace || x == R_EmptyEnv)) return 1;
     if (isPrimitive(x) && R_live_permanent_primitive(x)) return 1;
     size_t n = job->slots;
-    size_t i = n ? borrow_slot(job->borrowed, n, x) : 0;
+    size_t i = n ? R_live_slot(job->borrowed, n, x, NULL) : 0;
     if (n && job->borrowed[i]) return 1;
     return add_root(job, x, unmarked, i);
 }
