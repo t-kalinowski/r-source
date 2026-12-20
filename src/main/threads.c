@@ -1722,7 +1722,7 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
 attribute_hidden void R_thread_select_wait(int entering) {}
 #define UNAVAILABLE(name) \
 SEXP attribute_hidden name(SEXP call, SEXP op, SEXP args, SEXP rho) \
-{ error("native thread backend requires Linux/glibc and a shared libR build"); }
+{ error("native thread backend requires Linux with glibc and pthreads"); }
 UNAVAILABLE(do_thread_background)
 UNAVAILABLE(do_thread_then)
 UNAVAILABLE(do_thread_wait)
