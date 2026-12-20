@@ -9065,8 +9065,26 @@ static SEXP bcEval_loop(struct bcEval_locals *ploc)
 #endif
 
 #ifdef THREADED_CODE
+/* Translate computed-goto addresses back to instruction numbers. Build
+   this index once with the label table, before workers can use it.
+   Entries are one-based so an empty slot decodes to -1. */
+static int opcode_ids[2 * OPCOUNT + 1];
+
+static int *opcode_slot(void *addr)
+{
+    size_t n = sizeof(opcode_ids) / sizeof(opcode_ids[0]);
+    size_t i = (uintptr_t) addr % n;
+    while (opcode_ids[i] && opinfo[opcode_ids[i] - 1].addr != addr)
+	i = (i + 1) % n;
+    return &opcode_ids[i];
+}
+
 static void bcEval_init(void) {
     bcEval_loop(NULL);
+    for (int op = 0; op < OPCOUNT; ++op) {
+	int *slot = opcode_slot(opinfo[op].addr);
+	if (!*slot) *slot = op + 1;
+    }
 }
 
 attribute_hidden SEXP R_bcEncode(SEXP bytes)
@@ -9121,12 +9139,7 @@ attribute_hidden SEXP R_bcEncode(SEXP bytes)
 
 static int opcode_index(void *addr)
 {
-    int i;
-
-    for (i = 0; i < OPCOUNT; i++)
-	if (opinfo[i].addr == addr)
-	    return i;
-    return -1;
+    return *opcode_slot(addr) - 1;
 }
 
 #ifdef R_LIVE_OWNER
