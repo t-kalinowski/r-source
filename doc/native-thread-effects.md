@@ -6,6 +6,32 @@ copy-on-modify rules let a worker keep using an ordinary vector after the
 session changes its binding. Environments have reference semantics. A
 native routine can also bypass copy-on-modify by writing through a pointer.
 
+## Reading a shared binding
+
+Two workers can read the same environment at the same time. While the
+session waits for a map, each worker follows the actual chain of
+environments at every use. There is no lock per lookup and no cached
+answer for a name. Each job keeps the objects it has used alive.
+
+For example, suppose a worker has evaluated `saved <- x`. A subsequent
+assignment to `x` can change what the worker finds on its next lookup.
+It still has the original object in `saved`. If that object is itself
+an environment, both references still point to the same environment.
+
+The session needs a point where it can safely change the tables. Growing
+a hash table can move bindings from one chain to another, even if the
+worker is reading a different name. Before resuming R code the session
+waits for readers to finish or reach a checkpoint and marks borrowed
+objects as shared. A future can still queue a lookup while the session
+is running other code. Shared active bindings are unsupported.
+
+To tell the two kinds of work apart, compare `thread_info()` before and
+after a map. The increase in `requests` counts operations involving
+session data, including direct reads. The increase in `session_requests`
+counts just the operations sent to the session. On first use, loading a
+function from a package database or installing a new symbol can require
+the session even if all the user's code does is read.
+
 ## Writing a shared binding
 
 A direct worker can assign to a binding in an ordinary environment,
