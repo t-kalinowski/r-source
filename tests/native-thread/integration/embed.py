@@ -34,8 +34,6 @@ def environment(rscript: str, temporary: Path) -> dict[str, str]:
         "XDG_DATA_HOME": str(temporary / "data"),
         "XDG_STATE_HOME": str(temporary / "state"),
     })
-    env.setdefault("GLIBC_TUNABLES",
-                   "glibc.rtld.optional_static_tls=16384:glibc.rtld.nns=16")
     return env
 
 
@@ -49,8 +47,7 @@ def check_result(path: Path) -> None:
 def test_rstudio(executable: str, env: dict[str, str], temporary: Path) -> None:
     output = temporary / "rstudio-result.log"
     log = temporary / "rstudio.log"
-    setting = dict(env, R_NATIVE_TEST_KIND="rstudio",
-                   R_NATIVE_TEST_OUTPUT=str(output))
+    setting = dict(env, R_NATIVE_TEST_OUTPUT=str(output))
     with log.open("w") as sink:
         subprocess.run(
             [executable, "--run-script", RUN_PROBE, "--log-stderr=1"],
@@ -69,8 +66,7 @@ def test_ark(executable: str, env: dict[str, str], temporary: Path) -> None:
     log = temporary / "ark.log"
     connection = str(temporary / "connection.json")
     write_connection_file(connection)
-    setting = dict(env, R_NATIVE_TEST_KIND="ark",
-                   R_NATIVE_TEST_OUTPUT=str(output))
+    setting = dict(env, R_NATIVE_TEST_OUTPUT=str(output))
     with log.open("w") as sink:
         process = subprocess.Popen(
             [executable, "--connection_file", connection],

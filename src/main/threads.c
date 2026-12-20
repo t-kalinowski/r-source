@@ -641,29 +641,18 @@ attribute_hidden int R_live_cancelled(RLiveJob *job)
     return atomic_load(&task->cancel);
 }
 
-attribute_hidden void R_live_pause(RLivePause reason)
+static void pause_readers_locked(RLivePause reason)
 {
-    /* A native callback may re-enter R and collect. Only its outermost
-       exit can guarantee that no native pointer remains in use. */
-    if (pause_depth) {
-        ++pause_depth;
-        return;
-    }
-    if (!R_live_jobs || pool_pid != getpid()) return;
-    ++pause_depth;
     pause_reason = reason;
     double start = R_live_time();
-    pthread_mutex_lock(&pool_mutex);
     live_paused = 1;
     while (live_readers) pthread_cond_wait(&main_wake, &pool_mutex);
-    pthread_mutex_unlock(&pool_mutex);
     parked_at = R_live_time();
     park_seconds += parked_at - start;
 }
 
-attribute_hidden void R_live_resume(void)
+static void resume_readers_locked(void)
 {
-    if (!pause_depth || --pause_depth) return;
     /* Attribute nested collections to the enclosing native call. Count
        the time to reach a checkpoint separately from the time parked. */
     double duration = R_live_time() - parked_at;
@@ -672,10 +661,31 @@ attribute_hidden void R_live_resume(void)
         native_pause_seconds += duration;
         joint_required = R_live_jobs != 0;
     }
-    pthread_mutex_lock(&pool_mutex);
     live_paused = 0;
     pthread_cond_broadcast(&live_wake);
     dispatch_locked();
+}
+
+attribute_hidden void R_live_pause(RLivePause reason)
+{
+    /* A native callback may re-enter R and collect. The outermost
+       pause controls admission across all nested collections. */
+    if (pause_depth) {
+        ++pause_depth;
+        return;
+    }
+    if (!R_live_jobs || pool_pid != getpid()) return;
+    ++pause_depth;
+    pthread_mutex_lock(&pool_mutex);
+    pause_readers_locked(reason);
+    pthread_mutex_unlock(&pool_mutex);
+}
+
+attribute_hidden void R_live_resume(void)
+{
+    if (!pause_depth || --pause_depth) return;
+    pthread_mutex_lock(&pool_mutex);
+    resume_readers_locked();
     pthread_mutex_unlock(&pool_mutex);
 }
 
@@ -1036,8 +1046,7 @@ static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, RTMap *map)
     } else R_SetExternalPtrAddr(future, task);
     ++R_live_jobs;
     /* The outer native scope may have started with no jobs.
-       Close admission before queueing its first one. Only leaving
-       that scope can guarantee its writable pointers are gone. */
+       Close admission before queueing its first one. */
     if (R_thread_native_parent && !pause_depth) R_live_pause(LIVE_PAUSE_NATIVE);
     pthread_mutex_lock(&pool_mutex);
     task->previous = &all_tasks;
@@ -1146,8 +1155,6 @@ static void end_binding_reads(void)
     }
 }
 
-/* The native caller may hold a writable pointer until its callback
-   returns. A future can depend on a parked reader even indirectly. */
 static void wait_for_progress(int runners)
 {
     if (forcing_dot) {
@@ -1161,10 +1168,6 @@ static void wait_for_progress(int runners)
     if (reaping && publication_pending) {
         pthread_mutex_unlock(&pool_mutex);
         error("cannot block during publication of a background result");
-    }
-    if (live_paused && R_thread_native_parent && !publication_pending) {
-        pthread_mutex_unlock(&pool_mutex);
-        error("cannot block inside a native callback while shared-heap workers are paused");
     }
     /* A warning handler can wait for new work while every slot is
        parked on arguments of the enclosing map. Service those requests
@@ -1183,6 +1186,11 @@ static void wait_for_progress(int runners)
     if (!requests && !publication_pending) {
         waiting_runners = runners;
         session_waiting = 1;
+        /* A native caller can still hold a writable pointer. Its stack
+           cannot touch that pointer inside the condition wait. Park
+           readers again before any event, interrupt or R code can run. */
+        int native = pause_depth == 1 && pause_reason == LIVE_PAUSE_NATIVE;
+        if (native) resume_readers_locked();
         do {
             condition_wait(&main_wake);
             /* An idle interrupt poll need not interrupt a read. Hand
@@ -1190,6 +1198,7 @@ static void wait_for_progress(int runners)
         } while (waiting_runners && !R_interrupts_pending && !ptr_R_ProcessEvents &&
                  !R_thread_has_polled_events() && cpuLimit <= 0 && elapsedLimit <= 0);
         waiting_runners = 0;
+        if (native) pause_readers_locked(LIVE_PAUSE_NATIVE);
         end_binding_reads();
     }
     pthread_mutex_unlock(&pool_mutex);
@@ -1384,8 +1393,6 @@ static SEXP run_map(void *data)
     SEXP expr = CAR(map->args), env = CADR(map->args), x = CADDR(map->args);
     if (TYPEOF(env) != ENVSXP) error("'envir' must be an environment");
     if (forcing_dot) error("cannot block while evaluating a parallel map argument");
-    if (R_thread_native_parent)
-        error("cannot block on a shared-heap map inside a native callback");
     initialize_pool(R_thread_width());
     reap_main();
     R_xlen_t n = map->length;

@@ -164,10 +164,12 @@ The session defers automatic compilation of uncompiled closures while
 jobs are outstanding. Existing compiled code can still run.
 
 Before an unaudited native callback in the session, workers pause at
-evaluator checkpoints. A callback can submit new jobs, check completion
-and request cancellation. It cannot wait for unfinished work or run a
-parallel map. Workers resume when the outermost callback returns or
-unwinds. A long native call in the session can delay progress.
+evaluator checkpoints. If the callback re-enters R and calls
+\code{wait}, \code{wait_any} or \code{mtlapply}, workers run while
+the session waits. They pause again before an interrupt handler runs
+or the callback regains control. Otherwise, workers resume when the
+outermost callback returns or unwinds. A long native call in the
+session can delay progress.
 During in-place replacement a coercion method or handler cannot
 submit work or block on an unfinished job. Live custom connections and
 custom-allocated vectors prevent submission. The pool cannot be reused

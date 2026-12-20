@@ -139,6 +139,25 @@ if (scenario == "environment") {
     invisible(gc())
     released <- TRUE
     stopifnot(identical(wait(reader), list(2, weight)))
+} else if (scenario == "interrupt_wait") {
+    # The first completion proves that the wait inside the callback
+    # admitted readers. The interrupt handler runs in that same callback.
+    library(nativecompat)
+    library(threadpolicy)
+    x <- rep(5, 100000L)
+    later <- NULL
+    value <- native_hold(x, function() {
+        busy <- background(repeat {})
+        ready <- background(42L)
+        cat("COMPLETION_FD=", thread_event_fd(ready), "\n", sep = "")
+        tryCatch(wait(busy), interrupt = function(e) {
+            stopifnot(identical(wait(ready), 42L), cancel(busy))
+            later <<- background(function(x) x[[1L]], x)
+            native_mutate(x, 9)
+            stopifnot(thread_status(later) == "queued")
+        })
+    })
+    stopifnot(identical(value, 9), identical(wait(later), 9))
 } else if (scenario %in% c("interrupt_callback", "interrupt_nested")) {
     # A stock extension can hold a pointer across re-entry into R. Unwinding
     # the callback on SIGINT must release its pause, including nested calls.
