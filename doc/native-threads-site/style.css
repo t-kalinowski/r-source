@@ -173,7 +173,9 @@ footer { padding: 22px 0 34px }
   #duration { font-size: 19px }
   #gain { font-size: 14px }
   .timings { font-size: 14px }
-  #performance th { white-space: normal }
+  #performance th { white-space: normal; overflow-wrap: anywhere }
+  #performance th, #performance td { padding-inline: 3px }
+  #performance table { table-layout: fixed }
   .setup { padding: 14px }
   .setup > .row { gap: 12px }
   .choices button { padding: 8px 7px; font-size: 12px }

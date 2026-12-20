@@ -39,14 +39,14 @@ async function main() {
         await page.goto(url);
         const table = name => page.getByRole("table", { name, exact: true });
         const map = table("Estimate π with mtlapply");
-        const futures = table("Estimate π with eight futures");
+        const futures = table("Estimate π with 60 futures");
         const bootstrap = table("Bootstrap 200 means");
         const size = page.getByRole("combobox", { name: "Values per resample" });
         assert.equal(await size.count(), 1);
         assert.equal(await size.inputValue(), "272");
-        const widths = ["1", "2", "4", "6", "8"];
+        const widths = ["1", "2", "3", "4", "5"];
         const data = "https://github.com/t-kalinowski/r-source/blob/native-threads-" + version +
-            "/tests/native-thread/evidence/examples-668a9d7600/README.md";
+            "/tests/native-thread/evidence/examples/README.md";
         assert.equal(await link("Samples and method").getAttribute("href"), data);
         assert.equal(await link("Bootstrap profile").getAttribute("href"), data + "#what-changed");
         assert.equal(await link("Waiting and polling").getAttribute("href"),
@@ -60,17 +60,36 @@ async function main() {
         const row = (t, n) => t.getByRole("row").filter({
             has: button("Use " + n + (n === 1 ? " thread" : " threads"))
         });
-        assert.deepEqual(await row(bootstrap, 4).getByRole("cell").allTextContents(), ["2.58 ms", "1.61×"]);
-        assert.deepEqual(await row(bootstrap, 8).getByRole("cell").allTextContents(), ["2.04 ms", "2.04×"]);
+        const samples = async file => {
+            const csv = await readFile(path.join(__dirname, "../../tests/native-thread/evidence/examples", file), "utf8");
+            const [names, ...rows] = csv.trim().replaceAll('"', '').split("\n");
+            const keys = names.split(",");
+            return rows.map(line => Object.fromEntries(line.split(",").map((v, i) => [keys[i], Number(v)])));
+        };
+        const results = (await Promise.all([1,2,3].map(i => samples("run" + i + ".csv")))).flat();
+        const median = (n, field) => {
+            const values = results.filter(o => o.threads === n).map(o => o[field]).sort((a,b) => a-b);
+            assert.equal(values.length, 15);
+            return values[7];
+        };
+        const checkTimes = async (t, field, digits) => {
+            for (const n of widths.map(Number)) {
+                const ms = median(n, field);
+                const ref = median(0, field === "pi_futures" ? "pi_map" : field);
+                assert.deepEqual(await row(t, n).getByRole("cell").allTextContents(),
+                                 [ms.toFixed(digits) + " ms", (ref / ms).toFixed(2) + "×"]);
+            }
+        };
+        await checkTimes(bootstrap, "bootstrap", 2);
         const timings = new Set();
         for (const n of [1088, 4352, 17408, 272]) {
             await size.selectOption(String(n));
-            const t = row(bootstrap, 8);
+            const t = row(bootstrap, 5);
             timings.add(await t.getByRole("cell").first().innerText());
             await t.getByRole("button").click();
             await button("Copy map example").click();
             const code = await clipboard();
-            assert.ok(code.startsWith("options(threads = 8L)"));
+            assert.ok(code.startsWith("options(threads = 5L)"));
             const result = run(code + "\nstopifnot(length(minutes) == " + n +
                 ", identical(means, lapply(1:200, resample)))\n");
             const output = await page.getByRole("status", {name: "Bootstrap output"}).innerText();
@@ -85,23 +104,24 @@ async function main() {
         await button("Copy request counts").click();
         const profile = await clipboard();
         const counts = run(example + "\n" + profile).trim().split(/\s+/);
-        assert.deepEqual(counts.slice(-4), ["requests", "session_requests", "14429", "0"]);
+        assert.deepEqual(counts.slice(-4), ["requests", "session_requests", "14405", "0"]);
         await row(bootstrap, 1).getByRole("button").click();
         await button("Copy map example").click();
         const serial = run(await clipboard() + "\n" + profile).trim().split(/\s+/);
         assert.deepEqual(serial.slice(-4), ["requests", "session_requests", "0", "0"]);
-        await table("Median elapsed time in milliseconds").getByText("93").waitFor();
-        for (const [mode, t, n, time] of [["8 futures", futures, 8, "23.1 ms"],
-                                          ["One map", map, 4, "29.1 ms"]]) {
+        const loops = table("Median elapsed time in milliseconds");
+        assert.deepEqual(await loops.getByRole("rowheader").allTextContents(), ["Stock R", ...widths]);
+        assert.equal(await loops.getByRole("columnheader", { name: "Uneven" }).count(), 1);
+        for (const [mode, t, n] of [["60 futures", futures, 5], ["One map", map, 4]]) {
             await button(mode).click();
-            await row(t, n).getByText(time).waitFor();
+            await checkTimes(t, t === futures ? "pi_futures" : "pi_map", 1);
             await t.getByRole("button", {name: "Use " + n + " threads"}).click();
             await button("Copy simulation example").click();
             const code = await clipboard();
             assert.ok(code.startsWith("options(threads = " + n + "L)"));
             assert.equal(code.includes("background("), t === futures);
             assert.equal(code.includes("mtlapply("), t === map);
-            run(code + "\nstopifnot(length(values) == 8L, abs(mean(unlist(values)) - 3.141506) < 1e-10)\n");
+            run(code + "\nstopifnot(length(values) == 60L, abs(mean(unlist(values)) - 3.141704) < 1e-10)\n");
         }
         assert.equal(await button("Copy shared binding example").count(), 1);
         assert.equal(await page.getByText("Trace the copy in the session").count(), 1);
@@ -164,7 +184,7 @@ async function main() {
         const sizesDownload = page.waitForEvent("download");
         await scaling.click();
         const bySize = run(await readFile(await (await sizesDownload).path()));
-        assert.match(bySize, /lapply\s+1\s+2\s+4\s+6\s+8\s*\n/);
+        assert.match(bySize, /lapply\s+1\s+2\s+3\s+4\s+5\s*\n/);
         for (const sample of [272, 1088, 4352, 17408])
             assert.ok(bySize.includes("200 x " + sample + " "), sample);
         assert.ok(bySize.includes("2000 x 272 "));
@@ -184,9 +204,9 @@ async function main() {
                 assert.equal(await row.getByRole("button").getAttribute("aria-pressed"), "true");
                 for (const value of await row.getByRole("cell").allTextContents())
                     await page.getByRole("figure").getByText(value, {exact: true}).waitFor();
-                const labels = await page.getByRole("figure").locator("svg text").allTextContents();
+                const labels = await page.getByRole("figure").locator("svg title").allTextContents();
                 assert.deepEqual(labels.filter(x => x.startsWith("f(")).sort(),
-                    Array.from({length: 8}, (_, i) => "f(" + (i + 1) + ")"));
+                    Array.from({length: 60}, (_, i) => "f(" + (i + 1) + ")").sort());
             }
             for (const [platform, arch, format] of [
                 ["Ubuntu 24.04", "amd64", "deb"], ["Ubuntu 24.04", "arm64", "deb"],
@@ -229,9 +249,9 @@ async function main() {
         const [elapsed, speedup] = output.split("Speedup vs lapply");
         assert.ok(speedup, "Report speedup as well as elapsed time");
         for (const table of [elapsed, speedup]) {
-            assert.match(table, /lapply\s+1\s+2\s+4\s+6\s+8\s*\n/);
+            assert.match(table, /lapply\s+1\s+2\s+3\s+4\s+5\s*\n/);
             for (const example of ["Pi with mtlapply", "Pi with futures", "Bootstrap",
-                                   "Compiled loops", "Free variable", "Small maps"]) {
+                                   "Compiled loops", "Free variable", "Uneven work", "Small maps"]) {
                 const row = table.split("\n").find(line => line.startsWith(example));
                 assert.ok(row, example);
                 const cells = row.slice(example.length).trim().split(/\s+/).map(Number);

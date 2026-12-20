@@ -22,12 +22,12 @@ page[page == "@PACKAGES@"] <- paste(options[order(tolower(results$package))], co
 
 # The examples compare with lapply in the same image.
 evidence <- "tests/native-thread/evidence"
-examples <- file.path(evidence, "examples-668a9d7600")
+examples <- file.path(evidence, "examples")
 page <- gsub("@EXAMPLES@", examples, page, fixed = TRUE)
 files <- file.path(examples, sprintf("run%d.csv", 1:3))
 samples <- do.call(rbind, lapply(files, read.csv))
 times <- aggregate(samples[-(1:2)], samples["threads"], median)
-widths <- c(0L, 1L, 2L, 4L, 6L, 8L)
+widths <- 0:5
 stopifnot(identical(times$threads, widths), all(table(samples$threads) == 15L))
 times$pi_futures[1L] <- times$pi_map[1L]
 
@@ -46,7 +46,7 @@ timings <- function(label, ms, digits = 1L) {
             '<tbody>', rows, '</tbody></table>'), collapse = "\n")
 }
 page[page == "@PI_MAP@"] <- timings("Estimate π with mtlapply", times$pi_map)
-page[page == "@PI_FUTURES@"] <- timings("Estimate π with eight futures", times$pi_futures)
+page[page == "@PI_FUTURES@"] <- timings("Estimate π with 60 futures", times$pi_futures)
 files <- file.path(examples, sprintf("scaling%d.csv", 1:3))
 scaling <- do.call(rbind, lapply(files, read.csv))
 larger <- subset(scaling, n == 200L & size > 272L)
@@ -63,13 +63,14 @@ panels <- vapply(c(272L, 1088L, 4352L, 17408L), function(n) {
 }, "")
 page[page == "@BOOTSTRAP@"] <- paste(panels, collapse = "\n")
 
-# The guide compares a separate pair of builds with matching configure flags.
-stock_rows <- vapply(widths, function(n) {
-    path <- file.path(evidence, "2026-12-18-e4b7e5921b", "parallel", sprintf("w%d.csv", n))
-    run <- read.csv(path)
-    ms <- function(name) median(run$elapsed_ms[run$workload == name])
-    sprintf('<tr><th scope="row">%s</th><td>%.0f</td><td>%.0f</td><td>%.0f</td></tr>',
-            if (n) n else "Stock R", ms("map_argument"), ms("map_lexical"), ms("map_tiny"))
-}, "")
+files <- file.path(examples, sprintf("stock%d.csv", 1:3))
+stock <- do.call(rbind, lapply(files, read.csv))
+stopifnot(nrow(stock) == 15L, all(stock$threads == 0L))
+fields <- c("loops", "lexical", "uneven", "tiny")
+ms <- rbind(vapply(stock[fields], median, 0), times[-1L, fields])
+stock_rows <- with(ms, sprintf(paste0(
+    '<tr><th scope="row">%s</th><td>%.1f</td><td>%.1f</td>',
+    '<td>%.1f</td><td>%.1f</td></tr>'),
+    c("Stock R", widths[-1L]), loops, lexical, uneven, tiny))
 page[page == "@STOCK@"] <- paste(stock_rows, collapse = "\n")
 writeLines(page)

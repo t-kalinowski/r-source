@@ -4,8 +4,8 @@ args <- commandArgs(TRUE)
 stopifnot(length(args) %in% c(0L, 2L), exists("mtlapply"))
 block <- if (length(args)) as.integer(args[1L]) else 1L
 stopifnot(block > 0L)
-options(threads.direct = TRUE, warn = 2L)
-widths <- c(0L, 1L, 2L, 4L, 6L, 8L)
+options(warn = 2L)
+widths <- 0:5
 if (block %% 2L == 0L) widths <- rev(widths)
 waiting <- faithful$waiting
 resample <- function(i) {

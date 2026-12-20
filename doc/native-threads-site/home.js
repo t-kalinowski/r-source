@@ -27,45 +27,46 @@ choices("#workers button, .timings button", value => {
     const selected = mapRows.find(row => row.cells[0].textContent === value);
     get("duration").textContent = selected.cells[1].textContent;
     get("gain").textContent = selected.cells[2].textContent;
-    const colors = ["#087467", "#265a99", "#be592a", "#805394",
-                    "#99711c", "#196e86", "#a8415d", "#527440"];
+    const colors = ["#087467", "#265a99", "#be592a", "#805394", "#99711c"];
     const paths = [];
     const nodes = [];
     const step = Math.min(59, 232 / (n - 1));
-    const calls = Math.ceil(8 / n);
+    const calls = 60 / n;
+    const pitch = 214 / (calls - 2);
     for (let lane = 0; lane < n; lane++) {
         const y = 142 + step * (lane - (n - 1) / 2);
         const ink = colors[lane];
-        paths.push(`<path d="M29 142 C120 142 78 ${y} 173 ${y} H367 C462 ${y} 420 142 511 142"
+        paths.push(`<path d="M29 142 C108 142 78 ${y} 133 ${y} H407 C462 ${y} 432 142 511 142"
                           stroke="${ink}" fill="none" stroke-width="3.5"/>`);
         for (let i = 0; i < calls; i++) {
-            const x = 270 + (i - (calls - 1) / 2) * Math.min(135, 352 / calls);
-            const index = i * n + lane + 1;
-            if (index > 8) break;
-            const width = n === 1 ? 38 : 60;
-            const height = n === 8 ? 26 : 34;
+            const index = i * n + (lane + i) % n + 1;
+            const label = i === 0 || i === calls - 1;
+            const x = label ? (i === 0 ? 122 : 418) : 163 + (i - .5) * pitch;
+            const width = label ? 64 : Math.min(12, pitch * .68);
+            const height = label ? 34 : Math.min(16, pitch);
             nodes.push(`<g transform="translate(${x},${y})">
+                <title>f(${index})</title>
                 <rect x="${-width / 2}" y="${-height / 2}" width="${width}" height="${height}"
                       rx="${height / 2}" fill="${ink}"/>
-                <text y="5" font-size="${n === 1 ? 12 : 15}" fill="white">f(${index})</text>
+                ${label ? `<text y="5" font-size="15" fill="white">f(${index})</text>` : ""}
             </g>`);
         }
     }
     get("schedule").innerHTML = paths.join("") + nodes.join("") +
         '<circle cx="29" cy="142" r="9"/><circle cx="511" cy="142" r="9"/>' +
-        '<text x="29" y="173">1:8</text><text x="511" y="173">list</text>';
+        '<text x="29" y="173">1:60</text><text x="511" y="173">list</text>';
     get("setting").textContent = "options(threads = " + n + "L)";
     get("explanation").textContent = n === 1 ? "Serial map in the session." :
-        "One possible schedule on " + n + " workers.";
+        "Each free worker takes the next input.";
 });
 
 choices("#method button", value => {
-    const jobs = value === "8 futures";
+    const jobs = value === "60 futures";
     get("pi-map").hidden = get("map-call").hidden = jobs;
     get("pi-futures").hidden = get("future-calls").hidden = !jobs;
     get("method-note").textContent = jobs ?
-        "Submit all eight calls before waiting. At one thread, a single worker runs them in turn." :
-        "At one thread, mtlapply() runs in the session. At six, two batches still have to wait for a worker.";
+        "Submit all 60 calls before waiting. At one thread, a single worker runs them in turn." :
+        "At one thread, mtlapply() runs in the session. Otherwise, each worker takes one input at a time.";
 });
 
 const size = get("sample-size");

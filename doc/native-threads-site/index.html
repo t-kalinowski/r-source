@@ -34,7 +34,7 @@
     <div>
       <p class="label"><i></i> Experimental fork <span>/</span> R 4.6.2</p>
       <h1>One R process.<br><em>Multiple threads.</em></h1>
-      <p class="lead">Run R functions in parallel on native threads. Workers can read the same input vector without making a copy for each worker.</p>
+      <p class="lead">Run R functions in parallel with <code>mtlapply()</code> or start a job with <code>background()</code>. Workers can read the same R objects without a copy per thread.</p>
       <div class="actions">
         <a class="primary" href="#install">Try the prototype <span aria-hidden="true">↓</span></a>
         <a class="secondary" href="guide.html">Interactive guide <span aria-hidden="true">→</span></a>
@@ -42,22 +42,22 @@
     </div>
     <figure>
       <div class="row">
-        <code>mtlapply(1:8, f)</code>
+        <code>mtlapply(1:60, f)</code>
         <div class="row">
           <span class="worker-label">Threads</span>
           <div class="choices" role="group" aria-label="Thread count" id="workers">
-            <button>1</button><button>2</button><button aria-pressed="true">4</button><button>6</button><button>8</button>
+            <button>1</button><button>2</button><button>3</button><button aria-pressed="true">4</button><button>5</button>
           </div>
         </div>
       </div>
-      <svg viewBox="0 0 540 284" role="img" id="schedule" aria-label="One possible schedule for eight calls"></svg>
+      <svg viewBox="0 0 540 284" role="img" id="schedule" aria-label="One possible schedule for 60 calls"></svg>
       <figcaption>
         <div class="result" aria-live="polite">
           <div><code id="setting"></code><span id="explanation"></span></div>
           <strong><span id="duration"></span><span id="gain"></span></strong>
         </div>
         <div class="row context">
-          <span>2 million points · <span id="reference"></span> with <code>lapply()</code></span>
+          <span>3 million points · <span id="reference"></span> with <code>lapply()</code></span>
           <a href="#simulation">See the π example</a>
         </div>
       </figcaption>
@@ -121,10 +121,10 @@
     <p class="measure-note">Select a thread count to change the R code. Each row shows a measured time for the same work on a six-core CPU. Speedup compares with <code>lapply()</code> in this build. Above 1× is faster.</p>
     <div class="chapter" id="simulation">
       <div>
-        <h3>Estimate π in eight batches</h3>
-        <p>Each call draws 250,000 random points in a unit square. Four times the fraction inside the quarter circle estimates π. The eight seeds stay the same at every worker count.</p>
+        <h3>Estimate π with 60 calls</h3>
+        <p>Each call draws 50,000 random points in a unit square. Four times the fraction inside the quarter circle estimates π. Seeding by input keeps the answers the same at every worker count.</p>
         <div class="choices" id="method" role="group" aria-label="Simulation method">
-          <button aria-pressed="true">One map</button><button>8 futures</button>
+          <button aria-pressed="true">One map</button><button>60 futures</button>
         </div>
         <div id="pi-map">
 @PI_MAP@
@@ -140,17 +140,17 @@
 
 f &lt;- function(i) {
     set.seed(i)
-    x &lt;- runif(250000)
-    y &lt;- runif(250000)
+    x &lt;- runif(50000)
+    y &lt;- runif(50000)
     4 * mean(x*x + y*y &lt;= 1)
 }
 
-<span id="map-call">values &lt;- <b>mtlapply</b>(1:8, f)</span><span id="future-calls" hidden>jobs &lt;- lapply(1:8, function(i) {
+<span id="map-call">values &lt;- <b>mtlapply</b>(1:60, f)</span><span id="future-calls" hidden>jobs &lt;- lapply(1:60, function(i) {
     <b>background</b>(f, i)
 })
 values &lt;- lapply(jobs, <b>wait</b>)</span>
 mean(unlist(values))</code></pre>
-        <pre class="output">[1] 3.141506</pre>
+        <pre class="output">[1] 3.141704</pre>
       </div>
     </div>
     <div class="chapter">
@@ -193,7 +193,7 @@ round(limits, 2)</code></pre>
         </div>
         <details>
           <summary>Count requests to the main thread</summary>
-          <p>Run this after the bootstrap, with no other jobs running. At eight threads we counted 14,429 operations on session data (<code>requests</code>). Workers handled all of them directly, so <code>session_requests</code> was zero.</p>
+          <p>Run this after the bootstrap, with no other jobs running. At five threads we counted 14,405 operations on session data (<code>requests</code>). Workers handled all of them directly, so <code>session_requests</code> was zero.</p>
           <p>The first call can ask the session to load functions or create names. At one thread, the caller runs the whole map, so both counts are zero.</p>
           <div class="snippet">
             <div class="row"><span>R console</span><button aria-label="Copy request counts">Copy</button></div>
@@ -265,22 +265,22 @@ now      2    3    4    5</pre>
     <div>
       <p class="label">03 <span>/</span> Performance</p>
       <h2>How does it compare with stock R?</h2>
-      <p>Each of 24 compiled loops adds a number 131,072 times. The first passes the number as an argument. The second looks it up in the enclosing environment on each iteration.</p>
-      <p>Lookup was fastest at six workers. For 40 small maps of 200 increments each, stock <code>lapply()</code> beat every parallel run.</p>
+      <p>Each of 60 compiled calls adds a number 52,428 times. Compare passing the number as an argument with looking it up by name on every iteration.</p>
+      <p>For uneven work, all 60 long calls come first, followed by 1,140 short ones. Each free worker takes the next input. The last column times 40 maps of 200 increments, where scheduling can cost more than the work.</p>
       <a class="secondary" href="guide.html#performance">Explore the measurements →</a>
     </div>
     <div>
       <table>
         <caption>Median elapsed time in milliseconds</caption>
-        <thead><tr><th scope="col">Threads</th><th scope="col">Argument</th><th scope="col">Lookup</th><th scope="col">Small maps</th></tr></thead>
+        <thead><tr><th scope="col">Threads</th><th scope="col">Argument</th><th scope="col">Lookup</th><th scope="col">Uneven</th><th scope="col">Small maps</th></tr></thead>
         <tbody>
 @STOCK@
         </tbody>
       </table>
-      <p class="fine">Five runs after warmup on a six-core Intel i7-8700K running Ubuntu 24.04. Stock R 4.6.2 used <code>lapply()</code>. The <a href="https://github.com/t-kalinowski/r-source/tree/native-threads-@VERSION@/tests/native-thread/evidence/2026-12-18-e4b7e5921b">benchmark build</a> used <code>mtlapply()</code> with the same byte-compiled functions.</p>
+      <p class="fine">Medians of 15 runs after warmup on the same machine. Stock R 4.6.2 used <code>lapply()</code>. The fork used <code>mtlapply()</code> with the same byte-compiled functions. Compiler settings can differ across builds.</p>
       <details id="timings">
         <summary>Run these timings on your computer</summary>
-        <p><a href="compare.R" download>Download compare.R</a> and run it from the download directory. It checks the answers and prints times and speedups at 1, 2, 4, 6 and 8 threads for all five workloads, including both ways of estimating π. It uses <code>lapply()</code> in the fork as the reference. The stock row above comes from a separate build.</p>
+        <p><a href="compare.R" download>Download compare.R</a> and run it from the download directory. It checks the answers and prints times and speedups at 1, 2, 3, 4 and 5 threads for all six workloads, including both ways of estimating π. It uses <code>lapply()</code> in the fork as the reference. The stock row above comes from a separate build.</p>
         <div class="snippet">
           <div class="row"><span>Terminal</span><button aria-label="Copy timing command">Copy</button></div>
           <pre><code id="compare"></code></pre>

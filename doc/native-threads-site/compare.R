@@ -1,13 +1,15 @@
-# Run with the native threads build. Pass a CSV filename to save the samples.
+# Optionally pass a CSV path. For the stock R baseline pass --stock first.
 args <- commandArgs(trailingOnly = TRUE)
-stopifnot(length(args) <= 1L, exists("mtlapply"))
-workers <- c(1L, 2L, 4L, 6L, 8L)
+stock <- identical(args[1L], "--stock")
+if (stock) args <- args[-1L]
+stopifnot(length(args) <= 1L, stock || exists("mtlapply"))
+workers <- if (stock) integer() else 1:5
 
-# Eight equal batches, regardless of the number of workers.
+# Same three million points, split into 60 independent calls.
 f <- function(i) {
     set.seed(i)
-    x <- runif(250000)
-    y <- runif(250000)
+    x <- runif(50000)
+    y <- runif(50000)
     4 * mean(x*x + y*y <= 1)
 }
 futures <- function(x, fun) {
@@ -53,14 +55,15 @@ measure <- function(map, x, fun, ..., repeats = 1L) {
 benchmark <- function(n) {
     options(threads = max(1L, n))
     map <- if (n == 0L) lapply else mtlapply
-    sizes <- rep(131072L, 24L)
+    sizes <- rep(52428L, 60L)
     result <- data.frame(
         threads = n, sample = 1:5,
-        pi_map = measure(map, 1:8, f),
-        pi_futures = if (n) measure(futures, 1:8, f) else NA_real_,
+        pi_map = measure(map, 1:60, f),
+        pi_futures = if (n) measure(futures, 1:60, f) else NA_real_,
         bootstrap = measure(map, 1:200, resample),
         loops = measure(map, sizes, add, weight),
         lexical = measure(map, sizes, add_free),
+        uneven = measure(map, c(sizes, rep(100L, 1140L)), add, weight),
         tiny = measure(map, 1:200, increment, repeats = 40L))
     if (n) stopifnot(thread_info()$workers == n)
     result
@@ -72,10 +75,10 @@ times <- sapply(split(samples[-(1:2)], samples$threads), function(rows)
     vapply(rows, median, 0))
 times["pi_futures", "0"] <- times["pi_map", "0"]
 dimnames(times) <- list(c("Pi with mtlapply", "Pi with futures", "Bootstrap",
-                          "Compiled loops", "Free variable", "Small maps"),
+                          "Compiled loops", "Free variable", "Uneven work", "Small maps"),
                         c("lapply", workers))
 cat("Median elapsed time in ms by worker count (five runs after warmup)\n")
 print(round(times, 2))
 cat("\nSpeedup vs lapply in this R build (above 1 is faster)\n")
 print(round(times[, "lapply"] / times, 2))
-cat("\nAt 1, mtlapply runs in the session and futures use one worker.\n")
+if (!stock) cat("\nAt 1, mtlapply runs in the session and futures use one worker.\n")
