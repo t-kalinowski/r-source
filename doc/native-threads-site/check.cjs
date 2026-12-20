@@ -46,7 +46,7 @@ async function main() {
         assert.equal(await size.inputValue(), "272");
         const widths = ["1", "2", "4", "6", "8"];
         const data = "https://github.com/t-kalinowski/r-source/blob/native-threads-" + version +
-            "/tests/native-thread/evidence/examples-8f93a531c6/README.md";
+            "/tests/native-thread/evidence/examples-668a9d7600/README.md";
         assert.equal(await link("Samples and method").getAttribute("href"), data);
         assert.equal(await link("Bootstrap profile").getAttribute("href"), data + "#what-changed");
         assert.equal(await link("See the π example").count(), 1);
@@ -58,8 +58,8 @@ async function main() {
         const row = (t, n) => t.getByRole("row").filter({
             has: button("Use " + n + (n === 1 ? " thread" : " threads"))
         });
-        assert.deepEqual(await row(bootstrap, 4).getByRole("cell").allTextContents(), ["2.56 ms", "1.59×"]);
-        assert.deepEqual(await row(bootstrap, 8).getByRole("cell").allTextContents(), ["2.02 ms", "2.01×"]);
+        assert.deepEqual(await row(bootstrap, 4).getByRole("cell").allTextContents(), ["2.58 ms", "1.61×"]);
+        assert.deepEqual(await row(bootstrap, 8).getByRole("cell").allTextContents(), ["2.04 ms", "2.04×"]);
         const timings = new Set();
         for (const n of [1088, 4352, 17408, 272]) {
             await size.selectOption(String(n));
@@ -89,8 +89,8 @@ async function main() {
         const serial = run(await clipboard() + "\n" + profile).trim().split(/\s+/);
         assert.deepEqual(serial.slice(-4), ["requests", "session_requests", "0", "0"]);
         await table("Median elapsed time in milliseconds").getByText("93").waitFor();
-        for (const [mode, t, n, time] of [["8 futures", futures, 8, "23.5 ms"],
-                                          ["One map", map, 4, "29.2 ms"]]) {
+        for (const [mode, t, n, time] of [["8 futures", futures, 8, "23.1 ms"],
+                                          ["One map", map, 4, "29.1 ms"]]) {
             await button(mode).click();
             await row(t, n).getByText(time).waitFor();
             await t.getByRole("button", {name: "Use " + n + " threads"}).click();

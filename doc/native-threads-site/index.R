@@ -22,7 +22,7 @@ page[page == "@PACKAGES@"] <- paste(options[order(tolower(results$package))], co
 
 # The examples compare with lapply in the same image.
 evidence <- "tests/native-thread/evidence"
-examples <- file.path(evidence, "examples-8f93a531c6")
+examples <- file.path(evidence, "examples-668a9d7600")
 page <- gsub("@EXAMPLES@", examples, page, fixed = TRUE)
 files <- file.path(examples, sprintf("run%d.csv", 1:3))
 samples <- do.call(rbind, lapply(files, read.csv))

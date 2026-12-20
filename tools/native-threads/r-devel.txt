@@ -13,7 +13,7 @@ on another thread holds the second reference.
 
 A global interpreter lock would serialize the CPU-bound R code I want
 to parallelize. Here each worker has its own evaluation state and
-allocation pages and can evaluate R code without holding a global lock.
+allocation pages. It can evaluate R code without holding a global lock.
 
 There are two entry points. First, mtlapply() is a parallel lapply()
 that returns results in input order.
@@ -54,16 +54,17 @@ Here are median elapsed times in milliseconds over 15 runs after
 warmup on a six-core i7-8700K running Linux.
 
     Threads             lapply     1     2     4     6     8
-    Pi, mtlapply          98.1  97.1  49.9  29.2  29.4  23.1
-    Pi, eight futures     98.1  94.3  50.0  29.0  30.0  23.5
-    Bootstrap, mtlapply   4.07  4.14  4.37  2.56  2.03  2.02
-    Loop, argument        69.3  69.0  50.6  26.3  21.0  20.6
-    Loop, free variable  247.6 242.6 172.2  89.1  61.0  67.9
+    Pi, mtlapply          97.6  97.8  50.0  29.1  29.0  23.1
+    Pi, eight futures     97.6  94.7  50.0  28.9  29.2  23.1
+    Bootstrap, mtlapply   4.16  4.09  4.40  2.58  2.04  2.04
+    Loop, argument        67.9  67.6  48.4  25.2  20.6  19.0
+    Loop, free variable  247.3 248.1 165.7  85.5  58.7  67.4
 
 The lapply column uses the same R build. At one thread mtlapply()
 runs in the caller. With eight workers the simulation ran about four
 times as fast and the bootstrap about twice as fast. Each resample
-has only 272 observations. For now I call set.seed(i) inside each
+has only 272 observations. With two workers the bootstrap was a
+little slower than lapply(). For now I call set.seed(i) inside each
 replicate before drawing random numbers.
 
 The homepage has the code and a separate comparison with stock R 4.6.2.
