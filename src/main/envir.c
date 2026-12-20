@@ -1177,10 +1177,16 @@ attribute_hidden int R_live_try_read(RLiveJob *job, RLiveJob **unmarked)
         job->value = s;
         return 1;
     }
-    if (job->mode != LIVE_FRAME && job->mode != LIVE_VALUE &&
-        job->mode != LIVE_FUNCTION && job->mode != LIVE_PARENT) return 0;
     SEXP symbol = job->symbol, value = R_UnboundValue;
-    if (job->mode == LIVE_PARENT) value = ENCLOS(job->env);
+    if (job->mode == LIVE_PROMISE) {
+        /* Each call in a map can refer to the same argument in ... .
+           Only its first force or expansion needs the session. */
+        if (PROMISE_TAG(job->env) || !PROMISE_IS_EVALUATED(job->env)) return 0;
+        value = PRVALUE0(job->env);
+    }
+    else if (job->mode == LIVE_PARENT) value = ENCLOS(job->env);
+    else if (job->mode != LIVE_FRAME && job->mode != LIVE_VALUE &&
+             job->mode != LIVE_FUNCTION) return 0;
     else for (SEXP env = job->env; env != R_EmptyEnv; env = ENCLOS(env)) {
         value = read_binding(env, symbol);
         if (!value) return 0;

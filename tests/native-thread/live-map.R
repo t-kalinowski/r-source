@@ -207,6 +207,14 @@ out <- forward(a = { calls <<- calls + 1L; gc(); 7L }, b = e,
 stopifnot(calls == 1L, identical(out, lapply(x, function(i)
     if (i == 1L) NULL else list(i + 7L, e))))
 
+# Once forced, a shared argument is an ordinary read. The session
+# should not have to serve a request for every input.
+increment <- function(i, delta) i + delta
+before <- thread_info()$session_requests
+out <- mtlapply(1:1200, increment, delta = { calls <- calls + 1L; 2.5 })
+sent <- thread_info()$session_requests - before
+stopifnot(calls == 2L, identical(out, as.list(1:1200 + 2.5)), sent < length(out))
+
 # The first runner asks the session for a dot. Have a host event
 # collect all the active calls before letting the other workers finish.
 library(threadpolicy)
