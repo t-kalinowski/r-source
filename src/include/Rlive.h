@@ -21,7 +21,7 @@ typedef struct {
     struct R_bcFrame *bcframe;
     void *bcpc;
     SEXP bcbody, translations, current, returned, source, handlers, restarts, warnings;
-    int bccount;
+    int bccount, evalcount;
     int depth, limit, keep, bcactive, gc_enabled, in_gc, jit;
     void *latin1, *utf8, *ucsmb, *ucsutf8, *latin1_wide, *utf8_wide;
     struct R_PrintData *printing;

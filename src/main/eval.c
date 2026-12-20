@@ -1111,7 +1111,11 @@ SEXP eval(SEXP e, SEXP rho)
     if (R_live) return R_live_api.evaluate(e, rho);
 #endif
     SEXP op, tmp;
-    static R_THREAD_LOCAL int evalcount = 0;
+#ifdef R_LIVE_HEAP
+# define evalcount R_live->evalcount
+#else
+    static int evalcount = 0;
+#endif
 
     R_Visible = TRUE;
 
@@ -1119,16 +1123,16 @@ SEXP eval(SEXP e, SEXP rho)
        'while (TRUE) NULL' will not be interruptable */
     if (++evalcount > 1000) { /* was 100 before 2.8.0 */
 	R_CheckUserInterrupt();
-#ifndef IMMEDIATE_FINALIZERS
+#if !defined(IMMEDIATE_FINALIZERS) && !defined(R_LIVE_HEAP)
 	/* finalizers are run here since this should only be called at
 	   points where running arbitrary code should be safe */
-#ifdef R_LIVE_HEAP
-        if (!R_live)
-#endif
-            R_RunPendingFinalizers();
+	R_RunPendingFinalizers();
 #endif
 	evalcount = 0 ;
     }
+#ifdef R_LIVE_HEAP
+# undef evalcount
+#endif
 
     /* handle self-evaluating objects with minimal overhead */
     switch (TYPEOF(e)) {
