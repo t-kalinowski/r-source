@@ -172,9 +172,10 @@ mean(unlist(values))</code></pre>
           <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/@EXAMPLES@/README.md#what-changed">Bootstrap profile</a>
         </p>
       </div>
-      <div class="snippet">
-        <div class="row"><span>R console</span><button aria-label="Copy map example">Copy</button></div>
-        <pre><code>options(threads = <span class="count">4</span>L)
+      <div>
+        <div class="snippet">
+          <div class="row"><span>R console</span><button aria-label="Copy map example">Copy</button></div>
+          <pre><code>options(threads = <span class="count">4</span>L)
 minutes &lt;- faithful$waiting<span id="repeat-data"></span>
 resample &lt;- function(i) {
     set.seed(i)
@@ -187,8 +188,27 @@ means &lt;- <b>mtlapply</b>(1:200,
 limits &lt;- quantile(unlist(means),
                    c(.025, .975))
 round(limits, 2)</code></pre>
-        <pre class="output" role="status" aria-label="Bootstrap output"> 2.5% 97.5%
+          <pre class="output" role="status" aria-label="Bootstrap output"> 2.5% 97.5%
 <span id="limits">69.38 72.54</span></pre>
+        </div>
+        <details>
+          <summary>Count requests to the main thread</summary>
+          <p>Run this after the bootstrap, with no other jobs running. At eight threads we counted 14,429 operations on session data (<code>requests</code>). Workers handled all of them directly, so <code>session_requests</code> was zero.</p>
+          <p>The first call can ask the session to load functions or create names. At one thread, the caller runs the whole map, so both counts are zero.</p>
+          <div class="snippet">
+            <div class="row"><span>R console</span><button aria-label="Copy request counts">Copy</button></div>
+            <pre><code>counts &lt;- function() {
+    n &lt;- thread_info()
+    fields &lt;- c("requests",
+        "session_requests")
+    unlist(n[fields])
+}
+before &lt;- counts()
+means &lt;- mtlapply(1:200,
+                  resample)
+counts() - before</code></pre>
+          </div>
+        </details>
       </div>
     </div>
     <p class="fine measure-note">Medians of 15 runs after warmup on Ubuntu 24.04, Intel i7-8700K, six cores and twelve hardware threads. Timings include submitting and collecting the results. <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/@EXAMPLES@/README.md">Samples and method</a> · <a href="#timings">Time these examples yourself</a></p>

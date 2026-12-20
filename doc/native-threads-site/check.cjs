@@ -33,6 +33,7 @@ async function main() {
         page.on("pageerror", error => errors.push(error.message));
         const button = name => page.getByRole("button", { name, exact: true });
         const link = name => page.getByRole("link", { name, exact: true });
+        const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
         const url = "http://127.0.0.1:" + server.address().port + "/r-source/";
         const release = "https://github.com/t-kalinowski/r-source/releases/download/native-threads-" + version;
         await page.goto(url);
@@ -54,7 +55,9 @@ async function main() {
         for (const t of [map, bootstrap]) {
             assert.deepEqual(await t.getByRole("rowheader").allTextContents(), ["lapply", ...widths]);
         }
-        const row = (t, n) => t.getByRole("row").filter({has: button("Use " + n + " threads")});
+        const row = (t, n) => t.getByRole("row").filter({
+            has: button("Use " + n + (n === 1 ? " thread" : " threads"))
+        });
         assert.deepEqual(await row(bootstrap, 4).getByRole("cell").allTextContents(), ["2.56 ms", "1.59×"]);
         assert.deepEqual(await row(bootstrap, 8).getByRole("cell").allTextContents(), ["2.02 ms", "2.01×"]);
         const timings = new Set();
@@ -64,7 +67,7 @@ async function main() {
             timings.add(await t.getByRole("cell").first().innerText());
             await t.getByRole("button").click();
             await button("Copy map example").click();
-            const code = await page.evaluate(() => navigator.clipboard.readText());
+            const code = await clipboard();
             assert.ok(code.startsWith("options(threads = 8L)"));
             const result = run(code + "\nstopifnot(length(minutes) == " + n +
                 ", identical(means, lapply(1:200, resample)))\n");
@@ -72,6 +75,19 @@ async function main() {
             assert.deepEqual(result.trim().split(/\s+/), output.trim().split(/\s+/));
         }
         assert.equal(timings.size, 4);
+        const counter = page.getByText("Count requests to the main thread", {exact: true});
+        assert.equal(await counter.count(), 1);
+        await counter.click();
+        await button("Copy map example").click();
+        const example = await clipboard();
+        await button("Copy request counts").click();
+        const profile = await clipboard();
+        const counts = run(example + "\n" + profile).trim().split(/\s+/);
+        assert.deepEqual(counts.slice(-4), ["requests", "session_requests", "14429", "0"]);
+        await row(bootstrap, 1).getByRole("button").click();
+        await button("Copy map example").click();
+        const serial = run(await clipboard() + "\n" + profile).trim().split(/\s+/);
+        assert.deepEqual(serial.slice(-4), ["requests", "session_requests", "0", "0"]);
         await table("Median elapsed time in milliseconds").getByText("93").waitFor();
         for (const [mode, t, n, time] of [["8 futures", futures, 8, "23.5 ms"],
                                           ["One map", map, 4, "29.2 ms"]]) {
@@ -79,7 +95,7 @@ async function main() {
             await row(t, n).getByText(time).waitFor();
             await t.getByRole("button", {name: "Use " + n + " threads"}).click();
             await button("Copy simulation example").click();
-            const code = await page.evaluate(() => navigator.clipboard.readText());
+            const code = await clipboard();
             assert.ok(code.startsWith("options(threads = " + n + "L)"));
             assert.equal(code.includes("background("), t === futures);
             assert.equal(code.includes("mtlapply("), t === map);
@@ -127,7 +143,7 @@ async function main() {
         assert.equal(await button("Windows").count(), 1);
         await page.getByText("Use local files in Docker").click();
         await button("Copy Docker mount command").click();
-        const mount = await page.evaluate(() => navigator.clipboard.readText());
+        const mount = await clipboard();
         assert.ok(mount.includes('-v "${PWD}:/work:ro"'));
         assert.ok(mount.includes("-w /work r-threads:" + version));
         await button("Windows").click();
@@ -135,7 +151,7 @@ async function main() {
         assert.equal(await page.getByLabel("Processor").getByRole("option").count(), 1);
         await page.getByText(/PowerShell.*Linux containers/).waitFor();
         await button("Copy Docker mount command").click();
-        assert.equal(await page.evaluate(() => navigator.clipboard.readText()), mount);
+        assert.equal(await clipboard(), mount);
         assert.equal(mount.split("\n").length, 1);
         await button("Ubuntu 24.04").click();
         assert.equal(await button("Copy Docker mount command").count(), 0);
@@ -192,7 +208,7 @@ async function main() {
         }
         await button("Windows").click();
         await button("Copy timing command").click();
-        assert.equal(await page.evaluate(() => navigator.clipboard.readText()),
+        assert.equal(await clipboard(),
             'docker run --rm -v "${PWD}:/work:ro" -w /work r-threads:' + version + ' Rscript --vanilla compare.R');
         await button("Ubuntu 24.04").click();
         await page.getByText(/rig add .*r-threads-.*-amd64.deb/).waitFor();
@@ -202,7 +218,7 @@ async function main() {
             ["Copy shared binding example", "stopifnot(identical(out$values$x, 1:4), identical(out$read(), 2:5))"]
         ]) {
             await button(name).click();
-            const code = await page.evaluate(() => navigator.clipboard.readText());
+            const code = await clipboard();
             run(code + "\n" + check + "\n");
         }
         const download = page.waitForEvent("download");
