@@ -34,7 +34,7 @@ async function main() {
             await button("Copy code").nth(index).click();
             await page.getByText("Copied", {exact: true}).waitFor();
             const code = await page.evaluate(() => navigator.clipboard.readText());
-            assert.match(code, /^options\(threads =/);
+            assert.match(code, /^options\(threads = [12]L\)/);
             if (process.env.NATIVE_RSCRIPT) {
                 execFileSync(process.env.NATIVE_RSCRIPT, ["--vanilla", "-"], {
                     input: "options(warn = 2)\nanswer <- tryCatch({\n" + code +
@@ -64,7 +64,7 @@ async function main() {
             await click("Background");
             await visible(/two futures/);
             await click("Parallel map");
-            await visible(/four batches/);
+            await visible(/next input/);
             await page.getByRole("link", {name: "Memory"}).click();
             await screenshot("share-" + width);
             await click("3 Write");
@@ -75,13 +75,8 @@ async function main() {
             await visible(/adopts/);
             await screenshot("adopt-" + width);
             await click("3 Write");
-            await click("Native write");
-            await visible(/checkpoint/);
-            await screenshot("native-" + width);
-            await click("Copy at submission");
-            await visible(/64 MB/);
-            await click("4 Wait");
-            await visible(/8,000,000/);
+            await click("Rebind x");
+            await visible(/new binding/);
             await click("1 Allocate");
             await click("R assignment");
             await click("2 Share");
@@ -92,8 +87,6 @@ async function main() {
             await click("Both succeed");
             await click("Two workers");
             await visible(/other work here/);
-            await click("Snapshot dependencies");
-            await visible(/both results/);
             await click("Dynamic wait");
             await visible(/holds its slot/);
             await click("One worker");
@@ -107,8 +100,8 @@ async function main() {
             await screenshot("schedule-" + width);
             await click("Lexical lookup");
             await visible(/free variable/);
-            await click("24 futures");
-            await visible(/3,145,776 requests/);
+            await click("60 futures");
+            await visible(/the 60 jobs/);
             await visible(/workers can read bindings directly/);
             await screenshot("lookup-" + width);
             await click("Allocation");
@@ -119,7 +112,7 @@ async function main() {
             await visible(/40 maps of 200/);
             await click("Explicit GC");
             await visible(/full collection/);
-            await visible(/held them for 13 ms/);
+            await visible(/held them for [\d.]+ ms/);
             await click("R loops");
             await visible(/process CPU time/);
             await page.getByText("CPU time and sample ranges", {exact: true}).click();
@@ -156,20 +149,19 @@ async function main() {
                 "stopifnot(identical(answer, c(750000L, 250000L)))" :
                 "stopifnot(identical(answer, as.list(c(1000000L, 750000L, 500000L, 250000L))))");
         }
-        for (const mode of ["R assignment", "Native write", "Copy at submission"]) {
+        for (const mode of ["R assignment", "Rebind x"]) {
             await click(mode);
             await example(1, "stopifnot(identical(answer, c(8e6, 9, 2)))");
         }
         await click("Worker update");
         await example(1, "stopifnot(identical(answer, c(8e6, 2, 9)), " +
             'thread_info(b)[["adopted_bytes"]] >= 32e6)');
-        for (const kind of ["Direct continuation", "Dynamic wait", "Snapshot dependencies"]) {
+        for (const kind of ["Direct continuation", "Dynamic wait"]) {
             await click(kind);
             await click("Both succeed");
             for (const workers of ["One worker", "Two workers"]) {
                 await click(workers);
-                await example(2, "stopifnot(answer == 97L, " +
-                    'thread_info(total)[["direct"]] == ' + Number(!kind.startsWith("Snapshot")) + ")");
+                await example(2, "stopifnot(answer == 97L, resolved(total))");
             }
             await click("Parent fails");
             await example(2, kind === "Dynamic wait" ?
@@ -181,10 +173,18 @@ async function main() {
         await click("Save benchmark medians as CSV");
         const csv = await readFile(await (await saved).path(), "utf8");
         assert.equal(csv.trim().split("\n").length, 70);
-        assert.match(csv, /map_argument,0,24,66,1\.000000,/);
-        assert.match(csv, /jobs_lexical,4,24,121,2\.024793,/);
-        assert.match(csv, /map_tiny,8,40,43,0\.069767,/);
+        assert.match(csv, /map_argument,0,60,[^,]+,1\.000000,/);
+        assert.match(csv, /session_requests/);
         assert.match(csv, /peak_job_bytes,adopted_bytes/);
+        const medians = csv.trim().split("\n").slice(1).map(line => line.split(","));
+        for (const [workload, n, units, ms, speedup] of medians) {
+            assert.ok(Number(n) >= 0 && Number(n) <= 5);
+            if (!/^(map_|jobs_)/.test(workload)) continue;
+            assert.equal(Number(units), workload === "map_tiny" ? 40 : 60);
+            const name = workload.replace("jobs_", "map_");
+            const stock = medians.find(row => row[0] === name && row[1] === "0");
+            assert.equal(speedup, (Number(stock[3]) / Number(ms)).toFixed(6));
+        }
         assert.deepEqual(errors, []);
         console.log("Offline guide passed at four widths. No script errors or network requests.");
     } finally {

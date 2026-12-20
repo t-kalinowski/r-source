@@ -71,7 +71,7 @@ function runtime() {
     const serial = state.api === "serial";
     const background = state.api === "async";
     code("api-example", [
-        [0, "options(threads = " + (serial ? 1 : 2) + "L, threads.direct = TRUE)"],
+        [0, "options(threads = " + (serial ? 1 : 2) + "L)"],
         [0, "x <- rep(1:4, 250000L)"],
         [0, "count <- function(i, values) sum(values >= i)"],
         [0, ""],
@@ -87,7 +87,7 @@ function runtime() {
         '"><b>' + label + '</b>' + items.map(s => '<span>' + s + '</span>').join("") + '</div>';
     const call = i => '<code>count(' + i + ', x)</code>';
     const caller = lane("Caller", "main", serial ? [1,2,3,4].map(call) : background ?
-        ["Submit", "Other R code", "Wait"] : ["Submit", "Wait for batches", "Join"]);
+        ["Submit", "Other R code", "Wait"] : ["Submit", "Wait for results", "Join"]);
     const workers = background ?
         lane("Worker 1", "worker", [call(2)]) + lane("Worker 2", "worker", [call(4)]) :
         lane("Worker 1", "worker", [call(1), call(3)]) + lane("Worker 2", "worker", [call(2), call(4)]);
@@ -98,7 +98,7 @@ function runtime() {
         "No worker starts. At width one the caller runs all four calls in sequence using R’s lapply loop." :
         background ?
         "The caller gets two futures. Even after it drops x, both jobs can finish reading the original data. Each wait retrieves one count." :
-        "Two workers take four batches from one queue. The caller evaluates x on first demand and returns the counts in input order.";
+        "Each free worker takes the next input. A fast worker can take several in a row. The caller evaluates x on first demand and returns the counts in input order.";
     $("api-answer").innerHTML = background ?
         "Returned vector<code>c(750000L, 250000L)</code>" :
         "Returned list<code>list(1000000L, 750000L, 500000L, 250000L)</code>";
@@ -106,17 +106,13 @@ function runtime() {
 
 function memory() {
     const step = Number(state.step);
-    const native = state.mode === "native";
-    const copy = state.mode === "copy";
+    const rebind = state.mode === "rebind";
     const edit = state.mode === "edit";
-    const direct = !native && !copy;
     const active = step > 1;
     const changed = step > 2;
     const done = step === 4;
-    const policy = copy ? ", shared = FALSE" : "";
     const lines = [
-        [1, "options(threads = 2L, threads.direct = " + (direct ? "TRUE" : "FALSE") + ")"],
-        ...(native ? [[1, "# Requires the threadpolicy test fixture"]] : []),
+        [1, "options(threads = 2L)"],
         [1, "x <- rep(2, 4e6)"],
         ...(edit ? [
             [1, "edit <- function(z) {"],
@@ -124,9 +120,9 @@ function memory() {
             [1, "    z"],
             [1, "}"]
         ] : []),
-        [2, direct ? "a <- background(sum, x)" : "a <- background(sum(x)" + policy + ")"],
-        [2, direct ? "b <- background(" + (edit ? "edit" : "identity") + ", x)" : "b <- background(x" + policy + ")"],
-        ...(edit ? [] : [[3, native ? "threadpolicy::native_mutate(x, 9)" : "x[1] <- 9"]]),
+        [2, "a <- background(sum, x)"],
+        [2, "b <- background(" + (edit ? "edit" : "identity") + ", x)"],
+        ...(edit ? [] : [[3, rebind ? "x <- 9" : "x[1] <- 9"]]),
         [4, "y <- wait(b)"],
         [4, "c(wait(a), x[1], y[1])"]
     ];
@@ -138,16 +134,12 @@ function memory() {
     ];
     let buffers = [["main", "Original · 32 MB", "[2, 2, …, 2]"]];
     let routes = [[96, 300, "var(--blue)"]];
-    if (active && copy) {
-        buffers = [["main", "x · 32 MB", changed ? "[9, 2, …]" : "[2, 2, …]"],
-            ["copy", "a · 32 MB", "[2, 2, …]"], ["copy", "b · 32 MB", "[2, 2, …]"]];
-        routes = [[96, 96, "var(--blue)"], [300, 300, "var(--gold)"], [504, 504, "var(--gold)"]];
-    } else if (changed && edit) {
+    if (changed && edit) {
         buffers = [["main", "Original · 32 MB", "[2, 2, …, 2]"], ["worker", "Private z · 32 MB", "[9, 2, …, 2]"]];
         routes = [[96, 96, "var(--blue)"], [300, 200, "var(--teal)"], [504, 452, "var(--teal)"]];
     } else if (changed) {
-        buffers = [["main", native ? "Original · 32 MB" : "New x · 32 MB", "[9, 2, …, 2]"],
-                   [native ? "copy" : "worker", native ? "Snapshot · 32 MB" : "Original · 32 MB", "[2, 2, …, 2]"]];
+        buffers = [["main", rebind ? "New x · 8 B" : "New x · 32 MB", rebind ? "[9]" : "[9, 2, …, 2]"],
+                   ["worker", "Original · 32 MB", "[2, 2, …, 2]"]];
         routes = [[96, 147, "var(--blue)"], [300, 411, "var(--teal)"], [504, 495, "var(--teal)"]];
     } else if (active) {
         buffers = [["worker", "Shared data · 32 MB", "[2, 2, …, 2]"]];
@@ -167,38 +159,29 @@ function memory() {
         '<svg class="wires" aria-hidden="true" viewBox="0 0 600 54" preserveAspectRatio="none">' +
         routes.map(route => wire(...route)).join("") + '</svg>' + row(buffers, "payload");
     $("payload-note").textContent = !active ? "No jobs submitted" :
-        copy ? "64 MB copied at submission" : changed ? "32 MB copied on write" : "0 payload bytes copied";
+        changed && !rebind ? "32 MB copied on write" : "0 payload bytes copied";
     let heading, detail;
     if (step === 1) {
         heading = "Four million doubles, eight bytes each";
         detail = "The caller owns the vector and its R header. The worker pool starts when the first job is submitted.";
-    } else if (step === 2 && copy) {
-        heading = "Each submission takes a private snapshot";
-        detail = "Two submissions copy 64 MB in total. Each worker can read its own copy while the caller keeps the original.";
     } else if (step === 2) {
-        heading = direct ? "One header and one buffer" : "Three local headers, one data buffer";
-        detail = direct ? "Both jobs receive the original R vector. The collector traces the queued arguments and the workers’ live references." :
-            "The snapshot evaluator creates a local view for each job. The caller keeps the backing vector alive.";
+        heading = "One header and one buffer";
+        detail = "Both jobs receive the original R vector. The collector traces the queued arguments and the workers’ live references.";
     } else if (done && edit) {
         heading = "The result is 8,000,000 · 2 · 9";
         detail = "The session adopts the worker’s new vector. Its address stays the same. The caller now has both the original x and the modified y.";
     } else if (done) {
         heading = "The result is 8,000,000 · 9 · 2";
-        detail = "The sum uses the original values. " + (direct ?
-            "Worker 2 returns the original vector itself. The result needs no new storage for its elements." :
-            "The snapshot path returns a view. The caller sees 9 in x and 2 in y.");
+        detail = "The sum uses the original values. Worker 2 returns the original vector itself. The result needs no new storage for its elements.";
     } else if (edit) {
         heading = "Worker 2 changes its local z";
         detail = "Copy-on-modify gives the worker a private vector. Worker 1 still sums the original values and the caller’s x stays unchanged.";
-    } else if (copy) {
-        heading = "The caller can change x independently";
-        detail = "The bridge has already copied both inputs. No additional snapshot or worker checkpoint is needed for this assignment.";
-    } else if (native) {
-        heading = "One snapshot protects both readers";
-        detail = "Before the test package writes through a pointer, active readers pause at a safe checkpoint. The bridge redirects them to one copy. This example uses the threadpolicy test fixture.";
+    } else if (rebind) {
+        heading = "The caller gives x a new binding";
+        detail = "The name x now refers to a single number. Both jobs still hold the original vector. Neither job needs a copy.";
     } else {
         heading = "R makes a private copy for the caller";
-        detail = "Direct submission marks the original vector as shared. Ordinary copy-on-modify gives the caller a new x. Both jobs keep the original storage.";
+        detail = "Passing x as an argument marks the original vector as shared. Ordinary copy-on-modify gives the caller a new x. Both jobs keep the original storage.";
     }
     $("memory-state").innerHTML = "<strong>" + heading + "</strong>" + detail;
 }
@@ -207,11 +190,11 @@ function scheduling() {
     const two = state.workers === "2";
     const fail = state.outcome === "fail";
     const direct = state.dependency === "direct";
-    const dynamic = state.dependency === "wait";
+    const dynamic = !direct;
     const startB = two ? 1 : 4;
-    const startJoin = two ? (direct ? 3 : 4) : 6;
+    const startJoin = two ? 3 : 6;
     code("dag-example", [
-        [0, "options(threads = " + state.workers + "L, threads.direct = " + (direct || dynamic ? "TRUE" : "FALSE") + ")"],
+        [0, "options(threads = " + state.workers + "L)"],
         [1, "a <- background(sum(1:10))"],
         [2, fail ? 'b <- background(stop("failed"))' : direct ? "b <- background(41L)" : "b <- background(6L * 7L)"],
         ...(direct ? [[3, "total <- then(b, `+`, 1L)"]] : [
@@ -224,8 +207,7 @@ function scheduling() {
     ], fail ? 2 : 3);
     $("dag-note").textContent = direct ?
         "then() declares one dependency. The caller adds the two results." :
-        dynamic ? "The worker evaluates each wait() when it reaches that part of the expression." :
-        "The snapshot evaluator records both captured futures as dependencies.";
+        "The worker evaluates each wait() when it reaches that part of the expression.";
     const block = (name, start, span, style) =>
         '<b data-tone="worker" class="' + style + '" style="grid-column:' +
         start + ' / span ' + span + '">' + name + '</b>';
@@ -246,24 +228,22 @@ function scheduling() {
                 "Here the session has already published both results when the expression starts.");
         return;
     }
-    const join = fail ? "" : block(direct ? "+1" : "join", startJoin, 1, "join");
+    const join = fail ? "" : block("+1", startJoin, 1, "join");
     $("lanes").innerHTML = caller +
-        lane("Worker 1", a + (two ? "" : b) + (two && direct ? "" : join)) +
-        (two ? lane("Worker 2", b + (direct ? join : "")) : "");
+        lane("Worker 1", a + (two ? "" : b) + (two ? "" : join)) +
+        (two ? lane("Worker 2", b + join) : "");
     $("schedule-state").innerHTML = fail ?
         "<strong>The dependent job never runs</strong>Waiting for total signals a <code>thread_dependency_error</code>. The independent job a can still finish." :
         "<strong>The result is 97</strong>" +
-        (direct ? "The continuation can add 1 as soon as b succeeds. " +
-            (two ? "It can overlap with a." : "Here the same worker runs a, b and the addition in sequence.") :
-            "The join needs both results. " + (two ? "It runs after the slower parent finishes." :
-            "The same worker runs both parents and then the join."));
+        "The continuation can add 1 as soon as b succeeds. " +
+        (two ? "It can overlap with a." : "Here the same worker runs a, b and the addition in sequence.");
 }
 
 const parallel = data.parallel;
 const workloads = {
-    argument: "Each of 24 compiled R loops adds a supplied argument 131,072 times.",
-    lexical: "The same 24 loops now read a free variable in the closure’s environment for each addition.",
-    allocate: "Each of 24 jobs builds and indexes 16,384 two-element lists.",
+    argument: "Each of 60 compiled R loops adds a supplied argument 131,072 times.",
+    lexical: "The same 60 loops now read a free variable in the closure’s environment for each addition.",
+    allocate: "Each of 60 jobs builds and indexes 16,384 two-element lists.",
     tiny: "40 maps of 200 integer increments. Elapsed time covers all 40 maps.",
     gc: "The caller enters a native routine and requests a full collection with one active reader per worker. Bars show the time those readers spent parked for GC."
 };
@@ -282,7 +262,7 @@ function performanceChart() {
     const max = Math.max(...widths.map(width => samples[width][metric]));
     $("workload").textContent = workloads[work] + (!selectable ? "" : jobs ?
         " Each call gets its own future. Even at width one, a worker runs the calls." :
-        " Width one uses serial lapply(). Larger widths use direct mtlapply().");
+        " Width one uses serial lapply(). Larger widths use mtlapply() with a shared queue.");
     $("bar-label").textContent = gc ? "GC pause" : "Speedup vs stock";
     $("parallel").innerHTML = widths.map(width => {
         const s = samples[width];
@@ -300,8 +280,9 @@ function performanceChart() {
             " µs to park readers and held them for " + fmt(four.gc_pause_ms) +
             " ms during GC. Ordinary worker collections run independently.";
     } else if (jobs) {
-        $("finding").textContent = "At four workers the 24 jobs made " + fmt(four.requests) +
-            " requests for shared state. While the session waits, workers can read bindings directly. " +
+        $("finding").textContent = "At four workers the 60 jobs made " + fmt(four.requests) +
+            " requests for shared state. " + fmt(four.session_requests) + " went to the session. " +
+            "While the session waits, workers can read bindings directly. " +
             "Across jobs, those requests took " + fmt(four.request_ms) +
             " ms and " + fmt(four.collections) + " private collections took " + fmt(four.collection_ms) +
             " ms. These times can overlap.";
@@ -310,8 +291,8 @@ function performanceChart() {
             " ms with " + best + " workers. At four workers the map took " + fmt(four.elapsed_ms) +
             " ms, compared with " + fmt(samples[0].elapsed_ms) + " ms for stock R.";
     } else {
-        $("finding").textContent = "At this size, scheduling costs more than parallelism saves. Eight workers took " +
-            fmt(samples[8].elapsed_ms) + " ms compared with " + fmt(samples[0].elapsed_ms) + " ms for stock R.";
+        $("finding").textContent = "At this size, scheduling costs more than parallelism saves. Five workers took " +
+            fmt(samples[5].elapsed_ms) + " ms compared with " + fmt(samples[0].elapsed_ms) + " ms for stock R.";
     }
     $("sample-head").innerHTML = "<tr><th>Workers</th><th>Elapsed range</th><th>CPU</th>" +
         (jobs ? "<th>Summed GC</th>" : "") + "</tr>";
@@ -350,7 +331,7 @@ function evidence() {
 
 function download() {
     const fields = ["units", "elapsed_ms", "speedup", "min_ms", "max_ms", "cpu_ms", "rss_kib",
-                    "peak_kib", "requests", "request_ms", "first_request_us", "collections", "collection_ms",
+                    "peak_kib", "requests", "session_requests", "request_ms", "first_request_us", "collections", "collection_ms",
                     "peak_job_bytes", "adopted_bytes", "park_ms", "gc_pause_ms", "native_pause_ms"];
     const rows = [["workload", "workers", ...fields].join(",")];
     for (const [workload, series] of Object.entries(parallel)) {

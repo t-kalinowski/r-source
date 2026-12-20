@@ -7,13 +7,13 @@ from pathlib import Path
 from statistics import median
 
 PROJECT = Path(__file__).resolve().parent
-RUN = "2026-12-18-e4b7e5921b"
+RUN = "2026-12-20-5e28d7be65"
 EVIDENCE = PROJECT.parents[1] / "tests/native-thread/evidence" / RUN
 
 
 def read_parallel() -> dict[str, dict[int, dict[str, float]]]:
     series: dict[str, dict[int, dict[str, float]]] = {}
-    for width in (0, 1, 2, 4, 6, 8):
+    for width in range(6):
         with (EVIDENCE / f"parallel/w{width}.csv").open() as handle:
             rows = list(csv.DictReader(handle))
         assert len(rows) == (65 if width else 20)

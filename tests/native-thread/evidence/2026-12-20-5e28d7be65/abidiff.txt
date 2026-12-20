@@ -1,0 +1,40 @@
+Functions changes summary: 0 Removed, 2 Changed (675 filtered out), 0 Added functions
+Variables changes summary: 0 Removed, 1 Changed (73 filtered out), 0 Added variables
+
+2 functions with some indirect sub-type change:
+
+  [C] 'function int ALTREP(SEXP)' at memory.c:3911:1 has some indirect sub-type changes:
+    parameter 1 of type 'typedef SEXP' has sub-type changes:
+      underlying type 'SEXPREC*' changed:
+        in pointed to type 'struct SEXPREC' at Defn.h:222:1:
+          type size hasn't changed
+          1 data member changes (4 filtered):
+            type of 'sxpinfo_struct sxpinfo' changed:
+              type size hasn't changed
+              1 data member insertion:
+                'unsigned char worker', at offset 56 (in bits) at Defn.h:161:1
+              1 data member change:
+                type of 'unsigned int extra' changed:
+                  type name changed from 'unsigned int' to 'unsigned char'
+                  type size changed from 32 to 8 (in bits)
+
+  [C] 'function DL_FUNC R_FindSymbol(const char*, const char*, R_RegisteredNativeSymbol*)' at Rdynload.c:1161:1 has some indirect sub-type changes:
+    parameter 3 of type 'R_RegisteredNativeSymbol*' has sub-type changes:
+      in pointed to type 'typedef R_RegisteredNativeSymbol' at Rdynload.h:100:1:
+        underlying type 'struct Rf_RegisteredNativeSymbol' at Rdynpriv.h:119:1 changed:
+          type size hasn't changed
+          1 data member changes (1 filtered):
+            type of 'union {Rf_DotCSymbol* c; Rf_DotCallSymbol* call; Rf_DotFortranSymbol* fortran; Rf_DotExternalSymbol* external;} symbol' changed:
+              type size hasn't changed
+              1 data member changes (1 filtered):
+                type of 'Rf_DotCallSymbol* call' changed:
+                  in pointed to type 'typedef Rf_DotCallSymbol' at Rdynpriv.h:83:1:
+                    underlying type 'struct Rf_DotCallSymbol' at Rdynpriv.h:76:1 changed:
+                      type size hasn't changed
+                      1 data member insertion:
+                        'unsigned int thread_modes', at offset 160 (in bits) at Rdynpriv.h:82:1
+
+1 Changed variable:
+
+  [C] 'FUNTAB R_FunTab[]' was changed at Defn.h:1592:1:
+    size of symbol changed from 30760 to 31480
