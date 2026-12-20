@@ -513,8 +513,10 @@ functions in its lexical environment. Application-specific classes and S4
 remain unsupported. Debugging source-file attributes are omitted.
 
 Snapshot workers have separate session options. Direct and snapshot
-jobs start unseeded. An explicit `set.seed(i)` initializes the worker's
-private RNG tables for that job. Mersenne-Twister and L'Ecuyer-CMRG use R's
+jobs start unseeded. Each parallel call of `FUN` also starts unseeded,
+including on a worker that just finished another input. An explicit
+`set.seed(i)` initializes a private stream for the call. Nested calls
+such as `lapply()` keep drawing from it. Mersenne-Twister and L'Ecuyer-CMRG use R's
 default normal and sample kinds. No worker writes `.Random.seed`. A
 continuation starts a new job. For reproducibility across pool widths,
 pass a seed with each input and call `set.seed()` inside `FUN`. At width

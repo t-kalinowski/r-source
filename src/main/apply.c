@@ -116,6 +116,9 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 	if (realIndx) REAL(ind)[0] = (double)(at + 1);
 	else INTEGER(ind)[0] = (int)(at + 1);
 	tmp = R_forceAndCall(R_fcall, 1, rho);
+	/* A worker can claim another input. Only the outer parallel map
+	   ends a stream, so an ordinary lapply inside FUN keeps drawing. */
+	if (PRIMVAL(op)) R_thread_reset_rng();
 	if (MAYBE_REFERENCED(tmp)) tmp = lazy_duplicate(tmp);
 	SET_VECTOR_ELT(ans, i, tmp);
 	if (ind != R_GetVarLocValue(loc) || MAYBE_SHARED(ind)) {

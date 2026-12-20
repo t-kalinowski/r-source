@@ -59,6 +59,13 @@ static RNGtype RNG_kind = RNG_DEFAULT;
 //extern double BM_norm_keep; /* ../nmath/snorm.c */
 static Sampletype Sample_kind = REJECTION;
 
+#ifdef R_LIVE_HEAP
+attribute_hidden void R_thread_reset_rng(void)
+{
+    free(R_live->context->rng);
+    R_live->context->rng = NULL;
+}
+#else
 /* Snapshot jobs reset the generator in their isolated link map. */
 static bool worker_seeded;
 
@@ -70,6 +77,7 @@ attribute_hidden void R_thread_reset_rng(void)
     Sample_kind = Sample_DEFAULT;
     BM_norm_keep = 0.0;
 }
+#endif
 
 /* typedef unsigned int Int32; in Random.h */
 

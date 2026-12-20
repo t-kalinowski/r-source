@@ -548,7 +548,7 @@ attribute_hidden int R_live_execute(RLiveJob *job, char *message, size_t capacit
     R_FreeStringBuffer(&buffers.bind);
     R_FreeStringBuffer(&buffers.paste);
     R_FreeStringBuffer(&buffers.character);
-    free(ctx.rng);
+    R_thread_reset_rng();
     R_live_free_encoder();
     invalidate_cached_recodings();
     job->interpreter = NULL;

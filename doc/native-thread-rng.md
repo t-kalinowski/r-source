@@ -145,13 +145,14 @@ can still vary across runs.
 
 ## Two experiments that influence the design
 
-On this branch a job can contain several map elements. With 32 inputs,
+Before the scheduler change a job could share a stream across map elements. With 32 inputs,
 I called `set.seed()` only at position one and tried to sample at every
 position. At two workers the first four calls could draw. At four workers
 the first two could draw. At eight workers only the first could draw.
-Both direct and snapshot evaluation showed this behavior. The current
-width-one path uses the session for all 32. Moving the boundary to each
-invocation of `FUN` fixes the inconsistency even in explicit mode.
+Both direct and snapshot evaluation showed this behavior. Workers now
+discard the stream after each invocation of `FUN`. Running that experiment
+now requires a seed at every position. The width-one path still uses the
+session for all 32.
 
 I also compared twelve simulations drawing different numbers of uniforms
 at two and four workers on Linux with R 4.6.2. With an L'Ecuyer-CMRG

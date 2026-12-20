@@ -82,4 +82,29 @@ while (thread_info()$pending > 1L) {}
 stopifnot(inherits(failed, "thread_error"), conditionMessage(failed) == "map stopped",
           thread_status(other) == "running", cancel(other),
           inherits(tryCatch(wait(other), error = identity), "thread_cancelled"))
-cat("Serial fast path and ordered batched mapping passed\n")
+
+# Leave one worker to handle every input. A generator chosen by FUN
+# belongs to this invocation, even if the same worker runs the next one.
+options(threads = 2L)
+nested <- function(i) {
+    set.seed(i)
+    lapply(1:3, function(j) sample.int(10L))
+}
+stopifnot(identical(mtlapply(1:16, nested), lapply(1:16, nested)))
+set.seed(7L, "Mersenne-Twister")
+state <- .Random.seed
+busy <- background(repeat {})
+while (thread_status(busy) == "queued") {}
+kinds <- mtlapply(1:16, function(i) {
+    if (i %% 2L) set.seed(i, "L'Ecuyer-CMRG")
+    RNGkind()[1L]
+})
+draw <- tryCatch(mtlapply(1:16, function(i) {
+    if (i %% 2L) set.seed(i)
+    sample.int(10L)
+}), thread_error = identity)
+stopifnot(cancel(busy), identical(.Random.seed, state),
+          identical(unlist(kinds), rep(c("L'Ecuyer-CMRG", "Mersenne-Twister"), 8L)),
+          inherits(draw, "thread_error"),
+          grepl("set.seed", conditionMessage(draw), fixed = TRUE))
+cat("Serial fast path, ordered mapping and per-input random streams passed\n")

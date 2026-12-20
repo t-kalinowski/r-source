@@ -143,8 +143,10 @@ For \code{sample}, \code{sample.int} and supported random draws such
 as \code{runif} and \code{rnorm}, call \code{set.seed} in the job
 first. Mersenne-Twister and L'Ecuyer-CMRG are available with the
 default normal and sample kinds. The stream belongs to the invocation.
-Workers cannot read the session's \code{.Random.seed} binding. For a
-reproducible map, seed each call to \code{FUN} using the input index.
+Workers cannot read the session's \code{.Random.seed} binding.
+Each parallel call to \code{FUN} starts unseeded, including when a worker
+handles several inputs. For a reproducible map, seed each call using the
+input index.
 Calls to \code{gc()} collect the invocation's private heap and report its usage.
 Both values of \code{full} collect its single generation. Verbose output
 is unsupported. GC torture settings also belong to one invocation.
@@ -263,9 +265,9 @@ Call \code{set.seed} with an explicit integer seed inside each job before
 sampling or drawing random numbers, for example with \code{sample},
 \code{runif}, \code{rnorm} or \code{rbinom}.
 Workers support Mersenne-Twister and L'Ecuyer-CMRG with default normal and
-sample kinds. Each job starts unseeded and does not use \code{.Random.seed}
-in the caller. For reproducible parallel maps, seed each call to \code{FUN}
-independently of the batch size or worker index.
+sample kinds. Each job and each parallel invocation of \code{FUN} starts
+unseeded and does not use \code{.Random.seed} in the caller. For reproducible
+parallel maps, seed each call to \code{FUN} using the input index.
 
 A literal \code{pkg::name} can also capture an already resolved R export
 from a loaded namespace. Resolve the function and its dependencies in the
