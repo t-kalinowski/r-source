@@ -197,16 +197,17 @@ static RTTask *next_for_worker(RTWorker *worker)
     return worker->index < pool_limit && !live_paused ? ready.head : NULL;
 }
 
-/* A submission needs at most one additional worker. Each dequeue hands
-   remaining work to another idle worker, including a whole fan-out from
-   one predecessor. */
+/* A map or a completed predecessor can make several tasks ready at
+   once. Wake the available workers together. No runner needs to wait
+   for another to start before it can take work from the queue. */
 static void dispatch_locked(void)
 {
-    if (live_paused || !ready.head) return;
-    for (int i = 0; i < pool_limit; ++i)
+    if (live_paused) return;
+    RTTask *next = ready.head;
+    for (int i = 0; next && i < pool_limit; ++i)
         if (workers[i].idle) {
             wake_worker_locked(&workers[i]);
-            return;
+            next = next->queue_next;
         }
 }
 
@@ -791,7 +792,6 @@ static void *worker_main(void *data)
             continue;
         }
         dequeue_locked(&ready, task);
-        dispatch_locked();
         task->worker = worker;
         task->state = RT_RUNNING;
         worker->started = ++started_sequence;
@@ -810,10 +810,8 @@ static void *worker_main(void *data)
            success has to wake a waiting map. Deliver warnings, failures
            and individual future completions immediately. */
         if (waiting_runners && task->job.map && outcome == RT_SUCCESS &&
-            !task->job.has_warnings && --waiting_runners) {
-            dispatch_locked();
+            !task->job.has_warnings && --waiting_runners)
             continue;
-        }
         wake_main_locked();
         pthread_mutex_unlock(&pool_mutex);
         notify_main();
