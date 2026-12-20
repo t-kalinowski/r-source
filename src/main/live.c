@@ -113,7 +113,7 @@ attribute_hidden const RLiveAPI R_live_api = {
     .string_scalar = Rf_ScalarString, .string = Rf_mkString, .intern = R_live_intern,
     .as_logical = Rf_asLogical, .as_char = Rf_asChar,
     .push_index = R_ProtectWithIndex, .replace_index = R_Reprotect,
-    .as_real = Rf_asReal, .uniform = unif_rand,
+    .as_real = Rf_asReal,
     .matrix = Rf_allocMatrix, .real_scalar = Rf_ScalarReal,
     .as_integer = Rf_asInteger, .as_bool = Rf_asBool,
     .is_numeric = Rf_isNumeric, .is_factor = Rf_isFactor, .is_matrix = Rf_isMatrix,

@@ -177,17 +177,44 @@ attribute_hidden N01type R_thread_normal_kind(void)
     return N01_kind;
 }
 
-double unif_rand(void)
+static double CMRG_genrand(Int32 *state)
 {
-#ifdef R_LIVE_OWNER
-    if (R_live) {
-	if (!R_live->context->rng) GetRNGstate();
-	return R_live_api.uniform();
-    }
-#endif
+    /* Based loosely on the GPL-ed version of
+       http://www.iro.umontreal.ca/~lecuyer/myftp/streams00/c2010/RngStream.c
+       but using int_least64_t, which C99 guarantees.
+    */
+    int k;
+    int_least64_t p1, p2;
+
+#define m1    4294967087
+#define m2    4294944443
+#define normc  2.328306549295727688e-10
+#define a12     (int_least64_t)1403580
+#define a13n    (int_least64_t)810728
+#define a21     (int_least64_t)527612
+#define a23n    (int_least64_t)1370589
+
+    p1 = a12 * (unsigned int)state[1] - a13n * (unsigned int)state[0];
+    /* p1 % m1 would surely do */
+    k = (int) (p1 / m1);
+    p1 -= k * m1;
+    if (p1 < 0) p1 += m1;
+    state[0] = state[1]; state[1] = state[2]; state[2] = (int) p1;
+
+    p2 = a21 * (unsigned int)state[5] - a23n * (unsigned int)state[3];
+    k = (int) (p2 / m2);
+    p2 -= k * m2;
+    if (p2 < 0) p2 += m2;
+    state[3] = state[4]; state[4] = state[5]; state[5] = (int) p2;
+
+    return (double)((p1 > p2) ? (p1 - p2) : (p1 - p2 + m1)) * normc;
+}
+
+static double other_unif_rand(void)
+{
     double value;
 
-    switch(STREAM_KIND) {
+    switch(RNG_kind) {
 
     case WICHMANN_HILL:
 	I1 = I1 * 171 % 30269;
@@ -210,9 +237,6 @@ double unif_rand(void)
 	I2 *= 69069;		/* Congruential */
 	return fixup((I1^I2) * i2_32m1); /* in [0,1) */
 
-    case MERSENNE_TWISTER:
-	return fixup(MT_genrand(STREAM_STATE(MERSENNE_TWISTER)));
-
     case KNUTH_TAOCP:
     case KNUTH_TAOCP2:
 	return fixup(KT_next() * KT);
@@ -227,42 +251,34 @@ double unif_rand(void)
     }
 
     case LECUYER_CMRG:
-    {
-	/* Based loosely on the GPL-ed version of
-	   http://www.iro.umontreal.ca/~lecuyer/myftp/streams00/c2010/RngStream.c
-	   but using int_least64_t, which C99 guarantees.
-	*/
-	int k;
-	int_least64_t p1, p2;
-
-#define II(i) (STREAM_STATE(LECUYER_CMRG)[i])
-#define m1    4294967087
-#define m2    4294944443
-#define normc  2.328306549295727688e-10
-#define a12     (int_least64_t)1403580
-#define a13n    (int_least64_t)810728
-#define a21     (int_least64_t)527612
-#define a23n    (int_least64_t)1370589
-
-	p1 = a12 * (unsigned int)II(1) - a13n * (unsigned int)II(0);
-	/* p1 % m1 would surely do */
-	k = (int) (p1 / m1);
-	p1 -= k * m1;
-	if (p1 < 0) p1 += m1;
-	II(0) = II(1); II(1) = II(2); II(2) = (int) p1;
-
-	p2 = a21 * (unsigned int)II(5) - a23n * (unsigned int)II(3);
-	k = (int) (p2 / m2);
-	p2 -= k * m2;
-	if (p2 < 0) p2 += m2;
-	II(3) = II(4); II(4) = II(5); II(5) = (int) p2;
-
-	return (double)((p1 > p2) ? (p1 - p2) : (p1 - p2 + m1)) * normc;
-    }
+	return CMRG_genrand(STREAM_STATE(LECUYER_CMRG));
     default:
 	error(_("unif_rand: unimplemented RNG kind %d"), RNG_kind);
 	return -1.;
     }
+}
+
+double unif_rand(void)
+{
+    Int32 *mt;
+
+#if defined(R_LIVE_OWNER) || defined(R_LIVE_HEAP)
+    /* Rmath and registered code enter the exported function. Use the
+       same job stream here and in worker calls such as sample.int().
+       do_setseed admits only these two generators on a worker. */
+    if (RNG_JOB) {
+	struct RLiveRNG *rng = R_live->context->rng;
+	if (!rng) GetRNGstate(); /* signals the missing seed */
+	if (rng->kind == LECUYER_CMRG) return CMRG_genrand(rng->state);
+	mt = rng->state;
+    }
+    else
+#endif
+    {
+	if (RNG_kind != MERSENNE_TWISTER) return other_unif_rand();
+	mt = STREAM_STATE(MERSENNE_TWISTER);
+    }
+    return fixup(MT_genrand(mt));
 }
 
 /* we must mask global variable here, as I1-I3 hide RNG_kind

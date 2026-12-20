@@ -53,7 +53,6 @@ typedef struct {
     int (*as_logical)(SEXP);
     SEXP (*as_char)(SEXP);
     double (*as_real)(SEXP);
-    double (*uniform)(void);
     bool (*as_bool)(SEXP);
     Rboolean (*is_numeric)(SEXP);
     Rboolean (*is_factor)(SEXP);
