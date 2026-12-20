@@ -4,6 +4,10 @@ On the longer examples, the five workers used **4.86 to 4.95 cores** on
 average. Most of the gap from 5× came from each worker needing more CPU
 time for its share. The session was usually asleep.
 
+Changing when workers [collect temporary objects](heaps.md) improved
+the π simulation and the bootstrap with 2,000 resamples in a separate
+build. The measurements below use the original collection thresholds.
+
 ## The gap from 5×
 
 These are [fresh measurements](budget.csv) on the packaged Linux x86-64

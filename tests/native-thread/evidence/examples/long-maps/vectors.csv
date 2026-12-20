@@ -1,0 +1,9 @@
+key,mode,elapsed,rng,math,reduce,session_requests
+ordinary,map,31.228730,,,,0.000000
+ordinary,serial,128.711936,,,,0.000000
+ordinary,worker,128.855727,,,,0.000000
+single_pass,map,26.576850,,,,0.000000
+single_pass,serial,110.644175,,,,0.000000
+single_pass,worker,119.733888,,,,0.000000
+timed,map,31.485554,25.442505,3.867984,1.433134,0.000000
+timed,worker,129.591495,23.640132,0.920010,1.273680,0.000000
