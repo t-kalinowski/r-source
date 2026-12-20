@@ -5,7 +5,7 @@ read_option <- getDLLRegisteredRoutines(dll)$.Call$read_option
 options(warn = 2L, my.option = 42L)
 stopifnot(identical(.Call(read_option, quote(warn)), 2L))
 if (mode == "worker") {
-    options(threads = 2L, threads.direct = TRUE)
+    options(threads = 2L)
     job <- background({
         options(warn = 1L)
         c(in_R = getOption("warn"), in_C = .Call(read_option, quote(warn)),

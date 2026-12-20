@@ -2,64 +2,50 @@
 library(shiny)
 library(plumber)
 options(threads = 4L)
-# Take one detached snapshot for the server. Requests depend on this
-# immutable result, even when they arrive from an unaudited native callback.
+# The server, Shiny, request handlers and hooks all read the same vector.
 rows <- seq_len(1024^2) + 0
-live_rows <- rows
-dataset <- background(rows, shared = FALSE)
-rows[] <- -1
-rm(rows)
-invisible(gc())
 slow <- NULL
 blockers <- NULL
 remaining <- 0L
 shiny_input <- NULL
 rendered <- NULL
 done <- FALSE
-compute <- function(i) list(id = i, total = live_rows[[i]] * 2)
+compute <- function(i) list(id = i, total = rows[[i]] * 2)
 annotate <- function(x) {
-    x$via_hook <- live_rows[[x$id]] + 1
+    x$via_hook <- rows[[x$id]] + 1
     x
 }
-direct <- function(fun, x) {
-    f <- background(fun, x)
-    stopifnot(thread_info(f)[["direct"]] == 1,
-              thread_info(f)[["input_snapshot_bytes"]] == 0)
-    f
-}
-task <- ExtendedTask$new(function(n) {
-    background(list(pid = Sys.getpid(), value = n * as.integer(wait(dataset)[n])),
-               shared = FALSE)
-})
+square <- function(i) list(pid = Sys.getpid(), value = i * as.integer(rows[[i]]))
+task <- ExtendedTask$new(function(n) background(square, n))
 text <- renderText({
-    id <- shiny_input
-    background(paste0("row-", wait(dataset)[id]), shared = FALSE)
+    background(function(i) paste0("row-", rows[[i]]), shiny_input)
 })
+read_row <- function(i) rows[[i]]
+respond <- function(x, id) {
+    if (id %% 11L == 0L)
+        stop(errorCondition("bad observation", id = id, class = "bad_observation"))
+    list(pid = Sys.getpid(), id = id, value = x + 1L)
+}
 api <- pr() |>
     pr_set_serializer(serializer_json(auto_unbox = TRUE)) |>
     pr_hook("preserialize", function(value) {
-        if (is.list(value) && !is.null(value$total)) return(direct(annotate, value))
-        if (!is.list(value) || is.null(value$id) || is.null(value$value))
-            return(value)
-        background({
-            response <- value
-            response$via_hook <- wait(dataset)[response$id] + 1
-            response
-        }, shared = FALSE)
+        if (is.list(value) && !is.null(value$id) && is.null(value$error))
+            return(background(annotate, value))
+        value
     }) |>
     pr_get("/busy", function() {
-        slow <<- background(repeat {}, shared = FALSE)
+        slow <<- background(repeat {})
         cat("BUSY\n")
         flush(stdout())
         slow
     }) |>
     pr_get("/square", function(n) {
-        background(list(pid = Sys.getpid(), value = as.integer(n)^2), shared = FALSE)
+        background(square, as.integer(n))
     }) |>
-    pr_get("/live", function(id) direct(compute, as.integer(id))) |>
+    pr_get("/live", function(id) background(compute, as.integer(id))) |>
     pr_get("/hold", function(n, start) {
         stopifnot(is.null(blockers), is.null(shiny_input), !resolved(slow))
-        blockers <<- lapply(1:3, function(i) background(repeat {}, shared = FALSE))
+        blockers <<- lapply(1:3, function(i) background(repeat {}))
         remaining <<- as.integer(n)
         shiny_input <<- as.integer(start)
         task$invoke(shiny_input)
@@ -68,14 +54,9 @@ api <- pr() |>
     }) |>
     pr_get("/work", function(n) {
         id <- as.integer(n)
-        left <- background(wait(dataset)[id] + 1L, shared = FALSE)
-        right <- background(wait(dataset)[id] * 3L, shared = FALSE)
-        result <- background({
-            value <- wait(left) + wait(right)
-            if (id %% 11L == 0L)
-                stop(errorCondition("bad observation", id = id, class = "bad_observation"))
-            list(pid = Sys.getpid(), id = id, value = value)
-        }, shared = FALSE)
+        item <- background(read_row, id)
+        scaled <- base::then(item, `*`, 4L)
+        result <- base::then(scaled, respond, id)
         remaining <<- remaining - 1L
         if (remaining == 0L) {
             cat("QUEUED\n")
@@ -85,7 +66,7 @@ api <- pr() |>
     }) |>
     pr_get("/release", function() {
         invisible(gc())
-        usage <- thread_info()[c("pending", "snapshot_bytes")]
+        usage <- thread_info()["pending"]
         stopifnot(remaining == 0L, all(vapply(blockers, cancel, FALSE)))
         blockers <<- NULL
         usage
@@ -128,8 +109,7 @@ while (!done) {
 }
 httpuv::stopServer(server)
 stopifnot(thread_status(slow) == "cancelled", thread_info()$pending == 0L)
-rm(slow, task, text, api, server, dataset)
+rm(slow, task, text, api, server)
 invisible(gc())
 thread_poll()
-stopifnot(thread_info()$live_tasks == 0L, thread_info()$pinned_bytes == 0,
-          thread_info()$snapshot_bytes == 0)
+stopifnot(thread_info()$live_tasks == 0L, identical(rows, seq_len(1024^2) + 0))

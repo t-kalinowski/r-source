@@ -26,10 +26,10 @@ def burst(server: subprocess.Popen[str], port: int, pid: int, start: int, size: 
     assert response(request(port, f"/hold?n={size}&start={start}")) is True
     jobs = {i: request(port, f"/work?n={i}") for i in range(start, start + size)}
     assert server.stdout.readline().strip() == "QUEUED"
-    # Four blockers, two Shiny jobs, and a pair of inputs plus a dependent
-    # result for every request. None of this work could have finished yet.
+    # Four blockers, two Shiny jobs, and a three-stage chain
+    # for every request. None of this work could have finished yet.
     usage = response(request(port, "/release"))
-    assert usage == {"pending": 6 + 3 * size, "snapshot_bytes": 8 * 1024**2}, usage
+    assert usage == {"pending": 6 + 3 * size}, usage
     for i, client in reversed(jobs.items()):
         if i % 11 == 0:
             assert response(client, 422) == {"id": i, "error": "bad observation"}
@@ -65,7 +65,7 @@ def main(rscript: str) -> None:
         finally:
             if server.poll() is None:
                 server.kill()
-    print("PASS 32 direct and 384 snapshot HTTP jobs, hooks, Shiny tasks and renderers, one 8 MiB snapshot,"
+    print("PASS 32 single and 384 chained HTTP jobs over one 8 MiB vector, Shiny tasks and renderers,"
           " errors and cancellation")
 
 

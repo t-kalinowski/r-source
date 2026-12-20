@@ -1,42 +1,38 @@
 diff --git a/NEWS.md b/NEWS.md
-index 0e94cd1e..9826ca2c 100644
+index 0e94cd1e..9b9888bb 100644
 --- a/NEWS.md
 +++ b/NEWS.md
-@@ -1,5 +1,12 @@
+@@ -1,5 +1,11 @@
  # shiny (development version)
 
 +* `ExtendedTask` and render functions such as `renderText()` accept native
 +  thread futures on experimental R builds with `background()` and
 +  `thread_events()`. Pending tasks and outputs on the same {later} loop
-+  share one watcher. Detached expressions require {later} 1.4.0 or newer.
-+  Direct calls such as `background(f, x)` require the experimental {later}
-+  patch for blocking waits.
++  share one watcher. This requires the experimental
++  blocking-wait patch for {later} 1.4.8.
 +
  # shiny 1.16.0
 
  ## Changes
 diff --git a/R/extended-task.R b/R/extended-task.R
-index 38664e42..f33f6c46 100644
+index 38664e42..1f0a73fd 100644
 --- a/R/extended-task.R
 +++ b/R/extended-task.R
-@@ -131,6 +131,16 @@ ExtendedTask <- R6Class("ExtendedTask", portable = TRUE, cloneable = FALSE,
+@@ -131,6 +131,13 @@ ExtendedTask <- R6Class("ExtendedTask", portable = TRUE, cloneable = FALSE,
      #'   [`mirai`][mirai::mirai()], [`Future`][future::future()], `promise`,
      #'   or something else that [promises::as.promise()] understands.)
      #'
-+    #'   On experimental R builds with native threads, `func` can also return
-+    #'   `background(expr, shared = FALSE)`. This requires {later} 1.4.0 or newer.
-+    #'   The worker receives a private snapshot of its inputs. Shiny handles
-+    #'   completion and errors on the main event loop.
-+    #'   With the experimental blocking-wait patch for {later}, you can also
-+    #'   return `background(f, x)`. The caller evaluates `x` immediately.
-+    #'   The worker looks up free variables in the environments of `f`.
-+    #'   Pass ordinary values as arguments and keep reactive state on the
-+    #'   main thread.
++    #'   On experimental R builds with native threads and the {later} 1.4.8
++    #'   blocking-wait patch, `func` can also return `background(f, x)`. Shiny
++    #'   handles completion and errors on the main event loop. The caller
++    #'   evaluates `x` immediately. The worker looks up free variables in the
++    #'   environments of `f`. Pass ordinary values as arguments and keep reactive
++    #'   state on the main thread.
 +    #'
      #'   It's also important that this logic does not read from any
      #'   reactive inputs/sources, as inputs may change after the function is
      #'   invoked; instead, if the function needs to access reactive inputs, it
-@@ -286,9 +296,16 @@ ExtendedTask <- R6Class("ExtendedTask", portable = TRUE, cloneable = FALSE,
+@@ -286,9 +293,16 @@ ExtendedTask <- R6Class("ExtendedTask", portable = TRUE, cloneable = FALSE,
        private$rv_value(NULL)
        private$rv_error(NULL)
 
@@ -56,7 +52,7 @@ index 38664e42..f33f6c46 100644
 
        p <- promises::then(
          p,
-@@ -335,3 +352,38 @@ ExtendedTask <- R6Class("ExtendedTask", portable = TRUE, cloneable = FALSE,
+@@ -335,3 +349,38 @@ ExtendedTask <- R6Class("ExtendedTask", portable = TRUE, cloneable = FALSE,
      }
    )
  )
@@ -96,20 +92,17 @@ index 38664e42..f33f6c46 100644
 +  })
 +}
 diff --git a/R/shinywrappers.R b/R/shinywrappers.R
-index 46b5a260..b9e3a337 100644
+index 46b5a260..bf8619a9 100644
 --- a/R/shinywrappers.R
 +++ b/R/shinywrappers.R
-@@ -601,6 +601,15 @@ isTemp <- function(path, tempDir = tempdir(), mustExist) {
+@@ -601,6 +601,12 @@ isTemp <- function(path, tempDir = tempdir(), mustExist) {
  #' recommended if you need a monospace font and whitespace preserved) and should
  #' have the CSS class name `shiny-text-output`.
  #'
-+#' On R builds with native threads and {later} 1.4.0 or newer, `expr`
-+#' can return a future from `background()`. Read reactive inputs into local
-+#' variables before submitting the work. Shiny formats the returned value
-+#' on the main thread. Other sessions can run while this session waits.
-+#' Use `background(expr, shared = FALSE)` for detached work. Direct calls
-+#' such as `background(f, input$n)` require the experimental blocking-wait
-+#' patch for {later}. The caller reads `input$n` before submitting the job.
++#' On R builds with native threads and the {later} 1.4.8 blocking-wait
++#' patch, `expr` can return a future such as `background(f, input$n)`.
++#' The caller reads `input$n` before submitting the job. Shiny formats
++#' the result on the main thread. Other sessions can run while this session waits.
 +#' Use [ExtendedTask] to keep this session responsive too.
 +#'
  #' @return
@@ -130,55 +123,52 @@ index 336509c6..e748eb93 100644
              # Purposefully NOT including domain (nor replace), as we're already in
              # the domain at this point
 diff --git a/inst/skills/shiny-for-r/references/async.md b/inst/skills/shiny-for-r/references/async.md
-index 96fc2fbc..19a422b8 100644
+index 96fc2fbc..052768c4 100644
 --- a/inst/skills/shiny-for-r/references/async.md
 +++ b/inst/skills/shiny-for-r/references/async.md
-@@ -52,6 +52,24 @@ equivalent: prefer it over a bare `future::future()`, which blocks the main
+@@ -52,6 +52,22 @@ equivalent: prefer it over a bare `future::future()`, which blocks the main
  R process once every {future} worker is busy — `future_promise()` instead
  returns a promise immediately and starts the work when a worker frees up.
 
 +## Return a native future from a renderer
 +
 +On R builds with `background()` and `thread_events()`, Shiny can also
-+await a native future with {later} 1.4.0 or newer. Read reactive inputs in
++await a native future with the {later} 1.4.8 blocking-wait patch. Read reactive inputs in
 +the renderer and give the worker ordinary values. Shiny formats the
 +returned value on the main thread. The same session waits for completion.
 +
 +```r
 +output$result <- shiny::renderText({
-+  n <- input$n
-+  background(sum(seq_len(n)), shared = FALSE)
++  background(function(n) sum(seq_len(n)), input$n)
 +})
 +```
 +
-+With the experimental blocking-wait patch for {later}, a renderer can
-+also return `background(f, input$n)`. The main thread reads the reactive
-+value before submission. Keep `f` independent of the reactive graph.
++The main thread reads the reactive value before submission. Keep the
++worker function independent of the reactive graph.
 +
  ## Chain steps with `then()`
 
  `promises::then(promise, onFulfilled, onRejected)` runs `onFulfilled` when
 diff --git a/inst/skills/shiny-for-r/references/extended-tasks.md b/inst/skills/shiny-for-r/references/extended-tasks.md
-index 2e11845d..cd470246 100644
+index 2e11845d..93bf437b 100644
 --- a/inst/skills/shiny-for-r/references/extended-tasks.md
 +++ b/inst/skills/shiny-for-r/references/extended-tasks.md
-@@ -23,6 +23,29 @@ function), not inside a reactive. `func` must not read reactive inputs
+@@ -23,6 +23,28 @@ function), not inside a reactive. `func` must not read reactive inputs
  directly — they may have changed by run time — so pass any values it needs
  as arguments instead.
 
 +On experimental R builds with `background()` and `thread_events()`,
-+`ExtendedTask` also accepts a future directly with {later} 1.4.0 or newer.
++`ExtendedTask` also accepts a future with the {later} 1.4.8 blocking-wait patch.
 +Pass plain values to the worker. Shiny shares one watcher across pending
-+tasks on the same loop. This example takes a detached snapshot.
++tasks on the same loop.
 +
 +```r
 +task <- shiny::ExtendedTask$new(function(n) {
-+  background(sum(seq_len(n)), shared = FALSE)
++  background(function(i) sum(seq_len(i)), n)
 +})
 +```
 +
-+With the experimental blocking-wait patch for {later}, a task can also
-+read shared data directly. The caller passes the index by value. The
++A task can also read shared data directly. The caller passes the index by value. The
 +worker looks up `rows` when it executes the function.
 +
 +```r
@@ -193,48 +183,42 @@ index 2e11845d..cd470246 100644
  library(shiny)
  library(mirai)
 diff --git a/man/ExtendedTask.Rd b/man/ExtendedTask.Rd
-index a849ecb1..481899cb 100644
+index a849ecb1..2fdbb49f 100644
 --- a/man/ExtendedTask.Rd
 +++ b/man/ExtendedTask.Rd
-@@ -154,6 +154,16 @@ package. (In short, the return value of \code{func} should be a
+@@ -154,6 +154,13 @@ package. (In short, the return value of \code{func} should be a
  \code{\link[mirai:mirai]{mirai}}, \code{\link[future:future]{Future}}, \code{promise},
  or something else that \code{\link[promises:as.promise]{promises::as.promise()}} understands.)
 
-+On experimental R builds with native threads, \code{func} can also return
-+\code{background(expr, shared = FALSE)}. This requires {later} 1.4.0 or newer.
-+The worker receives a private snapshot of its inputs. Shiny handles
-+completion and errors on the main event loop.
-+With the experimental blocking-wait patch for {later}, you can also
-+return \code{background(f, x)}. The caller evaluates \code{x} immediately.
-+The worker looks up free variables in the environments of \code{f}.
-+Pass ordinary values as arguments and keep reactive state on the
-+main thread.
++On experimental R builds with native threads and the {later} 1.4.8
++blocking-wait patch, \code{func} can also return \code{background(f, x)}. Shiny
++handles completion and errors on the main event loop. The caller
++evaluates \code{x} immediately. The worker looks up free variables in the
++environments of \code{f}. Pass ordinary values as arguments and keep reactive
++state on the main thread.
 +
  It's also important that this logic does not read from any
  reactive inputs/sources, as inputs may change after the function is
  invoked; instead, if the function needs to access reactive inputs, it
 diff --git a/man/renderPrint.Rd b/man/renderPrint.Rd
-index d87a0fe3..8ecfc28a 100644
+index d87a0fe3..8f61888e 100644
 --- a/man/renderPrint.Rd
 +++ b/man/renderPrint.Rd
-@@ -61,6 +61,15 @@ printed output generated while evaluating \code{expr}.
+@@ -61,6 +61,12 @@ printed output generated while evaluating \code{expr}.
  The corresponding HTML output tag can be anything (though \code{pre} is
  recommended if you need a monospace font and whitespace preserved) and should
  have the CSS class name \code{shiny-text-output}.
 +
-+On R builds with native threads and {later} 1.4.0 or newer, \code{expr}
-+can return a future from \code{background()}. Read reactive inputs into local
-+variables before submitting the work. Shiny formats the returned value
-+on the main thread. Other sessions can run while this session waits.
-+Use \code{background(expr, shared = FALSE)} for detached work. Direct calls
-+such as \code{background(f, input$n)} require the experimental blocking-wait
-+patch for {later}. The caller reads \code{input$n} before submitting the job.
++On R builds with native threads and the {later} 1.4.8 blocking-wait
++patch, \code{expr} can return a future such as \code{background(f, input$n)}.
++The caller reads \code{input$n} before submitting the job. Shiny formats
++the result on the main thread. Other sessions can run while this session waits.
 +Use \link{ExtendedTask} to keep this session responsive too.
  }
  \examples{
  isolate({
 diff --git a/memory-bank/architecture.md b/memory-bank/architecture.md
-index 50e84945..ed27484d 100644
+index 50e84945..0cd3af01 100644
 --- a/memory-bank/architecture.md
 +++ b/memory-bank/architecture.md
 @@ -244,6 +244,18 @@ JS side, in `srcts/src/bindings/`:
@@ -249,19 +233,19 @@ index 50e84945..ed27484d 100644
 +  can enqueue more tasks. `hybrid_chain()` adapts a native future before
 +  checking `is.promising()` so a renderer and an `ExtendedTask` share this
 +  same watcher. Keep reactive state on the main thread. Watch the pool
-+  descriptor as well as the completion set. A direct job may be waiting
++  descriptor as well as the completion set. A worker may be waiting
 +  for a lexical lookup, so call `thread_poll()` before draining completions.
-+  Blocking direct calls require the {later} patch that releases R's native
++  Blocking waits require the {later} patch that releases R's native
 +  pause around the condition-variable wait.
  - `bindCache()` (`R/bind-cache.R`) has S3 methods for `reactiveExpr`,
    `shiny.render.function` and `shiny.renderPlot`. The key is
    `rlang::hash(list(keyResult, cacheHint))`. The cache is resolved by
 diff --git a/tests/testthat/test-native-threads.R b/tests/testthat/test-native-threads.R
 new file mode 100644
-index 00000000..4a161622
+index 00000000..8af814e0
 --- /dev/null
 +++ b/tests/testthat/test-native-threads.R
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,126 @@
 +test_that("ExtendedTask serves direct worker lookups on a blocking loop", {
 +  skip_if_not(exists("thread_events", baseenv()))
 +  rows <- rep(2L, 4096L)
@@ -282,29 +266,35 @@ index 00000000..4a161622
 +  skip_if_not(exists("thread_event_fd", baseenv()))
 +  withr::local_options(list(threads = 2L))
 +  # A second worker must be able to finish while the first stays busy.
-+  busy <- background(repeat {}, shared = FALSE)
++  busy <- background(repeat {})
 +  on.exit(cancel(busy), add = TRUE)
 +  started <- integer()
 +  task <- ExtendedTask$new(function(n) {
 +    started <<- c(started, n)
-+    background(list(pid = Sys.getpid(), value = n * n), shared = FALSE)
++    background(function(i) list(pid = Sys.getpid(), value = i * i), n)
 +  })
 +  task$invoke(3L)
 +  task$invoke(4L)
-+  expect_identical(isolate(task$status()), "running")
-+  expect_identical(started, 3L)
++  # testthat temporarily changes the locale during comparisons. Save the
++  # observations now and compare them after collecting the blocking job.
++  status <- isolate(task$status())
++  first <- started
 +  while (length(started) < 2L || isolate(task$status()) == "running") {
 +    stopifnot(later::run_now(10))
 +  }
++  stopifnot(!resolved(busy), cancel(busy))
++  cancelled <- tryCatch(base::wait(busy), thread_cancelled = identity)
++  expect_s3_class(cancelled, "thread_cancelled")
++  expect_identical(status, "running")
++  expect_identical(first, 3L)
 +  expect_identical(started, c(3L, 4L))
 +  expect_identical(isolate(task$result()), list(pid = Sys.getpid(), value = 16L))
-+  expect_false(resolved(busy))
 +})
 +
 +test_that("a failed native future follows the ExtendedTask error path", {
 +  skip_if_not(exists("thread_event_fd", baseenv()))
 +  task <- ExtendedTask$new(function() {
-+    background(stop("native task failed"), shared = FALSE)
++    background(stop("native task failed"))
 +  })
 +  task$invoke()
 +  expect_warning(
@@ -318,23 +308,23 @@ index 00000000..4a161622
 +test_that("queued ExtendedTasks share one watcher on their event loop", {
 +  skip_if_not(exists("thread_events", baseenv()))
 +  withr::local_options(list(threads = 1L))
-+  busy <- background(repeat {}, shared = FALSE)
++  busy <- background(repeat {})
 +  on.exit(cancel(busy), add = TRUE)
 +  while (thread_status(busy) == "queued") {}
 +
 +  # Hold the only worker until every task has subscribed. Adding more
 +  # tasks on this loop must not start another descriptor-watching thread.
 +  start <- function(i) {
-+    task <- ExtendedTask$new(function(x) background(x * x, shared = FALSE))
++    task <- ExtendedTask$new(function(x) background(function(i) i * i, x))
 +    task$invoke(i)
 +    task
 +  }
 +  first <- start(1L)
 +  threads <- list.files("/proc/self/task")
 +  rest <- lapply(2:24, start)
-+  expect_length(setdiff(list.files("/proc/self/task"), threads), 0L)
++  stopifnot(!length(setdiff(list.files("/proc/self/task"), threads)))
 +
-+  expect_true(cancel(busy))
++  stopifnot(cancel(busy))
 +  tasks <- c(list(first), rest)
 +  for (task in tasks) {
 +    while (isolate(task$status()) == "running") stopifnot(later::run_now(10))
@@ -345,7 +335,7 @@ index 00000000..4a161622
 +
 +test_that("ExtendedTask preserves invisible native results", {
 +  skip_if_not(exists("thread_events", baseenv()))
-+  task <- ExtendedTask$new(function() background(invisible(42L), shared = FALSE))
++  task <- ExtendedTask$new(function() background(invisible(42L)))
 +  task$invoke()
 +  while (isolate(task$status()) == "running") stopifnot(later::run_now(10))
 +  expect_identical(withVisible(isolate(task$result())), withVisible(invisible(42L)))
@@ -354,17 +344,16 @@ index 00000000..4a161622
 +test_that("render functions await native futures before formatting their values", {
 +  skip_if_not(exists("thread_events", baseenv()))
 +  withr::local_options(list(threads = 1L))
-+  busy <- background(repeat {}, shared = FALSE)
++  busy <- background(repeat {})
 +  on.exit(cancel(busy), add = TRUE)
 +  n <- reactiveVal(5L)
 +  text <- renderText({
-+    x <- n()
-+    background(c(x, x * x), shared = FALSE)
++    background(function(x) c(x, x * x), n())
 +  }, sep = ",")
 +  p <- isolate(text())
-+  expect_true(promises::is.promising(p))
++  stopifnot(promises::is.promising(p))
 +  n(6L)
-+  expect_true(cancel(busy))
++  stopifnot(cancel(busy))
 +  result <- NULL
 +  promises::then(p, function(value) result <<- value)
 +  while (is.null(result)) stopifnot(later::run_now(10))
@@ -375,8 +364,7 @@ index 00000000..4a161622
 +test_that("native render errors retain their condition class and data", {
 +  skip_if_not(exists("thread_events", baseenv()))
 +  text <- renderText({
-+    background(stop(errorCondition("bad row", row = 7L, class = "bad_row")),
-+      shared = FALSE)
++    background(stop(errorCondition("bad row", row = 7L, class = "bad_row")))
 +  })
 +  err <- NULL
 +  promises::then(isolate(text()), onRejected = function(e) err <<- e)

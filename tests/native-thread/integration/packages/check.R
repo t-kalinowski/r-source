@@ -35,13 +35,12 @@ if (args[1] == "stock") {
 }
 stopifnot(identical(reference, readRDS(args[2])))
 
-options(threads = 4L, threads.direct = TRUE)
+options(threads = 4L)
 batches <- rep(inputs, 50L)
 jobs <- lapply(1:4, function(i) background(lapply, batches, classify))
 invisible(gc())
 for (job in jobs) {
     stopifnot(identical(wait(job), rep(reference$types, 50L)),
-              thread_info(job)[["direct"]] == 1,
               thread_info(job)[["native_calls"]] == 7 * length(batches))
 }
 stopifnot(identical(mtlapply(inputs, classify), reference$types))
@@ -55,7 +54,6 @@ jobs <- lapply(1:4, function(i) background(lapply, mats, medians))
 invisible(gc())
 for (job in jobs) {
     stopifnot(identical(wait(job), reference$medians),
-              thread_info(job)[["direct"]] == 1,
               thread_info(job)[["native_calls"]] == 8)
 }
 stopifnot(identical(mtlapply(rep(mats, 32L), medians), rep(reference$medians, 32L)),

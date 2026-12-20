@@ -1,21 +1,20 @@
 diff --git a/NEWS.md b/NEWS.md
-index ce7cd67..e2726bc 100644
+index ce7cd67a..f59e5e36 100644
 --- a/NEWS.md
 +++ b/NEWS.md
-@@ -1,5 +1,11 @@
+@@ -1,5 +1,10 @@
  # plumber (development version)
 
 +* Handlers and hooks can return a native R thread future on builds with `background()`
 +  and `thread_events()`. Requests on the same {later} loop share one watcher.
-+  Detached expressions require {later} 1.4.0 or newer. Direct calls such
-+  as `background(f, x)` require the experimental {later} patch for blocking
-+  waits.
++  This requires the experimental
++  blocking-wait patch for {later} 1.4.8.
 +
  # plumber 1.3.3
 
  ## Bug fixes and minor improvements
 diff --git a/R/async.R b/R/async.R
-index 9d2d4ac..3d45232 100644
+index 9d2d4ac3..3d45232b 100644
 --- a/R/async.R
 +++ b/R/async.R
 @@ -1,4 +1,40 @@
@@ -60,7 +59,7 @@ index 9d2d4ac..3d45232 100644
    runStepsUntil(
      initialValue = initialValue,
 diff --git a/R/hookable.R b/R/hookable.R
-index 43c0ed8..b2e9d5c 100644
+index 43c0ed8b..b2e9d5c0 100644
 --- a/R/hookable.R
 +++ b/R/hookable.R
 @@ -50,7 +50,8 @@ Hookable <- R6Class(
@@ -91,87 +90,75 @@ index 43c0ed8..b2e9d5c 100644
 
        nextHook <- function(i) {
 diff --git a/R/pr.R b/R/pr.R
-index 55cc0db..fb91fff 100644
+index 55cc0db7..c890a86f 100644
 --- a/R/pr.R
 +++ b/R/pr.R
-@@ -54,6 +54,18 @@ pr <- function(file = NULL,
+@@ -54,6 +54,13 @@ pr <- function(file = NULL,
  #' Each function mutates the Plumber router in place and returns
  #' the updated router.
  #'
-+#' On experimental R builds with native thread futures and {later} 1.4.0
-+#' or newer, a handler can return `background(expr, shared = FALSE)`. Copy
-+#' the request values needed for the computation into local variables first.
-+#' Keep request and response objects on the main thread. Plumber runs response
-+#' hooks and serialization after the future finishes. Worker errors go to
-+#' the router's error handler.
-+#'
-+#' With the experimental blocking-wait patch for {later}, a handler can
-+#' also return `background(f, as.integer(id))`. The caller evaluates the
-+#' argument before submission. The worker can read shared data through
-+#' the enclosing environment of `f`.
++#' On experimental R builds with native threads and the {later} 1.4.8
++#' blocking-wait patch, a handler can return `background(f, as.integer(id))`.
++#' The caller evaluates the argument before submission. The worker can read
++#' shared data through the enclosing environment of `f`. Keep request and
++#' response objects on the main thread. Plumber runs hooks and serialization
++#' after the future finishes. Worker errors go to the router's error handler.
 +#'
  #' @template param_pr
  #' @param methods Character vector of HTTP methods
  #' @param path The endpoint path
-@@ -75,6 +87,13 @@ pr <- function(file = NULL,
+@@ -75,6 +82,13 @@ pr <- function(file = NULL,
  #'   pr_handle(c("GET", "POST"), "/hi", function() "Hello World") %>%
  #'   pr_run()
  #'
 +#' # Requires R with native thread futures
 +#' pr() %>%
 +#'   pr_get("/square", function(n) {
-+#'     background(as.numeric(n)^2, shared = FALSE)
++#'     background(function(x) x^2, as.numeric(n))
 +#'   }) %>%
 +#'   pr_run()
 +#'
  #' pr() %>%
  #'   pr_get("/hi", function() "Hello World") %>%
  #'   pr_post("/echo", function(req, res) {
-@@ -257,6 +276,13 @@ pr_mount <- function(pr,
+@@ -257,6 +271,11 @@ pr_mount <- function(pr,
  #' named `value`, whatever your hook returns will be used as the new value
  #' for the response.
  #'
-+#' On experimental R builds with native thread futures and {later} 1.4.0
-+#' or newer, a hook can return `background(expr, shared = FALSE)`. Plumber
++#' On experimental R builds with native threads and the {later} 1.4.8
++#' blocking-wait patch, a hook can return `background(f, value)`. Plumber
 +#' waits for the result before running the next hook. Keep `req` and `res`
 +#' on the main thread and pass plain values to the worker.
-+#' With the experimental blocking-wait patch for {later}, a hook can
-+#' also return a direct call such as `background(f, value)`.
 +#'
  #' You can add hooks using the `pr_hook`, or you can add multiple
  #' hooks at once using `pr_hooks`, which takes a named list in
  #' which the names are the names of the hooks, and the values are the
 diff --git a/man/pr_handle.Rd b/man/pr_handle.Rd
-index f00026a..20a1a34 100644
+index f00026ad..dd57aa0a 100644
 --- a/man/pr_handle.Rd
 +++ b/man/pr_handle.Rd
-@@ -56,6 +56,18 @@ functions are implemented for the following HTTP methods:
+@@ -56,6 +56,13 @@ functions are implemented for the following HTTP methods:
  Each function mutates the Plumber router in place and returns
  the updated router.
  }
 +
-+On experimental R builds with native thread futures and {later} 1.4.0
-+or newer, a handler can return \code{background(expr, shared = FALSE)}. Copy
-+the request values needed for the computation into local variables first.
-+Keep request and response objects on the main thread. Plumber runs response
-+hooks and serialization after the future finishes. Worker errors go to
-+the router's error handler.
-+
-+With the experimental blocking-wait patch for {later}, a handler can
-+also return \code{background(f, as.integer(id))}. The caller evaluates the
-+argument before submission. The worker can read shared data through
-+the enclosing environment of \code{f}.
++On experimental R builds with native threads and the {later} 1.4.8
++blocking-wait patch, a handler can return \code{background(f, as.integer(id))}.
++The caller evaluates the argument before submission. The worker can read
++shared data through the enclosing environment of \code{f}. Keep request and
++response objects on the main thread. Plumber runs hooks and serialization
++after the future finishes. Worker errors go to the router's error handler.
  }
  \examples{
  \dontrun{
-@@ -67,6 +79,13 @@ pr() \%>\%
+@@ -67,6 +74,13 @@ pr() \%>\%
    pr_handle(c("GET", "POST"), "/hi", function() "Hello World") \%>\%
    pr_run()
 
 +# Requires R with native thread futures
 +pr() \%>\%
 +  pr_get("/square", function(n) {
-+    background(as.numeric(n)^2, shared = FALSE)
++    background(function(x) x^2, as.numeric(n))
 +  }) \%>\%
 +  pr_run()
 +
@@ -179,31 +166,30 @@ index f00026a..20a1a34 100644
    pr_get("/hi", function() "Hello World") \%>\%
    pr_post("/echo", function(req, res) {
 diff --git a/man/pr_hook.Rd b/man/pr_hook.Rd
-index ec77f2b..a232f28 100644
+index ec77f2b2..9c09a097 100644
 --- a/man/pr_hook.Rd
 +++ b/man/pr_hook.Rd
-@@ -45,6 +45,13 @@ mutated value. But in either case, if your hook accepts a parameter
+@@ -45,6 +45,11 @@ mutated value. But in either case, if your hook accepts a parameter
  named \code{value}, whatever your hook returns will be used as the new value
  for the response.
 
-+On experimental R builds with native thread futures and {later} 1.4.0
-+or newer, a hook can return \code{background(expr, shared = FALSE)}. Plumber
++On experimental R builds with native threads and the {later} 1.4.8
++blocking-wait patch, a hook can return \code{background(f, value)}. Plumber
 +waits for the result before running the next hook. Keep \code{req} and \code{res}
 +on the main thread and pass plain values to the worker.
-+With the experimental blocking-wait patch for {later}, a hook can
-+also return a direct call such as \code{background(f, value)}.
 +
  You can add hooks using the \code{pr_hook}, or you can add multiple
  hooks at once using \code{pr_hooks}, which takes a named list in
  which the names are the names of the hooks, and the values are the
 diff --git a/tests/testthat/test-native-threads.R b/tests/testthat/test-native-threads.R
 new file mode 100644
-index 0000000..cace324
+index 00000000..0cd99aae
 --- /dev/null
 +++ b/tests/testthat/test-native-threads.R
-@@ -0,0 +1,137 @@
+@@ -0,0 +1,140 @@
 +await_response <- function(response) {
-+  expect_true(promises::is.promising(response))
++  # testthat can change the locale while other requests are still active.
++  stopifnot(promises::is.promising(response))
 +  result <- NULL
 +  promises::then(response, function(value) result <<- value)
 +  while (is.null(result)) stopifnot(later::run_now(10))
@@ -236,13 +222,13 @@ index 0000000..cace324
 +  skip_if_not(exists("thread_event_fd", baseenv()))
 +  old <- options(threads = 2L)
 +  on.exit(options(old), add = TRUE)
-+  slow <- background(repeat {}, shared = FALSE)
++  slow <- background(repeat {})
 +  on.exit(cancel(slow), add = TRUE)
 +
 +  seen <- NULL
 +  api <- pr() %>%
 +    pr_get("/square", function(n) {
-+      background(as.integer(n)^2, shared = FALSE)
++      background(function(x) x^2, as.integer(n))
 +    }) %>%
 +    pr_hook("preserialize", function(value, ...) {
 +      seen <<- value
@@ -252,17 +238,19 @@ index 0000000..cace324
 +
 +  response <- api$call(make_req("GET", "/square", qs = "n=7"))
 +  result <- await_response(response)
++  stopifnot(!resolved(slow), cancel(slow))
++  cancelled <- tryCatch(base::wait(slow), thread_cancelled = identity)
++  expect_s3_class(cancelled, "thread_cancelled")
 +  expect_equal(seen, 49)
 +  expect_identical(result$status, 200L)
 +  expect_equal(jsonlite::fromJSON(result$body), 49)
-+  expect_false(resolved(slow))
 +})
 +
 +test_that("failed native futures reach the request error handler", {
 +  skip_if_not(exists("thread_event_fd", baseenv()))
 +  api <- pr() %>%
 +    pr_get("/fail", function() {
-+      background(stop("worker failed"), shared = FALSE)
++      background(stop("worker failed"))
 +    }) %>%
 +    pr_set_error(function(req, res, err) {
 +      res$status <- 422L
@@ -279,26 +267,26 @@ index 0000000..cace324
 +  skip_if_not(exists("thread_events", baseenv()))
 +  old <- options(threads = 1L)
 +  on.exit(options(old), add = TRUE)
-+  busy <- background(repeat {}, shared = FALSE)
++  busy <- background(repeat {})
 +  on.exit(cancel(busy), add = TRUE)
 +  while (thread_status(busy) == "queued") {}
 +
 +  api <- pr() %>%
 +    pr_get("/id", function(id) {
-+      background(as.integer(id), shared = FALSE)
++      background(identity, as.integer(id))
 +    }) %>%
 +    pr_set_serializer(serializer_json(auto_unbox = TRUE))
 +  start <- function(id) api$call(make_req("GET", "/id", qs = paste0("id=", id)))
 +  first <- start(1L)
 +  threads <- list.files("/proc/self/task")
 +  rest <- lapply(2:24, start)
-+  expect_length(setdiff(list.files("/proc/self/task"), threads), 0L)
-+  expect_true(cancel(busy))
++  stopifnot(!length(setdiff(list.files("/proc/self/task"), threads)))
++  stopifnot(cancel(busy))
 +
 +  responses <- c(list(first), rest)
 +  ids <- vapply(responses, function(p) {
 +    result <- await_response(p)
-+    expect_identical(result$status, 200L)
++    stopifnot(identical(result$status, 200L))
 +    jsonlite::fromJSON(result$body)
 +  }, 0L)
 +  expect_identical(ids, seq_along(responses))
@@ -310,7 +298,7 @@ index 0000000..cace324
 +  api <- pr() %>%
 +    pr_get("/double", function() 21L) %>%
 +    pr_hook("preserialize", function(value) {
-+      background(value * 2L, shared = FALSE)
++      background(`*`, value, 2L)
 +    }) %>%
 +    pr_hook("preserialize", function(value) {
 +      seen <<- value
@@ -328,7 +316,7 @@ index 0000000..cace324
 +  api <- pr() %>%
 +    pr_get("/bad", function() "unused") %>%
 +    pr_hook("preroute", function() {
-+      background(stop(errorCondition("invalid", code = 422L)), shared = FALSE)
++      background(stop(errorCondition("invalid", code = 422L)))
 +    }) %>%
 +    pr_set_error(function(req, res, err) {
 +      res$status <- err$code
