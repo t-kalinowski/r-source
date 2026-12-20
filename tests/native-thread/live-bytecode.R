@@ -20,6 +20,15 @@ for (job in jobs) {
 stopifnot(thread_info(plain)[["bytecode"]] == 0,
           identical(compiled(131072L, 2.5), wait(jobs[[1L]])))
 
+math <- compile(function(x) list(floor(x), ceiling(x), sin(x), lgamma(x)))
+inputs <- list(2.5, NA_real_, NaN, c(a = 0.25, b = 0.75))
+jobs <- lapply(inputs, function(x) background(math, x))
+for (i in seq_along(inputs)) {
+    job <- jobs[[i]]
+    stopifnot(identical(wait(job), math(inputs[[i]])),
+              thread_info(job)[["bytecode"]] == 1L)
+}
+
 branch <- compile(function(x, flag) {
     if ((is.null(x) || is.character(x)) && flag)
         switch(x, a = 1L, b = 2L, 3L)

@@ -7388,6 +7388,10 @@ attribute_hidden Rboolean R_BCVersionOK(SEXP s)
 attribute_hidden void R_live_init_bytecode(void)
 {
     bcEval_init();
+    /* getMath1Fun normally installs its symbols on first use. Fill
+       the worker table while only the session has access to it. */
+    for (size_t i = 0; i < sizeof(math1funs) / sizeof(math1funs[0]); ++i)
+        math1funs[i].sym = install(math1funs[i].name);
 }
 #endif
 
@@ -7403,7 +7407,7 @@ static Rboolean live_instruction(int op)
     case SETVAR2_OP: case BASEGUARD_OP: case COLON_OP: case SEQLEN_OP:
     case SEQALONG_OP: case STARTFOR_OP: case STEPFOR_OP: case ENDFOR_OP:
     case UMINUS_OP: case UPLUS_OP: case ADD_OP: case SUB_OP: case MUL_OP:
-    case DIV_OP: case EXPT_OP: case SQRT_OP: case EXP_OP: case EQ_OP:
+    case DIV_OP: case EXPT_OP: case SQRT_OP: case EXP_OP: case MATH1_OP: case EQ_OP:
     case NE_OP: case LT_OP: case LE_OP: case GE_OP: case GT_OP:
     case AND_OP: case OR_OP: case NOT_OP:
     case AND1ST_OP: case AND2ND_OP: case OR1ST_OP: case OR2ND_OP:
