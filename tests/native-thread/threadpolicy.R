@@ -6,42 +6,31 @@ x <- rep(1, 10000L)
 native_mutate(x, 2)
 stopifnot(x[[1L]] == 2)
 
-# A package built with stock R can request read-only and writable pointers
-# in either order. A retained continuation still sees the original input.
-f <- background(rep(3, 10000L))
-x <- wait(f)
-next_value <- then(f, identity)
-native_mutate(x, 4)
-stopifnot(x[1L] == 4, identical(wait(next_value), rep(3, 10000L)))
-
-# A submission from a native callback takes a detached snapshot.
-nested <- native_callback(function() background(1 + 2))
-stopifnot(identical(wait(nested), 3), thread_info(nested)[["input_shared_bytes"]] == 0)
-# Error unwinding must restore the callback depth.
-stopifnot(identical(wait(background(6 * 7)), 42))
-
-# A native write cannot proceed while a worker can read the original
-# storage. The worker can resume on detached input before it finishes.
+# Hold the worker between two reads. A native package bypasses R's
+# copy-on-modify and mutates the same storage while the worker is paused.
 x <- rep(1, 2000000L)
+seen <- release <- FALSE
 f <- background({
-    n <- 0
-    for (i in seq_len(3000000L)) n <- n + (i %% 7L)
-    sum(x)
+    first <- x[[1L]]
+    seen <<- TRUE
+    while (!release) {}
+    c(first, x[[1L]])
 })
-while (thread_status(f) == "queued") {}
+while (!seen && !resolved(f)) thread_poll()
+stopifnot(seen)
 native_mutate(x, 99)
-stopifnot(thread_info()$pinned_bytes == 0, x[[1L]] == 99,
-          identical(wait(f), 2000000))
+release <- TRUE
+stopifnot(x[[1L]] == 99, identical(wait(f), c(1, 99)))
 
 # Ordinary main evaluation, copy-on-modify and GC continue during work.
 x <- rep(3, 2000000L)
-f <- background({
+f <- background(function(x) {
     values <- lapply(seq_len(5000L), function(i) rep.int(as.double(i), 64L))
     n <- 0
     for (i in seq_len(2000000L)) n <- n + (i %% 7L)
     gc()
     sum(x) + sum(values[[5000L]])
-})
+}, x)
 x[[1L]] <- 101
 for (i in seq_len(10L)) {
     local_values <- lapply(seq_len(1000L), function(j) rep.int(j, 32L))

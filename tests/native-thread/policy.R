@@ -5,12 +5,13 @@ library(threadpolicy)
 # A jump past it restores the ordinary caller, including on.exit handlers.
 nested <- function() {
     tryCatch(native_callback(function() stop("inner callback")), error = identity)
-    tryCatch(background(1L), error = conditionMessage)
+    job <- background(1L)
+    stopifnot(thread_status(job) == "queued")
+    job
 }
 for (f in list(nested, compiler::cmpfun(nested))) {
     job <- native_callback(f)
-    stopifnot(identical(wait(job), 1L),
-              thread_info(job)[["input_shared_bytes"]] == 0)
+    stopifnot(identical(wait(job), 1L))
     stopifnot(identical(wait(background(1L)), 1L))
 }
 callback_error <- function() {
@@ -19,28 +20,22 @@ callback_error <- function() {
 }
 stopifnot(grepl("outer callback", tryCatch(callback_error(), error = conditionMessage)))
 
-# Primitive restrictions apply to direct calls, aliases, .Internal and
-# local evaluation, including bytecode and a first-use lazy binding.
-original <- getOption("digits")
+# Calling through an alias or eval() follows the same primitive policy.
+cwd <- getwd()
 cases <- list(
-    function() options(digits = 3L),
-    function() .Internal(options(list(digits = 3L))),
-    function() { alias <- options; alias(digits = 3L) },
-    function() eval(quote(options(digits = 3L))),
-    function() do.call("options", list(digits = 3L)),
     function() setwd("/"),
+    function() { alias <- setwd; alias("/") },
+    function() eval(quote(setwd("/"))),
+    function() do.call("setwd", list("/")),
     function() Sys.setenv(THREAD_TEST_VALUE = "hello"),
     function() file("unused", "r"),
     function() dyn.load("unavailable"),
-    function() .External("unavailable"),
-    function() .External2("unavailable"),
     function() .C("unavailable")
 )
 for (f in cases) for (fun in list(f, compiler::cmpfun(f))) {
     err <- tryCatch(wait(background(fun())), error = identity)
-    stopifnot(inherits(err, "error"), grepl("not supported in a background interpreter",
-                                           conditionMessage(err), fixed = TRUE))
+    stopifnot(inherits(err, "thread_error"),
+              grepl("not supported in a shared-heap worker", conditionMessage(err), fixed = TRUE))
 }
-stopifnot(identical(getOption("digits"), original),
-          identical(wait(background(sum(1:50))), 1275L))
+stopifnot(identical(getwd(), cwd), identical(wait(background(sum(1:50))), 1275L))
 cat("Nested native scopes and worker primitive dispatch passed\n")

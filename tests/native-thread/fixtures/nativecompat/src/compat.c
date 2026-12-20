@@ -5,23 +5,9 @@
 #include <R_ext/Rdynload.h>
 #include <R_ext/Utils.h>
 #include <R_ext/Visibility.h>
-#include <poll.h>
-#include <unistd.h>
-
-/* Test synchronization only. The driver controls the process pipe and
-   the caller keeps the borrowed event descriptor alive. */
-static SEXP native_ready(SEXP fd) {
-    struct pollfd signal = { Rf_asInteger(fd), POLLIN, 0 };
-    if (poll(&signal, 1, 0) < 0 || (signal.revents & (POLLERR | POLLNVAL)))
-        Rf_error("invalid completion descriptor");
-    return Rf_ScalarLogical((signal.revents & POLLIN) != 0);
-}
 
 static SEXP native_hold(SEXP x, SEXP f) {
     const double *p = REAL_RO(x);
-    const char marker[] = "HOLDING\n";
-    if (write(STDOUT_FILENO, marker, sizeof(marker) - 1) != sizeof(marker) - 1)
-        Rf_error("could not signal driver");
     SEXP call = PROTECT(Rf_lang1(f));
     Rf_eval(call, R_GlobalEnv);
     UNPROTECT(1);
@@ -205,20 +191,9 @@ static SEXP native_worker(SEXP x) {
     return result;
 }
 
-/* Explicitly self-contained routines. Stock R ignores this export. */
-const R_CallMethodDef attribute_visible R_ThreadCallMethods_v1[] = {
-    {"native_ready", (DL_FUNC) &native_ready, 1},
-    {"native_hold", (DL_FUNC) &native_hold, 2},
-    {"native_apply", (DL_FUNC) &native_apply, 2},
-    {"native_error", (DL_FUNC) &native_error, 0},
-    {"native_pointer", (DL_FUNC) &native_pointer, 0},
-    {"native_trycatch", (DL_FUNC) &native_trycatch, 2},
-    {"native_calling_handler", (DL_FUNC) &native_calling_handler, 0},
-    {"native_worker", (DL_FUNC) &native_worker, 1},
-    {NULL, NULL, 0}
-};
 /* Reentrant calls in the initialized session DLL. Stock R ignores this. */
 const R_CallMethodDef attribute_visible R_ThreadSharedMethods_v1[] = {
+    {"native_apply", (DL_FUNC) &native_apply, 2},
     {"native_option", (DL_FUNC) &native_option, 1},
     {"native_read", (DL_FUNC) &native_read, 3},
     {"native_bind", (DL_FUNC) &native_bind, 4},
@@ -249,7 +224,6 @@ static const R_CallMethodDef methods[] = {
     {"native_writable", (DL_FUNC) &native_writable, 1},
     {"native_replace", (DL_FUNC) &native_replace, 1},
     {"native_spin", (DL_FUNC) &native_spin, 0},
-    {"native_ready", (DL_FUNC) &native_ready, 1},
     {"native_hold", (DL_FUNC) &native_hold, 2},
     {"native_make", (DL_FUNC) &native_make, 1},
     {"native_worker", (DL_FUNC) &native_worker, 1},

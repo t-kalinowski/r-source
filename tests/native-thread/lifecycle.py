@@ -20,7 +20,7 @@ import time
 
 SCENARIOS = (
     "environment", "resize", "cancellation", "shutdown", "live_shutdown", "interrupt_select",
-    "live_select", "interrupt_barrier", "nested_barrier", "unwind_barrier", "unwind_inner",
+    "live_select", "interrupt_callback", "interrupt_nested",
     "notification", "fork",
 )
 
@@ -41,15 +41,11 @@ def run(rscript: str, scenario: str, tmpdir: str, timeout: int = 25) -> None:
     notification_fd = None
     completion: Path | None = None
     notified = False
-    signal_due = None
     try:
         while selector.get_map():
             now = time.monotonic()
             if now > deadline:
                 raise RuntimeError(f"{scenario} timed out after {timeout}s")
-            if signal_due is not None and now >= signal_due:
-                os.kill(process.pid, signal.SIGINT)
-                signal_due = None
             if completion is not None:
                 # The future's eventfd stays readable until the handle
                 # dies. Interrupt the blocked session only after delivery.
@@ -73,12 +69,8 @@ def run(rscript: str, scenario: str, tmpdir: str, timeout: int = 25) -> None:
                 while b"\n" in buffered:
                     line, _, rest = buffered.partition(b"\n")
                     buffered[:] = rest
-                    if line == b"HOLDING":
-                        process.stdin.write(b"resume\n")
-                        process.stdin.flush()
                     if line == b"SIGNAL_READY":
-                        # Let R enter either select() or its native barrier.
-                        signal_due = time.monotonic() + 0.2
+                        os.kill(process.pid, signal.SIGINT)
                     if line.startswith(b"COMPLETION_FD="):
                         fd = int(line.split(b"=", 1)[1])
                         completion = Path(f"/proc/{process.pid}/fdinfo/{fd}")

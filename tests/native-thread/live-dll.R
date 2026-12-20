@@ -72,8 +72,7 @@ for (i in 5:6) {
               grepl("console", conditionMessage(failed), fixed = TRUE))
 }
 
-# Only the registered record determines which code can run. An isolated
-# interpreter opt-in does not authorize calls in the session's DLL.
+# Only the registered record and its opt-in determine which code can run.
 other <- calls$native_pointer
 fake <- entry
 fake$address <- other$address
