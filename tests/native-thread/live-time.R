@@ -1,11 +1,12 @@
 options(threads = 4L, warn = 2)
 
-clocks <- function() list(now = Sys.time(), cpu = proc.time())
+clocks <- function() list(now = Sys.time(), cpu = proc.time(), pid = Sys.getpid())
 jobs <- lapply(1:8, function(i) background(clocks))
 reference <- clocks()
 for (job in jobs) {
     value <- wait(job)
-    stopifnot(identical(attributes(value$now), attributes(reference$now)),
+    stopifnot(identical(value$pid, reference$pid),
+              identical(attributes(value$now), attributes(reference$now)),
               is.finite(as.numeric(value$now)),
               identical(attributes(value$cpu), attributes(reference$cpu)),
               all(is.finite(value$cpu)), all(value$cpu >= 0))
