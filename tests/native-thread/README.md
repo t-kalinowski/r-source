@@ -177,6 +177,13 @@ It also times the component operations separately. Compare
 looking up a function or following an enclosing environment, went to the
 session. Run in a fresh process with no unrelated jobs.
 
+To see what happens before the session has dispatched `mean()`, run
+`Rscript --vanilla tests/native-thread/bootstrap-first.R 8`. It measures
+the first map and five repeats, runs the same code with `lapply()`, then
+measures five more maps. All eleven results must match the serial one.
+Run each width in a fresh process. Width one uses the serial evaluator,
+so this check needs at least two workers.
+
 To vary the work per replicate, run
 `Rscript --vanilla tests/native-thread/bootstrap-scaling.R 1 scaling1.csv`.
 It holds the map at 200 means and repeats the 272 waiting times 1, 4, 16
