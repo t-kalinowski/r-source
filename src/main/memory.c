@@ -664,14 +664,14 @@ struct RLiveHeap {
 };
 #ifdef R_LIVE_HEAP
 #define R_GenHeap (R_live->heap->classes)
-#define R_NodesInUse R_LIVE_VAR(R_NodesInUse, heap->nodes)
-#define R_LargeVallocSize R_LIVE_VAR(R_LargeVallocSize, heap->large)
-#define R_SmallVallocSize R_LIVE_VAR(R_SmallVallocSize, heap->small)
-#define R_NSize R_LIVE_VAR(R_NSize, heap->nsize)
-#define R_VSize R_LIVE_VAR(R_VSize, heap->vsize)
+#define R_NodesInUse (R_live->heap->nodes)
+#define R_LargeVallocSize (R_live->heap->large)
+#define R_SmallVallocSize (R_live->heap->small)
+#define R_NSize (R_live->heap->nsize)
+#define R_VSize (R_live->heap->vsize)
 #define R_N_maxused (R_live->heap->peak_nodes)
 #define R_V_maxused (R_live->heap->peak_vectors)
-#define R_VStack R_LIVE_VAR(R_VStack, heap->vstack)
+#define R_VStack (R_live->heap->vstack)
 #endif
 
 _Static_assert(sizeof(struct sxpinfo_struct) == 8, "R node header layout");
@@ -1082,7 +1082,7 @@ static void GetNewPage(int node_class)
 #ifdef R_LIVE_HEAP
     if (R_live) {
         live_reserve(R_live->heap, page_count);
-        RLivePages *reserve = R_live->context->reserve;
+        RLivePages *reserve = R_live->reserve;
         page = reserve->pages[node_class];
         if (page) {
             /* Both fresh and recycled pages have the same descending
@@ -1160,7 +1160,7 @@ static void ReleasePage(PAGE_HEADER *page, int node_class)
        nodes. Unless a previous sweep moved a slot, unlink the entire page
        in one operation and leave its internal links ready for reuse. */
     if (R_live) {
-        RLivePages *reserve = R_live->context->reserve;
+        RLivePages *reserve = R_live->reserve;
         if (*live_page_state(page) == LIVE_ORDERED) {
             SEXP first = (SEXP) (data + (page_count - 1) * node_size);
             SEXP last = (SEXP) data;
@@ -1346,11 +1346,10 @@ static void live_trace(RLiveHeap *h)
     }
 }
 
-static void live_mark_roots(RLiveInterpreter *interpreter)
+static void live_mark_roots(RLiveInterpreter *c)
 {
-    RLiveHeap *h = interpreter->heap;
-    RLiveContext *c = interpreter->context;
-    RLiveJob *job = interpreter->job;
+    RLiveHeap *h = c->heap;
+    RLiveJob *job = c->job;
     live_mark(job->env, h);
     live_mark(job->symbol, h);
     live_mark(job->value, h);
@@ -1365,8 +1364,8 @@ static void live_mark_roots(RLiveInterpreter *interpreter)
     live_mark(c->printing->na_string, h);
     live_mark(c->printing->na_string_noquote, h);
     live_mark(h->vstack, h);
-    for (int i = 0; i < interpreter->stack_top; i++)
-        live_mark(interpreter->stack[i], h);
+    for (int i = 0; i < c->stack_top; i++)
+        live_mark(c->stack[i], h);
     for (RPRSTACK *p = c->pending; p; p = p->next)
         live_mark(p->promise, h);
     for (RCNTXT *p = c->global; p; p = p->nextcontext) {
@@ -1575,7 +1574,7 @@ attribute_hidden void R_live_share(RLiveJob *job)
     /* A default argument may publish its own frame. The session needs
        to know which evaluations it must unwind if the worker exits. */
     PROTECT(job->value);
-    for (RPRSTACK *p = job->interpreter->context->pending; p; p = p->next) {
+    for (RPRSTACK *p = job->interpreter->pending; p; p = p->next) {
         if (R_LIVE_PRIVATE(p->promise)) continue;
         SEXP q = job->forcing;
         while (q != R_NilValue && CAR(q) != p->promise) q = CDR(q);

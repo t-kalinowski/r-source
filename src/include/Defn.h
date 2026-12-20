@@ -1439,7 +1439,7 @@ Rboolean (NO_SPECIAL_SYMBOLS)(SEXP b);
    Allocating memory on the stack is also supported; this is currently
    used for jump buffers.
 */
-typedef struct {
+typedef struct R_bcstack {
     int tag;
     int flags;
     union {

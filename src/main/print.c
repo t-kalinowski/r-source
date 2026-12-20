@@ -77,7 +77,7 @@
 /* asChar() can format a value before an explicit PrintDefaults(). */
 attribute_hidden R_PrintData *R_live_print(void)
 {
-    R_PrintData *p = R_live->context->printing;
+    R_PrintData *p = R_live->printing;
     if (!p->na_string) PrintInit(p, R_GlobalEnv);
     return p;
 }
@@ -121,7 +121,7 @@ attribute_hidden void PrintInit(R_PrintData *data, SEXP env)
 void PrintDefaults(void)
 {
 #ifdef R_LIVE_HEAP
-    PrintInit(R_live->context->printing, R_GlobalEnv);
+    PrintInit(R_live->printing, R_GlobalEnv);
 #else
     PrintInit(&R_print, R_GlobalEnv);
 #endif

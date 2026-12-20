@@ -1683,10 +1683,10 @@ static R_INLINE nttype_t needsTranslation(SEXP x)
 
 #ifdef R_LIVE_HEAP
 /* An iconv descriptor carries mutable conversion state. */
-# define latin1_obj (R_live->context->latin1)
-# define utf8_obj (R_live->context->utf8)
-# define ucsmb_obj (R_live->context->ucsmb)
-# define ucsutf8_obj (R_live->context->ucsutf8)
+# define latin1_obj (R_live->latin1)
+# define utf8_obj (R_live->utf8)
+# define ucsmb_obj (R_live->ucsmb)
+# define ucsutf8_obj (R_live->ucsutf8)
 #else
 static void *latin1_obj = NULL, *utf8_obj=NULL, *ucsmb_obj=NULL,
     *ucsutf8_obj=NULL;
@@ -2110,8 +2110,8 @@ static const char TO_WCHAR[] = "UCS-4LE";
 #endif
 
 #ifdef R_LIVE_HEAP
-# define latin1_wobj (R_live->context->latin1_wide)
-# define utf8_wobj (R_live->context->utf8_wide)
+# define latin1_wobj (R_live->latin1_wide)
+# define utf8_wobj (R_live->utf8_wide)
 #else
 static void *latin1_wobj = NULL, *utf8_wobj=NULL;
 #endif

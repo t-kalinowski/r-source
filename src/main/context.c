@@ -264,7 +264,7 @@ NORET attribute_hidden void R_jumpctxt(RCNTXT * targetcptr, int mask, SEXP val)
 #ifdef R_LIVE_OWNER
         || R_live_writer
 #elif defined(R_LIVE_HEAP)
-        || R_live->context->resources
+        || R_live->resources
 #endif
         ) {
         for (RCNTXT *c = R_GlobalContext; c; c = c->nextcontext) {

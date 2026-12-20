@@ -2119,7 +2119,7 @@ R_InsertRestartHandlers(RCNTXT *cptr, const char *cname)
 #ifdef R_LIVE_HEAP
 static void live_default_warning(SEXP cond, SEXP msg, SEXP call)
 {
-    RLiveContext *ctx = R_live->context;
+    RLiveInterpreter *ctx = R_live;
     int warn = asInteger(GetOption1(install("warn")));
     if (warn < 0) return;
     if (warn >= 2)

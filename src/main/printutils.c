@@ -134,7 +134,7 @@ struct RLiveEncoder {
 };
 static struct RLiveEncoder *encoder(void)
 {
-    RLiveContext *ctx = R_live->context;
+    RLiveInterpreter *ctx = R_live;
     if (!ctx->encoder) {
         ctx->encoder = malloc(sizeof(struct RLiveEncoder));
         if (!ctx->encoder) R_live_fail("cannot allocate worker formatting buffers");
@@ -144,7 +144,7 @@ static struct RLiveEncoder *encoder(void)
 }
 attribute_hidden void R_live_free_encoder(void)
 {
-    struct RLiveEncoder *e = R_live->context->encoder;
+    struct RLiveEncoder *e = R_live->encoder;
     if (e) {
         R_FreeStringBuffer(&e->string);
         free(e);

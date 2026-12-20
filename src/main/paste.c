@@ -37,7 +37,7 @@
 #include "Print.h"
 #include "RBufferUtils.h"
 #ifdef R_LIVE_HEAP
-# define cbuff (R_live->context->buffers->paste)
+# define cbuff (R_live->buffers->paste)
 #else
 static R_StringBuffer cbuff = {NULL, 0, MAXELTSIZE};
 #endif

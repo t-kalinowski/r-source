@@ -539,9 +539,9 @@ LibExtern int R_PPStackTop;
 LibExtern SEXP* R_PPStack;
 
 #ifdef R_LIVE_HEAP
-# define R_PPStackSize R_LIVE_VAR(R_PPStackSize, stack_size)
-# define R_PPStackTop R_LIVE_VAR(R_PPStackTop, stack_top)
-# define R_PPStack R_LIVE_VAR(R_PPStack, stack)
+# define R_PPStackSize (R_live->stack_size)
+# define R_PPStackTop (R_live->stack_top)
+# define R_PPStack (R_live->stack)
 #endif
 
 INLINE_FUN SEXP protect(SEXP s)

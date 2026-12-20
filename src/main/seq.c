@@ -1161,7 +1161,7 @@ attribute_hidden SEXP do_sequence(SEXP call, SEXP op, SEXP args, SEXP rho)
     if(!recycle_1st && lengths_len < max_len) {
 	/* Warn once per interpreter if the argument was missing. */
 #ifdef R_LIVE_HEAP
-	bool *warned = &R_live->context->warned_sequence;
+	bool *warned = &R_live->warned_sequence;
 #else
 	static bool issued;
 	bool *warned = &issued;

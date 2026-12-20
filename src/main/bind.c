@@ -32,7 +32,7 @@
 
 #include "RBufferUtils.h"
 #ifdef R_LIVE_HEAP
-# define cbuff (R_live->context->buffers->bind)
+# define cbuff (R_live->buffers->bind)
 #else
 static R_StringBuffer cbuff = {NULL, 0, MAXELTSIZE};
 #endif

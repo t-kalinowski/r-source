@@ -92,7 +92,7 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 	if (map) {
 	    /* Finish an item before claiming another. Return warnings
 	       promptly so a handler can resume or cancel the map. */
-	    if (R_live->context->warnings != R_NilValue) break;
+	    if (R_live->warnings != R_NilValue) break;
 	    /* The index assigns work without publishing data between workers. */
 	    at = atomic_fetch_add_explicit(&map->next, 1, memory_order_relaxed);
 	    if (at >= limit) break;

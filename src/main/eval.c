@@ -1026,7 +1026,7 @@ static R_INLINE SEXP promiseValue(SEXP e)
 
 static R_bcstack_t *R_BCProtCommitted;
 #ifdef R_LIVE_HEAP
-# define R_BCProtCommitted R_LIVE_CTX(R_BCProtCommitted, bccommitted)
+# define R_BCProtCommitted (R_live->bccommitted)
 #endif
 
 static R_INLINE void INCLNK_stack(R_bcstack_t *top)
@@ -7871,6 +7871,13 @@ static SEXP bcEval_loop(struct bcEval_locals *ploc)
 {
   INITIALIZE_MACHINE();
 
+#ifdef R_LIVE_HEAP
+  /* Even across calls into R, the interpreter belongs to this job
+     until its outermost evaluation returns. */
+  RLiveInterpreter *const worker = R_live;
+# define R_live worker
+#endif
+
   struct bcEval_locals locals = *ploc;
 
   SEXP body, rho;
@@ -7888,7 +7895,7 @@ static SEXP bcEval_loop(struct bcEval_locals *ploc)
   R_BCpc = &currentpc;
 
 #ifdef R_LIVE_HEAP
-# define evalcount R_live->context->bccount
+# define evalcount R_live->bccount
 #else
   static int evalcount = 0;
 #endif
@@ -9094,6 +9101,7 @@ static SEXP bcEval_loop(struct bcEval_locals *ploc)
 }
 #ifdef R_LIVE_HEAP
 # undef evalcount
+# undef R_live
 #endif
 
 #ifdef THREADED_CODE

@@ -708,7 +708,7 @@ attribute_hidden SEXP do_setseed (SEXP call, SEXP op, SEXP args, SEXP env)
 	if (!R_live->rng) {
 	    /* Each map input starts unseeded. Reuse only the allocation,
 	       initializing the stream and distribution parameters anew. */
-	    RLiveContext *ctx = R_live->context;
+	    RLiveInterpreter *ctx = R_live;
 	    if (!ctx->rng_storage) {
 		ctx->rng_storage = malloc(sizeof(struct RLiveRNG));
 		if (!ctx->rng_storage) R_live_fail("cannot allocate random stream");

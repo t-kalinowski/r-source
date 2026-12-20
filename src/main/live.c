@@ -166,7 +166,7 @@ attribute_hidden SEXP do_wrap_meta(SEXP call, SEXP op, SEXP args, SEXP env)
 /* Keep bytecode translations and storage behind borrowed data pointers
    reachable for the entire invocation. The two halves of the vector hold
    keys and values. A rejected bytecode body has a real key and a nil value. */
-static void add_translation(RLiveContext *c, SEXP key, SEXP value)
+static void add_translation(RLiveInterpreter *c, SEXP key, SEXP value)
 {
     SEXP table = c->translations;
     size_t n = table == R_NilValue ? 0 : STDVEC_LENGTH(table) / 2;
@@ -193,7 +193,7 @@ static void add_translation(RLiveContext *c, SEXP key, SEXP value)
 
 attribute_hidden SEXP R_live_translate(SEXP key, SEXP (*translate)(SEXP))
 {
-    RLiveContext *c = R_live->context;
+    RLiveInterpreter *c = R_live;
     if (c->translations != R_NilValue) {
         size_t n = STDVEC_LENGTH(c->translations) / 2;
         SEXP *table = STDVEC_DATAPTR(c->translations);
@@ -226,7 +226,7 @@ attribute_hidden void *R_live_track(void *ptr, void (*release)(void *))
         release(ptr);
         R_live_fail("cannot record a worker allocation");
     }
-    RLiveResource **head = &R_live->context->resources;
+    RLiveResource **head = &R_live->resources;
     *r = (RLiveResource) {ptr, release, R_GlobalContext, *head};
     *head = r;
     return ptr;
@@ -235,7 +235,7 @@ attribute_hidden void *R_live_track(void *ptr, void (*release)(void *))
 attribute_hidden void R_live_untrack(const void *ptr)
 {
     if (!ptr) return;
-    RLiveResource **link = &R_live->context->resources;
+    RLiveResource **link = &R_live->resources;
     while (*link && (*link)->ptr != ptr) link = &(*link)->next;
     if (!*link) R_live_fail("unknown worker allocation");
     RLiveResource *r = *link;
@@ -245,7 +245,7 @@ attribute_hidden void R_live_untrack(const void *ptr)
 
 attribute_hidden void R_live_unwind(RCNTXT *owner)
 {
-    RLiveResource **head = &R_live->context->resources;
+    RLiveResource **head = &R_live->resources;
     while (*head && (!owner || (*head)->owner == owner)) {
         RLiveResource *r = *head;
         *head = r->next;
@@ -424,7 +424,7 @@ static SEXP thread_condition(RLiveJob *job, SEXP error)
 
 static void run_call(RLiveJob *job, RLiveStacks *stacks)
 {
-    RLiveContext *c = R_live->context;
+    RLiveInterpreter *c = R_live;
     RCNTXT top = {0};
     top.cloenv = top.sysparent = R_GlobalEnv;
     top.call = top.callfun = top.conexit = top.promargs = R_NilValue;
@@ -448,12 +448,12 @@ static void run_call(RLiveJob *job, RLiveStacks *stacks)
     }
     c->start = stacks->start;
     c->cstack = stacks->limit;
-    R_live->stack_size = R_PPSSIZE;
-    R_live->stack = stacks->protect;
+    c->stack_size = R_PPSSIZE;
+    c->stack = stacks->protect;
     c->bcbase = stacks->bytecode;
     c->bctop = c->bcprotect = c->bccommitted = c->bcbase;
     c->bcend = c->bcbase + R_BCNODESTACKSIZE;
-    R_live->heap = job->heap = R_live_create_heap();
+    c->heap = job->heap = R_live_create_heap();
 
     /* Ordinary errors unwind R contexts, including intermediate on.exit
        actions. The outer C escape remains for cancellation and runtime
@@ -534,10 +534,10 @@ attribute_hidden int R_live_execute(RLiveJob *job, RLiveStacks *stacks)
         .bind.defaultSize = MAXELTSIZE, .paste.defaultSize = MAXELTSIZE,
         .character.defaultSize = MAXELTSIZE
     };
-    RLiveContext ctx = { .reserve = &stacks->reserve,
-                         .printing = &printing, .decimal = job->outdec,
-                         .buffers = &buffers };
-    RLiveInterpreter interpreter = { .job = job, .context = &ctx };
+    RLiveInterpreter interpreter = {
+        .job = job, .reserve = &stacks->reserve, .printing = &printing,
+        .decimal = job->outdec, .buffers = &buffers
+    };
     job->interpreter = R_live = &interpreter;
     job->message = stacks->error;
     job->capacity = sizeof(stacks->error);
@@ -545,7 +545,7 @@ attribute_hidden int R_live_execute(RLiveJob *job, RLiveStacks *stacks)
     R_FreeStringBuffer(&buffers.bind);
     R_FreeStringBuffer(&buffers.paste);
     R_FreeStringBuffer(&buffers.character);
-    free(ctx.rng_storage);
+    free(interpreter.rng_storage);
     R_live_free_encoder();
     invalidate_cached_recodings();
     job->interpreter = NULL;

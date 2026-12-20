@@ -7,15 +7,33 @@
 #include <stdarg.h>
 
 typedef struct RLiveHeap RLiveHeap;
-typedef struct RLiveContext RLiveContext;
 typedef struct RLiveJob RLiveJob;
 typedef struct {
     SEXP *stack;
     int stack_top, stack_size;
-    RLiveContext *context;
     RLiveHeap *heap;
     RLiveJob *job;
     struct RLiveRNG *rng; /* active only after set.seed() in this invocation */
+    struct RLivePages *reserve;
+    struct RCNTXT *global, *toplevel, *session, *exit;
+    struct RPRSTACK *pending;
+    struct R_bcstack *bcbase, *bctop, *bcend, *bcprotect, *bccommitted;
+    struct R_bcFrame *bcframe;
+    void *bcpc;
+    SEXP bcbody, translations, current, returned, source, handlers, restarts, warnings;
+    int bccount;
+    int depth, limit, keep, bcactive, gc_enabled, in_gc, jit;
+    void *latin1, *utf8, *ucsmb, *ucsutf8, *latin1_wide, *utf8_wide;
+    struct R_PrintData *printing;
+    struct RLiveEncoder *encoder;
+    struct RLiveBuffers *buffers;
+    struct RLiveRNG *rng_storage;
+    struct RLiveResource *resources;
+    char *decimal;
+    int browse;
+    uintptr_t start, cstack, oldlimit;
+    Rboolean visible, suspended;
+    bool warned_sequence;
     jmp_buf escape;
 } RLiveInterpreter;
 
@@ -116,7 +134,6 @@ extern attribute_hidden _Thread_local RLiveInterpreter *R_live
 #ifdef R_LIVE_HEAP
 attribute_hidden void R_live_error(SEXP, const char *, va_list) __attribute__((noreturn));
 attribute_hidden void R_live_warning(SEXP, const char *, va_list);
-#define R_LIVE_VAR(name, field) (R_live->field)
 #endif
 
 #endif

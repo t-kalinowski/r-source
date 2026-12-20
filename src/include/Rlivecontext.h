@@ -104,73 +104,49 @@ struct RLiveJob {
 };
 
 /* Only wholly unused pages. Bound idle storage to 1 MiB per worker. */
-typedef struct {
+typedef struct RLivePages {
     union PAGE_HEADER *pages[8]; /* indexed by the three-bit node class */
     size_t count;
 } RLivePages;
 attribute_hidden void R_live_release_pages(RLivePages *);
 
-struct RLiveContext {
-    RLivePages *reserve;
-    struct RCNTXT *global, *toplevel, *session, *exit;
-    struct RPRSTACK *pending;
-    R_bcstack_t *bcbase, *bctop, *bcend, *bcprotect, *bccommitted;
-    R_bcFrame_type *bcframe;
-    void *bcpc;
-    SEXP bcbody, translations, current, returned, source, handlers, restarts, warnings;
-    int bccount;
-    int depth, limit, keep, bcactive, gc_enabled, in_gc, jit;
-    void *latin1, *utf8, *ucsmb, *ucsutf8, *latin1_wide, *utf8_wide;
-    struct R_PrintData *printing;
-    struct RLiveEncoder *encoder;
-    struct RLiveBuffers *buffers;
-    struct RLiveRNG *rng_storage;
-    struct RLiveResource *resources;
-    char *decimal;
-    int browse;
-    uintptr_t start, cstack, oldlimit;
-    Rboolean visible, suspended;
-    bool warned_sequence;
-};
-
 #ifdef R_LIVE_HEAP
 attribute_hidden void *R_live_track(void *, void (*)(void *));
 attribute_hidden void R_live_untrack(const void *);
 attribute_hidden void R_live_unwind(struct RCNTXT *);
-#define R_PPStackSize R_LIVE_VAR(R_PPStackSize, stack_size)
-#define R_PPStackTop R_LIVE_VAR(R_PPStackTop, stack_top)
-#define R_PPStack R_LIVE_VAR(R_PPStack, stack)
+#define R_PPStackSize (R_live->stack_size)
+#define R_PPStackTop (R_live->stack_top)
+#define R_PPStack (R_live->stack)
 
-#define R_LIVE_CTX(name, field) R_LIVE_VAR(name, context->field)
-#define R_GlobalContext R_LIVE_CTX(R_GlobalContext, global)
-#define R_ToplevelContext R_LIVE_CTX(R_ToplevelContext, toplevel)
-#define R_SessionContext R_LIVE_CTX(R_SessionContext, session)
-#define R_ExitContext R_LIVE_CTX(R_ExitContext, exit)
-#define R_PendingPromises R_LIVE_CTX(R_PendingPromises, pending)
-#define R_EvalDepth R_LIVE_CTX(R_EvalDepth, depth)
-#define R_Expressions R_LIVE_CTX(R_Expressions, limit)
-#define R_Expressions_keep R_LIVE_CTX(R_Expressions_keep, keep)
-#define R_CurrentExpr R_LIVE_CTX(R_CurrentExpr, current)
-#define R_Srcref R_LIVE_CTX(R_Srcref, source)
-#define R_ReturnedValue R_LIVE_CTX(R_ReturnedValue, returned)
-#define R_HandlerStack R_LIVE_CTX(R_HandlerStack, handlers)
-#define R_RestartStack R_LIVE_CTX(R_RestartStack, restarts)
-#define R_Visible R_LIVE_CTX(R_Visible, visible)
-#define R_GCEnabled R_LIVE_CTX(R_GCEnabled, gc_enabled)
-#define R_in_gc R_LIVE_CTX(R_in_gc, in_gc)
-#define R_interrupts_suspended R_LIVE_CTX(R_interrupts_suspended, suspended)
-#define R_CStackLimit R_LIVE_CTX(R_CStackLimit, cstack)
-#define R_OldCStackLimit R_LIVE_CTX(R_OldCStackLimit, oldlimit)
-#define R_CStackStart R_LIVE_CTX(R_CStackStart, start)
-#define R_BCIntActive R_LIVE_CTX(R_BCIntActive, bcactive)
-#define R_BCNodeStackBase R_LIVE_CTX(R_BCNodeStackBase, bcbase)
-#define R_BCNodeStackTop R_LIVE_CTX(R_BCNodeStackTop, bctop)
-#define R_BCNodeStackEnd R_LIVE_CTX(R_BCNodeStackEnd, bcend)
-#define R_BCProtTop R_LIVE_CTX(R_BCProtTop, bcprotect)
-#define R_BCFrame R_LIVE_CTX(R_BCFrame, bcframe)
-#define R_BCbody R_LIVE_CTX(R_BCbody, bcbody)
-#define R_BCpc R_LIVE_CTX(R_BCpc, bcpc)
-#define R_jit_enabled R_LIVE_CTX(R_jit_enabled, jit)
+#define R_GlobalContext (R_live->global)
+#define R_ToplevelContext (R_live->toplevel)
+#define R_SessionContext (R_live->session)
+#define R_ExitContext (R_live->exit)
+#define R_PendingPromises (R_live->pending)
+#define R_EvalDepth (R_live->depth)
+#define R_Expressions (R_live->limit)
+#define R_Expressions_keep (R_live->keep)
+#define R_CurrentExpr (R_live->current)
+#define R_Srcref (R_live->source)
+#define R_ReturnedValue (R_live->returned)
+#define R_HandlerStack (R_live->handlers)
+#define R_RestartStack (R_live->restarts)
+#define R_Visible (R_live->visible)
+#define R_GCEnabled (R_live->gc_enabled)
+#define R_in_gc (R_live->in_gc)
+#define R_interrupts_suspended (R_live->suspended)
+#define R_CStackLimit (R_live->cstack)
+#define R_OldCStackLimit (R_live->oldlimit)
+#define R_CStackStart (R_live->start)
+#define R_BCIntActive (R_live->bcactive)
+#define R_BCNodeStackBase (R_live->bcbase)
+#define R_BCNodeStackTop (R_live->bctop)
+#define R_BCNodeStackEnd (R_live->bcend)
+#define R_BCProtTop (R_live->bcprotect)
+#define R_BCFrame (R_live->bcframe)
+#define R_BCbody (R_live->bcbody)
+#define R_BCpc (R_live->bcpc)
+#define R_jit_enabled (R_live->jit)
 
 /* As with the expression limit, evaluator switches belong to a call.
    Explicit getOption() requests still consult the session. */
@@ -178,8 +154,8 @@ attribute_hidden void R_live_unwind(struct RCNTXT *);
 #define R_warn_partial_match_dollar (R_live->job->partial_dollar)
 #define R_warn_partial_match_attr (R_live->job->partial_attr)
 #define R_Matprod (R_live->job->matprod)
-#define OutDec (R_live->context->decimal)
-#define R_BrowseLines (R_live->context->browse)
+#define OutDec (R_live->decimal)
+#define R_BrowseLines (R_live->browse)
 attribute_hidden void R_live_free_encoder(void);
 
 /* The debugger belongs to the session. In particular, the session writes
