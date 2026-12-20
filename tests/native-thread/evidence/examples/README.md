@@ -142,16 +142,99 @@ per-call overhead. More values in each resample give the workers more
 time in the sampling loop for the same number of calls to R functions.
 The repeated data are for timing only.
 
-A [Callgrind probe](region.R) bracketed one warmed map with
-[instrumentation](region.c) in the minimal shared build. For 200
-resamples of 272 values the [instruction count](instructions.csv)
-rose from 34.23 million in the caller to 39.90 million across the
-process at width two. The workers still have to find a binding, check
-that they can borrow it, and make its value visible to the collector.
-`R_live_try_read` and `record_root` alone accounted for about 1.2 and
-0.8 million instructions respectively. These are instruction counts,
-not estimates of wall time. The shorter Callgrind loop cases and the
-reduced simulation use the sizes in `region.R`.
+## Instruction counts
+
+The original 17% estimate came from counting instructions across the
+**entire process** during a map. It included the session, the workers,
+dispatch, collection and the return to R. One thread runs the map in
+the caller. To measure one actual worker, we passed the whole
+`lapply()` as a single item to a map with two workers available.
+
+For 200 resamples of 272 values, [three runs](instructions.csv) gave
+these median counts in millions. Each percentage compares with the
+session in the same revision. The two builds use the same compiler
+and configuration as the stock comparison.
+
+| Execution | Before (`bfc25110c7`) | Extra | After (`bd8c3c0f12`) | Extra |
+| --- | ---: | ---: | ---: | ---: |
+| Session | 34.22 | — | 33.52 | — |
+| One worker | 39.53 | 15.49% | 33.75 | 0.69% |
+| 2 workers | 39.78 | 16.24% | 33.62 | 0.29% |
+| 3 workers | 40.09 | 17.14% | 33.74 | 0.65% |
+| 4 workers | 40.33 | 17.84% | 33.83 | 0.92% |
+| 5 workers | 40.61 | 18.67% | 33.94 | 1.25% |
+
+At width two the gap shrank from 5.56 million instructions to 99,000.
+The parallel call saved 6.16 million instructions. The session saved
+another 704,000 on its own run. Both revisions handled 11,802 operations
+on session data directly and sent zero requests to the session.
+
+### Where the work went
+
+In the first two-worker profile the worker code entered `R_live_lookup`
+11,002 times. Only 200 of those reads were for `minutes`. Calls inside
+`set.seed()`, `sample()` and `mean()` also look up functions, operators
+and methods. For example, the same map looked up `!` 1,800 times and
+`length` 1,600 times.
+
+* In the original build, checking read permission, preparing requests,
+  looking up names, registering roots and checking cancellation used
+  3.21 million instructions in five functions alone. Ordinary reads now
+  search the frame directly while the session waits. Each lookup
+  reads the current binding. The collector tracks the **objects** that can outlive
+  their bindings. It can skip permanent objects and record a repeated
+  handoff once.
+* The two interpreters have different bytecode label addresses. Translating
+  the same short function used to involve scanning opcode labels and
+  searching through previous translations. Indexing both by identity
+  leaves the original R objects intact. Translated code now follows
+  its execution frame through nested calls and promise evaluation.
+* The bootstrap called `unif_rand()` 102,212 times. Reading the active
+  random stream directly saved 1.33 million instructions in that function
+  alone. Each input still calls `set.seed(i)`. The next input can reuse
+  the storage, and still needs its own seed.
+* Growing the empty mark stack no longer copies its previous contents.
+  When a worker returns an intact, wholly unused page, it can unlink the
+  page in one operation. The 192 calls to `ReleasePage` fell from 359,000
+  instructions to 10,400.
+
+These are exclusive instruction counts. The five functions in the first
+item are `R_live_lookup`, `R_live_request`, `R_live_try_read`,
+`record_root` and `R_live_cancelled`. Some work moves between functions
+when the compiler inlines a call. The session has costs of its own, so
+the individual counts do not sum to the gap.
+
+The [probe](region.R) also measures short loops and a reduced simulation.
+In a single run at width two, the overhead for 6,000 nested calls fell
+from 17.5% to 0.5%. For 200 increments it fell from 21.6% to 11.8%.
+The latter map does little besides starting the work and returning it.
+The CPU can also be idle during a wakeup. Use the separate elapsed
+measurements above to estimate a speedup.
+
+### Rebuilding the intermediate commits
+
+We rebuilt each revision and measured the same map at widths one and
+two. The [raw counts](instruction-stages.csv) are from **one additional
+run per revision**. The executable code in the first and last shared
+libraries matched the builds used for the three-run comparison above.
+The allocator can move different amounts of memory as pages fill up.
+Worker timing also changes the assignment of inputs. Read these as
+cumulative measurements. Small differences between neighbors can vary.
+
+| Through commit | Change since previous row | Two workers | Extra vs session |
+| --- | --- | ---: | ---: |
+| `bfc25110c7` | Original build | 39.64 M | 15.82% |
+| `6798b755a8` | Search ordinary frames directly, skip roots for permanent primitives | 38.13 M | 11.37% |
+| `85748a6618` | Index opcode labels and object translations | 37.65 M | 10.00% |
+| `cc81a4ffe9` | Grow the empty mark stack without copying it | 37.25 M | 8.81% |
+| `d210114c5e` | Simplify cancellation checks and request dispatch | 36.76 M | 7.37% |
+| `1f6db3ff39` | Read the active RNG stream directly and reuse its storage | 35.36 M | 4.55% |
+| `47debca88d` | Unlink intact pages in one operation | 35.00 M | 3.47% |
+| `4d6648fc20` | Resolve ordinary reads before constructing a request | 34.76 M | 2.81% |
+| `934a3aaf0b` | Inline admitted closures and private promises | 34.31 M | 2.12% |
+| `e7806f3b6e` | Read ordinary scalar operands directly | 34.21 M | 2.05% |
+| `f8760ee8a1` | Keep interpreter state together and inline translation probes | 33.77 M | 0.75% |
+| `bd8c3c0f12` | Simplify the binding search | 33.62 M | 0.29% |
 
 ## Futures and the foreground session
 
@@ -188,16 +271,29 @@ taskset -c 0-5 "$candidate" --vanilla "$e/continuous.R"
 taskset -c 0-5 "$pristine" --vanilla "$e/cores.R" cores.csv
 ```
 
-For the instruction counts, set `R` to the path to the minimal fork's
-`bin/R`. The probe needs Valgrind and its development headers.
+For the instruction counts, set `R` to the path to the minimal build's
+`bin/R`. Run the same probe on both revisions from a temporary directory
+with Valgrind and its development headers. The `before` column is
+`bfc25110c7` and the `after` column is `bd8c3c0f12`. The timing markers
+bracket one warmed call and the script checks the complete result against
+`lapply()` before and after the measurement.
 
 ```sh
 cp "$e"/region.* .
 "$R" CMD SHLIB region.c
-for w in 1 2
+for i in 1 2 3
 do
-    "$R" -d "valgrind --tool=callgrind --fair-sched=yes --instr-atstart=no --callgrind-out-file=boot-$w.cg" \
-        --vanilla --slave -f region.R --args boot "$w"
-    callgrind_annotate --auto=no "boot-$w.cg"
+    for w in 1 worker 2 3 4 5
+    do
+        profile="boot-$w-$i.cg"
+        "$R" -d "valgrind --tool=callgrind --fair-sched=yes --instr-atstart=no --callgrind-out-file=$profile" \
+            --vanilla --slave -f region.R --args boot "$w"
+        callgrind_annotate --auto=no "$profile"
+    done
 done
 ```
+
+Use `long` for 2,000 resamples. The other cases in `region.R` use
+widths one and two. Each of these controls ran once per configuration.
+Small changes in allocator behavior and worker timing affect the exact
+counts.
