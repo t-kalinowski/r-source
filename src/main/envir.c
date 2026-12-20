@@ -1010,25 +1010,51 @@ static SEXP live_binding(RLiveJob *job, SEXP env, SEXP symbol)
     return R_UnboundValue;
 }
 
-/* Base and package registrations use get(method, envir = home). Read
-   those two already evaluated bindings and apply the same restrictions
-   as any other lookup, including after the method has been replaced. */
+/* NULL means the session must handle the operation. A missing name
+   is an ordinary read and returns R_UnboundValue. */
+static R_INLINE SEXP read_binding(SEXP env, SEXP symbol)
+{
+    if (OBJECT(env) || (env == R_GlobalEnv && symbol == R_SeedsSymbol))
+        return NULL;
+    SEXP cell = R_findVarLocInFrame(env, symbol).cell;
+    if (!cell) return R_UnboundValue;
+    if (IS_ACTIVE_BINDING(cell) || BNDCELL_TAG(cell)) return NULL;
+    return TYPEOF(cell) == SYMSXP ? SYMVALUE(cell) : CAR0(cell);
+}
+
+static SEXP method_argument(RLiveJob *job, SEXP frame, const char *key)
+{
+    if (job) {
+        SEXP value = live_binding(job, frame, install(key));
+        return job->failure ? NULL : value;
+    }
+    SEXP symbol = R_live_find_symbol(key);
+    return symbol == R_NilValue ? NULL : read_binding(frame, symbol);
+}
+
+/* A delayed S3 registration forwards to get(method, envir = home).
+   With a NULL job, follow that binding read-only on the worker. Never
+   force the forwarding promise or save the target across lookups. */
 static SEXP live_method(RLiveJob *job, SEXP promise)
 {
     SEXP frame = PRENV(promise);
-    SEXP method = live_binding(job, frame, install("method"));
-    if (job->failure) return R_UnboundValue;
-    SEXP home = live_binding(job, frame, install("home"));
-    if (job->failure) return R_UnboundValue;
+    SEXP method = method_argument(job, frame, "method");
+    if (!method || (!job && ALTREP(method))) return NULL;
+    SEXP home = method_argument(job, frame, "home");
+    if (!home) return NULL;
     if (!isEnvironment(home) || !isString(method) || XLENGTH(method) != 1) {
+        if (!job) return NULL;
         job->failure = "invalid delayed S3 method";
         return R_UnboundValue;
     }
-    SEXP name = installTrChar(STRING_ELT(method, 0));
+    SEXP key = STRING_ELT(method, 0);
+    SEXP name = job ? installTrChar(key) : R_live_find_tr_symbol(key);
+    if (name == R_NilValue) return NULL;
     for (SEXP env = home; env != R_EmptyEnv; env = ENCLOS(env)) {
-        SEXP value = live_binding(job, env, name);
-        if (job->failure || value != R_UnboundValue) return value;
+        SEXP value = job ? live_binding(job, env, name) : read_binding(env, name);
+        if (value != R_UnboundValue || (job && job->failure)) return value;
     }
+    if (!job) return NULL;
     job->failure = "cannot find registered S3 method";
     return R_UnboundValue;
 }
@@ -1168,15 +1194,15 @@ attribute_hidden int R_live_try_read(RLiveJob *job, RLiveJob **unmarked)
     SEXP symbol = job->symbol, value = R_UnboundValue;
     if (job->mode == LIVE_PARENT) value = ENCLOS(job->env);
     else for (SEXP env = job->env; env != R_EmptyEnv; env = ENCLOS(env)) {
-        if (OBJECT(env) || (env == R_GlobalEnv && symbol == R_SeedsSymbol))
-            return 0;
-        SEXP cell = R_findVarLocInFrame(env, symbol).cell;
-        if (cell) {
-            if (IS_ACTIVE_BINDING(cell) || BNDCELL_TAG(cell)) return 0;
-            value = TYPEOF(cell) == SYMSXP ? SYMVALUE(cell) : CAR0(cell);
+        value = read_binding(env, symbol);
+        if (!value) return 0;
+        if (TYPEOF(value) == PROMSXP && LEVELS(value) == PROMISE_METHOD_MASK) {
+            value = live_method(NULL, value);
+            if (!value) return 0;
+        }
+        if (value != R_UnboundValue) {
             if (TYPEOF(value) == PROMSXP) {
-                if (PROMISE_TAG(value) || !PROMISE_IS_EVALUATED(value) ||
-                    LEVELS(value) == PROMISE_METHOD_MASK) return 0;
+                if (PROMISE_TAG(value) || !PROMISE_IS_EVALUATED(value)) return 0;
                 value = PRVALUE0(value);
             }
             if (job->mode != LIVE_FUNCTION || isFunction(value) ||

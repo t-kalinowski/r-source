@@ -1877,6 +1877,16 @@ const char *translateCharFP2(SEXP x)
 	return copyAndFreeStringBuffer(&cbuff);
 }
 
+#ifdef R_LIVE_OWNER
+/* The read-only counterpart of installTrChar. Translation and symbol
+   creation can allocate, so leave both to the session. */
+attribute_hidden SEXP R_live_find_tr_symbol(SEXP x)
+{
+    if (IS_BYTES(x) || needsTranslation(x) != NT_NONE) return R_NilValue;
+    return R_live_find_symbol(CHAR(x));
+}
+#endif
+
 SEXP installTrChar(SEXP x)
 {
 #ifdef R_LIVE_OWNER

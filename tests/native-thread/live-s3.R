@@ -1,5 +1,19 @@
 options(threads.direct = TRUE, threads = 3L, warn = 2)
 
+# Start with a map, before serial dispatch has forced mean.default.
+# A second map should resolve the registered method on the workers.
+minutes <- faithful$waiting
+resample <- function(i) {
+    set.seed(i)
+    draw <- sample(minutes, replace = TRUE)
+    mean(draw)
+}
+first <- mtlapply(1:200, resample)
+before <- thread_info()$session_requests
+second <- mtlapply(1:200, resample)
+stopifnot(thread_info()$session_requests == before,
+          identical(second, first), identical(second, lapply(1:200, resample)))
+
 label <- function(x) UseMethod("label")
 label.item <- function(x) list(.Generic, .Method, .Class, x$value)
 label.numeric <- function(x) "number"
@@ -86,6 +100,12 @@ registerS3method("summary", "live", "describe", envir = home)
 sample <- structure(41L, class = "live")
 jobs <- lapply(1:3, function(i) background(summary, sample))
 stopifnot(identical(lapply(jobs, wait), rep(list(42L), 3L)))
+samples <- rep(list(sample), 24L)
+stopifnot(identical(mtlapply(samples, summary), rep(list(42L), 24L)))
+home$describe <- function(object, ...) unclass(object) + 2L
+before <- thread_info()$session_requests
+stopifnot(identical(mtlapply(samples, summary), rep(list(43L), 24L)),
+          thread_info()$session_requests == before)
 delayedAssign("describe", {
     called <<- TRUE
     identity
