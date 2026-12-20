@@ -79,9 +79,14 @@ typedef struct {
     char       *name;
     DL_FUNC     fun;
     int         numArgs;
+    unsigned    thread_modes;
 } Rf_DotCallSymbol;
 
 typedef Rf_DotCallSymbol Rf_DotExternalSymbol;
+
+#ifdef R_LIVE_OWNER
+attribute_hidden void R_live_register_methods(DllInfo *);
+#endif
 
 
 

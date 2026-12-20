@@ -576,8 +576,8 @@ static void publish_box(RTTask *task)
     pthread_mutex_unlock(&pool_mutex);
 }
 
-/* The session alone grants calls and releases their libraries. A worker
-   parked for GC can still have return addresses inside an extension. */
+/* The session can inspect the jobs' DLLs after it has closed reads.
+   A worker parked for GC can still be inside an extension. */
 attribute_hidden int R_live_dll_busy(DllInfo *dll)
 {
     for (RTTask *task = all_tasks; task; task = task->next) {

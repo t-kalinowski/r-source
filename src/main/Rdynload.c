@@ -428,6 +428,10 @@ R_registerRoutines(DllInfo *info, const R_CMethodDef * const croutines,
 				 info->ExternalSymbols + i);
     }
 
+#ifdef R_LIVE_OWNER
+    if (info->handle && (callRoutines || externalRoutines))
+	R_live_register_methods(info);
+#endif
     return(1);
 }
 

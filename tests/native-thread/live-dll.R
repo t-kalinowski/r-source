@@ -99,6 +99,15 @@ for (fn in list(inspect, compiler::cmpfun(inspect))) {
     stopifnot(identical(wait(job), list(0L, 3L, TRUE)),
               thread_info(job)[["native_calls"]] == 3)
 }
+# Check both external conventions and .Call on the direct map path.
+check <- function(i) list(.Call(entry, i), .External(count, i),
+                          identical(.External2(frame), environment()))
+expected <- lapply(1:37, check)
+stopifnot(identical(mtlapply(1:37, check), expected))
+before <- thread_info()$session_requests
+again <- mtlapply(1:37, check)
+stopifnot(identical(again, expected), thread_info()$session_requests == before)
+
 for (job in list(background(.External(frame)), background(.External2(count)),
                  background(.External2(frame, 1L)), background(.External(entry)),
                  background(.Call(count)), background(.External(external$native_unlisted)))) {

@@ -1,5 +1,19 @@
 options(threads = 4L, threads.direct = TRUE, warn = 2)
 
+# Two calls to the registered stats routine per input. The worker
+# should be able to check its registration while the caller waits.
+points <- function(i) {
+    set.seed(i)
+    x <- runif(100L)
+    y <- runif(100L)
+    4 * mean(x*x + y*y <= 1)
+}
+expected <- lapply(1:60, points)
+stopifnot(identical(mtlapply(1:60, points), expected))
+before <- thread_info()$session_requests
+again <- mtlapply(1:60, points)
+stopifnot(identical(again, expected), thread_info()$session_requests == before)
+
 weights <- (1:500) / 500
 draw <- function(i, kind) {
     set.seed(i, kind)

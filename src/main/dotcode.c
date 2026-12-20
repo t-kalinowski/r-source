@@ -179,8 +179,8 @@ checkValidSymbolId(SEXP op, SEXP call, DL_FUNC *fun,
 #ifdef R_LIVE_HEAP
 static DL_FUNC live_native_fn(SEXP op, int nargs, RLiveLookup mode, const char *entry)
 {
-    /* Only the owner may dereference an external pointer or inspect
-       loader state. The registration record can change on unload. */
+    /* Never take an address or calling convention from the R list.
+       Check the actual registration and hold its DLL for this job. */
     SEXP address = isNativeSymbolInfo(op) ? VECTOR_ELT(op, 1) : op;
     if (TYPEOF(address) != EXTPTRSXP || !R_LIVE_FOREIGN(address))
         R_live_fail("'%s' is not supported without a registered shared routine", entry);
@@ -893,12 +893,37 @@ static DL_FUNC thread_method(const R_CallMethodDef *calls,
 }
 
 #ifdef R_LIVE_OWNER
-/* Opting into an isolated copy does not certify reentrancy in the
-   initialized session DLL. Require a second, exact registration. */
+enum { SHARED_CALL = 1, SHARED_EXTERNAL = 2, SHARED_EXTERNAL2 = 4 };
+
+/* Match the package's opt-in table when R registers its routines.
+   Workers can then check the record without calling the loader. */
+static void register_shared(DllInfo *dll, const char *table, unsigned mode,
+                            Rf_DotCallSymbol *calls, int n)
+{
+    if (!n) return;
+    const R_CallMethodDef *methods = thread_methods(dll->handle, table);
+    if (!methods) return;
+    for (int i = 0; i < n; i++)
+        if (thread_method(methods, calls[i].name, calls[i].numArgs) == calls[i].fun)
+            calls[i].thread_modes |= mode;
+}
+
+attribute_hidden void R_live_register_methods(DllInfo *dll)
+{
+    register_shared(dll, "R_ThreadSharedMethods_v1", SHARED_CALL,
+                    dll->CallSymbols, dll->numCallSymbols);
+    register_shared(dll, "R_ThreadSharedExternalMethods_v1", SHARED_EXTERNAL,
+                    dll->ExternalSymbols, dll->numExternalSymbols);
+    register_shared(dll, "R_ThreadSharedExternal2Methods_v1", SHARED_EXTERNAL2,
+                    dll->ExternalSymbols, dll->numExternalSymbols);
+}
+
+/* Called by the session or while it is waiting. The session cannot
+   unload a library until all readers have finished registering use. */
 attribute_hidden void R_live_authorize_call(RLiveJob *job)
 {
     SEXP address = job->env;
-    if (R_ExternalPtrTag(address) != install("registered native symbol")) return;
+    if (R_ExternalPtrTag(address) != R_live_find_symbol("registered native symbol")) return;
     R_RegisteredNativeSymbol *record = R_ExternalPtrAddr(address);
     bool external = job->mode != LIVE_NATIVE;
     if (!record || !record->dll ||
@@ -910,11 +935,9 @@ attribute_hidden void R_live_authorize_call(RLiveJob *job)
         return;
     /* The two .External ABIs share the same registration type in R.
        The opt-in table must explicitly name the calling convention. */
-    const char *table = job->mode == LIVE_EXTERNAL2 ? "R_ThreadSharedExternal2Methods_v1" :
-        job->mode == LIVE_EXTERNAL ? "R_ThreadSharedExternalMethods_v1" :
-        "R_ThreadSharedMethods_v1";
-    const R_CallMethodDef *methods = thread_methods(dll->handle, table);
-    if (thread_method(methods, call->name, call->numArgs) != call->fun) return;
+    unsigned mode = job->mode == LIVE_EXTERNAL2 ? SHARED_EXTERNAL2 :
+        external ? SHARED_EXTERNAL : SHARED_CALL;
+    if (!(call->thread_modes & mode)) return;
 
     R_live_retain_dll(job, dll);
     job->routine = call->fun;
@@ -927,7 +950,10 @@ attribute_hidden void R_live_retain_dll(RLiveJob *job, DllInfo *dll)
     while (i < n && job->libraries[i] != dll) ++i;
     if (i == n) {
         DllInfo **libs = realloc(job->libraries, (n + 1) * sizeof(*libs));
-        if (!libs) error("cannot retain shared worker library");
+        if (!libs) {
+            job->failure = "cannot retain shared worker library";
+            return;
+        }
         job->libraries = libs;
         libs[job->library_count++] = dll;
     }

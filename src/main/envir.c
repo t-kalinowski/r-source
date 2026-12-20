@@ -1178,6 +1178,11 @@ static void borrow_value(RLiveJob *job, SEXP x)
    or change a reference count here. */
 attribute_hidden int R_live_try_read(RLiveJob *job, RLiveJob **unmarked)
 {
+    if (job->mode == LIVE_NATIVE || job->mode == LIVE_EXTERNAL ||
+        job->mode == LIVE_EXTERNAL2) {
+        R_live_authorize_call(job);
+        return 1;
+    }
     if (job->mode == LIVE_INSTALL) {
         job->value = R_live_find_symbol(job->text);
         return job->value != R_NilValue;
