@@ -1,0 +1,65 @@
+Functions changes summary: 0 Removed, 3 Changed (674 filtered out), 0 Added functions
+Variables changes summary: 0 Removed, 1 Changed (73 filtered out), 0 Added variables
+
+3 functions with some indirect sub-type change:
+
+  [C] 'function int ALTREP(SEXP)' at memory.c:3911:1 has some indirect sub-type changes:
+    parameter 1 of type 'typedef SEXP' has sub-type changes:
+      underlying type 'SEXPREC*' changed:
+        in pointed to type 'struct SEXPREC' at Defn.h:222:1:
+          type size hasn't changed
+          1 data member changes (4 filtered):
+            type of 'sxpinfo_struct sxpinfo' changed:
+              type size hasn't changed
+              1 data member insertion:
+                'unsigned char worker', at offset 56 (in bits) at Defn.h:161:1
+              1 data member change:
+                type of 'unsigned int extra' changed:
+                  type name changed from 'unsigned int' to 'unsigned char'
+                  type size changed from 32 to 8 (in bits)
+
+  [C] 'function DL_FUNC R_FindSymbol(const char*, const char*, R_RegisteredNativeSymbol*)' at Rdynload.c:1161:1 has some indirect sub-type changes:
+    parameter 3 of type 'R_RegisteredNativeSymbol*' has sub-type changes:
+      in pointed to type 'typedef R_RegisteredNativeSymbol' at Rdynload.h:100:1:
+        underlying type 'struct Rf_RegisteredNativeSymbol' at Rdynpriv.h:119:1 changed:
+          type size hasn't changed
+          1 data member changes (1 filtered):
+            type of 'union {Rf_DotCSymbol* c; Rf_DotCallSymbol* call; Rf_DotFortranSymbol* fortran; Rf_DotExternalSymbol* external;} symbol' changed:
+              type size hasn't changed
+              1 data member changes (1 filtered):
+                type of 'Rf_DotCallSymbol* call' changed:
+                  in pointed to type 'typedef Rf_DotCallSymbol' at Rdynpriv.h:83:1:
+                    underlying type 'struct Rf_DotCallSymbol' at Rdynpriv.h:76:1 changed:
+                      type size hasn't changed
+                      1 data member insertion:
+                        'unsigned int thread_modes', at offset 160 (in bits) at Rdynpriv.h:82:1
+
+  [C] 'function void Rf_begincontext(RCNTXT*, int, SEXP, SEXP, SEXP, SEXP, SEXP)' at context.c:251:1 has some indirect sub-type changes:
+    parameter 1 of type 'RCNTXT*' has sub-type changes:
+      in pointed to type 'typedef RCNTXT' at Defn.h:1500:1:
+        underlying type 'struct RCNTXT' at Defn.h:1415:1 changed:
+          type size hasn't changed
+          2 data member changes (15 filtered):
+            type of 'R_bcstack_t* nodestack' changed:
+              in pointed to type 'typedef R_bcstack_t' at Defn.h:1450:1:
+                underlying type 'struct R_bcstack_t' at Defn.h:1390:1 changed:
+                  type name changed from 'R_bcstack_t' to 'R_bcstack'
+                  type size hasn't changed
+                  1 data member changes (2 filtered):
+                    name of 'R_bcstack_t::u' changed to 'R_bcstack::u' at Defn.h:1449:1
+            type of 'R_bcFrame_type* bcframe' changed:
+              in pointed to type 'typedef R_bcFrame_type' at Defn.h:1457:1:
+                underlying type 'struct R_bcFrame' at eval.c:7290:1 changed:
+                  type size hasn't changed
+                  2 data member changes (2 filtered):
+                    type of 'bcEval_globals globals' changed:
+                      type size hasn't changed
+                      no data member changes (6 filtered);
+                    type of 'bcEval_locals locals' changed:
+                      type size hasn't changed
+                      no data member changes (3 filtered);
+
+1 Changed variable:
+
+  [C] 'FUNTAB R_FunTab[]' was changed at Defn.h:1592:1:
+    size of symbol changed from 30760 to 31480
