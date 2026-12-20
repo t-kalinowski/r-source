@@ -19,10 +19,11 @@ identical to the stock result. Versions 0.1.1 and 0.1.2 produced the same
 1,028 serialized values, including the stock references. They also produced
 the same errors. All 1,024 values common to 0.1.0 and 0.1.1 matched.
 
-We repeated all six scenarios with the same package binaries on three
+We repeated all six scenarios with the same package binaries on four
 0.1.3 previews. We tested `4ee7de0fa5` and `8f93a531c6` on 19 December
-2026, then `8a5f4231b8` on 20 December after the delayed S3 lookup change.
-All three matched the 1,028 serialized values from 0.1.2 byte for byte.
+2026. On 20 December, we tested `8a5f4231b8` after the delayed S3 lookup
+change and `668a9d7600` after the console and native host wait changes.
+All four matched the 1,028 serialized values from 0.1.2 byte for byte.
 The same operations failed with the same errors, and all 2,949 native
 registrations were unchanged.
 
@@ -35,7 +36,7 @@ registrations were unchanged.
 | `active` · Attach and call from the session while a job runs | 199 | 198 |
 | `worker` · Attach in the session, then call on a direct worker | 200 | 31 |
 
-On all three previews, 199 caller probes matched stock R when we attached the
+On all four previews, 199 caller probes matched stock R when we attached the
 package before starting a job. When we attached it during the job, 198
 matched. Two caller operations tried to change the process locale during
 a job.
