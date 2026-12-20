@@ -1,4 +1,4 @@
-ARG CANDIDATE=r-threads:0.1.2
+ARG CANDIDATE=r-threads:0.1.3-pre.5e28d7be65
 FROM $CANDIDATE
 USER root
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \

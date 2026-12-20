@@ -1,8 +1,9 @@
 # Testing the fork with 200 CRAN packages
 
-On 18 December 2026, all 200 packages attached to the idle fork and returned
-the same result as stock R 4.6.2 for one operation each. The two interpreters
-used the same read-only package library. No package needed recompilation.
+On 20 December 2026, all 200 packages attached to the single-pool preview
+at `5e28d7be65` and matched stock R 4.6.2 for one operation each, both
+before starting work and after a job finished. The two interpreters used
+the same read-only package library. No package needed recompilation.
 
 This gives evidence for ordinary package use on Ubuntu 24.04 x86-64. A single
 operation per package cannot establish full ABI compatibility, thread safety,
@@ -19,13 +20,13 @@ identical to the stock result. Versions 0.1.1 and 0.1.2 produced the same
 1,028 serialized values, including the stock references. They also produced
 the same errors. All 1,024 values common to 0.1.0 and 0.1.1 matched.
 
-We repeated all six scenarios with the same package binaries on four
+We repeated all six scenarios with the same package binaries on five
 0.1.3 previews. We tested `4ee7de0fa5` and `8f93a531c6` on 19 December
-2026. On 20 December, we tested `8a5f4231b8` after the delayed S3 lookup
-change and `668a9d7600` after the console and native host wait changes.
-All four matched the 1,028 serialized values from 0.1.2 byte for byte.
-The same operations failed with the same errors, and all 2,949 native
-registrations were unchanged.
+2026. On 20 December, we tested `8a5f4231b8`, `668a9d7600` and then
+`5e28d7be65` after removing the isolated evaluator. All five matched the
+1,028 serialized values from 0.1.2 byte for byte. The same operations
+failed with the same errors, and all 2,949 native registrations were
+unchanged.
 
 | Scenario | Attached | Matched stock |
 | --- | ---: | ---: |
@@ -34,12 +35,12 @@ registrations were unchanged.
 | `postjoin` · Fork after a job finished and `wait()` returned | 200 | 200 |
 | `preload` · Attach first, then call from the session while a job runs | 200 | 199 |
 | `active` · Attach and call from the session while a job runs | 199 | 198 |
-| `worker` · Attach in the session, then call on a direct worker | 200 | 31 |
+| `worker` · Attach in the session, then call on a worker | 200 | 31 |
 
-On all four previews, 199 caller probes matched stock R when we attached the
-package before starting a job. When we attached it during the job, 198
-matched. Two caller operations tried to change the process locale during
-a job.
+While a job ran, 199 of 200 caller probes matched stock R when we attached
+the package first. When we attached it during the job, 199 packages attached
+and 198 returned the expected value. Two caller operations tried to change
+the process locale during a job.
 
 - `library(renv)` failed during a job. Loading it first allowed
   `renv::dependencies()` to scan a script while the job ran.
@@ -59,7 +60,7 @@ these 18 operations in a fresh session reproduced its outcome.
 
 | First worker restriction | Expressions |
 | --- | ---: |
-| Native call without matching registration for direct workers | 81 |
+| Native call without matching registration for workers | 81 |
 | Unsupported operation, including `file.exists()` and `Sys.getenv()` | 67 |
 | Unforced shared promise | 11 |
 | Attempt to load a namespace | 7 |
@@ -73,15 +74,17 @@ and [examples for package authors](../integration/packages/README.md).
 ## Binary checks
 
 We compared [Posit's stock R 4.6.2](https://cdn.posit.co/r/ubuntu-2404/pkgs/r-4.6.2_1_amd64.deb)
-with the `r-threads:0.1.2` image (`cb96772fba6a`) built at `0a637ae952`.
-Earlier runs used 0.1.1 (`f3457a12c726` at `e4b7e5921b`) and 0.1.0
-(`e009aabd3c7e`).
+with the Ubuntu installer for `5e28d7be65`. All 1,960 files in its R tree
+matched those in `r-threads:0.1.3-pre.5e28d7be65` (`166f3ba9f19e`).
+Earlier runs used 0.1.2 (`cb96772fba6a` at `0a637ae952`), 0.1.1
+(`f3457a12c726` at `e4b7e5921b`) and 0.1.0 (`e009aabd3c7e`).
 
-The fork [exports all 1,258 symbols](symbols.py) in Posit's `libR.so`.
-Version 0.1.2 enables X11 and memory profiling, restoring `R_setX11Routines`
-and `Rf_memtrace_report`. Of 153 data symbols, only the internal primitive
-table `R_FunTab` changed size, from 30,760 to 31,520 bytes. None of the
-libraries below imports it directly.
+The preview [exports the same 1,258 symbols](symbols.py) as Posit's
+`libR.so`. Three fork-only functions for the isolated evaluator are gone.
+Of 153 data symbols, only the internal primitive table `R_FunTab` differed
+in size. It occupied 30,760 bytes in stock R, 31,520 in the previous
+preview and 31,480 in this one. None of the package libraries below
+directly imported the table or any of the three removed functions.
 
 Stock R installed
 240 [Posit Package Manager binaries](https://packagemanager.posit.co/cran/__linux__/noble/2026-12-16/src/contrib/PACKAGES.gz)
@@ -124,9 +127,9 @@ only approximate use.
 
 ## Reproduce
 
-Use x86-64 Linux with Docker, Bash, Python 3.11 or later, curl, dpkg-deb,
-and a local `r-threads:0.1.2` image. From this directory, choose an unused
-output directory and run
+Use x86-64 Linux with Docker, Bash, Python 3.11 or later, curl and dpkg-deb.
+Load the preview image with `docker load -i r-threads-0.1.3-pre.5e28d7be65-amd64.tar.gz`.
+From this directory, choose an unused output directory and run
 
 ```sh
 ./run.sh /tmp/r-threads-compat
