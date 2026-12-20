@@ -2849,12 +2849,14 @@ attribute_hidden SEXP do_if(SEXP call, SEXP op, SEXP args, SEXP rho)
 #define IS_USER_DATABASE(rho)					\
     (OBJECT((rho)) && inherits((rho), "UserDefinedDatabase"))
 
-/* A closure published since the previous instruction may have taken
-   its enclosing frame and the frame's binding cells with it. */
+/* GET_BINDING_CELL only returns private cells to a worker. They stay
+   private until the worker publishes something, e.g. a closure that
+   takes its enclosing frame and binding cells with it. */
 static R_INLINE SEXP private_binding(SEXP cell)
 {
 #ifdef R_LIVE_HEAP
-    if (R_LIVE_FOREIGN(cell)) return R_NilValue;
+    if (R_live->published && cell != R_NilValue && R_LIVE_FOREIGN(cell))
+        return R_NilValue;
 #endif
     return cell;
 }

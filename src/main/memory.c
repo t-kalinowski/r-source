@@ -1511,6 +1511,7 @@ attribute_hidden void R_live_share(RLiveJob *job)
         MARK_NOT_MUTABLE(job->value);
         return;
     }
+    job->interpreter->published = 1;
     live_peak(job);
     live_mark(job->value, h);
     live_trace(h);

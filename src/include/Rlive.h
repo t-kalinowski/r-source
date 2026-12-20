@@ -12,6 +12,7 @@ typedef struct RLiveJob RLiveJob;
 typedef struct {
     SEXP *stack;
     int stack_top, stack_size;
+    int published; /* a private frame may now belong to the session */
     RLiveContext *context;
     RLiveHeap *heap;
     RLiveJob *job;
