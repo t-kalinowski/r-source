@@ -1170,10 +1170,17 @@ static void borrow_value(RLiveJob *job, SEXP x)
     if (!record_root(job, x, NULL)) error("cannot record a shared-heap lookup");
 }
 
-/* While the session is waiting, workers can read its tables directly.
-   Never allocate R objects, expand an immediate scalar, run user code
-   or change a reference count here. */
-attribute_hidden int R_live_try_read(RLiveJob *job, RLiveJob **unmarked)
+static R_INLINE int return_lookup(RLiveJob *job, SEXP value, RLiveJob **unmarked)
+{
+    if (value != R_UnboundValue &&
+        (!record_root(job, job->env, unmarked) || !record_root(job, value, unmarked)))
+        return 0;
+    ++job->lookups;
+    job->value = value;
+    return 1;
+}
+
+static int read_other(RLiveJob *job, RLiveJob **unmarked)
 {
     if (job->mode == LIVE_NATIVE || job->mode == LIVE_EXTERNAL ||
         job->mode == LIVE_EXTERNAL2) {
@@ -1191,17 +1198,25 @@ attribute_hidden int R_live_try_read(RLiveJob *job, RLiveJob **unmarked)
         job->value = s;
         return 1;
     }
-    SEXP symbol = job->symbol, value = R_UnboundValue;
     if (job->mode == LIVE_PROMISE) {
         /* Each call in a map can refer to the same argument in ... .
            Only its first force or expansion needs the session. */
         if (PROMISE_TAG(job->env) || !PROMISE_IS_EVALUATED(job->env)) return 0;
-        value = PRVALUE0(job->env);
+        return return_lookup(job, PRVALUE0(job->env), unmarked);
     }
-    else if (job->mode == LIVE_PARENT) value = ENCLOS(job->env);
-    else if (job->mode != LIVE_FRAME && job->mode != LIVE_VALUE &&
-             job->mode != LIVE_FUNCTION) return 0;
-    else for (SEXP env = job->env; env != R_EmptyEnv; env = ENCLOS(env)) {
+    if (job->mode == LIVE_PARENT)
+        return return_lookup(job, ENCLOS(job->env), unmarked);
+    return 0;
+}
+
+/* While the session is waiting, workers can read its tables directly.
+   Never allocate R objects, expand an immediate scalar, run user code
+   or change a reference count here. */
+attribute_hidden int R_live_try_read(RLiveJob *job, RLiveJob **unmarked)
+{
+    if (job->mode > LIVE_FUNCTION) return read_other(job, unmarked);
+    SEXP symbol = job->symbol, value = R_UnboundValue;
+    for (SEXP env = job->env; env != R_EmptyEnv; env = ENCLOS(env)) {
         value = read_binding(env, symbol);
         if (!value) return 0;
         if (TYPEOF(value) == PROMSXP && LEVELS(value) == PROMISE_METHOD_MASK) {
@@ -1219,12 +1234,7 @@ attribute_hidden int R_live_try_read(RLiveJob *job, RLiveJob **unmarked)
         }
         if (job->mode == LIVE_FRAME) break;
     }
-    if (value != R_UnboundValue &&
-        (!record_root(job, job->env, unmarked) || !record_root(job, value, unmarked)))
-        return 0;
-    ++job->lookups;
-    job->value = value;
-    return 1;
+    return return_lookup(job, value, unmarked);
 }
 
 static SEXP findRootPromise(SEXP);
