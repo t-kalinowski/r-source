@@ -1,4 +1,4 @@
-options(threads = 3L, threads.direct = TRUE, warn = 2)
+options(threads = 3L, warn = 2)
 library(threadpolicy)
 
 summarize <- function(x) {
@@ -27,5 +27,4 @@ xs <- list(c("a", "B", "\u00e4", "z", "a", NA),
 jobs <- lapply(xs, function(x) background(arrange, x))
 invisible(gc())
 for (i in seq_along(xs)) stopifnot(identical(wait(jobs[[i]]), arrange(xs[[i]])))
-stopifnot(thread_info()$snapshot_workers == 0L)
 cat("Medians, partial sorting, shell ordering and ranks passed\n")

@@ -141,7 +141,6 @@ for (fn in list(select, compiler::cmpfun(select))) {
     }, collect = TRUE)
     stopifnot(requested, released, resolved(reader), resolved(chain),
               identical(events$poll(), list("child")),
-              identical(wait(chain), list(index = 2, value = payload)),
-              thread_info()$snapshot_workers == 0L)
+              identical(wait(chain), list(index = 2, value = payload)))
 }
 cat("Idle host wait releases readers only in the outer native scope\n")

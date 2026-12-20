@@ -1,4 +1,4 @@
-options(threads.direct = TRUE, threads = 3L, warn = 2)
+options(threads = 3L, warn = 2)
 
 # Load no separate copy of the stats DLL. Start with a cold export.
 p <- structure(c(.1, .5, NA_real_, NaN, .8, .95), dim = c(2L, 3L),
@@ -42,7 +42,7 @@ for (job in list(background(stats::rWishart(1L, 5L, sigma)), background(stats::f
     stopifnot(inherits(bad, "thread_error"), grepl(".Call", conditionMessage(bad), fixed = TRUE),
               thread_info(job)[["native_calls"]] == 0)
 }
-stopifnot(identical(seed, .Random.seed), thread_info()$snapshot_workers == 0L)
+stopifnot(identical(seed, .Random.seed))
 
 # Exercise all three arities of the density and probability wrappers.
 tails <- function(p) {

@@ -1,4 +1,4 @@
-options(threads.direct = TRUE, threads = 3L, warn = 2)
+options(threads = 3L, warn = 2)
 library(nativecompat)
 calls <- getDLLRegisteredRoutines("nativecompat")$.Call
 
@@ -143,7 +143,7 @@ for (fun in list(native_worker, compiler::cmpfun(native_worker))) {
     for (job in jobs)
         stopifnot(identical(wait(job), list(TRUE, sum(x))),
                   thread_info(job)[["native_calls"]] == 1,
-                  thread_info(job)[["worker_copy_bytes"]] == 0)
+                  thread_info(job)[["peak_heap_bytes"]] < 8 * length(x))
 }
 
 # The original DLL's protection and allocation calls must use the worker

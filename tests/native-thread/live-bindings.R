@@ -1,5 +1,5 @@
 # Ordinary bindings keep object identity across worker and session heaps.
-options(threads = 4L, threads.direct = TRUE, warn = 2L)
+options(threads = 4L, warn = 2L)
 invisible(compiler::enableJIT(0L))
 target <- new.env(parent = emptyenv())
 publish <- function(e, key) {

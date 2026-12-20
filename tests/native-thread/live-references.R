@@ -1,4 +1,4 @@
-options(threads.direct = TRUE, threads = 2L, warn = 2)
+options(threads = 2L, warn = 2)
 done <- FALSE
 inspect <- function(e) {
     reads <- 0L

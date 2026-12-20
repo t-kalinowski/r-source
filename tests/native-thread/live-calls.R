@@ -1,4 +1,4 @@
-options(threads.direct = TRUE, threads = 1L, warn = 2)
+options(threads = 1L, warn = 2)
 
 # Even the first named call on a pool thread should only need its
 # lexical lookups. Matching primitive arguments needs no new symbols.
@@ -16,7 +16,7 @@ options(threads = 3L)
 totals <- function() unlist(thread_info()[c("requests", "session_requests")])
 
 # Reading an already shared binding needs no session work, including
-# when another batch of the same map finishes.
+# when another worker of the same map finishes.
 payload <- list(x = 1:20, y = "unchanged")
 read_payload <- function(i) payload
 expected <- rep(list(payload), 200L)
@@ -50,7 +50,7 @@ stopifnot(identical(totals() - before, cost),
           cost[["requests"]] >= cost[["session_requests"]],
           cost[["session_requests"]] >= 1)
 
-# Maps have no future to inspect. Their batches contribute to the same totals.
+# Maps have no future to inspect. Their workers contribute to the same totals.
 before <- totals()
 boxes <- lapply(1:32, function(i) new.env())
 stopifnot(identical(mtlapply(boxes, record), rep(list(42L), length(boxes))))

@@ -1,4 +1,4 @@
-options(threads = 1L, threads.direct = TRUE, warn = 2, worker.answer = 1L,
+options(threads = 1L, warn = 2, worker.answer = 1L,
         worker.remove = "before", warnPartialMatchDollar = FALSE)
 
 # Package code, R code and the session all read the same options.
@@ -92,5 +92,4 @@ readers <- lapply(1:3, function(i) background(inspect, .Options))
 for (i in 1:30) options(worker.answer = i, scratch = i, scratch = NULL)
 invisible(gc())
 for (job in readers) stopifnot(identical(wait(job), 2L))
-stopifnot(thread_info()$snapshot_workers == 0L)
 cat("Session option lookup and borrowed option lists passed\n")

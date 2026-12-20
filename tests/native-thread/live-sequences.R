@@ -1,4 +1,4 @@
-options(threads = 3L, threads.direct = TRUE, warn = 2)
+options(threads = 3L, warn = 2)
 library(threadpolicy)
 
 sequences <- function(x, times) {
@@ -57,8 +57,7 @@ jobs <- lapply(inputs, function(x) background(cross, x, x))
 invisible(gc())
 for (i in 1:3) stopifnot(identical(wait(jobs[[i]]), cross(inputs[[i]], inputs[[i]])))
 bad <- wait(background(tryCatch(rep(1:3, -1L), error = conditionMessage)))
-stopifnot(identical(bad, tryCatch(rep(1:3, -1L), error = conditionMessage)),
-          thread_info()$snapshot_workers == 0L)
+stopifnot(identical(bad, tryCatch(rep(1:3, -1L), error = conditionMessage)))
 for (setting in c("true", "false")) {
     Sys.setenv("_R_CHECK_LENGTH_COLON_" = setting)
     range <- function(x) tryCatch(suppressWarnings(x:4), error = conditionMessage)

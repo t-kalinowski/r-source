@@ -1,4 +1,4 @@
-options(threads.direct = TRUE, threads = 3L, warn = 2)
+options(threads = 3L, warn = 2)
 
 build <- function(i) {
     error <- errorCondition("bad value", index = i, class = "bad_value",

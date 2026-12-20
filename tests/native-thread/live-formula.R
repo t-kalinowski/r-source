@@ -1,4 +1,4 @@
-options(threads = 3L, threads.direct = TRUE, warn = 2)
+options(threads = 3L, warn = 2)
 f <- function(i) {
     x <- i
     local <- y ~ x + z
@@ -56,5 +56,4 @@ run <- function(n) {
 inputs <- c(4L, 6L, 8L, 10L)
 for (fun in list(run, compiler::cmpfun(run)))
     stopifnot(identical(mtlapply(inputs, fun), lapply(inputs, run)))
-stopifnot(thread_info()$snapshot_workers == 0L)
 cat("Lexical formulas, namespaces, apply and forced calls passed\n")

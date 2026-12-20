@@ -6,7 +6,7 @@ add <- function(y) y + 1
 read_x <- function() x
 
 # Control when either invocation can begin without using a timer.
-block <- background(repeat {}, shared = FALSE)
+block <- background(repeat {})
 while (thread_status(block) == "queued") {}
 argument <- background(add, x)
 lexical <- background(read_x)
@@ -74,8 +74,7 @@ read_cost <- function(n, local = FALSE) {
 }
 short <- read_cost(4096L)
 long <- read_cost(8192L)
-stopifnot(short[["direct"]] == 1, long[["direct"]] == 1,
-          short[["lookups"]] - read_cost(4096L, TRUE)[["lookups"]] == 4096L,
+stopifnot(short[["lookups"]] - read_cost(4096L, TRUE)[["lookups"]] == 4096L,
           long[["lookups"]] - read_cost(8192L, TRUE)[["lookups"]] == 8192L,
           long[["peak_roots"]] == short[["peak_roots"]])
 

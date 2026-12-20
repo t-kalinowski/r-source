@@ -7471,7 +7471,6 @@ do_memDecompress(SEXP call, SEXP op, SEXP args, SEXP env)
  */
 SEXP R_new_custom_connection(const char *description, const char *mode, const char *class_name, Rconnection *ptr)
 {
-    R_thread_native_barrier();
     Rconnection new;
     SEXP ans, class;
 

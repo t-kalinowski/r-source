@@ -17,7 +17,7 @@ held <- native_callback(function() {
     stopifnot(thread_status(f) == "queued")
     g
 })
-stopifnot(identical(wait(held), 42), thread_info(held)[["direct"]] == 1)
+stopifnot(identical(wait(held), 42))
 
 # A non-local exit also releases jobs created by this callback.
 escaped <- NULL

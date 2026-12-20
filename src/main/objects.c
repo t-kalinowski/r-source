@@ -29,7 +29,6 @@
 #define R_USE_SIGNALS 1
 #include <Defn.h>
 #include <Internal.h>
-#include <Rthreadbridge.h>
 #include <R_ext/RS.h> /* for R_Calloc, R_Realloc and for S4 object bit */
 
 static SEXP GetObject(RCNTXT *cptr)
@@ -196,13 +195,11 @@ static SEXP findFunWithBaseEnvAfterGlobalEnv(SEXP symbol, SEXP rho)
 {
     SEXP vl;
     while(rho != R_EmptyEnv) {
-	SEXP frame = rho == R_GlobalEnv && R_thread_worker ?
-	    R_thread_method_scope() : rho;
-	vl = R_findVarInFrame(frame, symbol);
+	vl = R_findVarInFrame(rho, symbol);
 	if (vl != R_UnboundValue) {
 	    if (TYPEOF(vl) == PROMSXP) {
 		PROTECT(vl);
-		vl = eval(vl, frame);
+		vl = eval(vl, rho);
 		UNPROTECT(1);
 	    }
 	    if ((TYPEOF(vl) == CLOSXP ||
@@ -1624,8 +1621,6 @@ attribute_hidden SEXP
 R_possible_dispatch(SEXP call, SEXP op, SEXP args, SEXP rho,
 		    Rboolean promisedArgs)
 {
-    if (R_thread_worker)
-	error("S4 method dispatch is not supported in a background interpreter");
     SEXP fundef, value, mlist=R_NilValue, s, a, b, suppliedvars;
     int offset;
     prim_methods_t current;

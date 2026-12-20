@@ -1,4 +1,4 @@
-options(threads.direct = TRUE, threads = 3L, warn = 2)
+options(threads = 3L, warn = 2)
 
 # libRmath code calls Rf_warning through the public entry point, even
 # when it was invoked by a primitive inside the direct evaluator.

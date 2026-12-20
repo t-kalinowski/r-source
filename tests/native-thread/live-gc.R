@@ -1,4 +1,4 @@
-options(threads = 3L, threads.direct = TRUE, warn = 2)
+options(threads = 3L, warn = 2)
 
 measure <- function(input) {
     before <- gc(reset = TRUE)
@@ -70,6 +70,5 @@ for (job in jobs) {
 stopifnot(identical(gctorture2(0L), 0L))
 options(threads = 1L)
 stopifnot(identical(wait(background(gctorture(TRUE))), FALSE),
-          identical(wait(background(gctorture2(0L))), 0L),
-          thread_info()$snapshot_workers == 0L)
+          identical(wait(background(gctorture2(0L))), 0L))
 cat("Explicit worker collections, local peaks and allocation torture passed\n")

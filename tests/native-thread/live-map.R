@@ -8,6 +8,11 @@ stopifnot(identical(mtlapply(1:3, visit), as.list(1:3)), calls == 3L,
 # While one worker holds the first input, the other must be able to
 # claim *every* later input, including the one immediately after it.
 options(threads = 2L)
+# Each invocation sees the same mutable object through its own argument.
+target <- new.env(parent = emptyenv())
+mapped <- mtlapply(1:10, function(i, shared) shared, shared = target)
+stopifnot(all(vapply(mapped, identical, FALSE, target)))
+
 gate <- new.env(parent = emptyenv())
 gate$last <- FALSE
 gate$second <- FALSE
@@ -44,10 +49,9 @@ options(threads = 3L)
 e <- new.env(parent = emptyenv())
 e$n <- 42L
 values <- rep(list(e), 37L)
-stopifnot(identical(mtlapply(values, identity), values),
-          thread_info()$snapshot_workers == 0L)
+stopifnot(identical(mtlapply(values, identity), values))
 
-# Each batch owns its loop index. A returned closure may retain it.
+# Each runner owns its loop index. A returned closure may retain it.
 closures <- mtlapply(1:37, function(i) function() i)
 invisible(gc())
 stopifnot(identical(vapply(closures, function(f) f(), 0L), 1:37))
@@ -88,8 +92,7 @@ for (fn in list(columns, compiler::cmpfun(columns))) {
         stopifnot(!threadpolicy::native_materialized(x))
         job <- background(fn, x)
         result <- wait(job)
-        stopifnot(thread_info(job)[["direct"]] == 1L,
-                  !threadpolicy::native_materialized(x), identical(result, fn(x)))
+        stopifnot(!threadpolicy::native_materialized(x), identical(result, fn(x)))
     }
 }
 for (fn in list(ranges, compiler::cmpfun(ranges)))
@@ -115,7 +118,7 @@ for (fn in list(loops, compiler::cmpfun(loops))) {
     job <- background(fn, 24L)
     stopifnot(identical(wait(job), fn(24L)))
     cost <- thread_info(job)
-    stopifnot(cost[["direct"]] == 1, cost[["requests"]] == cost[["lookups"]])
+    stopifnot(cost[["requests"]] == cost[["lookups"]])
 }
 rm(job)
 invisible(gc())
@@ -195,7 +198,7 @@ for (input in list(x, as.list(x), list(), integer()))
                         lapply(input, f, unused = stop("unused"))))
 
 # Dots belong to this call. Force each on demand only once across all
-# batches, with ordinary evaluation in the caller, including GC and errors.
+# workers, with ordinary evaluation in the caller, including GC and errors.
 calls <- 0L
 forward <- function(...) mtlapply(x, function(i, a, b, unused)
     if (i == 1L) NULL else list(i + a, b), ...)
@@ -204,8 +207,8 @@ out <- forward(a = { calls <<- calls + 1L; gc(); 7L }, b = e,
 stopifnot(calls == 1L, identical(out, lapply(x, function(i)
     if (i == 1L) NULL else list(i + 7L, e))))
 
-# The first batch asks the session for a dot. Have a host event
-# collect all the active calls before letting the other batches finish.
+# The first runner asks the session for a dot. Have a host event
+# collect all the active calls before letting the other workers finish.
 library(threadpolicy)
 gate <- FALSE
 deliver <- function(i, first) {
@@ -220,12 +223,12 @@ out <- mtlapply(1:12, deliver, first = native_on_poll(e, function() {
 }))
 stopifnot(gate, identical(out, c(list(e), as.list(2:12))), thread_info()$live_tasks == 0L)
 
-# When the first warning arrives, all the older batches are ahead of
+# When the first warning arrives, all the older workers are ahead of
 # the handler's work in the queue. They need the caller to evaluate y.
 nested <- function(run) {
     open <- FALSE
     calls <- 0L
-    batch <- function(i, y) {
+    runner <- function(i, y) {
         if (i == 1L) {
             warning("first")
             return(i)
@@ -234,7 +237,7 @@ nested <- function(run) {
         y
     }
     out <- withCallingHandlers(
-        mtlapply(1:12, batch, y = {calls <- calls + 1L; gc(); e}),
+        mtlapply(1:12, runner, y = {calls <- calls + 1L; gc(); e}),
         warning = function(w) {
             stopifnot(conditionMessage(w) == "first", calls == 0L)
             open <<- TRUE
@@ -280,7 +283,7 @@ stopifnot(identical(mtlapply(1:20, `+`, 1L), as.list(2:21)))
 updated <- mtlapply(values, function(x) x$n <- 0L)
 stopifnot(identical(updated, rep(list(0L), length(values))), identical(e$n, 0L))
 
-# A failed batch cancels its siblings even when another map slot spins.
+# A failed runner cancels its siblings even when another map slot spins.
 other <- background(repeat {})
 while (thread_status(other) == "queued") {}
 blocked <- tryCatch(mtlapply(1:3, function(i, y) y, y = wait(other)),
@@ -293,6 +296,5 @@ failed <- tryCatch(mtlapply(1:3, function(i) {
 while (thread_info()$pending > 1L) thread_poll()
 stopifnot(identical(conditionMessage(failed), "map stopped"),
           thread_status(other) == "running", cancel(other),
-          inherits(tryCatch(wait(other), error = identity), "thread_cancelled"),
-          thread_info()$snapshot_workers == 0L)
+          inherits(tryCatch(wait(other), error = identity), "thread_cancelled"))
 cat("Direct map identity, indexing, order, lazy arguments and cancellation passed\n")

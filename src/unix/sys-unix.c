@@ -1167,10 +1167,6 @@ SEXP do_sysinfo(SEXP call, SEXP op, SEXP args, SEXP rho)
 
 void R_ProcessEvents(void)
 {
-    if (R_thread_worker) {
-	R_thread_check_cancel();
-	return;
-    }
 #ifdef HAVE_AQUA
     /* disable ProcessEvents in child,
        since we can't call CoreFoundation there. */

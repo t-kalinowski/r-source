@@ -1,4 +1,4 @@
-options(threads = 4L, threads.direct = TRUE, warn = 2)
+options(threads = 4L, warn = 2)
 library(threadpolicy)
 
 # Either coercion can recursively enter the formatter in the same thread.
@@ -29,6 +29,5 @@ grow <- function(x) {
     gctorture(TRUE)
     sprintf("[%s]%s%%", x, x)
 }
-stopifnot(identical(wait(background(grow, long)), paste0("[", long, "]", long, "%")),
-          thread_info()$snapshot_workers == 0L)
+stopifnot(identical(wait(background(grow, long)), paste0("[", long, "]", long, "%")))
 cat("Recursive and concurrent formatting with compact and long inputs passed\n")

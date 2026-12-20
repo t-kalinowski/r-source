@@ -1,4 +1,4 @@
-options(threads = 3L, threads.direct = TRUE, warn = 2)
+options(threads = 3L, warn = 2)
 
 rows <- function(x) {
     selected <- x[c(3L, 1L, 1L), c("g", "id", "id")]
@@ -24,6 +24,5 @@ build <- function(x) {
          duplicated(labels, fromLast = TRUE), anyDuplicated(labels),
          which(nzchar(labels)), make.names(c("a b", "a b", "if"), unique = TRUE))
 }
-stopifnot(identical(mtlapply(list(x, y), build), lapply(list(x, y), build)),
-          thread_info()$snapshot_workers == 0L)
+stopifnot(identical(mtlapply(list(x, y), build), lapply(list(x, y), build)))
 cat("Data frame construction, row metadata, selection and replacement passed\n")

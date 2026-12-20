@@ -93,7 +93,6 @@
 
 #define R_USE_SIGNALS 1
 #include <Defn.h>
-#include <Rthreadbridge.h>
 #include <Internal.h>
 #include <R_ext/ObjectTable.h>
 
@@ -101,8 +100,6 @@
  * variable lookup. Use the same reader barrier and reentry scope as .Call. */
 static Rboolean thread_udb_exists(Rdb_exists fun, const char * const name, Rboolean *cache, R_ObjectTable *table)
 {
-    if (R_thread_worker)
-        error("user-defined databases are not supported in a background interpreter");
     R_thread_native_scope scope;
     R_thread_enter_native(&scope);
     Rboolean result = fun(name, cache, table);
@@ -112,8 +109,6 @@ static Rboolean thread_udb_exists(Rdb_exists fun, const char * const name, Rbool
 
 static SEXP thread_udb_get(Rdb_get fun, const char * const name, Rboolean *cache, R_ObjectTable *table)
 {
-    if (R_thread_worker)
-        error("user-defined databases are not supported in a background interpreter");
     R_thread_native_scope scope;
     R_thread_enter_native(&scope);
     SEXP result = fun(name, cache, table);
@@ -123,8 +118,6 @@ static SEXP thread_udb_get(Rdb_get fun, const char * const name, Rboolean *cache
 
 static int thread_udb_remove(Rdb_remove fun, const char * const name, R_ObjectTable *table)
 {
-    if (R_thread_worker)
-        error("user-defined databases are not supported in a background interpreter");
     R_thread_native_scope scope;
     R_thread_enter_native(&scope);
     int result = fun(name, table);
@@ -134,8 +127,6 @@ static int thread_udb_remove(Rdb_remove fun, const char * const name, R_ObjectTa
 
 static SEXP thread_udb_assign(Rdb_assign fun, const char * const name, SEXP value, R_ObjectTable *table)
 {
-    if (R_thread_worker)
-        error("user-defined databases are not supported in a background interpreter");
     R_thread_native_scope scope;
     R_thread_enter_native(&scope);
     SEXP result = fun(name, value, table);
@@ -145,8 +136,6 @@ static SEXP thread_udb_assign(Rdb_assign fun, const char * const name, SEXP valu
 
 static SEXP thread_udb_objects(Rdb_objects fun, R_ObjectTable *table)
 {
-    if (R_thread_worker)
-        error("user-defined databases are not supported in a background interpreter");
     R_thread_native_scope scope;
     R_thread_enter_native(&scope);
     SEXP result = fun(table);
@@ -156,8 +145,6 @@ static SEXP thread_udb_objects(Rdb_objects fun, R_ObjectTable *table)
 
 static Rboolean thread_udb_canCache(Rdb_canCache fun, const char * const name, R_ObjectTable *table)
 {
-    if (R_thread_worker)
-        error("user-defined databases are not supported in a background interpreter");
     R_thread_native_scope scope;
     R_thread_enter_native(&scope);
     Rboolean result = fun(name, table);
@@ -167,8 +154,6 @@ static Rboolean thread_udb_canCache(Rdb_canCache fun, const char * const name, R
 
 static void thread_udb_onDetach(Rdb_onDetach fun, R_ObjectTable *table)
 {
-    if (R_thread_worker)
-        error("user-defined databases are not supported in a background interpreter");
     R_thread_native_scope scope;
     R_thread_enter_native(&scope);
     fun(table);
@@ -178,8 +163,6 @@ static void thread_udb_onDetach(Rdb_onDetach fun, R_ObjectTable *table)
 
 static void thread_udb_onAttach(Rdb_onAttach fun, R_ObjectTable *table)
 {
-    if (R_thread_worker)
-        error("user-defined databases are not supported in a background interpreter");
     R_thread_native_scope scope;
     R_thread_enter_native(&scope);
     fun(table);
@@ -5120,14 +5103,6 @@ attribute_hidden SEXP R_getNSValue(SEXP call, SEXP ns, SEXP name, int exported)
             R_live_fail("cannot load namespace '%s' in a shared-heap worker",
                         CHAR(PRINTNAME(pkg)));
 #else
-	if (R_thread_worker) {
-	    SEXP value = exported ?
-		R_thread_export(pkg, checkVarName(call, name)) : R_UnboundValue;
-	    if (value != R_UnboundValue) return value;
-	    if (ns == R_UnboundValue)
-		errorcall(call, "namespace export from '%s' was not captured",
-			  EncodeChar(PRINTNAME(pkg)));
-	}
 	if (ns == R_UnboundValue)
 	    ns = callR1(R_namespace_symbols.load, pkg);
 #endif

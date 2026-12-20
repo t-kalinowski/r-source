@@ -7,7 +7,7 @@ env <- new.env(parent = emptyenv())
 f <- background(echo, env)
 stopifnot(identical(wait(f), env))
 info <- thread_info(f)
-stopifnot(info[["direct"]] == 1, info[["adopted_bytes"]] == 0,
+stopifnot(info[["adopted_bytes"]] == 0,
           info[["adopted_pages"]] == 0, info[["lookups"]] == 0)
 
 # Keep more cells than the worker nursery can hold. Only one scalar

@@ -1,4 +1,4 @@
-options(threads = 3L, threads.direct = TRUE, warn = 2)
+options(threads = 3L, warn = 2)
 invisible(compiler::enableJIT(0))
 
 outer <- 7L
@@ -35,6 +35,6 @@ stopifnot(identical(wait(background(evaluate_in, quote(y <- 1L), e)), 1L),
           identical(e$y, 1L), identical(e$x, 2L))
 job <- background(evaluate_in, quote(options(digits = 3L)), e)
 stopifnot(identical(wait(job), list(digits = old)),
-          identical(getOption("digits"), 3L), thread_info()$snapshot_workers == 0L)
+          identical(getOption("digits"), 3L))
 options(digits = old)
 cat("Worker eval, substitution, lexical parents and ownership checks passed\n")

@@ -65,18 +65,6 @@ attribute_hidden void R_thread_reset_rng(void)
     free(R_live->context->rng);
     R_live->context->rng = NULL;
 }
-#else
-/* Snapshot jobs reset the generator in their isolated link map. */
-static bool worker_seeded;
-
-attribute_hidden void R_thread_reset_rng(void)
-{
-    worker_seeded = false;
-    RNG_kind = RNG_DEFAULT;
-    N01_kind = N01_DEFAULT;
-    Sample_kind = Sample_DEFAULT;
-    BM_norm_keep = 0.0;
-}
 #endif
 
 /* typedef unsigned int Int32; in Random.h */
@@ -129,11 +117,11 @@ attribute_hidden RRandomCache *R_random_cache(void)
 #define STREAM_STATE(kind) (R_live->context->rng->state)
 #else
 #ifdef R_LIVE_OWNER
-#define RNG_JOB (R_thread_worker || R_live)
-#define STREAM_SEEDED (R_live ? R_live->context->rng != NULL : worker_seeded)
+#define RNG_JOB (R_live != NULL)
+#define STREAM_SEEDED (R_live->context->rng != NULL)
 #else
-#define RNG_JOB R_thread_worker
-#define STREAM_SEEDED worker_seeded
+#define RNG_JOB false
+#define STREAM_SEEDED false
 #endif
 #define STREAM_KIND RNG_kind
 #define STREAM_STATE(kind) (RNG_Table[kind].i_seed)
@@ -690,8 +678,10 @@ attribute_hidden SEXP do_setseed (SEXP call, SEXP op, SEXP args, SEXP env)
     int seed;
 
     checkArity(op, args);
-    if (RNG_JOB && isNull(CAR(args)))
+#ifdef R_LIVE_HEAP
+    if (isNull(CAR(args)))
 	error("set.seed() requires an explicit seed in a background job");
+#endif
     if(!isNull(CAR(args))) {
 	seed = asInteger(CAR(args));
 	if (seed == NA_INTEGER)
@@ -700,26 +690,23 @@ attribute_hidden SEXP do_setseed (SEXP call, SEXP op, SEXP args, SEXP env)
     skind = CADR(args);
     nkind = CADDR(args);
     sampkind = CADDDR(args);
-    if (RNG_JOB) {
+#ifdef R_LIVE_HEAP
+    {
 	int kind = isNull(skind) ? (int)STREAM_KIND : asInteger(skind);
 	if (kind == -1) kind = RNG_DEFAULT;
 	if ((kind != MERSENNE_TWISTER && kind != LECUYER_CMRG) ||
 	    !isNull(nkind) || !isNull(sampkind))
 	    error("background set.seed() supports Mersenne-Twister and L'Ecuyer-CMRG with default normal and sample kinds");
-#ifdef R_LIVE_HEAP
 	if (!R_live->context->rng) {
 	    R_live->context->rng = malloc(sizeof(struct RLiveRNG));
 	    if (!R_live->context->rng) R_live_fail("cannot allocate random stream");
 	    R_live->context->rng->params = (RRandomCache) R_RANDOM_CACHE_INIT;
 	}
 	R_live->context->rng->kind = (RNGtype)kind;
-#else
-	RNG_kind = (RNGtype)kind;
-	worker_seeded = true;
-#endif
 	RNG_Init((RNGtype)kind, (Int32)seed);
 	return R_NilValue;
     }
+#else
     GetRNGkindFromVar();
     if (!isNull(skind)) RNGkind((RNGtype) asInteger(skind));
     if (!isNull(nkind)) Norm_kind((N01type) asInteger(nkind));
@@ -727,6 +714,7 @@ attribute_hidden SEXP do_setseed (SEXP call, SEXP op, SEXP args, SEXP env)
     RNG_Init(RNG_kind, (Int32) seed); /* zaps BM history */
     PutRNGstate();
     return R_NilValue;
+#endif
 }
 
 
@@ -1036,4 +1024,3 @@ double R_unif_index(double dn)
 }
 
 Sampletype R_sample_kind(void) { return Sample_kind; }
-

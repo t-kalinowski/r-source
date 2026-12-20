@@ -39,10 +39,9 @@ stopifnot(thread_status(next_job) == "queued", cancel(blocker),
           identical(wait(next_job), 42L))
 
 second <- then(first, echo)
-stopifnot(identical(wait(second), e), thread_info(second)[["direct"]] == 1,
-          thread_info(second)[["adopted_bytes"]] == 0)
+stopifnot(identical(wait(second), e), thread_info(second)[["adopted_bytes"]] == 0)
 
-# A dynamic reference to a published value needs no snapshot. A status
+# A dynamic reference reads the published value. A status
 # query must observe the task at the call site, even behind a branch.
 inspect <- function(f) list(resolved(f), thread_status(f), wait(f), wait(f))
 reader <- background(inspect, first)

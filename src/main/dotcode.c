@@ -56,7 +56,6 @@ static SEXP EncSymbol = NULL;
 static SEXP CSingSymbol = NULL;
 
 #include <Rdynpriv.h>
-#include <Rthreadbridge.h>
 // Odd: 'type' is really this enum
 enum {NOT_DEFINED, FILENAME, DLL_HANDLE, R_OBJECT};
 typedef struct {
@@ -236,8 +235,6 @@ resolveNativeRoutine(SEXP args, DL_FUNC *fun,
     dll.dll = NULL; dll.obj = NULL; dll.type = NOT_DEFINED;
 
     op = CAR(args);  // value of .NAME =
-    if (R_thread_worker && isString(op))
-        error("native symbol lookup by name is not supported in a background interpreter");
     /* NB, this sets fun, symbol and buf and is not just a check! */
     checkValidSymbolId(op, call, fun, symbol, buf);
 
@@ -573,21 +570,6 @@ static SEXP check_retval(SEXP call, SEXP val)
     return val;
 }
 
-/* The registration API uses one symbol type for two calling conventions.
-   Knowing the address and argument count alone cannot distinguish them. */
-static struct {
-    const char *binding;
-    int external2;
-    DL_FUNC fun;
-} worker_external[] = {
-    {"C_termsform", 0}, {"C_compcases", 0},
-    {"C_modelframe", 1}, {"C_modelmatrix", 1},
-    /* The objective and integrand callbacks re-enter the evaluator
-       in this worker's libR. The optimizer and RNG state are local. */
-    {"C_optim", 1}, {"C_optimhess", 1}, {"C_do_fmin", 1}, {"C_zeroin2", 1},
-    {"C_call_dqags", 0}, {"C_call_dqagi", 0}
-};
-
 attribute_hidden SEXP do_External(SEXP call, SEXP op, SEXP args, SEXP env)
 {
     DL_FUNC ofun = NULL;
@@ -605,15 +587,6 @@ attribute_hidden SEXP do_External(SEXP call, SEXP op, SEXP args, SEXP env)
     char buf[MaxSymbolBytes];
     args = resolveNativeRoutine(args, &ofun, &symbol, buf, NULL, NULL,
 				call, env);
-
-    if (R_thread_worker) {
-        size_t n = sizeof(worker_external) / sizeof(worker_external[0]), i;
-        for (i = 0; i < n; i++)
-            if (worker_external[i].fun == ofun &&
-                worker_external[i].external2 == PRIMVAL(op)) break;
-        if (i == n || !symbol.symbol.external)
-            error("external routine or calling convention is not supported in a background interpreter");
-    }
 
     if(symbol.symbol.external && symbol.symbol.external->numArgs > -1) {
 	int nargs = length(args) - 1;
@@ -815,64 +788,11 @@ R_FUNTYPES(SEXP, S, SEXP)
 /* typedef void (*FUNV1)(void *); */
 R_FUNTYPES(void, V, void *)
 
-/* Resolve selected stats routines in the worker's own
-   loader namespace. Neither a name supplied by R code nor an address from
-   the caller can authorize a native call. */
-#define THREAD_DPQ(name) {"C_d" name}, {"C_p" name}, {"C_q" name}
-#define THREAD_DPQR(name) THREAD_DPQ(name), {"C_r" name}
-static struct {
-    const char *binding;
-    DL_FUNC fun;
-    int arity;
-} worker_calls[] = {
-    {"C_cor"}, {"C_cov"}, {"C_Cdqrls"},
-    {"C_logit_link"}, {"C_logit_linkinv"}, {"C_logit_mu_eta"}, {"C_binomial_dev_resids"},
-    THREAD_DPQR("chisq"), THREAD_DPQR("exp"), THREAD_DPQR("geom"),
-    THREAD_DPQR("pois"), THREAD_DPQR("t"), THREAD_DPQR("beta"),
-    THREAD_DPQR("binom"), THREAD_DPQR("cauchy"), THREAD_DPQR("f"),
-    THREAD_DPQR("gamma"), THREAD_DPQR("lnorm"), THREAD_DPQR("logis"),
-    THREAD_DPQR("nbinom"), THREAD_DPQR("nbinom_mu"), THREAD_DPQR("norm"),
-    THREAD_DPQR("weibull"), THREAD_DPQR("unif"), THREAD_DPQR("nchisq"),
-    THREAD_DPQR("hyper"), THREAD_DPQ("nt"), THREAD_DPQ("nbeta"), THREAD_DPQ("nf"),
-    {"C_rmultinom"}
-};
-#undef THREAD_DPQR
-#undef THREAD_DPQ
-
-attribute_hidden void R_thread_init_calls(SEXP stats)
-{
-    for (size_t i = 0; i < sizeof(worker_calls) / sizeof(worker_calls[0]); i++) {
-        SEXP value = PROTECT(eval(install(worker_calls[i].binding), stats));
-        R_RegisteredNativeSymbol symbol = {R_CALL_SYM, {NULL}, NULL};
-        checkValidSymbolId(value, R_NilValue, &worker_calls[i].fun, &symbol, NULL);
-        if (!symbol.symbol.call || symbol.symbol.call->numArgs < 0)
-            error("expected a registered stats routine with fixed arity");
-        worker_calls[i].arity = symbol.symbol.call->numArgs;
-        UNPROTECT(1);
-    }
-    for (size_t i = 0; i < sizeof(worker_external) / sizeof(worker_external[0]); i++) {
-        SEXP value = PROTECT(eval(install(worker_external[i].binding), stats));
-        R_RegisteredNativeSymbol symbol = {R_EXTERNAL_SYM, {NULL}, NULL};
-        checkValidSymbolId(value, R_NilValue, &worker_external[i].fun, &symbol, NULL);
-        if (!symbol.symbol.external) error("expected a registered stats routine");
-        UNPROTECT(1);
-    }
-}
-
-#if defined(__linux__) && defined(__GLIBC__) && defined(HAVE_PTHREAD)
+#ifdef R_LIVE_OWNER
 #include <dlfcn.h>
 #include <link.h>
 
-/* An opt-in table is part of the package's own binary. It can list a
-   subset of its registered .Call methods. The DLL and its dependencies
-   must support isolated loading without R_init_* or .onLoad. */
-typedef struct RTLibrary {
-    struct RTLibrary *next;
-    const R_CallMethodDef *calls;
-    char path[];
-} RTLibrary;
-static RTLibrary *worker_libraries;
-
+/* Accept an opt-in table only from the DLL registering its routines. */
 static const R_CallMethodDef *thread_methods(void *handle, const char *table)
 {
     const R_CallMethodDef *calls = dlsym(handle, table);
@@ -892,7 +812,6 @@ static DL_FUNC thread_method(const R_CallMethodDef *calls,
     return NULL;
 }
 
-#ifdef R_LIVE_OWNER
 enum { SHARED_CALL = 1, SHARED_EXTERNAL = 2, SHARED_EXTERNAL2 = 4 };
 
 /* Match the package's opt-in table when R registers its routines.
@@ -960,73 +879,6 @@ attribute_hidden void R_live_retain_dll(RLiveJob *job, DllInfo *dll)
     ++job->native_calls;
 }
 #endif
-#endif
-
-/* Only registration records created by the native loader establish
-   identity. Never use the name, path or argument count in the R list. */
-attribute_hidden int R_thread_describe_call(SEXP value, const char **path,
-                                             const char **name)
-{
-#if defined(__linux__) && defined(__GLIBC__) && defined(HAVE_PTHREAD)
-    if (!isNativeSymbolInfo(value)) return -1;
-    SEXP address = VECTOR_ELT(value, 1);
-    if (R_ExternalPtrTag(address) != install("registered native symbol")) return -1;
-    R_RegisteredNativeSymbol *record = R_ExternalPtrAddr(address);
-    if (!record || record->type != R_CALL_SYM || !record->dll ||
-        !record->dll->handle) return -1;
-    Rf_DotCallSymbol *call = record->symbol.call;
-    const R_CallMethodDef *methods = thread_methods(record->dll->handle, "R_ThreadCallMethods_v1");
-    if (call->numArgs < 0 || !call->fun ||
-        thread_method(methods, call->name, call->numArgs) != call->fun)
-        return -1;
-    *path = record->dll->path;
-    *name = call->name;
-    return call->numArgs;
-#else
-    return -1;
-#endif
-}
-
-attribute_hidden SEXP R_thread_import_call(const char *path, const char *name,
-                                            int arity)
-{
-#if defined(__linux__) && defined(__GLIBC__) && defined(HAVE_PTHREAD)
-    RTLibrary *lib = worker_libraries;
-    while (lib && strcmp(lib->path, path)) lib = lib->next;
-    if (!lib) {
-        /* dlopen runs inside the worker's link map. Keep the library
-           resident for this interpreter's lifetime, like libR itself. */
-        void *handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
-        if (!handle) error("cannot load worker library '%s': %s", path, dlerror());
-        const R_CallMethodDef *methods = thread_methods(handle, "R_ThreadCallMethods_v1");
-        if (!methods || dlsym(handle, "Rf_allocVector") != (void *)Rf_allocVector)
-            error("invalid worker routine table or foreign libR in '%s'", path);
-        lib = malloc(sizeof(*lib) + strlen(path) + 1);
-        if (!lib) error("cannot allocate worker library record");
-        strcpy(lib->path, path);
-        lib->calls = methods;
-        lib->next = worker_libraries;
-        worker_libraries = lib;
-    }
-    DL_FUNC fun = thread_method(lib->calls, name, arity);
-    if (!fun) error("missing worker routine '%s' in '%s'", name, path);
-    return R_MakeExternalPtrFn(fun, install("native symbol"), R_NilValue);
-#else
-    error("native worker calls are unavailable");
-#endif
-}
-
-static void check_worker_call(DL_FUNC fun, int nargs)
-{
-    for (size_t i = 0; i < sizeof(worker_calls) / sizeof(worker_calls[0]); i++)
-        if (fun == worker_calls[i].fun && nargs == worker_calls[i].arity) return;
-#if defined(__linux__) && defined(__GLIBC__) && defined(HAVE_PTHREAD)
-    for (RTLibrary *lib = worker_libraries; lib; lib = lib->next)
-        for (const R_CallMethodDef *p = lib->calls; p->name; p++)
-            if (fun == p->fun && nargs == p->numArgs) return;
-#endif
-    error("native routine or argument count is not supported in a background interpreter");
-}
 
 attribute_hidden SEXP R_doDotCall(DL_FUNC fun, int nargs, SEXP *cargs,
 				  SEXP call) {
@@ -1036,7 +888,6 @@ attribute_hidden SEXP R_doDotCall(DL_FUNC fun, int nargs, SEXP *cargs,
         R_live_fail("unauthorized worker '.Call'");
     R_live->job->routine = NULL;
 #else
-    if (R_thread_worker) check_worker_call(fun, nargs);
     R_thread_native_scope thread_scope;
     R_thread_enter_native(&thread_scope);
 #endif
@@ -1977,7 +1828,6 @@ R_FindNativeSymbolFromDLL(char *name, DllReference *dll,
 
 attribute_hidden SEXP do_dotCode(SEXP call, SEXP op, SEXP args, SEXP env)
 {
-    R_thread_native_barrier();
     void **cargs, **cargs0 = NULL /* -Wall */;
     int naok, na, nargs, Fort;
     bool copy = R_CBoundsCheck; /* options(CboundsCheck) */

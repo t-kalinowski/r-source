@@ -11,7 +11,6 @@ paths <- function(i) {
 for (fn in list(paths, compiler::cmpfun(paths))) {
     probe <- background(fn, 1L)
     stopifnot(identical(wait(probe), fn(1L)),
-              thread_info(probe)[["direct"]] == 1,
               identical(mtlapply(1:12, fn), lapply(1:12, fn)))
 }
 bad_path <- function() {

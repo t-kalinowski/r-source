@@ -1,4 +1,4 @@
-options(threads.direct = TRUE, threads = 3L, warn = 2)
+options(threads = 3L, warn = 2)
 
 # Load the namespace, then use its exports on the worker before computing
 # the serial reference. The package itself has not been modified.
@@ -21,6 +21,5 @@ for (pkg in packages)
     stopifnot(isTRUE(wait(background(isNamespaceLoaded, pkg))))
 stopifnot(identical(wait(background(loadedNamespaces())), loadedNamespaces()),
           identical(wait(background(environment(assertthat::is.number))),
-                    asNamespace("assertthat")),
-          thread_info()$snapshot_workers == 0L)
+                    asNamespace("assertthat")))
 cat("Shared CRAN namespaces, closures, primitives and data passed\n")

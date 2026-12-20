@@ -1,29 +1,8 @@
-# Experimental native OS-thread evaluation. See ?background for the supported
-# backend, capture semantics, and native-code policy.
-
-background <- function(expr, ..., envir = parent.frame(), shared = TRUE)
-    .Internal(threadBackground(substitute(expr), envir, shared, list(...)))
+# Native thread evaluation. See ?background for the supported operations.
+background <- function(expr, ..., envir = parent.frame())
+    .Internal(threadBackground(substitute(expr), envir, list(...)))
 
 wait <- function(future) .Internal(threadWait(future))
-
-# Keep user handlers inside the evaluation boundary. A condition returned
-# as data has no failure message. The inner list is cached by wait().
-.thread_eval <- function(expr) {
-    failure <- NULL
-    warnings <- list()
-    result <- withVisible(tryCatch(
-        withCallingHandlers(expr, warning = function(w) {
-            warnings[[length(warnings) + 1L]] <<- w
-            tryInvokeRestart("muffleWarning")
-        }),
-        error = function(e) {
-            failure <<- conditionMessage(e)
-            class(e) <- c("thread_error", class(e))
-            e
-        }
-    ))
-    list(failure, list(result$value, warnings, result$visible))
-}
 
 resolved <- function(future) .Internal(threadResolved(future))
 
@@ -52,24 +31,16 @@ thread_events <- function() {
          pending = function() .Internal(threadPending(handle)))
 }
 
-# Use the same scheduler edges as ordinary calls to wait() in background().
-# A continuation also inherits its predecessor's input sharing policy.
-then <- function(future, FUN, ...) {
-    .thread_dependency_fun <- match.fun(FUN)
-    .Internal(threadThen(future, quote({
-        .thread_dependency_value <- wait(future)
-        .thread_dependency_fun(.thread_dependency_value, ...)
-    }), environment(), .thread_dependency_fun, quote(list(...))))
-}
+then <- function(future, FUN, ...)
+    .Internal(threadThen(future, match.fun(FUN), list(...)))
 
 mtlapply <- function(X, FUN, ...) {
     FUN <- match.fun(FUN)
     if (!is.vector(X) || is.object(X)) X <- as.list(X)
     width <- .Internal(threadPrepare(FUN, X))
     if (width == 1L) return(.Internal(lapply(X, FUN)))
-    .Internal(threadMap(quote(.Internal(threadLapply(
-        .thread_values, FUN, .thread_offset, .thread_count, ...
-    ))), environment(), X, names(X)))
+    .Internal(threadMap(quote(.Internal(threadLapply(X, FUN))),
+                        environment(), X, names(X)))
 }
 
 print.thread_future <- function(x, ...) {

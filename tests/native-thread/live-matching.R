@@ -1,4 +1,4 @@
-options(threads.direct = TRUE, threads = 3L, warn = 2)
+options(threads = 3L, warn = 2)
 select <- function(type = c("pearson", "spearman", "kendall")) {
     type <- match.arg(type)
     switch(type, pearson = 1L, spearman = , kendall = 2L, stop("unselected"))

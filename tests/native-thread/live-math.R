@@ -1,4 +1,4 @@
-options(threads = 4L, threads.direct = TRUE, warn = 2)
+options(threads = 4L, warn = 2)
 library(threadpolicy)
 
 summaries <- function(x) {
@@ -28,6 +28,5 @@ stress <- function(x) {
     complex(real = x, imaginary = x)
 }
 x <- as.double(1:100)
-stopifnot(identical(wait(background(stress, x)), complex(real = x, imaginary = x)),
-          thread_info()$snapshot_workers == 0L)
+stopifnot(identical(wait(background(stress, x)), complex(real = x, imaginary = x)))
 cat("Cumulative, complex and two-argument math on shared inputs passed\n")

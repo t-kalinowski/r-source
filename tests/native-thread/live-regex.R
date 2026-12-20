@@ -1,4 +1,4 @@
-options(threads = 3L, threads.direct = TRUE, warn = 2)
+options(threads = 3L, warn = 2)
 x <- c(a = "abc 42", b = "\u00e9X 5", c = NA_character_, d = "", e = "a,b,c")
 match_text <- function(x) {
     list(grep("^[a-z]", x, value = TRUE), grepl("\\d+$", x, perl = TRUE),
@@ -33,8 +33,7 @@ recover <- function(i) {
     }
     gsub("z", "a", "zzz", perl = TRUE)
 }
-stopifnot(identical(mtlapply(1:6, recover), rep(list("aaa"), 6L)),
-          thread_info()$snapshot_workers == 0L)
+stopifnot(identical(mtlapply(1:6, recover), rep(list("aaa"), 6L)))
 
 # A warning in the middle of the match leaves a live pattern. An inner
 # error must keep it usable. Cancellation must release it before exit.

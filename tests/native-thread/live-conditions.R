@@ -29,18 +29,16 @@ stopifnot(cancel(loop))
 rejects(loop, "cancelled")
 
 add <- function(x) x + 1L
-# Compatibility mode captures expression bindings at submission. It
-# cannot change the semantics of an explicit function invocation.
-options(threads = 1L, threads.direct = FALSE)
+# Expressions resolve names when the worker evaluates them. A value
+# supplied as an argument is selected at submission.
+options(threads = 1L)
 gate <- background(spin)
 while (thread_status(gate) == "queued") {}
 x <- 5L
-read <- function() x
-snap <- background(add(x))
-direct <- background(read)
+eager <- background(add, x)
+lexical <- background(add(x))
 x <- 9L
-stopifnot(cancel(gate), identical(wait(snap), 6L), identical(wait(direct), 9L),
-          thread_info(snap)[["direct"]] == 0, thread_info(direct)[["direct"]] == 1)
+stopifnot(cancel(gate), identical(wait(eager), 6L), identical(wait(lexical), 10L))
 
 options(threads = 2L)
 job <- background(add, 20L)
@@ -48,15 +46,15 @@ stopifnot(identical(wait(job), 21L))
 stopifnot(identical(wait(then(job, add)), 22L),
           identical(wait(background(wait(job) * 2L)), 42L))
 
-# Register a diamond before the direct producer has begun. No wait on
+# Register a diamond before the producer has begun. No wait on
 # the producer is needed to make progress, even with one worker.
 options(threads = 1L)
-block <- background(repeat {}, shared = FALSE)
+block <- background(repeat {})
 while (thread_status(block) == "queued") {}
 job <- background(add, 19L)
 left <- then(job, add)
-right <- background(wait(job) * 2L)
-total <- background(wait(left) + wait(right))
+right <- then(job, function(x) x * 2L)
+total <- then(right, function(b, a) wait(a) + b, left)
 rm(job, left, right)
 invisible(gc())
 stopifnot(cancel(block), identical(wait(total), 61L))
@@ -66,29 +64,15 @@ dependent <- then(task, add)
 stopifnot(inherits(tryCatch(wait(dependent), error = identity),
                    "thread_dependency_error"))
 
-# If a snapshot cannot represent a value, its failure is local to those
-# consumers. An external pointer can pass through a direct call as data.
+# A continuation and a worker-side wait both preserve reference
+# identity. Neither requires a first wait in the foreground.
 gate <- background(spin)
 while (thread_status(gate) == "queued") {}
 ptr <- new("externalptr")
 parent <- background(identity, ptr)
-direct <- then(parent, identity)
-snapshot <- background(wait(parent))
-reported <- capture.output({
-    stopifnot(cancel(gate))
-    err <- tryCatch(wait(snapshot), error = identity)
-}, type = "message")
-stopifnot(!length(reported), inherits(err, "thread_dependency_error"),
-          identical(wait(direct), ptr), identical(wait(parent), ptr))
-
-# A snapshot needs its first reconstruction and warning delivery on the
-# owning session. The cached result can then be read like any other value.
-snap <- background(42L, shared = FALSE)
+child <- then(parent, identity)
+stopifnot(cancel(gate), wait_any(list(child)) == 1)
 fetch <- function(f) wait(f)
-stopifnot(wait_any(list(snap)) == 1)
-rejects(background(fetch, snap), "snapshot result")
-stopifnot(identical(wait(snap), 42L), identical(wait(background(fetch, snap)), 42L))
-options(threads.direct = TRUE)
-detached <- background(40L + 2L, shared = FALSE)
-stopifnot(thread_info(detached)[["direct"]] == 0, identical(wait(detached), 42L))
+stopifnot(identical(wait(background(fetch, child)), ptr),
+          identical(wait(child), ptr), identical(wait(parent), ptr))
 cat("Worker failures, cancellation, reuse and composition passed\n")

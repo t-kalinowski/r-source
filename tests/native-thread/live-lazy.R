@@ -1,4 +1,4 @@
-options(threads.direct = TRUE, threads = 3L, warn = 2)
+options(threads = 3L, warn = 2)
 invisible(loadNamespace("nativecompat"))
 
 # Only the namespace was loaded on the caller. Both the export and
@@ -7,8 +7,7 @@ use <- function(i) nativecompat::offset_value(i)
 jobs <- lapply(1:6, function(i) background(use, i))
 invisible(gc())
 stopifnot(identical(lapply(jobs, wait), as.list(2L * (1:6) + 1L)),
-          identical(wait(background(nativecompat::cold_export(12L))), 11L),
-          thread_info()$snapshot_workers == 0L)
+          identical(wait(background(nativecompat::cold_export(12L))), 11L))
 
 # Check this before formatting the first error forces the method table.
 # A delayed S3 entry forwards to another binding in base.

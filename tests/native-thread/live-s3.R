@@ -1,4 +1,4 @@
-options(threads.direct = TRUE, threads = 3L, warn = 2)
+options(threads = 3L, warn = 2)
 
 # Start with a map, before serial dispatch has forced mean.default.
 # A second map should resolve the registered method on the workers.

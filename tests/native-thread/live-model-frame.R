@@ -1,4 +1,4 @@
-options(threads = 3L, threads.direct = TRUE, warn = 2)
+options(threads = 3L, warn = 2)
 d <- data.frame(y = c(1:4, NA, 6:12), x = 12:1, g = gl(3, 4), w = seq(2, 24, 2))
 attr(d$x, "units") <- "metres"
 original <- unserialize(serialize(d, NULL))
@@ -32,6 +32,5 @@ test <- function() {
 stopifnot(identical(wait(background(test)), expected[[3L]]))
 failure <- function() tryCatch(model.frame(form, d, na.action = na.fail),
                                error = conditionMessage)
-stopifnot(identical(wait(background(failure)), failure()),
-          thread_info()$snapshot_workers == 0L)
+stopifnot(identical(wait(background(failure)), failure()))
 cat("Model frames, row selection, worker callbacks and recovery passed\n")

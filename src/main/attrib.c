@@ -24,7 +24,6 @@
 
 #define R_USE_SIGNALS 1
 #include <Defn.h>
-#include <Rthreadbridge.h>
 #include <Internal.h>
 #include <Rmath.h>
 
@@ -270,8 +269,6 @@ static R_INLINE void check_env_attributes(SEXP x)
         R_live_fail("cannot change attributes of a shared object");
     }
 #endif
-    if (TYPEOF(x) == ENVSXP && R_thread_worker && (ENVFLAGS(x) & RT_READONLY_ENV))
-        error("cannot change attributes of a read-only environment");
 }
 
 SEXP setAttrib(SEXP vec, SEXP name, SEXP val)

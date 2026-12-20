@@ -5,7 +5,7 @@ options(threads = 1L, warn = 2)
 # can finish on its own. Once the next job starts, its predecessor has
 # necessarily left the evaluator, but the session still owns the handoff.
 echo <- function(x) x
-block <- background(repeat {}, shared = FALSE)
+block <- background(repeat {})
 while (thread_status(block) == "queued") {}
 first <- background(echo, rep(2.5, 8192))
 second <- background(echo, 2L)
@@ -31,10 +31,9 @@ stopifnot(native_readable(done), native_readable(cancelled),
           wait_any(list(second, first, dropped)) == 3,
           wait_any(list(second, first)) == 2,
           identical(wait(first), rep(2.5, 8192)), identical(wait(second), 2L))
-# The snapshot finished before the session could publish the direct
-# cancellation. The session and worker use the same completion sequence.
+# The queued task was cancelled before the running blocker. Both the
+# session and another worker must report the same first completion.
 mixed <- list(dropped, block, first)
 selector <- background(wait_any, mixed)
-stopifnot(thread_info(selector)[["direct"]] == 1, identical(wait_any(mixed), 2),
-          identical(wait(selector), 2))
+stopifnot(identical(wait_any(mixed), 1), identical(wait(selector), 1))
 cat("Direct completion and cancellation are visible only after publication\n")

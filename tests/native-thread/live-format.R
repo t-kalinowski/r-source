@@ -1,4 +1,4 @@
-options(threads = 3L, threads.direct = TRUE, warn = 2)
+options(threads = 3L, warn = 2)
 library(threadpolicy)
 
 strings <- function(x) {
@@ -74,5 +74,4 @@ for (decimal in c(".", ",")) {
     invisible(gc())
     for (job in jobs) stopifnot(identical(wait(job), expected))
 }
-stopifnot(thread_info()$snapshot_workers == 0L)
 cat("Worker numeric formatting, deparsing and language comparisons passed\n")

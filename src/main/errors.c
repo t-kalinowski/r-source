@@ -162,13 +162,6 @@ void R_CheckUserInterrupt(void)
        asynchronous events if interrupts are suspended. */
     if (R_interrupts_suspended) return;
 
-    /* An isolated worker must not pump the process GUI/event loop or
-     * consume the main interpreter's signals. Cancellation is cooperative
-     * and uses only the scheduler's atomic flag callback. */
-    if (R_thread_worker) {
-	R_thread_check_cancel();
-	return;
-    }
 #ifdef R_LIVE_OWNER
     R_live_service();
 #endif
@@ -785,13 +778,6 @@ static SEXP GetSrcLoc(SEXP srcref)
 }
 
 static char errbuf[BUFSIZE + 1]; /* add 1 to leave room for a null byte */
-
-attribute_hidden void R_thread_reset_errors(void)
-{
-    errbuf[0] = '\0';
-    R_CollectWarnings = 0;
-    R_Warnings = R_NilValue;
-}
 
 #define ERRBUFCAT(txt) Rstrncat(errbuf, txt, BUFSIZE - strlen(errbuf))
 
@@ -2913,9 +2899,8 @@ void R_signalWarningCondition(SEXP cond)
 
 /* creating internal error conditions */
 
-/* Keep large formatting buffers off the C stack. The worker has a
-   buffer for this invocation. A large static TLS block here would
-   also have to be allocated in every isolated copy of libR. */
+/* Keep large formatting buffers off the C stack. Each worker has a
+   buffer for the current invocation. */
 static SEXP condition_message(const char *format, va_list ap, bool trim)
 {
 #ifdef R_LIVE_HEAP

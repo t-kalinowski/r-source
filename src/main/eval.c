@@ -26,7 +26,6 @@
 #define R_USE_SIGNALS 1
 #include <Defn.h>
 #include <Internal.h>
-#include <Rthreadbridge.h>
 #include <Rinterface.h>
 #include <Fileio.h>
 #include <R_ext/Print.h>
@@ -1119,7 +1118,7 @@ SEXP eval(SEXP e, SEXP rho)
     /* this is needed even for self-evaluating objects or something like
        'while (TRUE) NULL' will not be interruptable */
     if (++evalcount > 1000) { /* was 100 before 2.8.0 */
-	R_thread_eval_interrupt(R_thread_pointer_owner);
+	R_CheckUserInterrupt();
 #ifndef IMMEDIATE_FINALIZERS
 	/* finalizers are run here since this should only be called at
 	   points where running arbitrary code should be safe */
@@ -1160,7 +1159,6 @@ SEXP eval(SEXP e, SEXP rho)
     }
 
     int bcintactivesave = R_BCIntActive;
-    RCNTXT *pointer_owner = R_thread_pointer_owner;
     R_BCIntActive = 0;
 
     if (!rho)
@@ -1323,7 +1321,6 @@ SEXP eval(SEXP e, SEXP rho)
     R_EvalDepth = depthsave;
     R_Srcref = srcrefsave;
     R_BCIntActive = bcintactivesave;
-    R_thread_pointer_owner = pointer_owner;
     return (tmp);
 }
 
@@ -1962,19 +1959,12 @@ static R_INLINE SEXP jitBody(SEXP fun)
     return body;
 }
 
-/* Workers never run the compiler. Prepare a statically resolved call
-   target using the submitting interpreter's ordinary first-call policy. */
-attribute_hidden void R_thread_prepare_function(SEXP fun)
-{
-    if (TYPEOF(fun) == CLOSXP) jitBody(fun);
-}
-
 attribute_hidden SEXP do_thread_prepare(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
     int width = R_thread_width();
     if (width == 1 || xlength(CADR(args)) == 0) return ScalarInteger(1);
-    R_thread_prepare_function(CAR(args));
+    if (TYPEOF(CAR(args)) == CLOSXP) jitBody(CAR(args));
     return ScalarInteger(width);
 }
 
@@ -1996,20 +1986,6 @@ static SEXP R_compileExpr(SEXP expr, SEXP rho)
     UNPROTECT(3);
     R_Visible = old_visible;
     return val;
-}
-
-/* A background expression executes in a fresh frame, so the worker
-   never reaches the global-environment JIT in do_for and do_while. */
-attribute_hidden SEXP R_thread_prepare_expression(SEXP expr, SEXP rho)
-{
-    if (R_jit_enabled <= 2 || R_disable_bytecode || TYPEOF(expr) != LANGSXP ||
-        JIT_score(expr) < MIN_JIT_SCORE)
-        return expr;
-    int old_enabled = R_jit_enabled;
-    R_jit_enabled = 0;
-    SEXP code = R_compileExpr(expr, rho);
-    R_jit_enabled = old_enabled;
-    return code;
 }
 
 static Rboolean R_compileAndExecute(SEXP call, SEXP rho)
@@ -6439,9 +6415,9 @@ static int current_opcode = NO_CURRENT_OPCODE;
 static int opcode_counts[OPCOUNT];
 #endif
 
-static void bc_check_sigint(RCNTXT *pointer_owner)
+static void bc_check_sigint(void)
 {
-    R_thread_eval_interrupt(pointer_owner);
+    R_CheckUserInterrupt();
 #if !defined(IMMEDIATE_FINALIZERS) && !defined(R_LIVE_HEAP)
     /* finalizers are run here since this should only be called at
        points where running arbitrary code should be safe */
@@ -6452,7 +6428,7 @@ static void bc_check_sigint(RCNTXT *pointer_owner)
 #define BC_COUNT_DELTA 1023
 #define BC_CHECK_SIGINT() do {			\
 	if (++evalcount > BC_COUNT_DELTA) {	\
-	    bc_check_sigint(pointer_owner);	\
+	    bc_check_sigint();	\
 	    evalcount = 0;			\
 	}					\
     } while (0)
@@ -6461,7 +6437,7 @@ static void bc_check_sigint(RCNTXT *pointer_owner)
 #define BC_LOOP_COUNT_MASK 1023
 #define BC_CHECK_SIGINT_LOOP(i) do {		\
 	if ((i & BC_LOOP_COUNT_MASK) == 0) {	\
-	    bc_check_sigint(pointer_owner);	\
+	    bc_check_sigint();	\
 	    evalcount = 0;			\
 	}					\
     } while (0)
@@ -7868,7 +7844,6 @@ static SEXP bcEval_loop(struct bcEval_locals *ploc)
 #else
   static int evalcount = 0;
 #endif
-  RCNTXT *pointer_owner = R_thread_pointer_owner;
   BC_CHECK_SIGINT();
 
   BEGIN_MACHINE {
@@ -7877,7 +7852,6 @@ static SEXP bcEval_loop(struct bcEval_locals *ploc)
       if (R_BCFrame == NULL) {
 	  R_BCpc = oldbcpc;
 	  SEXP retvalue = GETSTACK(-1);
-	  R_thread_pointer_owner = pointer_owner;
 	  return retvalue;
       }
       else if (BCFRAME_CNTXT() == NULL)

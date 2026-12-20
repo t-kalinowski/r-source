@@ -26,7 +26,7 @@ batch <- function() {
     if (width > 0L) {
         for (job in jobs) {
             info <- thread_info(job)
-            stopifnot(info[["direct"]] == 1, info[["bytecode"]] == 1)
+            stopifnot(info[["bytecode"]] == 1)
         }
     }
     c(elapsed_ms = elapsed[["elapsed"]] * 1000,

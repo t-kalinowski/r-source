@@ -1,4 +1,4 @@
-options(threads = 3L, threads.direct = TRUE, warn = 2)
+options(threads = 3L, warn = 2)
 d <- data.frame(y = 1:8, x = 2:9, z = 4:11, g = gl(2, 4), id = 8:1)
 forms <- list(y ~ x * g - 1, y ~ . - id, ~ x:z + I(y^2),
               y ~ x + offset(z), ~ (x + z + g)^2, y ~ 0,
@@ -32,5 +32,4 @@ for (i in seq_along(jobs)) {
     stopifnot(identical(wait(jobs[[i]]), expected),
               thread_info(jobs[[i]])[["collections"]] > 0L)
 }
-stopifnot(thread_info()$snapshot_workers == 0L)
 cat("Shared formulas, term expansion and private GC passed\n")

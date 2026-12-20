@@ -1,4 +1,4 @@
-options(threads = 3L, threads.direct = TRUE, warn = 2)
+options(threads = 3L, warn = 2)
 
 v <- rep(c(0, 1, NA, NaN, Inf, 2), 40L)
 m <- matrix(v, ncol = 2L)
@@ -26,5 +26,5 @@ for (empty in list(df[, FALSE], data.frame(row.names = seq_along(v)), data.frame
 stopifnot(identical(wait(background({
     gctorture(TRUE)
     stats::complete.cases(cols, df, v)
-})), complete.cases(cols, df, v)), thread_info()$snapshot_workers == 0L)
+})), complete.cases(cols, df, v)))
 cat("Direct complete cases, mixed columns, dimensions and variadic errors passed\n")

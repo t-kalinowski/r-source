@@ -1,4 +1,4 @@
-options(threads = 3L, threads.direct = TRUE, warn = 2)
+options(threads = 3L, warn = 2)
 library(threadpolicy)
 
 check <- function(x, y, last, decreasing) {
@@ -29,8 +29,7 @@ for (i in seq_along(inputs)) {
 edges <- function(x) list(sort(x), order(x, method = "radix", na.last = NA))
 xs <- list(integer(), character(), NA_real_, c(NA, NA), c(NA, NaN),
            c(-0, +0, 0), c(1, 1, 1), factor(c("c", "b", "a")))
-stopifnot(identical(mtlapply(xs, edges), lapply(xs, edges)),
-          thread_info()$snapshot_workers == 0L)
+stopifnot(identical(mtlapply(xs, edges), lapply(xs, edges)))
 
 # Reading compact columns and attaching group boundaries under GC must
 # leave the session's copy unexpanded.

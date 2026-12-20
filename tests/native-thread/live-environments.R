@@ -1,4 +1,4 @@
-options(threads = 3L, threads.direct = TRUE, warn = 2)
+options(threads = 3L, warn = 2)
 offset <- 40L
 add <- function(x) x + offset
 scope <- list2env(list(add = 9L), parent = globalenv())
@@ -53,8 +53,7 @@ offset <- 40L
 stopifnot(is.null(wait(background(rm(list = "add", envir = scope)))),
           !exists("add", scope, inherits = FALSE))
 scope$add <- 9L
-stopifnot(identical(scope$add, 9L), identical(offset, 40L), !called,
-          thread_info()$snapshot_workers == 0L)
+stopifnot(identical(scope$add, 9L), identical(offset, 40L), !called)
 
 # Metadata is observable without reading the binding or acquiring a
 # writable location. All operations on locks require a private target.
@@ -223,7 +222,7 @@ frame_cost <- function(fn, n) {
     values <- setNames(as.list(seq_len(n)), paste0("key", seq_len(n)))
     frame <- list2env(values, parent = emptyenv())
     job <- background(fn, frame)
-    stopifnot(identical(wait(job), fn(frame)), thread_info(job)[["direct"]] == 1L)
+    stopifnot(identical(wait(job), fn(frame)))
     thread_info(job)[c("requests", "peak_roots")]
 }
 resume <- function(x) mget(c("none", ls(x, sorted = FALSE), "other"),

@@ -82,7 +82,6 @@
 
 #define R_USE_SIGNALS 1
 #include <Defn.h>
-#include <Rthreadbridge.h>
 #include <Internal.h>
 #include <R_ext/GraphicsEngine.h> /* GEDevDesc, GEgetDevice */
 #include <R_ext/Rdynload.h>
@@ -1994,9 +1993,8 @@ static R_CFinalizer_t GetCFinalizer(SEXP fun)
     /*return (R_CFinalizer_t) R_ExternalPtrAddr(fun);*/
 }
 
-/* Only audited engine callbacks are registered here. Ordinary package
- * finalizers retain the native barrier and cannot submit new work while
- * holding native pointers. Each isolated libR owns this small registry. */
+/* Only audited engine callbacks are registered here. Workers pause
+ * while ordinary package finalizers may hold writable pointers. */
 static R_CFinalizer_t thread_trusted_finalizers[64];
 static int thread_trusted_finalizer_count = 0;
 
@@ -2053,7 +2051,7 @@ void R_RunWeakRefFinalizer(SEXP w)
 	/* Must be a C finalizer. */
 	R_CFinalizer_t cfun = GetCFinalizer(fun);
 	R_thread_native_scope thread_scope;
-	int trusted = R_thread_worker || thread_finalizer_trusted(cfun);
+	int trusted = thread_finalizer_trusted(cfun);
 	if (!trusted) R_thread_enter_native(&thread_scope);
 	cfun(key);
 	if (!trusted) R_thread_leave_native(&thread_scope);
@@ -2219,8 +2217,6 @@ attribute_hidden SEXP do_regFinaliz(SEXP call, SEXP op, SEXP args, SEXP rho)
     } \
 } while (0)
 
-static Rboolean freeze_bootstrap = FALSE;
-
 static void ForwardThreadRoot(SEXP root, SEXP *list)
 {
     SEXP forwarded_nodes = *list;
@@ -2351,20 +2347,6 @@ static int RunGenCollect(R_size_t size_needed)
 		    gc_error("****found a symbol with attributes\n");
 	}
 
-    /* Once per worker, trace R-visible roots before internal C roots such
-       as the evaluator's replacement-function cache. This full collection
-       starts with empty old generations. Locking a frame only sets bits. */
-    if (freeze_bootstrap) {
-        FORWARD_NODE(R_NamespaceRegistry);
-        PROCESS_NODES();
-        for (gen = 0; gen < NUM_OLD_GENERATIONS; gen++)
-            for (i = 0; i < NUM_NODE_CLASSES; i++) {
-                SEXP head = R_GenHeap[i].Old[gen];
-                for (s = NEXT_NODE(head); s != head; s = NEXT_NODE(s))
-                    if (TYPEOF(s) == ENVSXP) R_thread_freeze_frame(s);
-            }
-    }
-
     if (R_CurrentExpr != NULL)	           /* Current expression */
 	FORWARD_NODE(R_CurrentExpr);
 
@@ -2394,7 +2376,6 @@ static int RunGenCollect(R_size_t size_needed)
     }
 
     FORWARD_NODE(R_PreciousList);
-    R_thread_visit_roots(ForwardThreadRoot, &forwarded_nodes);
 #ifdef R_LIVE_OWNER
     if (R_live_jobs) R_live_visit_roots(&forwarded_nodes);
 #endif
@@ -3289,7 +3270,6 @@ static void *custom_node_alloc(R_allocator_t *allocator, size_t size) {
        and reaping their R roots is unsafe. Keep submissions disabled for the
        lifetime of every custom allocation instead. The count is already set
        while calling mem_alloc, including the first allocation's callback. */
-    R_thread_native_barrier();
     R_thread_custom_allocation request = {
         allocator, size + sizeof(R_allocator_t), NULL
     };
@@ -3760,15 +3740,6 @@ static void R_gc_no_finalizers(R_size_t size_needed)
 static double gctimes[5], gcstarttimes[5];
 static Rboolean gctime_enabled = FALSE;
 
-attribute_hidden void R_thread_reset_gc(void)
-{
-    gc_reporting = R_Verbose;
-    gctime_enabled = FALSE;
-    memset(gctimes, 0, sizeof(gctimes));
-    R_gc_torture(0, 0, FALSE);
-    init_gctorture();
-}
-
 /* this is primitive */
 attribute_hidden SEXP do_gctime(SEXP call, SEXP op, SEXP args, SEXP env)
 {
@@ -4004,13 +3975,6 @@ static void R_gc_internal(R_size_t size_needed)
     }
 }
 
-
-attribute_hidden void R_thread_freeze_bootstrap(void)
-{
-    freeze_bootstrap = TRUE;
-    R_gc_no_finalizers(0);
-    freeze_bootstrap = FALSE;
-}
 
 attribute_hidden SEXP do_memoryprofile(SEXP call, SEXP op, SEXP args, SEXP env)
 {

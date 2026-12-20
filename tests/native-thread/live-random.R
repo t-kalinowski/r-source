@@ -1,4 +1,4 @@
-options(threads = 4L, threads.direct = TRUE, warn = 2)
+options(threads = 4L, warn = 2)
 
 # Two calls to the registered stats routine per input. The worker
 # should be able to check its registration while the caller waits.
@@ -58,7 +58,7 @@ stopifnot(identical(wait(background(local_seed)), 91L))
 failed <- background({ set.seed(2L); stop("discard") })
 stopifnot(inherits(tryCatch(wait(failed), error = identity), "thread_error"))
 unseeded(background(sample.int(10L)))
-stopifnot(identical(before, .Random.seed), thread_info()$snapshot_workers == 0L)
+stopifnot(identical(before, .Random.seed))
 
 # The loaded stats DLL must use the same stream as base sampling. Change
 # the session's normal generator and leave a Box-Muller value cached.

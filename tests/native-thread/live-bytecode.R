@@ -15,8 +15,7 @@ jobs <- lapply(1:3, function(i) background(compiled, 131072L, 2.5))
 stopifnot(identical(wait(plain), 2500))
 invisible(gc())
 for (job in jobs) {
-    stopifnot(identical(wait(job), 327680), thread_info(job)[["direct"]] == 1,
-              thread_info(job)[["bytecode"]] == 1)
+    stopifnot(identical(wait(job), 327680), thread_info(job)[["bytecode"]] == 1)
 }
 stopifnot(thread_info(plain)[["bytecode"]] == 0,
           identical(compiled(131072L, 2.5), wait(jobs[[1L]])))

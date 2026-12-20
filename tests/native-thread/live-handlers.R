@@ -1,4 +1,4 @@
-options(threads.direct = TRUE, threads = 3L, warn = 2)
+options(threads = 3L, warn = 2)
 
 # A calling handler can observe an error before an exiting handler catches
 # it. The intermediate frames run their own on.exit actions first.

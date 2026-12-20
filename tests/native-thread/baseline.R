@@ -15,7 +15,7 @@ if (length(args)) local({
   released <- TRUE
   stopifnot(all(vapply(jobs, wait, FALSE)),
             length(unique(vapply(jobs, function(f) thread_info(f)[["worker"]], 0))) == width,
-            thread_info()$workers == width, thread_info()$snapshot_workers == 0L,
+            thread_info()$workers == width,
             thread_info()$pending == 0L)
 })
 stopifnot(identical(1L + 1L, 2L))

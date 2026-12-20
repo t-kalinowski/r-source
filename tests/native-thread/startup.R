@@ -1,10 +1,13 @@
-# Run both R and Rscript with GLIBC_TUNABLES unset. The loader must have
-# room for all eight interpreters without exporting settings to child programs.
+# Neither launcher needs to reserve loader namespaces.
 stopifnot(is.na(Sys.getenv("GLIBC_TUNABLES", unset = NA_character_)))
 options(threads = 8L)
-jobs <- lapply(1:8, function(i) background(repeat {}, shared = FALSE))
+jobs <- lapply(1:8, function(i) background(repeat {}))
 while (any(vapply(jobs, thread_status, "") == "queued")) {}
 stopifnot(thread_info()$workers == 8L,
+          !any(c("snapshot_workers", "snapshot_bytes", "pinned_bytes",
+                 "detached_bytes") %in% names(thread_info())),
+          !any(c("direct", "input_snapshot_bytes", "result_snapshot_bytes",
+                 "worker_copy_bytes") %in% names(thread_info(jobs[[1L]]))),
           all(vapply(jobs, thread_status, "") == "running"),
           identical(sort(vapply(jobs, function(f) thread_info(f)[["worker"]], 0)),
                     as.double(1:8)),

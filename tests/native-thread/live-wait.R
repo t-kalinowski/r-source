@@ -1,5 +1,5 @@
 library(threadpolicy)
-options(threads = 3L, threads.direct = TRUE, warn = 2)
+options(threads = 3L, warn = 2)
 invisible(compiler::enableJIT(0))
 
 parked <- function(f) {
@@ -195,6 +195,5 @@ stopifnot(inherits(err, "thread_error"), grepl("unresolved", conditionMessage(er
           identical(wait(later), 3L))
 a <- background(15L)
 b <- background(27L)
-stopifnot(identical(wait(background(wait(a) + wait(b))), 42L),
-          thread_info()$snapshot_workers == 0L)
+stopifnot(identical(wait(background(wait(a) + wait(b))), 42L))
 cat("Dynamic direct waits, suspended roots, cancellation and cycle rejection passed\n")

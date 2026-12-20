@@ -4,6 +4,21 @@
 #define R_LIVE_CONTEXT_H
 
 #include <stdarg.h>
+#include <stdatomic.h>
+
+/* Workers claim one input at a time. Only the session changes refs.
+   The cursor can outlive the call until cancellation reaches its workers. */
+typedef struct RLiveMap {
+    _Atomic R_xlen_t next;
+    R_xlen_t capacity; /* initial size of each worker's result vectors */
+    int refs;
+} RLiveMap;
+
+typedef struct RTTask RTTask;
+attribute_hidden RTTask *R_thread_future(SEXP);
+attribute_hidden R_xlen_t R_live_wait_any(RLiveJob *, RTTask **, R_xlen_t);
+attribute_hidden int R_live_event_count(SEXP);
+attribute_hidden SEXP R_thread_vector_data(SEXP, SEXP *);
 
 typedef enum {
     LIVE_FRAME, LIVE_VALUE, LIVE_FUNCTION, LIVE_DOTS, LIVE_PROMISE,
@@ -36,7 +51,7 @@ attribute_hidden void R_live_share(RLiveJob *);
 #endif
 
 struct RLiveJob {
-    void *task;
+    RTTask *task;
     SEXP call, box, result, parent_box, dots, forcing;
     Rboolean visible, failed, has_warnings;
     RLiveHeap *heap;
@@ -54,7 +69,7 @@ struct RLiveJob {
     char *message;
     size_t capacity;
     int expressions;
-    struct RLiveMap *map;
+    RLiveMap *map;
     Rboolean partial_args, partial_dollar, partial_attr;
     MATPROD_TYPE matprod;
     int pcre_limit;
@@ -191,7 +206,6 @@ attribute_hidden double R_live_time(void);
 attribute_hidden void R_live_pause(RLivePause);
 attribute_hidden void R_live_resume(void);
 attribute_hidden void R_live_request(RLiveJob *);
-attribute_hidden R_xlen_t R_live_claim(RLiveJob *);
 attribute_hidden void R_live_vfail(const char *, va_list) __attribute__((noreturn));
 attribute_hidden SEXP R_live_lookup(SEXP, SEXP, RLiveLookup);
 attribute_hidden SEXP R_live_translate(SEXP, SEXP (*)(SEXP));

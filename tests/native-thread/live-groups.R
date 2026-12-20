@@ -1,4 +1,4 @@
-options(threads = 3L, threads.direct = TRUE, warn = 2)
+options(threads = 3L, warn = 2)
 library(threadpolicy)
 
 grouped <- function(x, g, breaks) {
@@ -24,6 +24,5 @@ data <- list(df, as.complex(df$i), df$label, as.raw(1:6), as.list(1:6))
 stopifnot(identical(mtlapply(data, split, f = group), lapply(data, split, f = group)))
 labels <- function(x) list(pmin(x, "b"), pmax(x, "b", na.rm = TRUE))
 x <- c("a", "C", "b", NA, "\u00e4")
-stopifnot(identical(wait(background(labels, x)), labels(x)),
-          thread_info()$snapshot_workers == 0L)
+stopifnot(identical(wait(background(labels, x)), labels(x)))
 cat("Data frame and vector splitting, group counts, intervals and extrema passed\n")

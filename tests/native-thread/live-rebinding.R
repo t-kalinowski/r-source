@@ -1,6 +1,6 @@
 # A collector must preserve both sides of a handoff even if the last
 # public reference is removed while both workers are parked.
-options(threads = 4L, threads.direct = TRUE, warn = 2L)
+options(threads = 4L, warn = 2L)
 invisible(compiler::enableJIT(0L))
 
 publish <- function(box, gate) {

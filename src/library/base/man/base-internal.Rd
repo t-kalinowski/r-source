@@ -68,7 +68,6 @@
 \alias{.kronecker}
 \alias{.rmpkg}
 \alias{.set_ops_need_as_vector}
-\alias{.thread_eval}
 
 \title{Internal Objects in Package \pkg{base}}
 \description{% 'most': see e.g., .detach
@@ -137,10 +136,8 @@ lazyLoadDBfetch(key, file, compressed, hook)
 .rmpkg(pkg) 
 .formula2varlist(formula, data, warnLHS = TRUE, ignoreLHS = warnLHS)
 .set_ops_need_as_vector(x, y)
-.thread_eval(expr)
 }
 \arguments{
-  \item{expr}{an expression to evaluate on a snapshot worker.}
   \item{x}{an object
     \describe{
       \item{for \code{.subset*()}:}{from which to extract elements.}
@@ -304,9 +301,5 @@ lazyLoadDBfetch(key, file, compressed, hook)
   \code{.set_ops_need_as_vector} is a helper function for the set
   operations like \code{\link{union}}: it returns \code{TRUE} if the set
   ops need to transform their arguments via \code{\link{as.vector}}.
-
-  \code{.thread_eval} returns the failure message (or \code{NULL}) and
-  a list containing the result or error, warnings and visibility for
-  \code{\link{wait}}.
 }
 \keyword{internal}

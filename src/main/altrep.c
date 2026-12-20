@@ -245,16 +245,12 @@ typedef struct { ALTSTRING_METHODS; } altstring_methods_t;
 typedef struct { ALTLIST_METHODS; } altlist_methods_t;
 
 /* Native ALTREP callbacks can retain writable pointers and re-enter R.
- * Drain outstanding readers before a main callback, and prohibit a new
- * background submission until it returns. Context unwinding restores the
- * depth even when the callback signals an error. Worker callbacks belong
- * exclusively to their isolated heap and need no main-interpreter barrier.
- */
+ * Pause workers until the outer callback returns or unwinds. */
 #define THREAD_DISPATCH_VALUE(TYPE, CTYPE, NAME, RET, PARAMS, ARGS) \
 static R_INLINE RET R_thread_dispatch_##TYPE##_##NAME \
     (SEXP cls, R_##CTYPE##_##NAME##_method_t fun, PARAMS) \
 { \
-    if (R_thread_worker || thread_altrep_class_trusted(cls)) return fun ARGS; \
+    if (thread_altrep_class_trusted(cls)) return fun ARGS; \
     R_thread_native_scope scope; \
     R_thread_enter_native(&scope); \
     RET value = fun ARGS; \
@@ -265,7 +261,7 @@ static R_INLINE RET R_thread_dispatch_##TYPE##_##NAME \
 static R_INLINE void R_thread_dispatch_##TYPE##_##NAME \
     (SEXP cls, R_##CTYPE##_##NAME##_method_t fun, PARAMS) \
 { \
-    if (R_thread_worker || thread_altrep_class_trusted(cls)) { fun ARGS; return; } \
+    if (thread_altrep_class_trusted(cls)) { fun ARGS; return; } \
     R_thread_native_scope scope; \
     R_thread_enter_native(&scope); \
     fun ARGS; \
@@ -1618,4 +1614,3 @@ attribute_hidden SEXP do_altrep_class(SEXP call, SEXP op, SEXP args, SEXP env)
     else
 	return R_NilValue;
 }
-

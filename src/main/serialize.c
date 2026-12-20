@@ -26,7 +26,6 @@
 #define NEED_CONNECTION_PSTREAMS
 #define R_USE_SIGNALS 1
 #include <Defn.h>
-#include <Rthreadbridge.h>
 #include <Rmath.h>
 #include <Fileio.h>
 #include <Rversion.h>
@@ -3302,62 +3301,6 @@ R_lazyLoadDBinsertValue(SEXP value, SEXP file, SEXP ascii,
     return key;
 }
 
-/* Record only the actual promises installed by makeLazy during trusted
-   worker startup. Lock their database frames to keep the filename, decoder
-   and environment hook fixed. A job cannot authorize a new database read
-   by reproducing the expression or by calling delayedAssign. */
-static SEXP worker_loaders;
-
-static void prepare_loader_frame(SEXP frame)
-{
-    /* baseloader.R and lazyLoadDBexec keep the small environment index in
-       'env'. Resolve its entries now so a later deserialization never needs
-       to issue a nested fetch or change a parent environment. */
-    SEXP index = findVarInFrame(frame, install("env"));
-    SEXP keys = PROTECT(R_lsInternal3(index, TRUE, FALSE));
-    for (R_xlen_t i = 0; i < XLENGTH(keys); i++) {
-        SEXP key = PROTECT(ScalarString(STRING_ELT(keys, i)));
-        SEXP call = PROTECT(lang2(install("envhook"), key));
-        eval(call, frame);
-        UNPROTECT(2);
-    }
-    R_LockEnvironment(findVarInFrame(frame, install("envenv")), TRUE);
-    R_LockEnvironment(frame, TRUE);
-    UNPROTECT(1);
-}
-
-attribute_hidden void R_thread_register_loaders(SEXP env)
-{
-    SEXP names = PROTECT(R_lsInternal3(env, TRUE, FALSE));
-    SEXP fetch = install("lazyLoadDBfetch");
-    SEXP entries;
-    PROTECT_INDEX idx;
-    PROTECT_WITH_INDEX(entries = worker_loaders ? worker_loaders : R_NilValue, &idx);
-    for (R_xlen_t i = 0; i < XLENGTH(names); i++) {
-        SEXP sym = installChar(STRING_ELT(names, i));
-        SEXP p = findVarInFrame(env, sym);
-        if (TYPEOF(p) != PROMSXP || PRVALUE(p) != R_UnboundValue) continue;
-        if (TYPEOF(PRCODE(p)) == LANGSXP && CAR(PRCODE(p)) == fetch) {
-            if (!R_EnvironmentIsLocked(PRENV(p))) prepare_loader_frame(PRENV(p));
-            REPROTECT(entries = CONS(p, entries), idx);
-        } else eval(sym, env);
-    }
-    R_PreserveObject(entries);
-    if (worker_loaders) R_ReleaseObject(worker_loaders);
-    worker_loaders = entries;
-    UNPROTECT(2);
-}
-
-static int trusted_worker_fetch(SEXP call, SEXP env)
-{
-    if (!R_PendingPromises) return 0;
-    SEXP p = R_PendingPromises->promise;
-    if (PRCODE(p) != call || PRENV(p) != env) return 0;
-    for (SEXP item = worker_loaders; item != R_NilValue; item = CDR(item))
-        if (CAR(item) == p) return 1;
-    return 0;
-}
-
 /* Retrieves a sequence of bytes as specified by a position/length key
    from a file, optionally decompresses, and unserializes the bytes.
    If the result is a promise, then the promise is forced. */
@@ -3365,8 +3308,6 @@ static int trusted_worker_fetch(SEXP call, SEXP env)
 attribute_hidden SEXP
 do_lazyLoadDBfetch(SEXP call, SEXP op, SEXP args, SEXP env)
 {
-    if (R_thread_worker && !trusted_worker_fetch(call, env))
-        error("background database access requires a trusted lazy binding");
     SEXP key, file, compsxp, hook;
     PROTECT_INDEX vpi;
     int compressed;

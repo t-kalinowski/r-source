@@ -1,4 +1,4 @@
-options(threads = 3L, threads.direct = TRUE, warn = 2)
+options(threads = 3L, warn = 2)
 d <- data.frame(y = 1:12, x = seq(-1, 1, length.out = 12L),
                 g = gl(3, 4), b = c(TRUE, FALSE))
 d$pair <- cbind(one = d$x, two = d$x^2)
@@ -17,6 +17,5 @@ frame <- model.frame(forms[[1L]], d)
 tt <- terms(frame)
 job <- background(model.matrix, tt, frame)
 stopifnot(identical(wait(job), model.matrix(tt, frame)),
-          thread_info(job)[["native_calls"]] >= 1L,
-          thread_info()$snapshot_workers == 0L)
+          thread_info(job)[["native_calls"]] >= 1L)
 cat("Model matrices, shared factors, contrasts and interactions passed\n")

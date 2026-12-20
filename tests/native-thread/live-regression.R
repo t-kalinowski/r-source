@@ -1,4 +1,4 @@
-options(threads = 3L, threads.direct = TRUE, warn = 2)
+options(threads = 3L, warn = 2)
 library(threadpolicy)
 
 # The registered QR solver overwrites the design and its work vectors.
@@ -35,6 +35,5 @@ result <- wait(background(stress, x, compact))
 stopifnot(!native_materialized(compact), identical(result, stats::.lm.fit(x, compact)))
 bad <- tryCatch(wait(background(stats::lm.fit(rank.deficient, y, singular.ok = FALSE))),
                 error = identity)
-stopifnot(inherits(bad, "thread_error"), grepl("singular fit", conditionMessage(bad)),
-          thread_info()$snapshot_workers == 0L)
+stopifnot(inherits(bad, "thread_error"), grepl("singular fit", conditionMessage(bad)))
 cat("Direct QR fits, multiple responses, zero weights and private scratch space passed\n")

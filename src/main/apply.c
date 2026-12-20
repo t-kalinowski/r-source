@@ -51,30 +51,21 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
     FUN = checkArgIsSymbol(CADR(args));
     bool realIndx = n > INT_MAX;
 
-    /* An isolated map supplies a range. Direct workers only use count
-       as the initial capacity of their private result vectors. */
-    PROTECT_INDEX aidx;
-    R_xlen_t offset = 0;
 #ifdef R_LIVE_HEAP
+    RLiveMap *map = PRIMVAL(op) ? R_live->job->map : NULL;
     R_xlen_t limit = n;
-    PROTECT_INDEX indices;
+    PROTECT_INDEX aidx, indices;
     SEXP positions = R_NilValue;
-#endif
-    if (PRIMVAL(op)) {
-	offset = asXLength(PROTECT(eval(CADDR(args), rho)));
-	R_xlen_t count = asXLength(PROTECT(eval(CADDDR(args), rho)));
-	UNPROTECT(2);
-	if (offset < 0 || offset > n || count < 0 || count > n - offset)
-	    error("invalid native thread range");
-	n = count;
-    }
+    if (map) n = map->capacity;
     SEXP ans;
     PROTECT_WITH_INDEX(ans = allocVector(VECSXP, n), &aidx);
-#ifdef R_LIVE_HEAP
-    if (PRIMVAL(op))
+    if (map)
 	PROTECT_WITH_INDEX(positions = allocVector(REALSXP, n), &indices);
+    else
+#else
+    SEXP ans = PROTECT(allocVector(VECSXP, n));
 #endif
-    if (!PRIMVAL(op)) {
+    {
 	SEXP names = getAttrib(XX, R_NamesSymbol);
 	if(!isNull(names)) setAttrib(ans, R_NamesSymbol, names);
     }
@@ -96,13 +87,14 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 
     R_xlen_t i = 0;
     for(;; i++) {
-	R_xlen_t at = offset + i;
+	R_xlen_t at = i;
 #ifdef R_LIVE_HEAP
-	if (PRIMVAL(op)) {
+	if (map) {
 	    /* Finish an item before claiming another. Return warnings
 	       promptly so a handler can resume or cancel the map. */
 	    if (R_live->context->warnings != R_NilValue) break;
-	    at = R_live_claim(R_live->job);
+	    /* The index assigns work without publishing data between workers. */
+	    at = atomic_fetch_add_explicit(&map->next, 1, memory_order_relaxed);
 	    if (at >= limit) break;
 	    if (i == n) {
 		n = n > limit / 2 ? limit : 2 * n;
@@ -116,9 +108,10 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 	if (realIndx) REAL(ind)[0] = (double)(at + 1);
 	else INTEGER(ind)[0] = (int)(at + 1);
 	tmp = R_forceAndCall(R_fcall, 1, rho);
-	/* A worker can claim another input. Only the outer parallel map
-	   ends a stream, so an ordinary lapply inside FUN keeps drawing. */
-	if (PRIMVAL(op)) R_thread_reset_rng();
+#ifdef R_LIVE_HEAP
+	/* An ordinary lapply inside FUN keeps drawing from the same stream. */
+	if (map) R_thread_reset_rng();
+#endif
 	if (MAYBE_REFERENCED(tmp)) tmp = lazy_duplicate(tmp);
 	SET_VECTOR_ELT(ans, i, tmp);
 	if (ind != R_GetVarLocValue(loc) || MAYBE_SHARED(ind)) {
@@ -132,7 +125,7 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
     }
 
 #ifdef R_LIVE_HEAP
-    if (PRIMVAL(op)) {
+    if (map) {
 	/* The collector in the receiving heap needs the full allocation
 	   even if this worker claimed fewer inputs than expected. */
 	SET_TRUELENGTH(positions, n);

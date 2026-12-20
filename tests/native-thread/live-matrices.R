@@ -1,4 +1,4 @@
-options(threads = 3L, threads.direct = TRUE, warn = 2)
+options(threads = 3L, warn = 2)
 products <- function(m) {
     other <- m + 1
     list(m %*% t(other), crossprod(m), crossprod(m, other),
@@ -67,5 +67,5 @@ for (job in jobs) {
               identical(out[[2L]], colMeans(out[[3L]])),
               thread_info(job)[["adopted_bytes"]] < 8 * length(large))
 }
-stopifnot(large[1L, 1L] == -1, thread_info()$snapshot_workers == 0L)
+stopifnot(large[1L, 1L] == -1)
 cat("Direct matrix products, summaries, reshaping and shared inputs passed\n")

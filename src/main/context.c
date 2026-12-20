@@ -123,12 +123,9 @@ attribute_hidden void R_thread_enter_native(R_thread_native_scope *scope)
 #ifdef R_LIVE_HEAP
     if (R_live) R_live_fail("native callbacks are unsupported in a shared-heap worker");
 #endif
-    if (!R_thread_native_parent) {
-        R_THREAD_MAIN_BARRIER();
 #ifdef R_LIVE_OWNER
-        R_live_pause(LIVE_PAUSE_NATIVE);
+    if (!R_thread_native_parent) R_live_pause(LIVE_PAUSE_NATIVE);
 #endif
-    }
     scope->context = R_GlobalContext;
     scope->previous = R_thread_native_parent;
     R_thread_native_parent = scope;
@@ -263,7 +260,7 @@ NORET attribute_hidden void R_jumpctxt(RCNTXT * targetcptr, int mask, SEXP val)
     R_run_onexits(cptr);
     R_Visible = savevis;
 
-    if (R_thread_native_parent || R_thread_pointer_owner
+    if (R_thread_native_parent
 #ifdef R_LIVE_OWNER
         || R_live_writer
 #elif defined(R_LIVE_HEAP)
@@ -276,7 +273,6 @@ NORET attribute_hidden void R_jumpctxt(RCNTXT * targetcptr, int mask, SEXP val)
 #elif defined(R_LIVE_HEAP)
             R_live_unwind(c);
 #endif
-            if (c == R_thread_pointer_owner) R_thread_pointer_owner = NULL;
             while (R_thread_native_parent && c == R_thread_native_parent->context)
                 R_thread_leave_native(R_thread_native_parent);
             if (c == cptr) break;
@@ -383,9 +379,6 @@ void endcontext(RCNTXT * cptr)
 	/* cptr->returnValue is undefined */
 	R_jumpctxt(jumptarget, cptr->jumpmask, R_ReturnedValue);
 
-    /* A normal return from an internal context can leave its C caller
-       holding a pointer until the enclosing expression returns. */
-    if (R_thread_pointer_owner == cptr) R_thread_pointer_owner = cptr->nextcontext;
     R_GlobalContext = cptr->nextcontext;
 }
 

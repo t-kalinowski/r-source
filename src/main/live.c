@@ -78,14 +78,12 @@ static const CCODE worker_primitives[] =
 
 #ifdef R_LIVE_HEAP
 #include "RBufferUtils.h"
-#include <Rthreadbridge.h>
 #include <pthread.h>
 #include <math.h>
 #include <errno.h>
 #include <time.h>
 
 attribute_hidden _Thread_local RLiveInterpreter *R_live;
-attribute_hidden R_THREAD_LOCAL struct RCNTXT *R_thread_pointer_owner;
 
 static SEXP set_private_attribute(SEXP x, SEXP name, SEXP value)
 {
@@ -168,11 +166,6 @@ attribute_hidden void R_live_checkpoint(void)
 {
     if (R_live_cancelled(R_live->job))
         R_live_fail("background computation cancelled");
-}
-
-attribute_hidden void R_thread_eval_interrupt(struct RCNTXT *owner)
-{
-    R_CheckUserInterrupt();
 }
 
 /* Keep bytecode translations and storage behind borrowed data pointers
@@ -390,7 +383,7 @@ attribute_hidden SEXP do_thread_wait_any(SEXP call, SEXP op, SEXP args, SEXP rho
     R_live_checkpoint();
     UNPROTECT(1);
     if (first < 0)
-        R_live_fail("unresolved futures require an earlier running direct job, use then()");
+        R_live_fail("unresolved futures require an earlier running job, use then()");
     return ScalarReal((double) first + 1);
 }
 

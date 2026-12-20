@@ -1,4 +1,4 @@
-options(threads = 3L, threads.direct = TRUE, warn = 2)
+options(threads = 3L, warn = 2)
 
 x <- c(a = "Abcd", b = "A\u00e9B", c = "Z", d = NA_character_, e = "", f = "x.y")
 recode <- function(x) {
@@ -28,6 +28,5 @@ repeat_bad <- function(i) {
     }
     chartr("a-c", "1-3", "abc")
 }
-stopifnot(identical(mtlapply(1:9, repeat_bad), rep(list("123"), 9L)),
-          thread_info()$snapshot_workers == 0L)
+stopifnot(identical(mtlapply(1:9, repeat_bad), rep(list("123"), 9L)))
 cat("Direct substring, replacement, case, width and translation passed\n")

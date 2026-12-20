@@ -1,4 +1,4 @@
-options(threads.direct = TRUE, threads = 3L, warn = 2)
+options(threads = 3L, warn = 2)
 
 # Repeatedly change the same argument in several workers. Both the
 # payload and nested attributes remain owned by the session.
@@ -75,5 +75,4 @@ for (i in 1:100) {
 invisible(gc())
 done <- TRUE
 for (job in jobs) stopifnot(wait(job))
-stopifnot(thread_info()$snapshot_workers == 0L)
 cat("Attribute lookup, reshaping and isolated replacement passed\n")

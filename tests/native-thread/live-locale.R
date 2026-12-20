@@ -1,4 +1,4 @@
-options(threads = 3L, threads.direct = TRUE, warn = 2)
+options(threads = 3L, warn = 2)
 
 compare <- function(a, b) list(a < b, b >= a, a == b)
 x <- c("Z", "aa", "a", "z", "\u00e4", NA)
@@ -35,5 +35,4 @@ invisible(tryCatch(wait(job), error = identity))
 stopifnot(Sys.setlocale("LC_COLLATE", "C") == "C")
 check(x, y)
 invisible(Sys.setlocale("LC_COLLATE", old))
-stopifnot(thread_info()$snapshot_workers == 0L)
 cat("Session collation and per-call string conversions passed\n")

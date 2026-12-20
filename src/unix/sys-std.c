@@ -339,7 +339,6 @@ attribute_hidden int R_thread_has_polled_events(void)
 
 attribute_hidden void R_thread_run_polled_events(int graphics)
 {
-    if (R_thread_worker) return;
     void (*callback)(void) = graphics ? Rg_PolledEvents : R_PolledEvents;
     if (callback && callback != nop) {
 	R_thread_native_scope scope;
@@ -423,7 +422,6 @@ void R_runHandlers(InputHandler *handlers, fd_set *readMask)
 {
     InputHandler *tmp = handlers, *next;
 
-    if (R_thread_worker) return;
 
     if (readMask == NULL) {
 	R_thread_run_polled_events(1);

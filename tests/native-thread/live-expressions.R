@@ -1,5 +1,9 @@
 options(threads = 1L, warn = 2)
 
+# Named arguments belong to the submitted function.
+take <- function(x, shared) list(value = x, shared = shared)
+stopifnot(identical(wait(background(take, 42L, shared = FALSE)), take(42L, FALSE)))
+
 # Keep the only worker occupied until after submission. A supplied
 # argument is eager. A symbol in an expression is a later lexical read.
 spin <- function() repeat {}
@@ -16,9 +20,7 @@ x <- 2L
 invisible(gc())
 stopifnot(cancel(gate), identical(wait(argument), 2L),
           identical(wait(expression), 3L), identical(wait(bare), 2L),
-          identical(environment(wait(returned)), globalenv()),
-          thread_info(expression)[["direct"]] == 1,
-          thread_info()$snapshot_workers == 0L)
+          identical(environment(wait(returned)), globalenv()))
 
 # The first read of x can happen after execution has already begun.
 ready <- FALSE
@@ -50,7 +52,4 @@ stopifnot(inherits(tryCatch(wait(denied), error = identity), "thread_error"), !s
 stopifnot(identical(withVisible(wait(background(invisible(NULL)))),
                     withVisible(invisible(NULL))))
 
-options(threads.direct = NA)
-err <- tryCatch(background(1L), error = identity)
-stopifnot(inherits(err, "error"), grepl("threads.direct", conditionMessage(err), fixed = TRUE))
 cat("Direct expressions use lexical parents, delayed reads and fresh frames\n")

@@ -1,4 +1,4 @@
-options(threads = 3L, threads.direct = TRUE, keep.source = TRUE, warn = 2)
+options(threads = 3L, keep.source = TRUE, warn = 2)
 invisible(compiler::enableJIT(0))
 
 # A nested call can inspect its actual worker frame and match its

@@ -34,7 +34,7 @@ SOURCES_C = \
 	radixsort.c random.c raw.c registration.c relop.c rlocale.c \
 	saveload.c scan.c seq.c serialize.c sort.c source.c split.c \
 	sprintf.c startup.c subassign.c subscript.c subset.c summary.c sysutils.c \
-	times.c threads.c threadbridge.c live.c \
+	times.c threads.c live.c \
 	unique.c util.c \
 	version.c \
 	g_alab_her.c g_cntrlify.c g_fontdb.c g_her_glyph.c
@@ -140,13 +140,12 @@ ifneq (,$(WORKER_OBJECTS))
 LIVE_HEADERS = $(top_srcdir)/src/include/Defn.h \
   $(top_srcdir)/src/include/Print.h \
   $(top_srcdir)/src/include/Rlive.h $(top_srcdir)/src/include/Rlivecontext.h \
-  $(top_srcdir)/src/include/Rinlinedfuns.h $(top_srcdir)/src/include/Rthread.h \
-  $(top_srcdir)/src/include/Rthreadbridge.h
+  $(top_srcdir)/src/include/Rinlinedfuns.h $(top_srcdir)/src/include/Rthread.h
 $(SOURCES_C:.c=.o): $(LIVE_HEADERS)
 qsort.o qsort.worker.o: $(srcdir)/qsort-body.c
 split.o split.worker.o: $(srcdir)/split-incl.c
 bind.worker.o character.worker.o live.worker.o paste.worker.o: $(srcdir)/RBufferUtils.h
-apply.o array.o bind.o duplicate.o summary.o threadbridge.o \
+apply.o array.o bind.o duplicate.o summary.o \
   apply.worker.o array.worker.o bind.worker.o duplicate.worker.o summary.worker.o: $(srcdir)/duplicate.h
 RNG.o RNG.worker.o: $(top_srcdir)/src/nmath/rngcache.h
 %.worker.o: %.c $(LIVE_HEADERS)

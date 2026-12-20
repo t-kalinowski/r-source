@@ -55,6 +55,5 @@ invisible(native_idle(fds, start, drain))
 rm(first)
 invisible(gc())
 thread_poll()
-stopifnot(batch == 3L, thread_info()$live_tasks == 0L,
-          thread_info()$snapshot_workers == 0L)
+stopifnot(batch == 3L, thread_info()$live_tasks == 0L)
 cat("A blocking host reused one event set for three batches of continuations\n")

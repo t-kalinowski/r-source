@@ -26,7 +26,6 @@ job <- background(function(input) {
 x[1] <- 10
 ready <- TRUE
 stopifnot(tracemem(x) != original, wait(job) == 1000000, sum(x) == 1000009,
-          thread_info(job)[["direct"]] == 1,
           wait(then(job, sqrt)) == 1000)
 untracemem(x)
 
@@ -51,6 +50,6 @@ resample <- function(i) {
 }
 means <- mtlapply(1:200, resample)
 stopifnot(identical(means, lapply(1:200, resample)),
-          thread_info()$workers == 4L, thread_info()$snapshot_workers == 0L,
-          wait(background(6L * 7L, shared = FALSE)) == 42L)
+          thread_info()$workers == 4L,
+          identical(wait(then(background(6L), function(x) x * 7L)), 42L))
 cat("Installed R passed the native thread checks.\n")
