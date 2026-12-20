@@ -690,11 +690,19 @@ attribute_hidden void R_live_resume(void)
 
 static void end_binding_reads(void);
 
-static void finish_idle_wait(void)
+/* No native frame on the session stack can access its pointers during
+   a blocking wait. Do not change the nesting depth. Restore the pause
+   before returning to any event, interrupt handler or R code. */
+static void start_wait_locked(void)
 {
-    pthread_mutex_lock(&pool_mutex);
+    session_waiting = 1;
+    if (pause_depth) resume_readers_locked();
+}
+
+static void finish_wait_locked(void)
+{
+    if (pause_depth) pause_readers_locked(LIVE_PAUSE_NATIVE);
     end_binding_reads();
-    pthread_mutex_unlock(&pool_mutex);
 }
 
 /* Only the session changes these guards. No R code may run between
@@ -704,26 +712,27 @@ attribute_hidden void R_thread_select_wait(int entering)
     if (!R_live_jobs || R_thread_native_parent || R_live_writer ||
         pause_depth || pool_pid != getpid()) return;
     if (entering) session_waiting = 1;
-    else finish_idle_wait();
+    else {
+        pthread_mutex_lock(&pool_mutex);
+        end_binding_reads();
+        pthread_mutex_unlock(&pool_mutex);
+    }
 }
 
-/* Called by a cooperating event loop on the session thread. The host
-   must hold no writable R pointers and must return normally without
-   calling R. Only the outer native frame can make that guarantee. */
+/* A cooperating host promises that block will return normally without
+   calling R or touching R data, including pointers held by its caller. */
 attribute_hidden int R_thread_host_wait(void (*block)(void *), void *data)
 {
-    if (!R_thread_native_parent) return 0;
+    if (!R_thread_native_parent || R_live_writer) return 0;
     if (pause_depth) {
-        if (pause_depth != 1 || R_thread_native_parent->previous || R_live_writer)
-            return 0;
-        /* Let the workers read bindings from the moment they resume.
-           Restore the pause and mark their borrowed values before the
-           host can use any writable R pointer again. */
-        session_waiting = 1;
-        R_live_resume();
+        if (pause_depth != 1 || pause_reason != LIVE_PAUSE_NATIVE) return 0;
+        pthread_mutex_lock(&pool_mutex);
+        start_wait_locked();
+        pthread_mutex_unlock(&pool_mutex);
         block(data);
-        R_live_pause(LIVE_PAUSE_NATIVE);
-        finish_idle_wait();
+        pthread_mutex_lock(&pool_mutex);
+        finish_wait_locked();
+        pthread_mutex_unlock(&pool_mutex);
     }
     else block(data);
     return 1;
@@ -1190,12 +1199,7 @@ static void wait_for_progress(int runners)
     }
     if (!requests && !publication_pending) {
         waiting_runners = runners;
-        session_waiting = 1;
-        /* A native caller can still hold a writable pointer. Its stack
-           cannot touch that pointer inside the condition wait. Park
-           readers again before any event, interrupt or R code can run. */
-        int native = pause_depth == 1 && pause_reason == LIVE_PAUSE_NATIVE;
-        if (native) resume_readers_locked();
+        start_wait_locked();
         do {
             condition_wait(&main_wake);
             /* An idle interrupt poll need not interrupt a read. Hand
@@ -1203,8 +1207,7 @@ static void wait_for_progress(int runners)
         } while (waiting_runners && !R_interrupts_pending && !ptr_R_ProcessEvents &&
                  !R_thread_has_polled_events() && cpuLimit <= 0 && elapsedLimit <= 0);
         waiting_runners = 0;
-        if (native) pause_readers_locked(LIVE_PAUSE_NATIVE);
-        end_binding_reads();
+        finish_wait_locked();
     }
     pthread_mutex_unlock(&pool_mutex);
     R_CheckUserInterrupt();

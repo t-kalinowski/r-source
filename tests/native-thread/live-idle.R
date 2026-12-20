@@ -92,14 +92,20 @@ check_host <- function(fn, ...) {
 }
 stopifnot(check_host(lexical) - check_host(supplied, weight) == 4096L)
 
-# No native caller may give up an outer scope's writable pointers.
+# A package or kernel may wrap the loop itself in a native callback.
+# The blocked stack cannot use a pointer in that enclosing frame.
 job <- NULL
-problem <- tryCatch(native_callback(function() {
-    native_idle(fd, function() job <<- background(read))
-}), error = identity)
-stopifnot(inherits(problem, "error"),
-          grepl("enclosing native scope", conditionMessage(problem), fixed = TRUE),
-          identical(wait(job), 42L))
+later <- native_callback(function() {
+    native_idle(fd, function() job <<- background(read), function() {
+        thread_poll()
+        resolved(job)
+    })
+    stopifnot(identical(wait(job), 42L))
+    f <- background(read)
+    stopifnot(thread_status(f) == "queued")
+    f
+})
+stopifnot(identical(wait(later), 42L))
 
 # The host holds neither producer handle. The reader and parent
 # occupy both slots, so the sibling must wait for publication.
@@ -143,4 +149,4 @@ for (fn in list(select, compiler::cmpfun(select))) {
               identical(events$poll(), list("child")),
               identical(wait(chain), list(index = 2, value = payload)))
 }
-cat("Idle host wait releases readers only in the outer native scope\n")
+cat("Idle host waits restore nested native pauses\n")
