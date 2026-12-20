@@ -119,4 +119,22 @@ for (job in jobs) {
     info <- thread_info(job)
     stopifnot(info[["collections"]] > 0, info[["collection_seconds"]] > 0)
 }
+# Carry values across later jobs on the same worker. Fill every small
+# vector size class, leaving only a few objects reachable at handoff.
+options(threads = 1L)
+out <- new.env()
+make <- function(i) {
+    for (j in 1:500) {
+        value <- list(rep(i, 1), rep(i, 2), rep(i, 4), rep(i, 8), rep(i, 16))
+        if (j == 10L) out[[as.character(i)]] <- value
+    }
+    value
+}
+saved <- lapply(1:12, function(i) wait(background(make, as.double(i))))
+invisible(gc())
+for (i in 1:12) {
+    expected <- lapply(c(1, 2, 4, 8, 16), rep, x = as.double(i))
+    stopifnot(identical(saved[[i]], expected),
+              identical(out[[as.character(i)]], expected))
+}
 cat("Shared identity, private mutation, local GC and result lifetime passed\n")

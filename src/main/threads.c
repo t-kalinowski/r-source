@@ -825,6 +825,7 @@ static void *worker_main(void *data)
         pthread_mutex_lock(&pool_mutex);
     }
     pthread_mutex_unlock(&pool_mutex);
+    R_live_release_pages(&worker->stacks->reserve);
     free(worker->stacks);
     return NULL;
 }
@@ -856,6 +857,7 @@ static void grow_pool(int count)
             break;
         }
         worker->stacks->start = 0;
+        worker->stacks->reserve = (RLivePages) {0};
         status = pthread_cond_init(&worker->wake, NULL);
         if (!status) {
             status = pthread_create(&worker->thread, &attr, worker_main, worker);

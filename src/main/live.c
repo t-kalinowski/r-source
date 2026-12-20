@@ -534,7 +534,8 @@ attribute_hidden int R_live_execute(RLiveJob *job, RLiveStacks *stacks)
         .bind.defaultSize = MAXELTSIZE, .paste.defaultSize = MAXELTSIZE,
         .character.defaultSize = MAXELTSIZE
     };
-    RLiveContext ctx = { .printing = &printing, .decimal = job->outdec,
+    RLiveContext ctx = { .reserve = &stacks->reserve,
+                         .printing = &printing, .decimal = job->outdec,
                          .buffers = &buffers };
     RLiveInterpreter interpreter = { .job = job, .context = &ctx };
     job->interpreter = R_live = &interpreter;

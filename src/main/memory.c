@@ -1077,6 +1077,29 @@ static void GetNewPage(int node_class)
 #ifdef R_LIVE_HEAP
     if (R_live) {
         live_reserve(R_live->heap, page_count);
+        RLivePages *reserve = R_live->context->reserve;
+        page = reserve->pages[node_class];
+        if (page) {
+            /* ReleasePage linked the empty slots in address order.
+               Splice only this page into the new job's free list. */
+            reserve->pages[node_class] = page->next;
+            --reserve->count;
+            RHeapClass *c = &R_GenHeap[node_class];
+            page->next = c->pages;
+            c->pages = page;
+            c->PageCount++;
+            c->AllocCount += page_count;
+            data = PAGE_DATA(page);
+            SEXP first = (SEXP) data;
+            SEXP last = (SEXP) (data + (page_count - 1) * node_size);
+            SEXP prev = PREV_NODE(c->New);
+            SET_NEXT_NODE(prev, first);
+            SET_PREV_NODE(first, prev);
+            SET_NEXT_NODE(last, c->New);
+            SET_PREV_NODE(c->New, last);
+            c->Free = first;
+            return;
+        }
         page = aligned_alloc(LIVE_PAGE_SIZE, LIVE_PAGE_SIZE);
         if (!page) R_live_fail("cannot allocate worker page");
         *live_page_retained(page) = 0;
@@ -1127,6 +1150,29 @@ static void ReleasePage(PAGE_HEADER *page, int node_class)
     page_count = (R_PAGE_SIZE - sizeof(PAGE_HEADER)) / node_size;
     data = PAGE_DATA(page);
 
+#ifdef R_LIVE_HEAP
+    /* A final worker sweep releases only pages with no published or
+       surviving nodes. Link their slots once, while removing them from
+       the old list. Allocation overwrites each slot before use. */
+    if (R_live && R_live->context->reserve->count < 1024 * 1024 / LIVE_PAGE_SIZE) {
+        RLivePages *reserve = R_live->context->reserve;
+        SEXP prev = NULL;
+        for (i = 0; i < page_count; i++, data += node_size) {
+            s = (SEXP) data;
+            UNSNAP_NODE(s);
+            if (prev) SET_NEXT_NODE(prev, s);
+            SET_PREV_NODE(s, prev);
+            prev = s;
+        }
+        SET_NEXT_NODE(prev, NULL);
+        R_GenHeap[node_class].AllocCount -= page_count;
+        R_GenHeap[node_class].PageCount--;
+        page->next = reserve->pages[node_class];
+        reserve->pages[node_class] = page;
+        reserve->count++;
+        return;
+    }
+#endif
     for (i = 0; i < page_count; i++, data += node_size) {
 	s = (SEXP) data;
 	UNSNAP_NODE(s);
@@ -1135,6 +1181,20 @@ static void ReleasePage(PAGE_HEADER *page, int node_class)
     R_GenHeap[node_class].PageCount--;
     free(page);
 }
+
+#ifdef R_LIVE_OWNER
+attribute_hidden void R_live_release_pages(RLivePages *reserve)
+{
+    for (int i = 0; i < NUM_SMALL_NODE_CLASSES; i++) {
+        PAGE_HEADER *page = reserve->pages[i];
+        while (page) {
+            PAGE_HEADER *next = page->next;
+            free(page);
+            page = next;
+        }
+    }
+}
+#endif
 
 static void TryToReleasePages(void)
 {

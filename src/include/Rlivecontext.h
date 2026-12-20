@@ -89,7 +89,15 @@ struct RLiveJob {
     int pending;
 };
 
+/* Only wholly unused pages. Bound idle storage to 1 MiB per worker. */
+typedef struct {
+    union PAGE_HEADER *pages[8]; /* indexed by the three-bit node class */
+    size_t count;
+} RLivePages;
+attribute_hidden void R_live_release_pages(RLivePages *);
+
 struct RLiveContext {
+    RLivePages *reserve;
     struct RCNTXT *global, *toplevel, *session, *exit;
     struct RPRSTACK *pending;
     R_bcstack_t *bcbase, *bctop, *bcend, *bcprotect, *bccommitted;
@@ -219,6 +227,7 @@ attribute_hidden SEXP R_live_future_value(RLiveJob *);
 #define RT_ERROR_SIZE 4096
 typedef struct {
     uintptr_t start, limit;
+    RLivePages reserve;
     char error[RT_ERROR_SIZE];
     SEXP protect[R_PPSSIZE];
     R_bcstack_t bytecode[R_BCNODESTACKSIZE];

@@ -266,7 +266,9 @@ the separate allocations for large vectors, including their headers.
 For a finished call, \code{peak_heap_bytes} measures the maximum
 private heap size in the same units, including temporary objects. It
 excludes stacks, collector metadata and native library allocations.
-Borrowed objects contribute zero bytes.
+Each worker can keep up to 1 MiB of empty pages for reuse. These pages
+count toward a job's private heap only when it uses them. Borrowed
+objects contribute zero bytes.
 }
 \examples{
 \dontrun{
