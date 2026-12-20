@@ -15,6 +15,7 @@ typedef struct {
     RLiveContext *context;
     RLiveHeap *heap;
     RLiveJob *job;
+    struct RLiveRNG *rng; /* active only after set.seed() in this invocation */
     jmp_buf escape;
 } RLiveInterpreter;
 

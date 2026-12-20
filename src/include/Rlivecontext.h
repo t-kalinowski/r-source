@@ -123,7 +123,7 @@ struct RLiveContext {
     struct R_PrintData *printing;
     struct RLiveEncoder *encoder;
     struct RLiveBuffers *buffers;
-    struct RLiveRNG *rng;
+    struct RLiveRNG *rng_storage;
     struct RLiveResource *resources;
     char *decimal;
     int browse;

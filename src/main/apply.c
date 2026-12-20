@@ -110,7 +110,7 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 	tmp = R_forceAndCall(R_fcall, 1, rho);
 #ifdef R_LIVE_HEAP
 	/* An ordinary lapply inside FUN keeps drawing from the same stream. */
-	if (map) R_thread_reset_rng();
+	if (map) R_live->rng = NULL;
 #endif
 	if (MAYBE_REFERENCED(tmp)) tmp = lazy_duplicate(tmp);
 	SET_VECTOR_ELT(ans, i, tmp);

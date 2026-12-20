@@ -59,14 +59,6 @@ static RNGtype RNG_kind = RNG_DEFAULT;
 //extern double BM_norm_keep; /* ../nmath/snorm.c */
 static Sampletype Sample_kind = REJECTION;
 
-#ifdef R_LIVE_HEAP
-attribute_hidden void R_thread_reset_rng(void)
-{
-    free(R_live->context->rng);
-    R_live->context->rng = NULL;
-}
-#endif
-
 /* typedef unsigned int Int32; in Random.h */
 
 /* .Random.seed == (RNGkind, i_seed[0],i_seed[1],..,i_seed[n_seed-1])
@@ -102,8 +94,8 @@ attribute_hidden RRandomCache *R_random_cache(void)
     static RRandomCache cache = R_RANDOM_CACHE_INIT;
 #ifdef R_LIVE_OWNER
     if (R_live) {
-	if (!R_live->context->rng) GetRNGstate();
-	return &R_live->context->rng->params;
+	if (!R_live->rng) GetRNGstate();
+	return &R_live->rng->params;
     }
 #endif
     return &cache;
@@ -112,13 +104,13 @@ attribute_hidden RRandomCache *R_random_cache(void)
 
 #ifdef R_LIVE_HEAP
 #define RNG_JOB true
-#define STREAM_SEEDED (R_live->context->rng != NULL)
-#define STREAM_KIND (R_live->context->rng ? R_live->context->rng->kind : RNG_DEFAULT)
-#define STREAM_STATE(kind) (R_live->context->rng->state)
+#define STREAM_SEEDED (R_live->rng != NULL)
+#define STREAM_KIND (R_live->rng ? R_live->rng->kind : RNG_DEFAULT)
+#define STREAM_STATE(kind) (R_live->rng->state)
 #else
 #ifdef R_LIVE_OWNER
 #define RNG_JOB (R_live != NULL)
-#define STREAM_SEEDED (R_live->context->rng != NULL)
+#define STREAM_SEEDED (R_live->rng != NULL)
 #else
 #define RNG_JOB false
 #define STREAM_SEEDED false
@@ -267,7 +259,7 @@ double unif_rand(void)
        same job stream here and in worker calls such as sample.int().
        do_setseed admits only these two generators on a worker. */
     if (RNG_JOB) {
-	struct RLiveRNG *rng = R_live->context->rng;
+	struct RLiveRNG *rng = R_live->rng;
 	if (!rng) GetRNGstate(); /* signals the missing seed */
 	if (rng->kind == LECUYER_CMRG) return CMRG_genrand(rng->state);
 	mt = rng->state;
@@ -713,12 +705,18 @@ attribute_hidden SEXP do_setseed (SEXP call, SEXP op, SEXP args, SEXP env)
 	if ((kind != MERSENNE_TWISTER && kind != LECUYER_CMRG) ||
 	    !isNull(nkind) || !isNull(sampkind))
 	    error("background set.seed() supports Mersenne-Twister and L'Ecuyer-CMRG with default normal and sample kinds");
-	if (!R_live->context->rng) {
-	    R_live->context->rng = malloc(sizeof(struct RLiveRNG));
-	    if (!R_live->context->rng) R_live_fail("cannot allocate random stream");
-	    R_live->context->rng->params = (RRandomCache) R_RANDOM_CACHE_INIT;
+	if (!R_live->rng) {
+	    /* Each map input starts unseeded. Reuse only the allocation,
+	       initializing the stream and distribution parameters anew. */
+	    RLiveContext *ctx = R_live->context;
+	    if (!ctx->rng_storage) {
+		ctx->rng_storage = malloc(sizeof(struct RLiveRNG));
+		if (!ctx->rng_storage) R_live_fail("cannot allocate random stream");
+	    }
+	    R_live->rng = ctx->rng_storage;
+	    R_live->rng->params = (RRandomCache) R_RANDOM_CACHE_INIT;
 	}
-	R_live->context->rng->kind = (RNGtype)kind;
+	R_live->rng->kind = (RNGtype)kind;
 	RNG_Init((RNGtype)kind, (Int32)seed);
 	return R_NilValue;
     }
