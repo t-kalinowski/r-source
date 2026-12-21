@@ -3882,7 +3882,7 @@ static int BuiltinSize(int all, int intern)
     SEXP s;
     int j;
     for (j = 0; j < HSIZE; j++) {
-	for (s = R_SymbolTable[j]; s != R_NilValue; s = CDR(s)) {
+	for (s = R_intern_head(&R_SymbolTable[j]); s != R_NilValue; s = CDR(s)) {
 	    if (intern) {
 		if (INTERNAL(CAR(s)) != R_NilValue)
 		    count++;
@@ -3903,7 +3903,7 @@ BuiltinNames(int all, int intern, SEXP names, int *indx)
     SEXP s;
     int j;
     for (j = 0; j < HSIZE; j++) {
-	for (s = R_SymbolTable[j]; s != R_NilValue; s = CDR(s)) {
+	for (s = R_intern_head(&R_SymbolTable[j]); s != R_NilValue; s = CDR(s)) {
 	    if (intern) {
 		if (INTERNAL(CAR(s)) != R_NilValue)
 		    SET_STRING_ELT(names, (*indx)++, PRINTNAME(CAR(s)));
@@ -3923,7 +3923,7 @@ BuiltinValues(int all, int intern, SEXP values, int *indx)
     SEXP s, vl;
     int j;
     for (j = 0; j < HSIZE; j++) {
-	for (s = R_SymbolTable[j]; s != R_NilValue; s = CDR(s)) {
+	for (s = R_intern_head(&R_SymbolTable[j]); s != R_NilValue; s = CDR(s)) {
 	    if (intern) {
 		if (INTERNAL(CAR(s)) != R_NilValue) {
 		    vl = SYMVALUE(CAR(s));
@@ -5563,7 +5563,11 @@ static SEXP internChar(const char *name, int len, cetype_t enc, bool create)
 
     /* Search for a cached value */
     cval = R_NilValue;
+#ifdef R_LIVE_OWNER
+    chain = R_intern_head(&((SEXP *) STDVEC_DATAPTR(R_StringHash))[hashcode]);
+#else
     chain = VECTOR_ELT(R_StringHash, hashcode);
+#endif
     for (; !ISNULL(chain) ; chain = CXTAIL(chain)) {
 	SEXP val = CXHEAD(chain);
 	if (TYPEOF(val) != CHARSXP) break; /* sanity check */
@@ -5601,7 +5605,11 @@ static SEXP internChar(const char *name, int len, cetype_t enc, bool create)
 	    SET_HASHPRI(R_StringHash, HASHPRI(R_StringHash) + 1);
 	/* this is a destructive modification */
 	chain = SET_CXTAIL(cval, chain);
-	R_TABLE_UPDATE(SET_VECTOR_ELT(R_StringHash, hashcode, chain));
+#ifdef R_LIVE_OWNER
+	R_live_publish_string(hashcode, chain);
+#else
+	SET_VECTOR_ELT(R_StringHash, hashcode, chain);
+#endif
 
 	/* resize the hash table if necessary with the new entry still
 	   protected.

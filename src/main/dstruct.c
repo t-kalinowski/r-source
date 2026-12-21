@@ -173,7 +173,13 @@ attribute_hidden SEXP mkSYMSXP(SEXP name, SEXP value)
     i = isDDName(name);
     c = allocSExp(SYMSXP);
     SET_PRINTNAME(c, name);
+#ifdef R_LIVE_OWNER
+    /* This symbol is new and not yet in its bucket. */
+    SYMVALUE(c) = value;
+    INCREMENT_REFCNT(value);
+#else
     SET_SYMVALUE(c, value);
+#endif
     SET_DDVAL(c, i);
     UNPROTECT(2);
     return c;

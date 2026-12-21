@@ -1848,6 +1848,28 @@ extern0 int R_PCRE_limit_recursion;
 # include <Rlivecontext.h>
 #endif
 
+/* The session prepends completed entries to the symbol and string
+   buckets. Old links stay valid until a resize or collection excludes
+   readers. Use atomic operations on the existing SEXP slots so the
+   collector still sees ordinary vectors and symbol chains. */
+static R_INLINE SEXP R_intern_head(SEXP *slot)
+{
+#ifdef R_LIVE_OWNER
+    return __atomic_load_n(slot, __ATOMIC_ACQUIRE);
+#else
+    return *slot;
+#endif
+}
+
+static R_INLINE void R_publish_intern(SEXP *slot, SEXP head)
+{
+#ifdef R_LIVE_OWNER
+    __atomic_store_n(slot, head, __ATOMIC_RELEASE);
+#else
+    *slot = head;
+#endif
+}
+
 #ifdef Unix
 attribute_hidden const char *R_ExpandFileName_unix(const char *, char *);
 #endif

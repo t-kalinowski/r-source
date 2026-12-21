@@ -88,6 +88,7 @@ attribute_hidden bool R_live_permanent_primitive(SEXP);
 attribute_hidden SEXP R_live_search_binding(RLiveJob *, SEXP, SEXP, RLiveLookup, RLiveJob **);
 attribute_hidden int R_live_try_read(RLiveJob *, RLiveJob **);
 attribute_hidden SEXP R_live_find_symbol(const char *);
+attribute_hidden void R_live_publish_string(unsigned int, SEXP);
 attribute_hidden SEXP R_live_find_tr_symbol(SEXP);
 attribute_hidden SEXP R_live_option(SEXP);
 attribute_hidden void R_live_share(RLiveJob *);

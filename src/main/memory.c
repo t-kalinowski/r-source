@@ -5093,6 +5093,18 @@ void (SET_STRING_ELT)(SEXP x, R_xlen_t i, SEXP v) {
     }
 }
 
+#ifdef R_LIVE_OWNER
+/* SET_VECTOR_ELT's write barrier must precede publication of the new
+   chain. Only the session changes the head or the generation lists. */
+attribute_hidden void R_live_publish_string(unsigned int i, SEXP head)
+{
+    SEXP *slot = &VECTOR_ELT_0(R_StringHash, i);
+    FIX_REFCNT(R_StringHash, *slot, head);
+    CHECK_OLD_TO_NEW(R_StringHash, head);
+    R_publish_intern(slot, head);
+}
+#endif
+
 SEXP (SET_VECTOR_ELT)(SEXP x, R_xlen_t i, SEXP v) {
 #ifdef R_LIVE_OWNER
     if (R_live) return R_live_api.set_element(x, i, v);

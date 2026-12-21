@@ -21,6 +21,49 @@ stopifnot(is.character(bad_path()),
 
 key <- paste0("shared_character_", Sys.getpid())
 labels <- paste0(key, "_label_", seq_len(512L))
+
+# Appending a symbol cannot invalidate another reader's bucket chain.
+# Use pre-existing strings so this comparison cannot resize the string table.
+install_cost <- compiler::cmpfun(function(keys) {
+    force(keys)
+    before <- thread_info()$table_updates
+    invisible(lapply(keys, as.symbol))
+    thread_info()$table_updates - before
+})
+unseen <- paste0(key, "_symbol_", seq_len(128L))
+string_cost <- compiler::cmpfun(function(prefix) {
+    force(prefix)
+    before <- thread_info()$table_updates
+    keys <- paste0(prefix, seq_len(128L))
+    list(thread_info()$table_updates - before, keys)
+})
+invisible(install_cost("x"))
+invisible(string_cost("warm"))
+invisible(gc())
+spin <- background(repeat {})
+while (thread_status(spin) == "queued") {}
+first <- install_cost(unseen)
+again <- install_cost(unseen)
+stopifnot(identical(first, again))
+fresh <- string_cost(key)
+reused <- string_cost(key)
+# One resize is possible. New entries alone never exclude readers.
+stopifnot(identical(fresh[[2L]], reused[[2L]]), fresh[[1L]] <= reused[[1L]] + 1)
+
+# Strings are weak entries. Keep the original spellings alive and
+# repeatedly reconstruct them and their symbols while the caller runs.
+spell <- function(prefix, n) {
+    keys <- paste0(prefix, "_symbol_", seq_len(n))
+    list(keys, lapply(keys, as.symbol))
+}
+expected <- spell(key, length(unseen))
+invisible(wait(background(spell, key, length(unseen))))
+job <- background(spell, key, length(unseen))
+while (!resolved(job)) thread_poll()
+stopifnot(identical(wait(job), expected), thread_info(job)[["session_requests"]] == 0,
+          cancel(spin),
+          inherits(tryCatch(wait(spin), error = identity), "thread_cancelled"))
+
 compare <- function(x) {
     matches <- x == "different"
     while (active) matches <- x == "different"

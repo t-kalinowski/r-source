@@ -1322,7 +1322,7 @@ attribute_hidden void InitNames(void)
 
 static SEXP findSymbol(const char *name, int i)
 {
-    for (SEXP p = R_SymbolTable[i]; p != R_NilValue; p = CDR(p))
+    for (SEXP p = R_intern_head(&R_SymbolTable[i]); p != R_NilValue; p = CDR(p))
 	if (strcmp(name, CHAR(PRINTNAME(CAR(p)))) == 0) return CAR(p);
     return R_NilValue;
 }
@@ -1362,7 +1362,7 @@ SEXP install(const char *name)
     R_cacheSymbolHash(PRINTNAME(sym), hashcode);
 
     SEXP cell = CONS(sym, R_SymbolTable[i]);
-    R_TABLE_UPDATE(R_SymbolTable[i] = cell);
+    R_publish_intern(&R_SymbolTable[i], cell);
     return (sym);
 }
 
@@ -1402,7 +1402,7 @@ SEXP installNoTrChar(SEXP charSXP)
     }
 
     SEXP cell = CONS(sym, R_SymbolTable[i]);
-    R_TABLE_UPDATE(R_SymbolTable[i] = cell);
+    R_publish_intern(&R_SymbolTable[i], cell);
     return (sym);
 }
 
