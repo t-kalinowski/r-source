@@ -1346,10 +1346,6 @@ SEXP dimgets(SEXP vec, SEXP val)
 
 SEXP R_getAttributes(SEXP x)
 {
-#ifdef R_LIVE_HEAP
-    if (live_reference(x) && R_LIVE_FOREIGN(x))
-        return R_live_lookup(x, R_NilValue, LIVE_ATTRIBUTES);
-#endif
     if (TYPEOF(x) == ENVSXP)
 	R_CheckStack(); /* in case attributes might lead to a cycle */
 

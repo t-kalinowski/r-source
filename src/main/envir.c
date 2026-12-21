@@ -1226,6 +1226,7 @@ attribute_hidden SEXP R_live_search_binding(RLiveJob *job, SEXP from, SEXP symbo
 }
 
 static int frame_size(SEXP env, int all);
+static void frame_names(SEXP, int, SEXP);
 
 /* These queries inspect a location without invoking its binding. Even
    an unbound base symbol has a slot for the two binding flags. */
@@ -1290,11 +1291,39 @@ attribute_hidden int R_live_try_read(RLiveJob *job, RLiveJob **unmarked)
         if (database_frame(env)) return 0;
         value = binding_flag(env, job->symbol, job->mode);
         break;
-    case LIVE_FRAME_SIZE:
-        if (database_frame(env)) return 0;
-        job->length = frame_size(env, 1);
-        value = R_NilValue;
-        break;
+    case LIVE_FRAME_SIZE: case LIVE_FRAME_NAMES: {
+        if (database_frame(env)) {
+            job->failure = "cannot enumerate a user database";
+            return 1;
+        }
+        int all = job->mode == LIVE_FRAME_SIZE || job->symbol == R_TrueValue;
+        job->length = frame_size(env, all);
+        job->value = R_NilValue;
+        if (job->mode == LIVE_FRAME_NAMES) {
+            /* Only the worker allocates. The print names remain rooted
+               by their symbols. No binding getter is invoked. */
+            job->value = R_live_api.allocate(STRSXP, job->length);
+            frame_names(env, all, job->value);
+        }
+        R_live_count_lookup(job);
+        return 1;
+    }
+    case LIVE_ATTRIBUTE_CELLS: {
+        /* Keep a stable list for raw traversals, lending the values
+           individually so a later replacement can drop the old cells. */
+        SEXP a = ATTRIB(env);
+        job->value = R_live_api.allocate(LISTSXP, length(a));
+        for (SEXP dst = job->value; a != R_NilValue; a = CDR(a), dst = CDR(dst)) {
+            if (!record_root(job, CAR0(a), unmarked)) {
+                job->failure = "cannot record a shared attribute";
+                return 1;
+            }
+            SET_TAG(dst, TAG(a));
+            SETCAR(dst, CAR0(a));
+        }
+        R_live_count_lookup(job);
+        return 1;
+    }
     case LIVE_ATTRIBUTE:
         value = R_NilValue;
         for (SEXP a = ATTRIB(env); a != R_NilValue; a = CDR(a))
@@ -1416,7 +1445,7 @@ attribute_hidden void R_live_resolve(void *data)
     }
 #ifdef USE_ICU
     if (job->mode == LIVE_COLLATION) {
-        R_live_collation(job);
+        R_live_collation(job, true);
         job->value = R_TrueValue;
         return;
     }
@@ -1494,17 +1523,6 @@ attribute_hidden void R_live_resolve(void *data)
         }
         value = binding_flag(job->env, symbol, job->mode);
     }
-    else if (job->mode == LIVE_FRAME_SIZE || job->mode == LIVE_FRAME_NAMES) {
-        if (IS_USER_DATABASE(job->env)) {
-            job->failure = "cannot enumerate a user database";
-            return;
-        }
-        if (job->mode == LIVE_FRAME_SIZE) {
-            job->length = frame_size(job->env, 1);
-            value = R_NilValue;
-        }
-        else value = R_lsInternal3(job->env, symbol == R_TrueValue, FALSE);
-    }
     else if (job->mode == LIVE_FRAME_VALUES || job->mode == LIVE_MGET) {
         value = live_frame_values(job);
         if (job->failure) return;
@@ -1512,8 +1530,6 @@ attribute_hidden void R_live_resolve(void *data)
     else if (job->mode == LIVE_S4)
         value = IS_S4_OBJECT(job->env) ? R_TrueValue : R_FalseValue;
     else if (job->mode == LIVE_PARENT) value = ENCLOS(job->env);
-    else if (job->mode == LIVE_ATTRIBUTES) value = R_getAttributes(job->env);
-    else if (job->mode == LIVE_ATTRIBUTE_CELLS) value = shallow_duplicate(ATTRIB(job->env));
     else if (job->mode == LIVE_ATTRIBUTE) value = getAttrib(job->env, symbol);
     else if (job->mode == LIVE_PROMISE) {
         if (!PROMISE_IS_EVALUATED(job->env)) {
@@ -3976,6 +3992,17 @@ static int frame_size(SEXP env, int all)
     return FrameSize(FRAME(env), all);
 }
 
+static void frame_names(SEXP env, int all, SEXP names)
+{
+    int k = 0;
+    if (env == R_BaseEnv || env == R_BaseNamespace)
+        BuiltinNames(all, 0, names, &k);
+    else if (HASHTAB(env) != R_NilValue)
+        HashTableNames(HASHTAB(env), all, names, &k);
+    else
+        FrameNames(FRAME(env), all, names, &k);
+}
+
 /* takes an environment, a boolean indicating whether to get all
    names and a boolean if sorted is desired */
 // In Rinternals.h
@@ -3985,14 +4012,10 @@ SEXP R_lsInternal3(SEXP env, Rboolean all, Rboolean sorted)
     if (R_LIVE_FOREIGN(env)) {
         if (TYPEOF(env) != ENVSXP)
             R_live_fail("unsupported shared frame enumeration");
-        SEXP names = R_live_lookup(env, all ? R_TrueValue : R_FalseValue,
-                                   LIVE_FRAME_NAMES);
-        if (!sorted) return names;
-        /* The session's order also pairs names with environment values. */
-        PROTECT(names);
-        SEXP ans = PROTECT(duplicate(names));
-        sortVector(ans, FALSE);
-        UNPROTECT(2);
+        SEXP ans = PROTECT(R_live_lookup(env, all ? R_TrueValue : R_FalseValue,
+                                         LIVE_FRAME_NAMES));
+        if (sorted) sortVector(ans, FALSE);
+        UNPROTECT(1);
         return ans;
     }
 #endif
@@ -4009,15 +4032,7 @@ SEXP R_lsInternal3(SEXP env, Rboolean all, Rboolean sorted)
 
     /* Step 2 : Allocate and Fill the Result */
     SEXP ans = PROTECT(allocVector(STRSXP, k));
-    k = 0;
-    if (env == R_BaseEnv || env == R_BaseNamespace)
-	BuiltinNames(all, 0, ans, &k);
-    else if (isEnvironment(env)) {
-	if (HASHTAB(env) != R_NilValue)
-	    HashTableNames(HASHTAB(env), all, ans, &k);
-	else
-	    FrameNames(FRAME(env), all, ans, &k);
-    }
+    frame_names(env, all, ans);
 
     if(sorted) sortVector(ans, FALSE);
     UNPROTECT(1);

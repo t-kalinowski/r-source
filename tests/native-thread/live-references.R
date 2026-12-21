@@ -31,4 +31,27 @@ stopifnot(wait(job) > 0L, !called)
 read_frame <- function(x) list(length(x), names(x), ls(x), attributes(x))
 attr(e, "version") <- 1L
 stopifnot(identical(wait(background(read_frame, e)), read_frame(e)), !called)
+
+# The caller can keep running during name enumeration, sorting, partial
+# attribute matching and reading the complete list of attributes.
+metadata <- function(x) {
+    list(names(x), ls(x), ls(x, all.names = TRUE, sorted = FALSE),
+         attr(x, "vers"), attr(x, "vers", exact = TRUE), attributes(x))
+}
+for (hash in c(FALSE, TRUE)) {
+    frame <- new.env(hash = hash, parent = emptyenv())
+    frame$z <- 1L
+    frame$.internal <- 2L
+    makeActiveBinding("trigger", function() called <<- TRUE, frame)
+    attr(frame, "version") <- list(ref = e, data = 1:3)
+    attr(frame, "source") <- "test"
+    for (fn in list(metadata, compiler::cmpfun(metadata))) {
+        expected <- fn(frame)
+        stopifnot(identical(wait(background(fn, frame)), expected))
+        job <- background(fn, frame)
+        while (!resolved(job)) thread_poll()
+        stopifnot(identical(wait(job), expected), !called,
+                  thread_info(job)[["session_requests"]] == 0)
+    }
+}
 cat("Reference object headers, frame growth and enumeration passed\n")

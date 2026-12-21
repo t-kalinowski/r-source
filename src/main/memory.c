@@ -2912,6 +2912,22 @@ attribute_hidden void InitMemory(void)
    allocates off the heap as RAWSXP/REALSXP and maintains the stack of
    allocations through the ATTRIB pointer.  The stack pointer R_VStack
    is traced by the collector. */
+#ifdef R_LIVE_HEAP
+/* A caller traversing ATTRIB(x) normally keeps the list alive by
+   protecting x. For mutable references we made private cells instead.
+   Keep those cells on the worker's R_alloc stack for the same call. */
+attribute_hidden SEXP R_live_attribute_cells(SEXP x)
+{
+    SEXP cells = R_live_lookup(x, R_NilValue, LIVE_ATTRIBUTE_CELLS);
+    if (cells != R_NilValue) {
+        SEXP hold = CONS_NR(cells, R_NilValue);
+        ATTRIB(hold) = R_VStack;
+        R_VStack = hold;
+    }
+    return cells;
+}
+#endif
+
 void *vmaxget(void)
 {
 #ifdef R_LIVE_OWNER

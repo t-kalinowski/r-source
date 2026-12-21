@@ -37,7 +37,7 @@ typedef enum {
     LIVE_INSTALL, LIVE_STRING, LIVE_RESOLVED, LIVE_STATUS, LIVE_WAIT,
     LIVE_STORAGE, LIVE_MISSING, LIVE_PARENT, LIVE_ATTRIBUTE, LIVE_NATIVE,
     LIVE_FRAME_SIZE, LIVE_FRAME_NAMES, LIVE_FRAME_VALUES, LIVE_MGET,
-    LIVE_ATTRIBUTES, LIVE_S4, LIVE_EXISTS,
+    LIVE_S4, LIVE_EXISTS,
     LIVE_SUBSTITUTE, LIVE_ENV_LOCKED, LIVE_BINDING_LOCKED, LIVE_BINDING_ACTIVE,
     LIVE_OPTION, LIVE_ATTRIBUTE_CELLS, LIVE_SAME_POINTER, LIVE_COLLATION,
     LIVE_COMPARE_LANGUAGE, LIVE_DEPARSE_OP, LIVE_CHECK_COLON, LIVE_LAPACK,
@@ -83,7 +83,7 @@ attribute_hidden int R_live_dll_busy(DllInfo *);
 attribute_hidden void R_live_authorize_call(RLiveJob *);
 attribute_hidden void R_live_retain_dll(RLiveJob *, DllInfo *);
 attribute_hidden void R_live_lapack(RLiveJob *);
-attribute_hidden void R_live_collation(RLiveJob *);
+attribute_hidden void R_live_collation(RLiveJob *, bool);
 attribute_hidden bool R_live_permanent_primitive(SEXP);
 attribute_hidden SEXP R_live_search_binding(RLiveJob *, SEXP, SEXP, RLiveLookup, RLiveJob **);
 attribute_hidden int R_live_try_read(RLiveJob *, RLiveJob **);
@@ -337,10 +337,11 @@ static R_INLINE int live_s4(SEXP x)
    need stable cells just as exact reads need a stable value. The
    allocator itself uses the field as an lvalue on its own nodes. */
 #ifndef COMPILING_MEMORY_C
+attribute_hidden SEXP R_live_attribute_cells(SEXP);
 static R_INLINE SEXP live_attrib(SEXP x)
 {
     if (live_reference(x) && R_LIVE_FOREIGN(x))
-        return R_live_lookup(x, R_NilValue, LIVE_ATTRIBUTE_CELLS);
+        return R_live_attribute_cells(x);
     return ATTRIB(x);
 }
 #undef ATTRIB

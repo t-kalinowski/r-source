@@ -2712,9 +2712,9 @@ static void init_collation(void)
 }
 
 #ifdef R_LIVE_OWNER
-attribute_hidden void R_live_collation(RLiveJob *job)
+attribute_hidden void R_live_collation(RLiveJob *job, bool initialize)
 {
-    init_collation();
+    if (initialize) init_collation();
     job->collator = collator;
     job->collation = collationLocaleSet;
 }

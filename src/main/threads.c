@@ -1196,6 +1196,10 @@ static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, RTMap *map)
     job->partial_attr = R_warn_partial_match_attr;
     job->matprod = R_Matprod;
     job->pcre_limit = R_PCRE_limit_recursion;
+#ifdef USE_ICU
+    /* A configured collator is immutable for the lifetime of the job. */
+    R_live_collation(job, false);
+#endif
     strcpy(job->outdec, OutDec);
     task->handle = 1;
     task->event_fd = -1;
