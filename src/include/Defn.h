@@ -2459,7 +2459,9 @@ static R_INLINE void R_cacheSymbolHash(SEXP s, int hash)
 {
 #ifndef R_LIVE_HEAP
 # ifdef R_LIVE_OWNER
-    if (R_live_jobs) return;
+    /* Workers also use this translation unit to walk shared frames.
+       Only the session can consult its outstanding-job count. */
+    if (R_live || R_live_jobs) return;
 # endif
     SET_HASHVALUE(s, hash);
     SET_HASHASH(s, 1);
