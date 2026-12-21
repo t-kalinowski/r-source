@@ -367,49 +367,9 @@ static void R_HashSet(int hashcode, SEXP symbol, SEXP table, SEXP value,
 
 /*----------------------------------------------------------------------
 
-  R_HashGet
-
-  Hashtable get function.  Returns 'value' from 'table' indexed by
-  'symbol'.  'hashcode' must be provided by user.  Returns
-  'R_UnboundValue' if value is not present.
-
-*/
-
-static SEXP R_HashGet(int hashcode, SEXP symbol, SEXP table)
-{
-    SEXP chain;
-
-    /* Grab the chain from the hashtable */
-    chain = HASHCHAIN(table, hashcode);
-    /* Retrieve the value from the chain */
-    for (; chain != R_NilValue ; chain = CDR(chain))
-	if (TAG(chain) == symbol) return BINDING_VALUE(chain);
-    /* If not found */
-    return R_UnboundValue;
-}
-
-static Rboolean R_HashExists(int hashcode, SEXP symbol, SEXP table)
-{
-    SEXP chain;
-
-    /* Grab the chain from the hashtable */
-    chain = VECTOR_ELT(table, hashcode);
-    /* Find the binding in the chain */
-    for (; chain != R_NilValue ; chain = CDR(chain))
-	if (TAG(chain) == symbol) return TRUE;
-    /* If not found */
-    return FALSE;
-}
-
-
-
-/*----------------------------------------------------------------------
-
   R_HashGetLoc
 
-  Hashtable get location function. Just like R_HashGet, but returns
-  location of variable, rather than its value. Returns R_NilValue
-  if not found.
+  Return the binding cell, or R_NilValue if the name is absent.
 
 */
 
@@ -422,7 +382,7 @@ static R_INLINE SEXP R_HashGetLoc(int hashcode, SEXP symbol, SEXP table)
 }
 
 /* Search an ordinary frame after excluding base and user databases.
-   As in R_HashGet, the hash table is always an internal vector. */
+   Finding the cell does not run an active binding or force a promise. */
 static R_INLINE SEXP frame_binding(SEXP env, SEXP symbol)
 {
     SEXP table = HASHTAB(env);
@@ -897,7 +857,8 @@ static SEXP R_GetGlobalCacheLoc(SEXP symbol)
 	return symbol;
 #endif
 
-    return R_HashGet(hashIndex(symbol, R_GlobalCache), symbol, R_GlobalCache);
+    SEXP entry = R_HashGetLoc(hashIndex(symbol, R_GlobalCache), symbol, R_GlobalCache);
+    return entry == R_NilValue ? R_UnboundValue : BINDING_VALUE(entry);
 }
 #endif
 
@@ -1792,8 +1753,6 @@ SEXP findVarInFrame3(SEXP rho, SEXP symbol, Rboolean doGet)
 #ifdef R_LIVE_HEAP
     if (R_LIVE_FOREIGN(rho)) return R_live_lookup(rho, symbol, LIVE_FRAME);
 #endif
-    int hashcode;
-    SEXP frame, c;
 
     if (TYPEOF(rho) == NILSXP)
 	error(_("use of NULL environment is defunct"));
@@ -1821,21 +1780,9 @@ SEXP findVarInFrame3(SEXP rho, SEXP symbol, Rboolean doGet)
 	    MARK_NOT_MUTABLE(val); /* to keep complex assignment code sane */
 	}
 	return(val);
-    } else if (HASHTAB(rho) == R_NilValue) {
-	frame = FRAME(rho);
-	while (frame != R_NilValue) {
-	    if (TAG(frame) == symbol)
-		return BINDING_VALUE(frame);
-	    frame = CDR(frame);
-	}
     }
-    else {
-	c = PRINTNAME(symbol);
-	hashcode = R_symbolHash(c) % HASHSIZE(HASHTAB(rho));
-	/* Will return 'R_UnboundValue' if not found */
-	return(R_HashGet(hashcode, symbol, HASHTAB(rho)));
-    }
-    return R_UnboundValue;
+    SEXP cell = frame_binding(rho, symbol);
+    return cell == R_NilValue ? R_UnboundValue : BINDING_VALUE(cell);
 }
 
 /* This variant of findVarinFrame3 is needed to avoid running active
@@ -1845,9 +1792,6 @@ Rboolean R_existsVarInFrame(SEXP rho, SEXP symbol)
 #ifdef R_LIVE_OWNER
     if (R_live) return R_live_api.exists_in_frame(rho, symbol);
 #endif
-    int hashcode;
-    SEXP frame, c;
-
 #ifdef R_LIVE_HEAP
     if (R_LIVE_FOREIGN(rho))
         return R_live_lookup(rho, symbol, LIVE_EXISTS) == R_TrueValue;
@@ -1873,20 +1817,8 @@ Rboolean R_existsVarInFrame(SEXP rho, SEXP symbol)
 		val = FALSE;
 	}
 	return(val);
-    } else if (HASHTAB(rho) == R_NilValue) {
-	frame = FRAME(rho);
-	while (frame != R_NilValue) {
-	    if (TAG(frame) == symbol)
-		return TRUE;
-	    frame = CDR(frame);
-	}
     }
-    else {
-	c = PRINTNAME(symbol);
-	hashcode = R_symbolHash(c) % HASHSIZE(HASHTAB(rho));
-	return R_HashExists(hashcode, symbol, HASHTAB(rho));
-    }
-    return FALSE;
+    return frame_binding(rho, symbol) != R_NilValue;
 }
 
 attribute_hidden SEXP R_findVarInFrame(SEXP rho, SEXP symbol)
@@ -2052,7 +1984,7 @@ static SEXP findVarLoc(SEXP symbol, SEXP rho)
     if (!isEnvironment(rho))
 	error(_("argument to '%s' is not an environment"), "findVarLoc");
 
-#if defined(USE_GLOBAL_CACHE) && !defined(R_LIVE_HEAP)
+#ifdef USE_GLOBAL_CACHE
     /* This first loop handles local frames, if there are any.  It
        will also handle all frames if rho is a global frame other than
        R_GlobalEnv */
