@@ -1,7 +1,7 @@
 # Testing the fork with 200 CRAN packages
 
-On 20 December 2026, all 200 packages attached to the optimized preview
-at `bd8c3c0f12` and matched stock R 4.6.2 for one operation each, both
+On 21 December 2026 UTC, all 200 packages attached to the preview at
+`1564cc5917` and matched stock R 4.6.2 for one operation each, both
 before starting work and after a job finished. The two interpreters used
 the same read-only package library. No package needed recompilation.
 
@@ -20,12 +20,13 @@ identical to the stock result. Versions 0.1.1 and 0.1.2 produced the same
 1,028 serialized values, including the stock references. They also produced
 the same errors. All 1,024 values common to 0.1.0 and 0.1.1 matched.
 
-We repeated all six scenarios with the same package binaries on six
+We repeated all six scenarios with the same package binaries on seven
 0.1.3 previews. We tested `4ee7de0fa5` and `8f93a531c6` on 19 December
 2026. On 20 December, we tested `8a5f4231b8`, `668a9d7600`, `5e28d7be65`
-and `bd8c3c0f12`. All six matched the 1,028 serialized values from
-0.1.2 byte for byte. The same operations failed with the same errors,
-and all 2,949 native registrations were unchanged.
+and `bd8c3c0f12`. On 21 December, we tested `1564cc5917` after the global
+lookup changes. All seven matched the 1,028 serialized values from 0.1.2
+byte for byte. The same operations failed with the same errors, and all
+2,949 native registrations were unchanged.
 
 | Scenario | Attached | Matched stock |
 | --- | ---: | ---: |
@@ -73,9 +74,9 @@ and [examples for package authors](../integration/packages/README.md).
 ## Binary checks
 
 We compared [Posit's stock R 4.6.2](https://cdn.posit.co/r/ubuntu-2404/pkgs/r-4.6.2_1_amd64.deb)
-with the Ubuntu installer for `bd8c3c0f12`. All 1,960 files in its R tree
-matched those in `r-threads:0.1.3-pre.bd8c3c0f12` (`53ba35cb03e0`).
-We compared the results with the `5e28d7be65` preview (`166f3ba9f19e`).
+with the Ubuntu installer for `1564cc5917`. All 1,960 files in its R tree
+matched those in `r-threads:0.1.3-pre.1564cc5917` (`ef560fb45e92`).
+We compared the results with the `bd8c3c0f12` preview (`53ba35cb03e0`).
 Earlier runs used 0.1.2 (`cb96772fba6a` at `0a637ae952`), 0.1.1
 (`f3457a12c726` at `e4b7e5921b`) and 0.1.0 (`e009aabd3c7e`).
 
@@ -129,7 +130,7 @@ only approximate use.
 ## Reproduce
 
 Use x86-64 Linux with Docker, Bash, Python 3.11 or later, curl and dpkg-deb.
-Load the preview image with `docker load -i r-threads-0.1.3-pre.bd8c3c0f12-amd64.tar.gz`.
+Load the preview image with `docker load -i r-threads-0.1.3-pre.1564cc5917-amd64.tar.gz`.
 From this directory, choose an unused output directory and run
 
 ```sh
