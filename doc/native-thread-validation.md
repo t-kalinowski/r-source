@@ -106,19 +106,24 @@ package, including a check that the caller can poll during S3 dispatch
 without adding session requests. The same runtime passed all 119 checks
 in a minimal build and under AddressSanitizer with leak detection disabled.
 Fourteen targeted checks, including the bootstrap example, passed under
-ThreadSanitizer.
-Memcheck reported zero errors while a worker retained grouped values
-after the session removed their bindings and collected garbage. A
+ThreadSanitizer. Memcheck reported zero errors while a worker retained
+grouped values after the session removed their bindings and collected
+garbage. A
 [12-draw bootstrap](../tests/native-thread/evidence/examples/README.md#bootstrap-coordination-before-and-after)
 needed a median of 24 session requests with either cache type and zero
 for scoring alone. The original `63aab4ed51` build needed 1,076
 requests with the classed cache under the same build options.
 
-At `1564cc5917` the upstream `make check-all` run completed with all 29
-base and recommended package checks reporting `Status: OK`. The container
-used local copies of the CRAN and Bioconductor indexes to check
-documentation links offline.
+The upstream `make check-all` run completed at `e94a278795` with all
+29 base and recommended package checks reporting `Status: OK`. The
+executable code in `libR.so` matched the installed package byte for
+byte. The container used local copies of the CRAN and Bioconductor
+indexes to check documentation links offline. A separate stress test
+completed 17,920 shared replacements with concurrent readers and GC.
 
+### Earlier checks at `1564cc5917`
+
+The upstream checks passed on this build too.
 All 119 checks in the [native thread runner](../tests/native-thread/README.md)
 passed with the packaged runtime and with AddressSanitizer (leak detection
 disabled). The [lookup checks](../tests/native-thread/live-lookup.R)

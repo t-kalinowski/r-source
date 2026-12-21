@@ -2,8 +2,8 @@
 
 The Ubuntu x86-64 preview at `e94a278795` includes the runtime changes
 through `3a21228d94`. After warmup the 12-draw bootstrap with four
-workers needs 24 session requests, one
-for each shared cache write and option change. The scoring-only run
+workers needs 24 session requests, one for each shared cache write
+and option change. The scoring-only run
 needs zero. These counts come from
 [`coordination.R`](tests/native-thread/evidence/examples/coordination.R)
 on Linux x86-64. The latest grouped-read build passed all 119 native
@@ -20,8 +20,8 @@ thread checks. These results do not establish general thread safety.
   private boxed scalars and the group are attached to the session heap
   before a session collection or result publication.
 - [x] Run all 119 native thread checks against the extracted installer.
-- [ ] Run `make check-all` in a clean Ubuntu build with local sockets
-  enabled and no user startup profile.
+- [x] Run `make check-all` in a clean Ubuntu build with local sockets
+  enabled and no user startup profile. All 29 package checks passed.
 
 ## Measure the current behavior
 
