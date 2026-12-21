@@ -127,8 +127,9 @@ extern attribute_hidden _Thread_local RLiveInterpreter *R_live
 
 /* A worker can reach only its own private objects and session objects.
    Publication clears this byte before any other worker can see the value.
-   Its separate storage keeps reads independent of reference counts. */
-#define R_LIVE_PRIVATE(x) ((x)->sxpinfo.worker)
+   Load just this byte. Otherwise GCC can combine a test of TYPEOF and
+   ownership into a single word load spanning the session's refcount. */
+#define R_LIVE_PRIVATE(x) __atomic_load_n(&(x)->sxpinfo.worker, __ATOMIC_RELAXED)
 #define R_LIVE_FOREIGN(x) (!R_LIVE_PRIVATE(x))
 
 #ifdef R_LIVE_HEAP
