@@ -1,7 +1,7 @@
 # Native thread validation
 
-These results cover the Linux/glibc runtime at `bd8c3c0f12` on Ubuntu
-24.04 x86-64. The starting point is unmodified R 4.6.2 at
+The package checks and homepage timings cover the Linux/glibc preview
+at `1564cc5917` on Ubuntu 24.04 x86-64. The starting point is R 4.6.2 at
 `e85781e32cde2aa7021b921ee183972bd7988448` (SVN revision 90785).
 
 ## What works with existing packages?
@@ -36,7 +36,7 @@ registrations. Among 42 installed headers only the version macros in
 `Rversion.h` differed from the Posit build.
 
 A [second comparison](../tests/native-thread/evidence/2026-12-20-bd8c3c0f12/README.md#binary-interfaces)
-used minimal builds with matching source revisions for the version
+used the earlier fork at `bd8c3c0f12` and stock R, with matching version
 macros, compiler settings and configure options. All 42 installed headers
 were byte-identical and both builds exported the same 1,256 symbols.
 The internal object header and native registration record use previously
@@ -53,21 +53,28 @@ including submission and collection.
 
 | Workload | 2 | 3 | 4 | 5 |
 | --- | ---: | ---: | ---: | ---: |
-| 3 million points, one map | 2.05× | 2.90× | 3.74× | 4.46× |
-| Same points, 60 futures | 1.74× | 2.37× | 2.95× | 3.42× |
-| 200 resamples of 272 values | 1.70× | 2.40× | 3.05× | 3.58× |
-| 200 resamples of 17,408 values | 2.07× | 3.01× | 3.99× | 4.88× |
-| 60 compiled loops | 1.88× | 2.74× | 3.59× | 4.38× |
-| 60 long calls then 1,140 short calls | 1.88× | 2.74× | 3.60× | 4.40× |
-| 40 maps of 200 increments | 0.97× | 1.11× | 1.17× | 1.14× |
+| 3 million points, one map | 2.08× | 2.96× | 3.78× | 4.50× |
+| Same points, 60 futures | 1.75× | 2.40× | 3.01× | 3.31× |
+| 200 resamples of 272 values | 1.73× | 2.43× | 3.09× | 3.58× |
+| 200 resamples of 17,408 values | 2.06× | 3.01× | 3.98× | 4.85× |
+| 60 compiled loops | 1.91× | 2.76× | 3.56× | 4.39× |
+| 60 long calls then 1,140 short calls | 1.90× | 2.78× | 3.61× | 4.43× |
+| 40 maps of 200 increments | 1.00× | 1.14× | 1.21× | 1.12× |
 
 At width one the map runs in the caller. In 15 warm five-worker runs
 of the small bootstrap the workers handled all 11,805 operations on
 session data themselves. The session did no work on their behalf
 inside the loop. It still had to submit the jobs and collect the answers.
 
-The [instruction profile](../tests/native-thread/evidence/examples/README.md#instruction-counts)
-compares this runtime with `bfc25110c7`. On the small bootstrap the
+The [shared lookup comparison](../tests/native-thread/evidence/examples/long-maps/shared-lookup.md)
+varies which interpreter resolves `list` first. In a run with one worker,
+including the caller, the instruction count fell from 184.36 million
+at `bd8c3c0f12` to 146.91 million at `1564cc5917`. We also traced a
+worker publishing a location and the session reading it, then reversed
+the order.
+
+An earlier [instruction profile](../tests/native-thread/evidence/examples/README.md#instruction-counts)
+compared `bd8c3c0f12` with `bfc25110c7`. On the small bootstrap the
 extra instructions across the process fell from 16.24% to 0.29% at
 two workers and from 18.67% to 1.25% at five. In a separate timing
 build, [starting and finishing the map](../tests/native-thread/evidence/examples/README.md#where-the-time-goes)
@@ -80,21 +87,34 @@ Each took 7–12% longer than one process alone. The difference depends
 on the workload.
 
 The [matching builds](../tests/native-thread/evidence/2026-12-20-bd8c3c0f12/README.md)
-use longer loops and include serial overhead with and without an idle
-pool. A compiled loop of 60 calls with 131,072 additions each took
-164 ms on stock R, 121 ms on the fork at width one and 30 ms with
-five workers. The serial arithmetic test took about 7% less time on
-the fork with or without a pool.
+at `bd8c3c0f12` use longer loops and include serial overhead with
+and without an idle pool. A compiled loop of 60 calls with 131,072
+additions each took 164 ms on stock R, 121 ms on the fork at width
+one and 30 ms with five workers. The serial arithmetic test took
+about 7% less time on the fork with or without a pool.
 
 ## Runtime checks
 
-The upstream `make check-all` run completed successfully with all 29
+At `1564cc5917` the upstream `make check-all` run completed with all 29
 base and recommended package checks reporting `Status: OK`. The container
 used local copies of the CRAN and Bioconductor indexes to check
 documentation links offline.
 
 All 119 checks in the [native thread runner](../tests/native-thread/README.md)
-passed on each of these builds.
+passed with the packaged runtime and with AddressSanitizer (leak detection
+disabled). The [lookup checks](../tests/native-thread/live-lookup.R)
+include calls through lexical masks, a change to a function during a
+map and 32,768 names across collections. Memcheck reported no errors
+in three runs covering lookup, rebinding and 17,920 replacements with
+concurrent readers.
+
+We also ran the 119 checks on the threaded build after the configure
+change at `2ead48e180`. With the worker backend disabled we checked serial
+lookup and `mtlapply()` at width one.
+
+### Earlier checks at `bd8c3c0f12`
+
+All 119 checks passed on each of these builds.
 
 * Minimal build with shared `libR`
 * Standalone executable built without shared `libR`

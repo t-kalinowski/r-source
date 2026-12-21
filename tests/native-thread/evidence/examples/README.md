@@ -1,9 +1,10 @@
 # Timing the homepage examples
 
-These are local measurements of runtime `bd8c3c0f12` on Ubuntu 24.04
-x86-64. The Intel Core i7-8700K has six physical cores and two hardware
-threads per core. The OS could schedule the session and workers on CPUs
-0 through 5, one per physical core. No individual worker was pinned.
+The homepage, single-worker controls and bootstrap timings use
+`1564cc5917` on Ubuntu 24.04 x86-64. The Intel Core i7-8700K has six physical
+cores and two hardware threads per core. The OS could schedule the
+session and workers on CPUs 0 through 5, one per physical core. No
+individual worker was pinned.
 
 The [homepage driver](../../../../doc/native-threads-site/compare.R)
 includes submission, scheduling, evaluation and collection. Each row
@@ -14,19 +15,23 @@ At one thread `mtlapply()` uses the caller and futures use one worker.
 
 | Fixed input | `lapply()` ms | 1 | 2 | 3 | 4 | 5 | 5 threads ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Estimate π, 60 calls | 139.12 | 1.00× | 2.05× | 2.90× | 3.74× | 4.46× | 31.19 |
-| Same work, 60 futures | 139.12 | 1.02× | 1.74× | 2.37× | 2.95× | 3.42× | 40.66 |
-| Bootstrap 200 means | 3.97 | 0.98× | 1.70× | 2.40× | 3.05× | 3.58× | 1.11 |
-| Add an argument | 54.27 | 0.99× | 1.88× | 2.74× | 3.59× | 4.38× | 12.40 |
-| Look up a free variable | 220.24 | 1.00× | 2.96× | 4.30× | 5.67× | 7.03× | 31.34 |
-| Long calls first | 57.12 | 0.99× | 1.88× | 2.74× | 3.60× | 4.40× | 12.99 |
-| 40 maps of 200 increments | 3.28 | 0.98× | 0.97× | 1.11× | 1.17× | 1.14× | 2.88 |
+| Estimate π, 60 calls | 140.54 | 1.01× | 2.08× | 2.96× | 3.78× | 4.50× | 31.23 |
+| Same work, 60 futures | 140.54 | 1.04× | 1.75× | 2.40× | 3.01× | 3.31× | 42.40 |
+| Bootstrap 200 means | 3.92 | 0.97× | 1.73× | 2.43× | 3.09× | 3.58× | 1.09 |
+| Add an argument | 54.69 | 1.01× | 1.91× | 2.76× | 3.56× | 4.39× | 12.44 |
+| Look up a free variable | 211.79 | 1.00× | 2.89× | 4.23× | 5.57× | 6.81× | 31.09 |
+| Long calls first | 57.41 | 1.00× | 1.90× | 2.78× | 3.61× | 4.43× | 12.95 |
+| 40 maps of 200 increments | 3.34 | 1.00× | 1.00× | 1.14× | 1.21× | 1.12× | 2.97 |
 
 Speedup is the serial median divided by the elapsed median. The
 `stock*.csv` files contain a separate stock R 4.6.2 baseline using
 the same inputs. Compiler settings can differ across packages.
 For an independent comparison with the same compiler and configuration,
 see the [longer loops in the guide](../2026-12-20-bd8c3c0f12/README.md).
+
+The [shared lookup study](long-maps/shared-lookup.md) compares this
+build with `bd8c3c0f12`. The CPU, phase and instruction profiles below
+come from earlier experiments. Each has its own inputs and controls.
 
 ## Why isn't speedup linear?
 
@@ -57,20 +62,22 @@ Clock speed alone may not explain it, and 4.5× is no hard ceiling.
 **Worker code does a different amount of work.** In a separate
 [control](cost.R) a single input contains the entire loop, so one real
 worker evaluates `lapply()`. It still pays for one dispatch and return.
-The compiled argument loop took [54.34 ms in the session and 55.79 ms
-on that worker](cost.csv). Multiplying the 1.03× worker cost by the
-1.08× per-core slowdown gives a rough expectation of 5 / (1.03 × 1.08)
-or 4.5× before the remaining scheduling costs.
+The compiled argument loop took [54.60 ms in the session and 55.11 ms
+on that worker](cost.csv). Multiplying the 1.01× worker cost by the
+1.08× per-core slowdown gives a rough expectation of 5 / (1.01 × 1.08)
+or 4.6× before the remaining scheduling costs.
 
-**Why can five workers show 7×?** The lookup loop ran in 220.45 ms in
-the session and 143.93 ms on a single worker. The worker uses fewer
-instructions to read a free variable. The ratio at five workers combines
-that advantage with parallel execution. Passing the number as an argument
-is faster at every width, including five (12.40 ms vs 31.34 ms).
+**Why can five workers show 6.81×?** Looking up a free variable on every
+addition took 211.23 ms in the session and 141.55 ms on a single worker.
+The ratio against `lapply()` combines the difference between interpreters
+with the effect of adding cores. Passing the number as an argument
+finished sooner at every width, including five (12.44 ms vs 31.09 ms).
+The [list loop](long-maps/shared-lookup.md) shows how the picture changes
+when the name would otherwise be found at the end of the search path.
 
 **Every map has some work outside the loop.** Wake the runners, establish
 their private state, return the results and put them in input order.
-A single map of 200 increments only took 0.10 ms in the session in the
+A single map of 200 increments took 0.10 ms in the session in the
 control. The homepage times 40 consecutive maps so the pool stays warm.
 
 ### Where the time goes
@@ -239,11 +246,11 @@ Even runs reverse the order of widths.
 
 | Resamples × values | `lapply()` | One real worker | Five workers | Speedup |
 | --- | ---: | ---: | ---: | ---: |
-| 200 × 272 | 4.05 ms | 4.47 ms | 1.18 ms | 3.44× |
-| 2,000 × 272 | 39.61 ms | 40.58 ms | 9.54 ms | 4.15× |
-| 200 × 1,088 | 9.89 ms | 10.34 ms | 2.47 ms | 4.01× |
-| 200 × 4,352 | 33.43 ms | 34.13 ms | 7.65 ms | 4.37× |
-| 200 × 17,408 | 138.50 ms | 128.76 ms | 28.39 ms | 4.88× |
+| 200 × 272 | 3.99 ms | 4.30 ms | 1.15 ms | 3.48× |
+| 2,000 × 272 | 39.42 ms | 39.12 ms | 9.27 ms | 4.25× |
+| 200 × 1,088 | 9.77 ms | 10.20 ms | 2.44 ms | 4.01× |
+| 200 × 4,352 | 32.94 ms | 33.73 ms | 7.60 ms | 4.33× |
+| 200 × 17,408 | 137.40 ms | 128.72 ms | 28.35 ms | 4.85× |
 
 At five workers all 15 small bootstrap runs recorded 11,805 shared
 operations, zero requests to the session and zero time paused for a
@@ -410,7 +417,7 @@ Each future has its own job state, result and completion notification.
 A map shares that setup across calls on each runner. The session also
 executes R code to submit and collect the futures. During that work,
 some lookups have to go through the session. The [control](cost.csv)
-recorded a median of 227 session requests for the 60 futures and zero
+recorded a median of 210 session requests for the 60 futures and zero
 for the map. The count depends on how the jobs overlap.
 
 If the session has nothing else to do, `wait()` lets workers read ordinary
