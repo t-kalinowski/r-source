@@ -1,0 +1,9 @@
+build,mode,state,n,median_ms,p25_ms,p75_ms,median_requests,max_session_requests
+ref,worker,cold,16,223.210,221.853,229.971,2949307,0
+ref,worker,warm,16,223.741,222.123,234.585,2949307,0
+ref,five,cold,16,50.043,49.851,51.699,2949305,0
+ref,five,warm,16,50.263,50.039,51.509,2949305,0
+calls,worker,cold,16,228.156,226.792,230.637,2949307,0
+calls,worker,warm,16,163.697,163.296,165.440,2949307,0
+calls,five,cold,16,51.378,51.066,51.755,2949305,0
+calls,five,warm,16,37.259,37.145,37.494,2949305,0

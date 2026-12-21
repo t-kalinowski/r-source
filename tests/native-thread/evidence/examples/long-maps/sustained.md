@@ -111,6 +111,11 @@ function call and gave a smaller improvement. The experiment isolates a
 cost in the worker interpreter. It does not require a lookup cache or
 a change to how names are resolved.
 
+A [follow-up experiment](lookup.md) made both interpreters walk the
+frames. In a separate build that used R's base lookup shortcut on
+workers, running the serial baseline first changed the speed of a
+later map.
+
 ## Do the smaller heaps still help?
 
 In a [paired comparison](sustained-pairs.csv) the two
