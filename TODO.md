@@ -1,6 +1,7 @@
 # Native threads follow-up
 
-Current implementation is committed through `3a21228d94`. The warmed
+Runtime changes are committed through `3a21228d94` and the retention
+regression test through `d26380c3ef`. The warmed
 12-draw bootstrap uses four workers and needs 24 session requests, one
 for each shared cache write and option change. The scoring-only run
 needs zero. These counts come from
@@ -10,16 +11,17 @@ thread checks. These results do not establish general thread safety.
 
 ## Verify the grouped-read change
 
-- [ ] Run the current build under AddressSanitizer and ThreadSanitizer,
+- [x] Run the current build under AddressSanitizer and ThreadSanitizer,
   including `live-environments.R`, concurrent frame changes, collection,
   cancellation and the bootstrap example.
-- [ ] Add a public R test that retains an element returned by `mget()` or
+- [x] Add a public R test that retains an element returned by `mget()` or
   `as.list()` after the session removes its binding and runs `gc()`.
-- [ ] Check the worker handoff of grouped values with Memcheck. Confirm
+- [x] Check the worker handoff of grouped values with Memcheck. Confirm
   private boxed scalars and the group are attached to the session heap
   before a session collection or result publication.
-- [ ] Run the upstream R checks on the final source and the full native
-  thread suite again after the remaining fixes.
+- [ ] Rerun `make check-all` with local sockets enabled. The sandboxed
+  run stopped in `misc-devel.R` when `serverSocket()` could not bind a port.
+  Repeat the full native thread suite on the final build.
 
 ## Measure the current behavior
 
@@ -35,11 +37,11 @@ thread checks. These results do not establish general thread safety.
 
 ## Update what users see
 
-- [ ] Replace the historical coordination explanation in
+- [x] Replace the historical coordination explanation in
   [`examples/README.md`](tests/native-thread/evidence/examples/README.md)
   with a clearly dated before-and-after table. Keep the original numbers
   labelled as measurements of `63aab4ed51`.
-- [ ] Update [`PROJECT.md`](PROJECT.md),
+- [x] Update [`PROJECT.md`](PROJECT.md),
   [`native-thread-effects.md`](doc/native-thread-effects.md),
   [`native-threads.md`](doc/native-threads.md), and the
   [guide](doc/native-threads-guide/index.qmd). Ordinary reads can proceed

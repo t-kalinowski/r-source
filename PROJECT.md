@@ -27,7 +27,7 @@ the same time without a global interpreter lock.
    │                        │◀─ result ─│ collect temporary data  │
    │ publish, notify, wait  │           └────────────┬────────────┘
    └───────────┬────────────┘                        │
-               │ applies changes                     │ reads during waits
+               │ applies changes                     │ reads while R runs
                ▼                                     ▼
    ┌───────────────────────────────────────────────────────────────┐
    │ Shared objects, lexical environments, symbols, loaded packages │
@@ -108,21 +108,21 @@ lexical chain. If the search reaches `.GlobalEnv`, they use the same
 Either can fill an entry on a miss. Each read uses the current value
 at that location. There is no need to predict the free variables.
 
-* While the session is in a blocking wait, workers can read ordinary
-  bindings directly. Maps and futures use the same [binding reader](src/include/Rlivecontext.h).
+* Workers read ordinary bindings directly while the session evaluates R.
+  Maps and futures use the same [binding reader](src/include/Rlivecontext.h).
   The [search](src/main/envir.c) records borrowed objects as GC roots
   unless they are already permanent. The root set is keyed by object
   address. Rebinding a name changes the next lookup even if the
   previous object is still in that set.
-* Before resuming R or native code, the session ends the read interval
-  and waits for readers to reach a checkpoint. It marks borrowed values
-  as shared before it can modify them. This prevents a writer from
-  relinking a hash chain while another thread follows it.
-* When the session is evaluating other code, a worker can queue a
-  request. New symbols, lazy package loads and shared writes can also
-  require the session. Other
+* Before changing shared bindings or table links, the session closes
+  reads and waits for readers to finish. It marks borrowed values as
+  shared before a write or collection can remove their last binding.
+  Readers resume after the update. Ordinary reads need no session work.
+* Workers intern strings in the shared table, including new strings.
+  Installing new symbols, loading a function from a package database,
+  shared writes and some native operations require the session. Other
   workers can keep evaluating local code unless the operation needs a
-  pause. Shared active bindings and unforced shared user promises are
+  pause. Shared active bindings and unforced shared user promises remain
   outside the supported subset.
 
 `thread_info()$requests` includes direct reads. Only the subset in

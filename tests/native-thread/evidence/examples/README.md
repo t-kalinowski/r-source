@@ -143,7 +143,7 @@ Worker 2                 Claim → evaluate → claim → … → return
 2. Each worker takes one index with a relaxed atomic increment. Cores
    have to take turns updating this counter. The worker keeps its own
    results and their indices. Ordinary lookups check pause and cancellation
-   flags and read the current binding directly while the session waits.
+   flags and read the current binding directly while the session runs R.
    No other thread has to act for a read to succeed.
 3. Workers report completion under the pool mutex. For a successful map
    with no warnings, only the last one needs to wake the waiting session.
@@ -328,7 +328,7 @@ and methods. For example, the same map looked up `!` 1,800 times and
 * In the original build, checking read permission, preparing requests,
   looking up names, registering roots and checking cancellation used
   3.21 million instructions in five functions alone. Ordinary reads now
-  search the frame directly while the session waits. Each lookup
+  search the frame directly while the session runs R. Each lookup
   reads the current binding. The collector tracks the **objects** that can outlive
   their bindings. It can skip permanent objects and record a repeated
   handoff once.
@@ -412,57 +412,50 @@ cumulative measurements. Small differences between neighbors can vary.
 
 ## Futures and the foreground session
 
-The simulation submits 60 futures and waits for them in input order.
+The earlier simulation submits 60 futures and waits for them in input order.
 Each future has its own job state, result and completion notification.
 A map shares that setup across calls on each runner. The session also
 executes R code to submit and collect the futures. During that work,
-some lookups have to go through the session. The [control](cost.csv)
-recorded a median of 210 session requests for the 60 futures and zero
-for the map. The count depends on how the jobs overlap.
+some lookups went through the session in that build. The
+[control](cost.csv) recorded a median of 210 session requests for the
+60 futures and zero for the map. The count depends on how the jobs overlap.
 
-If the session has nothing else to do, `wait()` lets workers read ordinary
-bindings directly while it sleeps. Repeatedly testing `resolved()` keeps
-the session running and can introduce extra requests.
+In the current build, workers read ordinary bindings directly while the
+session executes R. `wait()` lets the caller sleep until a result is ready.
+Repeatedly testing `resolved()` uses CPU but does not send ordinary
+worker lookups to the session.
 
-### How can 12 bootstrap draws need a thousand requests?
+### Bootstrap coordination before and after
 
-The measurements below describe the original implementation at
-`63aab4ed51`. Run [coordination.R](coordination.R) with the fork's `Rscript --vanilla`
+Run [coordination.R](coordination.R) with the fork's `Rscript --vanilla`
 in a fresh session. It computes the same 12 scores four ways and checks
 that they agree. Draw 7 triggers a warning. The paths are keys in an
-environment. The script never opens a file.
+environment. The script never opens a file. The table compares the
+original `63aab4ed51` build with `3a21228d94`. Both were built with
+the same configure options on Ubuntu 24.04 x86-64. Each value is the
+median of 15 warmed runs with four workers on December 21, 2026.
 
-| Four workers, median over 15 warm runs | Shared operations | Needed the session |
-| --- | ---: | ---: |
-| Cache with an S3 class, progress option and warning | 2,959 | 1,128 |
-| Same code with a plain environment | 1,615 | 453 |
-| Return scores with `mean()` | 1,036 | 152 |
-| Return scores with `mean.default()` | 604 | 0 |
+| Workload | Original requests | Original session requests | Current requests | Current session requests |
+| --- | ---: | ---: | ---: | ---: |
+| Classed cache, progress option and warning | 2,947 | 1,076 | 2,923 | 24 |
+| Plain environment, progress option and warning | 1,615 | 470 | 1,579 | 24 |
+| Scores with `mean()` | 1,036 | 163 | 1,036 | 0 |
+| Scores with `mean.default()` | 604 | 0 | 604 | 0 |
 
 Here `requests` counts shared operations and `session_requests` counts
-the subset that queued for the session. The counts vary with scheduling.
-One worker asking for help can affect the others. When the session wakes
-to handle a request, it closes direct access to the tables. Ordinary
-lookups can then queue until the session waits again.
-
-The original map evaluated the cache and reference statistic at first
-use. This ran `gc()` and the native call in `sd()` during the map.
-The current map evaluates both arguments before dispatch. On a fresh
-build this took the median joint collections from one to zero and the
-classed cache from 1,071 to 1,051 queued requests. The explicit `gc()`
-still takes time in the caller.
-
-The class adds method searches for operations such as `[[`. Even
-without a cache, `mean()` uses S3 dispatch. Here the worker function
-is nested in `scores()`. Finding the top environment checks attributes
-and bindings of the enclosing session frame. The homepage's top-level
-function reaches `.GlobalEnv` directly. Calling the default method
-isolates dispatch for this plain numeric vector.
+the subset that queued for the session. Counts can vary with scheduling.
+The current bootstrap's 24 session requests are its 12 cache assignments
+and 12 option changes. Its S3 dispatch, environment metadata and string
+interning run on workers. Supplying the map arguments forces the cache
+and reference statistic before dispatch. The explicit `gc()` still
+takes time in the caller. The median joint collection count fell from
+one to zero in both cache cases.
 
 The last comparison reads one unchanged variable 2,000 times in a
-future. An immediate `wait()` sent zero of 2,002 operations to the
-session. A caller looping over `resolved()` and `thread_poll()` sent all
-2,002. Neither run assigned to the variable.
+future. In the original build, an immediate `wait()` sent zero of 2,002
+operations to the session, while a caller looping over `resolved()` and
+`thread_poll()` sent all 2,002. In the current build both runs sent zero.
+Neither run assigned to the variable.
 
 ## Reproduce
 

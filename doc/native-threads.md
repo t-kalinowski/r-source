@@ -116,9 +116,9 @@ deadlock and raises an error. Prefer `then()` for a single dependency.
 Each use of a free variable follows R's lexical scope. Once a search
 reaches `.GlobalEnv`, the session and workers can reuse the
 [location of the binding](native-thread-effects.md#reading-a-shared-binding).
-Each lookup reads its current value. While the caller waits, workers can
-read ordinary bindings in parallel without acquiring a lock for each
-lookup. A job can keep using a value after the binding changes.
+Each lookup reads its current value. Workers can read ordinary bindings
+without taking a lock per lookup, even while the caller runs R. A job
+can keep using a value after the binding changes.
 Environments retain their identity.
 
 ```r
@@ -316,9 +316,9 @@ system call that cannot touch R data. See the
 Compare `thread_info()` before and after a map with no other work
 outstanding. The change in `requests` counts operations involving
 session data. The change in `session_requests` counts the subset
-actually sent to the session. Ordinary reads during a wait are in
-the first count. Loading a function or installing a symbol for the
-first time can increase both.
+actually sent to the session. Ordinary reads are in the first count.
+Loading a function or installing a symbol for the first time can
+increase both. New strings are interned by workers.
 
 `thread_info(job)` also reports worker identity, private collections,
 peak heap size and storage adopted by the session. See `?background`

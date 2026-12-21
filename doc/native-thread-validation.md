@@ -3,6 +3,8 @@
 The package checks and homepage timings cover the Linux/glibc preview
 at `1564cc5917` on Ubuntu 24.04 x86-64. The starting point is R 4.6.2 at
 `e85781e32cde2aa7021b921ee183972bd7988448` (SVN revision 90785).
+The newer writer-coordination changes have separate checks below. Their
+timings and package results have not yet replaced the preview data.
 
 ## What works with existing packages?
 
@@ -94,6 +96,16 @@ one and 30 ms with five workers. The serial arithmetic test took
 about 7% less time on the fork with or without a pool.
 
 ## Runtime checks
+
+At `3a21228d94`, all 119 native-thread checks passed in a normal build
+and under AddressSanitizer with leak detection disabled. Fourteen
+targeted checks, including the bootstrap example, passed under ThreadSanitizer.
+Memcheck reported zero errors while a worker retained grouped values
+after the session removed their bindings and collected garbage. A
+[12-draw bootstrap](../tests/native-thread/evidence/examples/README.md#bootstrap-coordination-before-and-after)
+needed a median of 24 session requests with either cache type and zero
+for scoring alone. The original `63aab4ed51` build needed 1,076
+requests with the classed cache under the same build options.
 
 At `1564cc5917` the upstream `make check-all` run completed with all 29
 base and recommended package checks reporting `Status: OK`. The container

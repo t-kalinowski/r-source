@@ -8,9 +8,9 @@ native routine can also bypass copy-on-modify by writing through a pointer.
 
 ## Reading a shared binding
 
-Two workers can read the same environment at the same time. While the
-session waits for a map, workers read ordinary bindings directly without
-taking a lock per lookup. Each job keeps the objects it has used alive.
+Workers can read the same environment concurrently, even while the
+session evaluates R. Ordinary reads need no lock per lookup. Each job
+keeps the objects it has used alive.
 
 R searches the local and enclosing environments first. If it reaches
 `.GlobalEnv`, the session and workers share one cache of binding
@@ -32,12 +32,11 @@ assignment to `x` can change what the worker finds on its next lookup.
 It still has the original object in `saved`. If the original object is
 an environment, changes to its contents remain visible through `saved`.
 
-The session needs a point where it can safely change the tables. Growing
-a hash table can move bindings from one chain to another, even if the
-worker is reading a different name. Before resuming R code the session
-waits for readers to finish or reach a checkpoint and marks borrowed
-objects as shared. A future can still queue a lookup while the session
-is running other code. Shared active bindings are unsupported.
+The session closes reads before it changes a shared binding or relinks
+a hash table. It waits for readers to finish and marks borrowed objects
+as shared. The same coordination protects collection. Workers can
+intern strings in the shared table. A new symbol or lazy package load
+can still require the session. Shared active bindings are unsupported.
 
 To tell the two kinds of work apart, compare `thread_info()` before and
 after a map. The increase in `requests` counts operations involving

@@ -231,7 +231,7 @@ counts() - before</code></pre>
         <h3>Keep working in the session</h3>
         <p><code>background(sum, x)</code> passes the current value of <code>x</code> to a worker and returns a future. Change the first element in the session, then collect the original sum with <code>wait()</code>.</p>
         <p>Spelling this <code>background(sum(x))</code> changes the timing. The worker looks up <code>x</code> when it evaluates the expression, so it could see the new value.</p>
-        <p>If you have no other work to do, call <code>wait(job)</code>. A loop that keeps checking the future can slow down lookups on the worker. <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/@EXAMPLES@/README.md#futures-and-the-foreground-session">Waiting and polling</a></p>
+        <p>If you have no other work to do, call <code>wait(job)</code>. A loop that keeps checking the future uses CPU. Workers can still look up ordinary bindings directly. <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/@EXAMPLES@/README.md#futures-and-the-foreground-session">Waiting and polling</a></p>
         <details>
           <summary>Trace the copy in the session</summary>
           <p>Run <code>tracemem(x)</code> just before submitting the job. When R duplicates the vector for the assignment, it prints the old and new addresses. Use <code>untracemem(x)</code> to stop tracing. This trace covers the session only.</p>
