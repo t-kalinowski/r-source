@@ -435,6 +435,11 @@ original `63aab4ed51` build with `3a21228d94`. Both were built with
 the same configure options on Ubuntu 24.04 x86-64. Each value is the
 median of 15 warmed runs with four workers on December 21, 2026.
 
+To time other worker counts, pass the width and a CSV path. For example,
+`Rscript --vanilla coordination.R 5 five.csv` saves all 60 observations.
+The `ms` column includes the explicit `gc()` in both cache cases.
+At width one the caller does all the work.
+
 | Workload | Original requests | Original session requests | Current requests | Current session requests |
 | --- | ---: | ---: | ---: | ---: |
 | Classed cache, progress option and warning | 2,947 | 1,076 | 2,923 | 24 |

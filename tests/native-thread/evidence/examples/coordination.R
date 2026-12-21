@@ -1,7 +1,14 @@
 # Run with this fork's Rscript --vanilla and no other jobs in progress.
+# Optionally pass the worker count and a CSV path to save all 15 runs.
+args <- commandArgs(TRUE)
+stopifnot(length(args) %in% c(0L, 2L))
+workers <- if (length(args)) as.integer(args[1L]) else 4L
+stopifnot(workers %in% 1:8)
+options(threads = workers)
+
 # The file paths are cache keys. This example never opens the files.
 bootstrap <- function(cache_class = "boot_cache") {
-    old <- options(threads = 4L, boot.last = NULL, warn = 0L)
+    old <- options(boot.last = NULL, warn = 0L)
     on.exit(options(old))
     x <- faithful$waiting
 
@@ -26,8 +33,6 @@ bootstrap <- function(cache_class = "boot_cache") {
 # Return just the scores. Compare S3 dispatch with a direct call to
 # the default method for this particular unclassed numeric vector.
 scores <- function(statistic) {
-    old <- options(threads = 4L)
-    on.exit(options(old))
     force(statistic)
     x <- faithful$waiting
     mu <- mean(x)
@@ -62,10 +67,12 @@ print(data.frame(draw = seq_along(result), z = unlist(observed),
 # Draw 7 gives a warning. Suppress its display for the repeated calls.
 compare <- function(run) {
     before <- counts()
+    start <- as.numeric(Sys.time())
     answer <- suppressWarnings(run())
+    ms <- 1000 * (as.numeric(Sys.time()) - start)
     after <- counts()
     stopifnot(identical(answer, expected))
-    after - before
+    c(ms = ms, after - before)
 }
 cached_scores <- function(cls) lapply(bootstrap(cls), function(r) r$z)
 runs <- list("Classed cache" = function() cached_scores("boot_cache"),
@@ -73,10 +80,13 @@ runs <- list("Classed cache" = function() cached_scores("boot_cache"),
              "Scores only, mean" = function() scores(mean),
              "Scores only, mean.default" = function() scores(mean.default))
 for (run in runs) invisible(compare(run))
-medians <- t(vapply(runs, function(run) {
-    apply(replicate(15L, compare(run)), 1L, median)
-}, counts()))
-print(medians)
+samples <- lapply(runs, function(run) t(replicate(15L, compare(run))))
+print(do.call(rbind, lapply(samples, apply, 2L, median)))
+if (length(args)) {
+    rows <- data.frame(workers, workload = rep(names(runs), each = 15L),
+                       iteration = 1:15, do.call(rbind, samples))
+    write.csv(rows, args[2L], row.names = FALSE)
+}
 
 # A read-only job. The only difference is what the caller does.
 weight <- 1
