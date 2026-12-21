@@ -1016,6 +1016,25 @@ static SEXP live_binding(RLiveJob *job, SEXP env, SEXP symbol)
     return R_UnboundValue;
 }
 
+/* Bytecode stores numbers and logicals inline. Box a copy in the
+   reading interpreter without changing the session's binding. */
+static SEXP read_immediate(SEXP cell)
+{
+#if !BOXED_BINDING_CELLS
+    double d;
+    switch (BNDCELL_TAG(cell)) {
+    case REALSXP:
+        __atomic_load(&BNDCELL_DVAL(cell), &d, __ATOMIC_RELAXED);
+        return R_live_api.real_scalar(d);
+    case INTSXP:
+        return R_live_api.integer_scalar(__atomic_load_n(&BNDCELL_IVAL(cell), __ATOMIC_RELAXED));
+    case LGLSXP:
+        return ScalarLogical(__atomic_load_n(&BNDCELL_LVAL(cell), __ATOMIC_RELAXED));
+    }
+#endif
+    return NULL;
+}
+
 /* NULL means the session must handle the operation. A missing name
    is an ordinary read and returns R_UnboundValue. */
 static R_INLINE SEXP read_binding(SEXP env, SEXP symbol, bool inherit)
@@ -1028,7 +1047,8 @@ static R_INLINE SEXP read_binding(SEXP env, SEXP symbol, bool inherit)
     if (cell == symbol)
         return IS_ACTIVE_BINDING(symbol) ? NULL : SYMVALUE(symbol);
     if (cell == R_NilValue) return R_UnboundValue;
-    if (IS_ACTIVE_BINDING(cell) || BNDCELL_TAG(cell)) return NULL;
+    if (IS_ACTIVE_BINDING(cell)) return NULL;
+    if (BNDCELL_TAG(cell)) return R_live ? read_immediate(cell) : NULL;
     return CAR0(cell);
 }
 
@@ -1182,7 +1202,7 @@ static void borrow_value(RLiveJob *job, SEXP x)
 
 static R_INLINE SEXP lend_value(RLiveJob *job, SEXP from, SEXP value, RLiveJob **unmarked)
 {
-    if (value != R_UnboundValue &&
+    if (value != R_UnboundValue && !R_LIVE_PRIVATE(value) &&
         (!record_root(job, from, unmarked) || !record_root(job, value, unmarked)))
         return NULL;
     R_live_count_lookup(job);
@@ -1199,13 +1219,14 @@ static SEXP read_promise(RLiveJob *job, SEXP p, bool method)
         if (!value || TYPEOF(value) != PROMSXP) return value;
         return read_promise(job, value, false);
     }
-    SEXP value = !PROMISE_TAG(p) && PROMISE_IS_EVALUATED(p) ? PRVALUE0(p) : NULL;
+    SEXP value = PROMISE_TAG(p) ? read_immediate(p) :
+        PROMISE_IS_EVALUATED(p) ? PRVALUE0(p) : NULL;
     R_live_leave_promise(job);
     return value;
 }
 
-/* Never allocate R objects, expand an immediate scalar, run user code
-   or change a reference count here. NULL requests session handling. */
+/* Never run user code or change a session object here. NULL requests
+   session handling. */
 attribute_hidden SEXP R_live_search_binding(RLiveJob *job, SEXP from, SEXP symbol,
                                             RLiveLookup mode, RLiveJob **unmarked)
 {
@@ -1267,8 +1288,7 @@ attribute_hidden int R_live_try_read(RLiveJob *job, RLiveJob **unmarked)
     SEXP env = job->env, value;
     switch (job->mode) {
     case LIVE_PROMISE:
-        /* Map arguments are already forced. Expanding an immediate
-           value still needs the session. */
+        /* Map arguments are already forced. */
         value = read_promise(job, env, false);
         if (!value) return 0;
         break;

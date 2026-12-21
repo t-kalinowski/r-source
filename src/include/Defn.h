@@ -541,9 +541,21 @@ typedef union {
 #define BNDCELL_IVAL(v) ((R_bndval_t *) &CAR0(v))->ival
 #define BNDCELL_LVAL(v) ((R_bndval_t *) &CAR0(v))->ival
 
+#ifdef R_LIVE_OWNER
+/* A change of tag excludes readers. Replacing just the bits of the
+   same type (e.g. the next loop index) needs only an atomic store. */
+#define SET_BNDCELL_DVAL(cell, value) do {                       \
+    double d__ = (value);                                        \
+    __atomic_store(&BNDCELL_DVAL(cell), &d__, __ATOMIC_RELAXED);  \
+} while (0)
+#define SET_BNDCELL_IVAL(cell, value) \
+    __atomic_store_n(&BNDCELL_IVAL(cell), (value), __ATOMIC_RELAXED)
+#define SET_BNDCELL_LVAL(cell, value) SET_BNDCELL_IVAL(cell, value)
+#else
 #define SET_BNDCELL_DVAL(cell, dval) (BNDCELL_DVAL(cell) = (dval))
 #define SET_BNDCELL_IVAL(cell, ival) (BNDCELL_IVAL(cell) = (ival))
 #define SET_BNDCELL_LVAL(cell, lval) (BNDCELL_LVAL(cell) = (lval))
+#endif
 
 #define INIT_BNDCELL(cell, type) do {		\
 	if (BNDCELL_TAG(cell) == 0)		\

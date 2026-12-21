@@ -6030,27 +6030,26 @@ static R_INLINE SEXP getvar(SEXP symbol, SEXP rho,
     }
 }
 
+static R_INLINE void set_promise_value_from_stack(SEXP prom, R_bcstack_t x)
+{
 #ifdef IMMEDIATE_PROMISE_VALUES
-# define SET_PROMISE_VALUE_FROM_STACKVAL(prom, ubval)  do {		\
-	SEXP value;							\
-	R_PROMISE_UPDATE(prom, SET_PROMISE_TAG(prom, ubval.tag));		\
-	switch ((ubval).tag) {						\
-	case REALSXP: SET_PROMISE_DVAL(prom, (ubval).u.dval); break;	\
-	case INTSXP: SET_PROMISE_IVAL(prom, (ubval).u.ival); break;	\
-	case LGLSXP: SET_PROMISE_LVAL(prom, (ubval).u.ival); break;	\
-	default:							\
-	    value = STACKVAL_TO_SEXP(ubval);				\
-	    SET_PRVALUE(prom, value);					\
-	    ENSURE_NAMEDMAX(value);					\
-	}								\
-    } while(0)
-#else
-# define SET_PROMISE_VALUE_FROM_STACKVAL(prom, ubval)  do {		\
-	SEXP value = STACKVAL_TO_SEXP(ubval);				\
-	SET_PRVALUE(prom, value);					\
-	ENSURE_NAMEDMAX(value);						\
-    } while(0)
+    if (x.tag == REALSXP || x.tag == INTSXP || x.tag == LGLSXP) {
+        /* Publish the tag together with its payload. */
+        R_PROMISE_UPDATE(prom, {
+            SET_PROMISE_TAG(prom, x.tag);
+            switch (x.tag) {
+            case REALSXP: SET_PROMISE_DVAL(prom, x.u.dval); break;
+            case INTSXP: SET_PROMISE_IVAL(prom, x.u.ival); break;
+            case LGLSXP: SET_PROMISE_LVAL(prom, x.u.ival); break;
+            }
+        });
+        return;
+    }
 #endif
+    SEXP value = STACKVAL_TO_SEXP(x);
+    SET_PRVALUE(prom, value);
+    ENSURE_NAMEDMAX(value);
+}
 
 /* Workers must not perform a second dynamic read just to decide whether
    to inline a promise. Only consider one already in a private cell. */
@@ -7841,7 +7840,7 @@ static R_INLINE void finish_force_promise(void)
         return;
     }
 #endif
-    SET_PROMISE_VALUE_FROM_STACKVAL(prom, ubval);
+    set_promise_value_from_stack(prom, ubval);
     SET_PRSEEN(prom, 0);
     SET_PRENV(prom, R_NilValue);
     UNPROTECT(1); /* prom */
