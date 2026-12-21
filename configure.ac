@@ -2051,6 +2051,17 @@ AC_SUBST(R_OPENMP_FFLAGS)
 
 R_PTHREAD
 
+## The evaluator, object layout and partial link must agree on the backend.
+R_NATIVE_THREADS=no
+case "${host_os}:${r_cv_header_glibc2}:${have_pthread}" in
+  linux*:yes:1)
+    R_NATIVE_THREADS=yes
+    AC_DEFINE(R_NATIVE_THREADS, 1,
+              [Define to build the native thread evaluator.])
+    ;;
+esac
+AC_SUBST(R_NATIVE_THREADS)
+
 ### Now we have found all the flags, we need to use them to test appropriately.
 ### We don't currently have any C++ tests, but future-proof.
 ### In principle we should do this before testing for C-Fortran compatibility.

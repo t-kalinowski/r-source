@@ -656,6 +656,7 @@ static void R_EndProfiling(void)
 	itv.it_value.tv_usec = 0;
 	setitimer(ITIMER_PROF, &itv, NULL);
     }
+# ifdef HAVE_PTHREAD
     if (R_Profiling_Event == RPE_ELAPSED) {
 	R_profile_thread_info_t *nfo = &R_Profile_Thread_Info;
 	pthread_mutex_lock(&nfo->terminate_mu);
@@ -666,6 +667,7 @@ static void R_EndProfiling(void)
 	pthread_cond_destroy(&nfo->terminate_cv);
 	pthread_mutex_destroy(&nfo->terminate_mu);
     }
+# endif
     signal(SIGPROF, doprof_null);
     if(R_ProfileOutfile >= 0) close(R_ProfileOutfile);
     R_ProfileOutfile = -1;

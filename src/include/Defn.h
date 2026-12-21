@@ -151,7 +151,7 @@ struct sxpinfo_struct {
     unsigned int gccls :  3;  /* node class */
     unsigned char      :  0;
     unsigned int named : NAMED_BITS;
-#if defined(__linux__) && defined(__GLIBC__) && defined(HAVE_PTHREAD)
+#ifdef R_NATIVE_THREADS
     /* The immediate binding and promise tags use only the low byte of
        extra. Keep that byte in place. The high byte is zero on every
        session object, as it is in the ordinary interpreter. */
@@ -261,7 +261,7 @@ typedef union { VECTOR_SEXPREC s; double align; } SEXPREC_ALIGN;
 #define SETSCALAR(x, v) (((x)->sxpinfo.scalar) = (v))
 #define ANY_ATTRIB(x) (ATTRIB(x) != R_NilValue)
 
-#if defined(R_CORE_EXECUTION) && !defined(__MAIN__) && defined(__linux__) && defined(__GLIBC__) && defined(HAVE_PTHREAD)
+#if defined(R_CORE_EXECUTION) && !defined(__MAIN__) && defined(R_NATIVE_THREADS)
 # ifdef R_SUBINTERPRETER
 #  define R_LIVE_HEAP 1
 # else

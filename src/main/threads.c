@@ -38,7 +38,7 @@ attribute_hidden int R_thread_width(void)
     return (int)n;
 }
 
-#if defined(__linux__) && defined(__GLIBC__) && defined(HAVE_PTHREAD)
+#ifdef R_NATIVE_THREADS
 #include <pthread.h>
 #include <stdatomic.h>
 #include <unistd.h>
