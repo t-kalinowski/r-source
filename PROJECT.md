@@ -102,14 +102,18 @@ on a queued job could hold the very slot it needs. The
 ## Lookup design
 
 The evaluator looks up a name when it executes the expression, including
-in bytecode. A worker follows the real lexical chain. It never needs a
-list of free variables or a cached answer for a shared binding.
+in bytecode. Both interpreters start at the call frame and follow the
+lexical chain. If the search reaches `.GlobalEnv`, they use the same
+[cache of binding locations](doc/native-thread-effects.md#reading-a-shared-binding).
+Either can fill an entry on a miss. Each read uses the current value
+at that location. There is no need to predict the free variables.
 
-* While the session is in a blocking wait, the workers have permission
-  to read ordinary bindings directly. [R_live_try_read](src/main/envir.c)
-  searches the tables and records each borrowed object as a GC root.
-  The root set is keyed by object address. Rebinding a name changes the
-  next lookup even if the previous object is still in that set.
+* While the session is in a blocking wait, workers can read ordinary
+  bindings directly. Maps and futures use the same [binding reader](src/include/Rlivecontext.h).
+  The [search](src/main/envir.c) records borrowed objects as GC roots
+  unless they are already permanent. The root set is keyed by object
+  address. Rebinding a name changes the next lookup even if the
+  previous object is still in that set.
 * Before resuming R or native code, the session ends the read interval
   and waits for readers to reach a checkpoint. It marks borrowed values
   as shared before it can modify them. This prevents a writer from
