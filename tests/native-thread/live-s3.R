@@ -14,6 +14,18 @@ second <- mtlapply(1:200, resample)
 stopifnot(thread_info()$session_requests == before,
           identical(second, first), identical(second, lapply(1:200, resample)))
 
+# Dispatch from a nested closure walks the enclosing session frame to
+# find the top environment. It should be as local as top-level dispatch.
+score_draws <- function(statistic) {
+    force(statistic)
+    mtlapply(1:30, function(i) statistic(c(i, i + 1L)))
+}
+expected <- score_draws(mean.default)
+stopifnot(identical(score_draws(mean), expected))
+before <- thread_info()$session_requests
+stopifnot(identical(score_draws(mean), expected),
+          thread_info()$session_requests == before)
+
 label <- function(x) UseMethod("label")
 label.item <- function(x) list(.Generic, .Method, .Class, x$value)
 label.numeric <- function(x) "number"

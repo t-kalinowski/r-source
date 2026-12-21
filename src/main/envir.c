@@ -178,6 +178,14 @@ static void thread_udb_onAttach(Rdb_onAttach fun, R_ObjectTable *table)
 
 #define IS_USER_DATABASE(rho)  (OBJECT((rho)) && inherits((rho), "UserDefinedDatabase"))
 
+/* attach() stores a database's external pointer in the hash slot.
+   An ordinary classed environment still has a vector or a null slot.
+   Inspecting that slot avoids dispatch and attribute access on a reader. */
+static R_INLINE bool database_frame(SEXP env)
+{
+    return TYPEOF(HASHTAB(env)) == EXTPTRSXP;
+}
+
 /* A location grants write access, even when the first change is just
    to a binding flag. Every such operation requires a private frame. */
 #ifdef R_LIVE_HEAP
@@ -1011,7 +1019,7 @@ static SEXP live_binding(RLiveJob *job, SEXP env, SEXP symbol)
    is an ordinary read and returns R_UnboundValue. */
 static R_INLINE SEXP read_binding(SEXP env, SEXP symbol, bool inherit)
 {
-    if (OBJECT(env) || (env == R_GlobalEnv && symbol == R_SeedsSymbol))
+    if (database_frame(env) || (env == R_GlobalEnv && symbol == R_SeedsSymbol))
         return NULL;
     SEXP cell = env == R_GlobalEnv && inherit ? findGlobalVarLoc(symbol, true)
                                             : findVarLocInFrame(env, symbol, NULL);
@@ -1219,6 +1227,22 @@ attribute_hidden SEXP R_live_search_binding(RLiveJob *job, SEXP from, SEXP symbo
     return R_UnboundValue;
 }
 
+static int frame_size(SEXP env, int all);
+
+/* These queries inspect a location without invoking its binding. Even
+   an unbound base symbol has a slot for the two binding flags. */
+static SEXP binding_flag(SEXP env, SEXP symbol, RLiveLookup mode)
+{
+    int base = env == R_BaseEnv || env == R_BaseNamespace;
+    SEXP cell = base ? symbol : frame_binding(env, symbol);
+    if (mode == LIVE_EXISTS)
+        return (base ? SYMBOL_HAS_BINDING(symbol) : cell != R_NilValue) ?
+            R_TrueValue : R_FalseValue;
+    if (cell == R_NilValue) return R_UnboundValue;
+    return (mode == LIVE_BINDING_LOCKED ? BINDING_IS_LOCKED(cell) :
+            IS_ACTIVE_BINDING(cell)) ? R_TrueValue : R_FalseValue;
+}
+
 attribute_hidden int R_live_try_read(RLiveJob *job, RLiveJob **unmarked)
 {
     if (job->mode <= LIVE_FUNCTION) {
@@ -1241,14 +1265,49 @@ attribute_hidden int R_live_try_read(RLiveJob *job, RLiveJob **unmarked)
         job->value = s;
         return 1;
     }
-    if (job->mode == LIVE_PROMISE) {
+    SEXP env = job->env, value;
+    switch (job->mode) {
+    case LIVE_PROMISE:
         /* Map arguments are already forced. Expanding an immediate
            value still needs the session. */
-        if (PROMISE_TAG(job->env) || !PROMISE_IS_EVALUATED(job->env)) return 0;
-        job->value = lend_value(job, job->env, PRVALUE0(job->env), unmarked);
-    } else if (job->mode == LIVE_PARENT)
-        job->value = lend_value(job, job->env, ENCLOS(job->env), unmarked);
-    else return 0;
+        if (PROMISE_TAG(env) || !PROMISE_IS_EVALUATED(env)) return 0;
+        value = PRVALUE0(env);
+        break;
+    case LIVE_PARENT:
+        value = ENCLOS(env);
+        break;
+    case LIVE_S4:
+        value = IS_S4_OBJECT(env) ? R_TrueValue : R_FalseValue;
+        break;
+    case LIVE_ENV_LOCKED:
+        value = FRAME_IS_LOCKED(env) ? R_TrueValue : R_FalseValue;
+        break;
+    case LIVE_BINDING_ACTIVE: case LIVE_BINDING_LOCKED: case LIVE_EXISTS:
+        if (database_frame(env)) return 0;
+        value = binding_flag(env, job->symbol, job->mode);
+        break;
+    case LIVE_FRAME_SIZE:
+        if (database_frame(env)) return 0;
+        job->length = frame_size(env, 1);
+        value = R_NilValue;
+        break;
+    case LIVE_ATTRIBUTE:
+        value = R_NilValue;
+        for (SEXP a = ATTRIB(env); a != R_NilValue; a = CDR(a))
+            if (TAG(a) == job->symbol) {
+                /* getAttrib may expand compact row names or signal an
+                   error for obsolete dimnames. Keep those on the session. */
+                if (job->symbol == R_RowNamesSymbol ||
+                    (job->symbol == R_DimNamesSymbol && TYPEOF(CAR0(a)) == LISTSXP))
+                    return 0;
+                value = CAR0(a);
+                break;
+            }
+        break;
+    default:
+        return 0;
+    }
+    job->value = lend_value(job, env, value, unmarked);
     return job->value != NULL;
 }
 
@@ -1431,23 +1490,18 @@ attribute_hidden void R_live_resolve(void *data)
             job->failure = "cannot access user database binding";
             return;
         }
-        if (job->mode == LIVE_EXISTS)
-            value = R_existsVarInFrame(job->env, symbol) ? R_TrueValue : R_FalseValue;
-        /* Every symbol has a base binding slot, even when unbound. */
-        else if (job->env == R_BaseEnv || job->env == R_BaseNamespace ||
-                 R_existsVarInFrame(job->env, symbol)) {
-            int flag = job->mode == LIVE_BINDING_LOCKED ?
-                R_BindingIsLocked(symbol, job->env) : R_BindingIsActive(symbol, job->env);
-            value = flag ? R_TrueValue : R_FalseValue;
-        }
+        value = binding_flag(job->env, symbol, job->mode);
     }
     else if (job->mode == LIVE_FRAME_SIZE || job->mode == LIVE_FRAME_NAMES) {
         if (IS_USER_DATABASE(job->env)) {
             job->failure = "cannot enumerate a user database";
             return;
         }
-        value = job->mode == LIVE_FRAME_SIZE ? ScalarReal((double) xlength(job->env)) :
-            R_lsInternal3(job->env, symbol == R_TrueValue, FALSE);
+        if (job->mode == LIVE_FRAME_SIZE) {
+            job->length = frame_size(job->env, 1);
+            value = R_NilValue;
+        }
+        else value = R_lsInternal3(job->env, symbol == R_TrueValue, FALSE);
     }
     else if (job->mode == LIVE_FRAME_VALUES || job->mode == LIVE_MGET) {
         value = live_frame_values(job);
@@ -1657,7 +1711,7 @@ static SEXP findVarLocInFrame(SEXP rho, SEXP symbol, Rboolean *canCache)
     if (rho == R_EmptyEnv)
 	return R_NilValue;
 
-    if(IS_USER_DATABASE(rho)) {
+    if(database_frame(rho)) {
 	R_ObjectTable *table;
 	SEXP val, tmp = R_NilValue;
 	table = (R_ObjectTable *) R_ExternalPtrAddr(HASHTAB(rho));
@@ -1918,7 +1972,7 @@ static SEXP searchGlobalVarLoc(SEXP symbol, bool shared)
     for (rho = R_GlobalEnv; rho != R_EmptyEnv; rho = ENCLOS(rho)) {
 	if (rho != R_BaseEnv) { /* we won't have R_BaseNamespace */
 #ifdef R_LIVE_OWNER
-            if (OBJECT(rho)) {
+            if (database_frame(rho)) {
                 if (shared) return NULL;
                 ordinary = false;
             }
@@ -3913,6 +3967,13 @@ attribute_hidden SEXP do_ls(SEXP call, SEXP op, SEXP args, SEXP rho)
     return R_lsInternal3(env, (Rboolean) all, (Rboolean) sort_nms);
 }
 
+static int frame_size(SEXP env, int all)
+{
+    if (env == R_BaseEnv || env == R_BaseNamespace) return BuiltinSize(all, 0);
+    if (HASHTAB(env) != R_NilValue) return HashTableSize(HASHTAB(env), all);
+    return FrameSize(FRAME(env), all);
+}
+
 /* takes an environment, a boolean indicating whether to get all
    names and a boolean if sorted is desired */
 // In Rinternals.h
@@ -3940,18 +4001,9 @@ SEXP R_lsInternal3(SEXP env, Rboolean all, Rboolean sorted)
     }
 
     /* Step 1 : Compute the Vector Size */
-    int k = 0;
-    if (env == R_BaseEnv || env == R_BaseNamespace)
-	k += BuiltinSize(all, 0);
-    else if (isEnvironment(env) ||
-	isEnvironment(env = simple_as_environment(env))) {
-	if (HASHTAB(env) != R_NilValue)
-	    k += HashTableSize(HASHTAB(env), all);
-	else
-	    k += FrameSize(FRAME(env), all);
-    }
-    else
+    if (!isEnvironment(env) && !isEnvironment(env = simple_as_environment(env)))
 	error(_("invalid '%s' argument"), "envir");
+    int k = frame_size(env, all);
 
     /* Step 2 : Allocate and Fill the Result */
     SEXP ans = PROTECT(allocVector(STRSXP, k));
@@ -4158,12 +4210,14 @@ attribute_hidden SEXP do_eapply(SEXP call, SEXP op, SEXP args, SEXP rho)
     return(ans);
 }
 
-/* A shared hash table can grow and relink its entries. Even length()
-   must leave traversal to the owner. */
+/* Count under the same read permission as binding lookup. Pass the
+   count back directly without allocating a session scalar. */
 #ifdef R_LIVE_HEAP
 #define SHARED_FRAME_SIZE(rho, type) do { \
-    if (R_LIVE_FOREIGN(rho)) \
-        return (type) REAL_ELT(R_live_lookup(rho, R_NilValue, LIVE_FRAME_SIZE), 0); \
+    if (R_LIVE_FOREIGN(rho)) { \
+        R_live_lookup(rho, R_NilValue, LIVE_FRAME_SIZE); \
+        return (type) R_live->job->length; \
+    } \
 } while (0)
 #else
 #define SHARED_FRAME_SIZE(rho, type) ((void)0)
@@ -4177,12 +4231,7 @@ TYPE_ NAME_(SEXP rho)							\
     if(IS_USER_DATABASE(rho)) {						\
 	R_ObjectTable *tb = (R_ObjectTable*) R_ExternalPtrAddr(HASHTAB(rho)); \
 	return LENGTH_FN_(thread_udb_objects(tb->objects, tb));				\
-    } else if( HASHTAB(rho) != R_NilValue)				\
-	return HashTableSize(HASHTAB(rho), 1);				\
-    else if (rho == R_BaseEnv || rho == R_BaseNamespace) 		\
-	return BuiltinSize(1, 0);					\
-    else								\
-	return FrameSize(FRAME(rho), 1);				\
+    } else return frame_size(rho, 1);				\
 }
 
 R_ENVLENGTH(Rf_envlength,   length, int)

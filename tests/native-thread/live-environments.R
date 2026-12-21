@@ -62,6 +62,24 @@ state <- function(e) c(environmentIsLocked(e), bindingIsLocked("later", e),
                        bindingIsActive("active", e), bindingIsLocked("+", baseenv()),
                        bindingIsActive("never_defined", baseenv()))
 stopifnot(identical(wait(background(state, scope)), state(scope)), !called)
+
+# A class does not make an ordinary environment a user database. Inspect
+# the frame without reading the active binding or forcing the promise.
+metadata <- function(e) {
+    list(state(e), exists("active", e, inherits = FALSE),
+         exists("later", e, inherits = FALSE), exists("absent", e, inherits = FALSE),
+         isS4(e), parent.env(e), class(e), length(e), e[["add"]])
+}
+class(scope) <- "records"
+for (fn in list(metadata, compiler::cmpfun(metadata))) {
+    inputs <- rep(list(scope), 12L)
+    expected <- lapply(inputs, fn)
+    stopifnot(identical(mtlapply(inputs, fn), expected))
+    before <- thread_info()$session_requests
+    stopifnot(identical(mtlapply(inputs, fn), expected),
+              thread_info()$session_requests == before, !called)
+}
+class(scope) <- NULL
 for (job in list(background(lockBinding("add", scope)),
                  background(unlockBinding("later", scope)),
                  background(lockEnvironment(scope)),
