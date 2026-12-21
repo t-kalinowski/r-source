@@ -1386,7 +1386,6 @@ static void live_mark_roots(RLiveInterpreter *c)
         else if (!p->tag || IS_PARTIAL_SXP_TAG(p->tag)) live_mark(p->u.sxpval, h);
     }
 }
-#endif
 
 static size_t live_size(RLiveHeap *h, size_t *pages)
 {
@@ -1404,6 +1403,7 @@ static void live_peak(RLiveJob *job)
     size_t pages, bytes = live_size(job->heap, &pages);
     if (job->peak_heap_bytes < bytes) job->peak_heap_bytes = bytes;
 }
+#endif
 
 #ifdef R_LIVE_HEAP
 static void live_sweep(RLiveJob *job, int final)
