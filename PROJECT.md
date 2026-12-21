@@ -73,9 +73,9 @@ before executing R.
    R handler can resume or unwind the map. Leaving the map cancels
    only its own unfinished work.
 
-The session evaluates arguments in `...` once, on first demand. A worker
-can read an already forced argument during a wait. An unused argument
-stays lazy. The worker resets its random stream between calls to `FUN`.
+The session forces all supplied arguments in `...` once, in call order,
+before choosing the width. This includes unused arguments and empty
+maps. The worker resets its random stream between calls to `FUN`.
 The [RNG proposal](doc/native-thread-rng.md) describes how reproducible
 per-input streams could be allocated in a future version.
 
@@ -119,8 +119,8 @@ at that location. There is no need to predict the free variables.
   as shared before it can modify them. This prevents a writer from
   relinking a hash chain while another thread follows it.
 * When the session is evaluating other code, a worker can queue a
-  request. New symbols, lazy package loads, the first force of a map
-  argument and shared writes can also require the session. Other
+  request. New symbols, lazy package loads and shared writes can also
+  require the session. Other
   workers can keep evaluating local code unless the operation needs a
   pause. Shared active bindings and unforced shared user promises are
   outside the supported subset.

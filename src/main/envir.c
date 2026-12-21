@@ -1242,8 +1242,8 @@ attribute_hidden int R_live_try_read(RLiveJob *job, RLiveJob **unmarked)
         return 1;
     }
     if (job->mode == LIVE_PROMISE) {
-        /* Each call in a map can refer to the same argument in ... .
-           Only its first force or expansion needs the session. */
+        /* Map arguments are already forced. Expanding an immediate
+           value still needs the session. */
         if (PROMISE_TAG(job->env) || !PROMISE_IS_EVALUATED(job->env)) return 0;
         job->value = lend_value(job, job->env, PRVALUE0(job->env), unmarked);
     } else if (job->mode == LIVE_PARENT)

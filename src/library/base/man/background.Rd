@@ -57,10 +57,11 @@ At one thread, \code{mtlapply} calls the ordinary \code{lapply} evaluator
 in the calling session. At higher settings, each worker takes the next
 available index after finishing its current input. The order of execution
 can vary. The result has the same order and names as \code{X}.
-The calling session evaluates each argument in \code{...} once, on
-first demand. Unused arguments stay lazy. An argument cannot block on
-another job while workers wait for its value. If the map exits early,
-R requests cancellation of its unfinished work.
+Before processing any inputs, the calling session evaluates all supplied
+arguments in \code{...} once in call order. This includes unused arguments,
+even at width one or with empty input. If an argument raises an error, no
+work is submitted. If the map exits early, R requests cancellation of its
+unfinished work.
 
 \strong{Expressions and arguments.}
 In \code{background(f(x))}, the worker looks up both \code{f} and

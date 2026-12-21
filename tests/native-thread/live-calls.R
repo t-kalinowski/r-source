@@ -94,11 +94,11 @@ probe <- function(i, x, y = 1L) {
 for (fn in list(probe, compiler::cmpfun(probe))) {
     stopifnot(identical(wait(background(fn, 1L)), fn(1L)),
               identical(wait(background(fn, 1L, quote(unbound))), fn(1L, 2L)),
-              identical(mtlapply(1:15, fn, stop("unused")), lapply(1:15, fn, stop("unused"))))
+              identical(mtlapply(1:15, fn, 2L), lapply(1:15, fn, 2L)))
 }
 forward <- function(a) mtlapply(1:7, probe, a)
 stopifnot(identical(forward(), lapply(1:7, probe)),
-          identical(forward(stop("unused")), lapply(1:7, probe, stop("unused"))))
+          identical(forward(2L), lapply(1:7, probe, 2L)))
 factory <- function(...) function() probe(1L, ...)
 called <- FALSE
 read <- factory({ called <<- TRUE; 3L })

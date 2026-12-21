@@ -31,7 +31,7 @@ f <- function(x, offset, unused) if (x %% 3L) x + offset else NULL
 for (n in c(1L, 13L, 101L, 4097L)) {
     x <- setNames(seq_len(n), rep(c("a", "", "a", NA), length.out = n))
     for (values in list(x, as.list(x))) {
-        stopifnot(identical(mtlapply(values, f, offset = 3L, unused = stop("unused")),
+        stopifnot(identical(mtlapply(values, f, offset = 3L, unused = NULL),
                             lapply(values, f, offset = 3L, unused = stop("unused"))))
     }
 }

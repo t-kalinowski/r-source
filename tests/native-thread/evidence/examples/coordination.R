@@ -17,7 +17,7 @@ bootstrap <- function(cache_class = "boot_cache") {
         if (abs(cache[[key]]) > 2) warning("Extreme draw ", i)
         list(z = cache[[key]], done = length(cache))
     }, ref = {
-        # Both expressions in ... run once in the caller, on first use.
+        # Both expressions in ... run once in the caller before dispatch.
         gc()
         list(mu = mean(x), se = sd(x) / sqrt(length(x)))
     }, cache = structure(new.env(parent = emptyenv()), class = cache_class))

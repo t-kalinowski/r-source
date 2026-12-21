@@ -94,7 +94,7 @@ struct RTWorker {
     int index, idle;
     unsigned long started;
     RTTask *waiting_for;
-    RLiveJob *waiter; /* parked for a producer or a map argument */
+    RLiveJob *waiter; /* parked for a producer */
     RLiveStacks *stacks;
 };
 
@@ -126,9 +126,8 @@ static size_t completed_requests, completed_session_requests;
 static RLivePause pause_reason;
 static double parked_at, park_seconds, gc_pause_seconds, native_pause_seconds;
 static atomic_int live_paused, requests_pending, publication_pending;
-enum { LIVE_IDLE, LIVE_REQUEST, LIVE_MAP_DOT, LIVE_RESULT };
+enum { LIVE_IDLE, LIVE_REQUEST, LIVE_RESULT };
 static RLiveJob *requests;
-static RLiveJob *forcing_dot; /* session only */
 static pthread_cond_t live_wake = PTHREAD_COND_INITIALIZER;
 
 static int terminal(RTState state) { return state >= RT_SUCCESS; }
@@ -630,12 +629,7 @@ static void session_request(RLiveJob *job)
     }
     if (!shutting_down && !atomic_load(&task->cancel)) {
         ++job->session_requests;
-        /* Only a blocking session wait may evaluate a map argument.
-           A generic session checkpoint must never run that user code. */
-        if (job->map && job->mode == LIVE_PROMISE) {
-            job->pending = LIVE_MAP_DOT;
-            worker->waiter = job;
-        } else enqueue_request_locked(job);
+        enqueue_request_locked(job);
         park_locked(job, 0);
     }
     pthread_mutex_unlock(&pool_mutex);
@@ -827,7 +821,6 @@ static void shutdown_pool(void)
         requests->pending = LIVE_IDLE;
         requests = requests->next;
     }
-    if (forcing_dot) forcing_dot->pending = LIVE_IDLE;
     requests_pending = 0;
     pthread_cond_broadcast(&live_wake);
     /* No queued dependency may wait on a handoff during shutdown. */
@@ -1206,9 +1199,6 @@ attribute_hidden SEXP R_live_future_value(RLiveJob *job)
     return R_NilValue;
 }
 
-static SEXP force_map_dot(void *);
-static void release_map_dot(void *);
-
 /* With pool_mutex held, close admission. A worker returns permission
    at its next checkpoint, on parking or when it finishes. */
 static void end_binding_reads(void)
@@ -1228,10 +1218,6 @@ static void end_binding_reads(void)
 
 static void wait_for_progress(int runners)
 {
-    if (forcing_dot) {
-        pthread_mutex_unlock(&pool_mutex);
-        error("cannot block while evaluating a parallel map argument");
-    }
     if (R_live_writer) {
         pthread_mutex_unlock(&pool_mutex);
         error("cannot block during an in-place replacement");
@@ -1239,20 +1225,6 @@ static void wait_for_progress(int runners)
     if (reaping && publication_pending) {
         pthread_mutex_unlock(&pool_mutex);
         error("cannot block during publication of a background result");
-    }
-    /* A warning handler can wait for new work while every slot is
-       parked on arguments of the enclosing map. Service those requests
-       here too. Cancellation removes the waiter before the map exits. */
-    for (int i = 0; i < worker_count; i++) {
-        RTWorker *worker = &workers[i];
-        RLiveJob *job = worker->waiter;
-        if (!job || job->pending != LIVE_MAP_DOT) continue;
-        worker->waiter = NULL;
-        job->pending = LIVE_REQUEST;
-        pthread_mutex_unlock(&pool_mutex);
-        R_ExecWithCleanup(force_map_dot, job, release_map_dot, job);
-        R_CheckUserInterrupt();
-        return;
     }
     if (!requests && !publication_pending) {
         waiting_runners = runners;
@@ -1351,30 +1323,6 @@ SEXP attribute_hidden do_thread_cancel(SEXP call, SEXP op, SEXP args, SEXP rho)
     return ScalarLogical(pending);
 }
 
-static SEXP force_map_dot(void *data)
-{
-    RLiveJob *job = data;
-    forcing_dot = job;
-    for (SEXP p = job->dots; p != R_MissingArg && p != R_NilValue; p = CDR(p))
-        if (CAR(p) == job->env) {
-            /* The promise itself remembers the caller and caches the
-               value, including for other runners and returned closures. */
-            eval(job->env, R_GlobalEnv);
-            break;
-        }
-    R_live_resolve(job);
-    return R_NilValue;
-}
-
-static void release_map_dot(void *data)
-{
-    RLiveJob *job = data;
-    if (!job->value && !job->failure)
-        job->failure = "interrupted evaluation of map argument";
-    forcing_dot = NULL;
-    finish_requests(&job, 1);
-}
-
 /* Called with pool_mutex held. */
 static R_xlen_t first_completed(RTTask **tasks, R_xlen_t n)
 {
@@ -1457,7 +1405,6 @@ static SEXP run_map(void *data)
     RTMap *map = data;
     SEXP expr = CAR(map->args), env = CADR(map->args), x = CADDR(map->args);
     if (TYPEOF(env) != ENVSXP) error("'envir' must be an environment");
-    if (forcing_dot) error("cannot block while evaluating a parallel map argument");
     initialize_pool(R_thread_width());
     reap_main();
     R_xlen_t n = map->length;

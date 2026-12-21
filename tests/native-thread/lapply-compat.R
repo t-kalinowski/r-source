@@ -14,8 +14,27 @@ for (x in inputs) {
 stopifnot(identical(mtlapply(list(a = 1L, b = 2L), function(x) NULL),
                     lapply(list(a = 1L, b = 2L), function(x) NULL)))
 stopifnot(identical(mtlapply(1:6, identity), lapply(1:6, identity)))
-# Do not force an unused dot argument merely to schedule a call.
-stopifnot(identical(mtlapply(1:6, function(x, unused) x, unused = stop("unused dot")),
-                    lapply(1:6, function(x, unused) x, unused = stop("unused dot"))))
 stopifnot(identical(mtlapply(1:6, "identity"), lapply(1:6, "identity")))
-cat("mtlapply/lapply names, dots, empty inputs, NULL results, and lazy dots passed\n")
+
+# Extra arguments run once in call order, before any input is processed.
+# This contract is independent of width, length and which arguments FUN uses.
+pick <- function(i, a, b, unused) c(i, a, b)
+forward <- function(x, ...) mtlapply(x, pick, ...)
+for (width in c(1L, 4L)) {
+    options(threads = width)
+    for (x in list(1:6, integer())) {
+        seen <- character()
+        record <- function(name) {
+            stopifnot(thread_info()$pending == 0L)
+            seen <<- c(seen, name)
+            length(seen)
+        }
+        out <- forward(x, b = record("b"), unused = record("unused"), a = record("a"))
+        stopifnot(identical(seen, c("b", "unused", "a")),
+                  identical(out, lapply(x, pick, a = 3L, b = 1L, unused = stop("unused"))))
+        failure <- tryCatch(forward(x, unused = stop("unused dot")), error = identity)
+        stopifnot(identical(conditionMessage(failure), "unused dot"),
+                  thread_info()$pending == 0L)
+    }
+}
+cat("mtlapply names, eager dots, empty inputs and NULL results passed\n")

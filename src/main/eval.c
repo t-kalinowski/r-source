@@ -1968,6 +1968,17 @@ static R_INLINE SEXP jitBody(SEXP fun)
 attribute_hidden SEXP do_thread_prepare(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
+    /* Force in call order before choosing the width or starting a runner.
+       Keep the original promises for substitute() and forwarded missing
+       arguments for missing(). */
+    SEXP dots = PROTECT(R_findVarInFrame(rho, R_DotsSymbol));
+    for (SEXP p = dots; p != R_MissingArg && p != R_NilValue; p = CDR(p)) {
+        SEXP arg = CAR(p);
+        if (TYPEOF(arg) == PROMSXP && !PROMISE_IS_EVALUATED(arg) &&
+            !(isSymbol(PREXPR(arg)) && R_isMissing(PREXPR(arg), PRENV(arg))))
+            eval(arg, rho);
+    }
+    UNPROTECT(1);
     int width = R_thread_width();
     if (width == 1 || xlength(CADR(args)) == 0) return ScalarInteger(1);
     if (TYPEOF(CAR(args)) == CLOSXP) jitBody(CAR(args));

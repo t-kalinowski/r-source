@@ -78,7 +78,7 @@ make -j4 check
 | `live-dependencies.R` | One-worker continuations, cycles through result environments, shared identity, cancellation and error propagation. |
 | `live-wait.R` | Direct workers in `wait()` and `wait_any()`, completion order, event counts across a wait, handle lifetime during a host callback or worker suspension, cancellation and cycle rejection. |
 | `live-expressions.R` | Live reads before and during execution, expression frames and returned closures. |
-| `live-map.R`, `live-calls.R` | Parallel and recursive maps, computed list elements across GC, lazy arguments during nested waits and host collection, missing arguments, private frames and dynamic calls. |
+| `live-map.R`, `live-calls.R` | Parallel and recursive maps, computed list elements across GC, eager map arguments, nested waits and host collection, missing arguments, private frames and dynamic calls. |
 | `live-handlers.R`, `live-warnings.R`, `live-classes.R` | Local handlers, exit actions, typed conditions, restarts and ordered warning delivery. |
 | `live-s3.R`, `live-references.R` | S3 dispatch and inheritance, mutable reference attributes and environment enumeration. |
 | `live-dll.R`, `live-lazy.R`, `live-packages.R` | Registered native routines, DLL lifetime, lazy loading and preinstalled CRAN packages on the session heap. |

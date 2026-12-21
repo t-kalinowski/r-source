@@ -426,7 +426,8 @@ the session running and can introduce extra requests.
 
 ### How can 12 bootstrap draws need a thousand requests?
 
-Run [coordination.R](coordination.R) with the fork's `Rscript --vanilla`
+The measurements below describe the original implementation at
+`63aab4ed51`. Run [coordination.R](coordination.R) with the fork's `Rscript --vanilla`
 in a fresh session. It computes the same 12 scores four ways and checks
 that they agree. Draw 7 triggers a warning. The paths are keys in an
 environment. The script never opens a file.
@@ -444,11 +445,12 @@ One worker asking for help can affect the others. When the session wakes
 to handle a request, it closes direct access to the tables. Ordinary
 lookups can then queue until the session waits again.
 
-The cache and reference statistic are lazy arguments in `...`. The
-session evaluates each once, at first use. That puts `gc()` and the
-native call in `sd()` on the session during the map. A full session
-collection parks workers. Calling `gc()` inside `FUN` would instead
-collect that worker's own heap.
+The original map evaluated the cache and reference statistic at first
+use. This ran `gc()` and the native call in `sd()` during the map.
+The current map evaluates both arguments before dispatch. On a fresh
+build this took the median joint collections from one to zero and the
+classed cache from 1,071 to 1,051 queued requests. The explicit `gc()`
+still takes time in the caller.
 
 The class adds method searches for operations such as `[[`. Even
 without a cache, `mean()` uses S3 dispatch. Here the worker function
