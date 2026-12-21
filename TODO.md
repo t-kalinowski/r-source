@@ -1,8 +1,8 @@
 # Native threads follow-up
 
-Runtime changes are committed through `3a21228d94` and the retention
-regression test through `d26380c3ef`. The warmed
-12-draw bootstrap uses four workers and needs 24 session requests, one
+The Ubuntu x86-64 preview at `e94a278795` includes the runtime changes
+through `3a21228d94`. After warmup the 12-draw bootstrap with four
+workers needs 24 session requests, one
 for each shared cache write and option change. The scoring-only run
 needs zero. These counts come from
 [`coordination.R`](tests/native-thread/evidence/examples/coordination.R)
@@ -19,9 +19,9 @@ thread checks. These results do not establish general thread safety.
 - [x] Check the worker handoff of grouped values with Memcheck. Confirm
   private boxed scalars and the group are attached to the session heap
   before a session collection or result publication.
-- [ ] Run `make check-all` in the clean Ubuntu build with local sockets
-  enabled and no user startup profile. Repeat the full native thread
-  suite on the final build.
+- [x] Run all 119 native thread checks against the extracted installer.
+- [ ] Run `make check-all` in a clean Ubuntu build with local sockets
+  enabled and no user startup profile.
 
 ## Measure the current behavior
 
@@ -50,9 +50,11 @@ thread checks. These results do not establish general thread safety.
 - [ ] Refresh the [homepage](doc/native-threads-site/index.html) and
   [`native-thread-validation.md`](doc/native-thread-validation.md) from
   verified measurements. Render the guide and run both website checks.
-- [ ] Build and smoke-test a downloadable Linux x86-64 package from the
-  final commit. Update the installation instructions and draft R-devel
-  email to match the verified behavior and remaining limits.
-- [ ] Have the existing package-compatibility agent rerun its 200-package
-  comparison against the final build. The published 200-package results
-  cover the earlier preview at `1564cc5917`.
+- [x] Build the Ubuntu x86-64 package and Docker archive. Run the
+  distribution checks in R and Rscript and verify that installing and
+  removing the package with rig leaves stock R as the default.
+- [ ] Refresh the installation notes and [R-devel draft](tools/native-threads/r-devel.txt)
+  with the verified behavior, timings and remaining limits.
+- [x] Rerun the [200-package comparison](tests/native-thread/compatibility/README.md)
+  against the packaged build. The same binaries matched stock R for all
+  200 ordinary operations before and after a job.

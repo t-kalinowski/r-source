@@ -25,11 +25,10 @@ There are two entry points. The first is mtlapply().
 
 All four calls can read the same vector. The worker looks up x when
 it evaluates the expression, following the function's lexical scope.
-Once the search reaches .GlobalEnv, either the session or a worker
-can record where it found x. Each lookup reads the current value.
-While the caller waits, ordinary lookups need no lock per read.
 There's no need to predict which names a function will use or to
-export them to the workers.
+export them to the workers. One difference from lapply() is that
+mtlapply() evaluates arguments supplied in ... once in the caller
+before starting the map, even if FUN never uses them.
 
 The second is a futures API. I can keep working after calling
 background() and wait for the result when I need it.
@@ -42,15 +41,18 @@ background() and wait for the result when I need it.
 
 I passed x as an argument, so the worker gets the original vector.
 With background(sum(x)), the worker looks up x itself.
+Ordinary lookups, including S3 method lookup, can proceed without
+a lock per read even while I keep running R code in the session.
 
-Environments still have reference semantics. A worker can do
-out$result <- list(x = x, total = sum(x)) in a shared environment.
-The session updates that binding. A concurrent lookup can see either
-value. Ordering is up to the caller.
+Environments still have reference semantics. If out is a shared
+environment, a worker can do out$result <- list(x = x, total = sum(x)).
+The session briefly pauses shared lookups to update the binding.
+A concurrent lookup can see either value. Ordering is up to the caller.
 
 I estimated pi with 60 calls drawing 50,000 points each, and
 bootstrapped the mean of faithful$waiting with 200 resamples of 272
-values. Each call uses set.seed(i) with the input index. Here are
+values. Each call uses set.seed(i) with the input index. The random
+stream belongs to that invocation, so scheduling can vary. Here are
 median elapsed times in milliseconds over 15 runs after warmup on
 a six-core i7-8700K running Linux.
 

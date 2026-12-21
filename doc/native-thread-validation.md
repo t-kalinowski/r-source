@@ -1,10 +1,8 @@
 # Native thread validation
 
-The package checks and homepage timings cover the Linux/glibc preview
-at `1564cc5917` on Ubuntu 24.04 x86-64. The starting point is R 4.6.2 at
+The package checks cover the Linux/glibc preview at `e94a278795` on
+Ubuntu 24.04 x86-64. The starting point is R 4.6.2 at
 `e85781e32cde2aa7021b921ee183972bd7988448` (SVN revision 90785).
-The newer writer-coordination changes have separate checks below. Their
-timings and package results have not yet replaced the preview data.
 
 ## What works with existing packages?
 
@@ -30,6 +28,12 @@ See the [results and first errors by package](../tests/native-thread/compatibili
 Each match covers the operation tested. Broader compatibility and
 worker safety require more testing.
 
+In a [separate S3 test](../tests/native-thread/compatibility/README.md#separate-check-of-s3-dispatch)
+we applied `stats::start()` to 48 coda chains on three workers. The
+first map needed 19–21 session requests. The repeat needed zero in
+all five trials, down from 304–398 on `1564cc5917`. Both builds returned
+the same values as stock R.
+
 All 102 shared libraries from 101 ranked packages loaded unchanged.
 The packaged fork provided all 1,258 symbols exported by Posit's stock
 `libR.so`, including all 453 imported by those libraries. With all
@@ -50,7 +54,7 @@ private layouts or primitive offsets can break.
 
 The [homepage examples](../tests/native-thread/evidence/examples/README.md)
 run fixed inputs on a six-core i7-8700K. The table compares with `lapply()`
-in the packaged fork. Each entry uses 15 measurements after warmup,
+in the `1564cc5917` preview. Each entry uses 15 measurements after warmup,
 including submission and collection.
 
 | Workload | 2 | 3 | 4 | 5 |
@@ -97,9 +101,12 @@ about 7% less time on the fork with or without a pool.
 
 ## Runtime checks
 
-At `3a21228d94`, all 119 native-thread checks passed in a normal build
-and under AddressSanitizer with leak detection disabled. Fourteen
-targeted checks, including the bootstrap example, passed under ThreadSanitizer.
+All 119 native-thread checks passed on the installed `e94a278795`
+package, including a check that the caller can poll during S3 dispatch
+without adding session requests. The same runtime passed all 119 checks
+in a minimal build and under AddressSanitizer with leak detection disabled.
+Fourteen targeted checks, including the bootstrap example, passed under
+ThreadSanitizer.
 Memcheck reported zero errors while a worker retained grouped values
 after the session removed their bindings and collected garbage. A
 [12-draw bootstrap](../tests/native-thread/evidence/examples/README.md#bootstrap-coordination-before-and-after)
