@@ -144,4 +144,68 @@ for (fn in list(read_twice, compiler::cmpfun(read_twice))) {
     go <- TRUE
     stopifnot(identical(wait(reader), list(10L, 20L, 1L, 2L)))
 }
+
+# Start the compiled call on the pool, before the session resolves list().
+# A frame-only search must ignore any location found through inheritance.
+options(threads = 4L)
+items <- 1:32
+make <- compiler::cmpfun(function(i) list(i))
+read <- compiler::cmpfun(function(i) list)
+in_frame <- function(i) exists("list", envir = globalenv(), inherits = FALSE)
+expected <- lapply(items, base::list)
+list <- 0L
+rm(list = "list", envir = globalenv())
+stopifnot(identical(mtlapply(items, make), expected),
+          identical(lapply(items, make), expected),
+          !any(unlist(mtlapply(items, in_frame))))
+
+# Values and calls share a search path, but a call skips a non-function.
+# Warm it in both directions, then change the search path itself.
+list <- 42L
+stopifnot(identical(mtlapply(items, read), rep(base::list(42L), length(items))),
+          identical(mtlapply(items, make), expected))
+list <- function(i) i + 1L
+stopifnot(identical(lapply(items, make), as.list(items + 1L)),
+          identical(mtlapply(items, make), as.list(items + 1L)))
+rm(list = "list", envir = globalenv())
+attach(base::list(list = function(i) i - 1L), name = "mask", warn.conflicts = FALSE)
+stopifnot(identical(mtlapply(items, make), as.list(items - 1L)),
+          identical(lapply(items, make), as.list(items - 1L)))
+detach("mask")
+invisible(gc())
+stopifnot(identical(mtlapply(items, make), expected))
+
+# The first call and the write happen in the same map invocation. Keep the
+# old value alive across replacement and read the new one on both threads.
+replace <- compiler::cmpfun(function(i) {
+    held <- list(i)
+    .GlobalEnv$list <- function(x) x + 7L
+    base::list(held, list(i))
+})
+got <- mtlapply(1L, replace)
+stopifnot(identical(list(2L), 9L),
+          identical(got, base::list(base::list(base::list(1L), 8L))))
+rm(list = "list", envir = globalenv())
+stopifnot(identical(mtlapply(items, make), expected))
+
+# More names than cache slots. Look them up in a different order after
+# collection, first through the search path and then with a global mask.
+keys <- paste0(".location.", seq_len(32768L))
+symbols <- lapply(keys, as.name)
+values <- as.list(seq_along(keys))
+lookup <- compiler::cmpfun(function(s) eval(s))
+check <- function(expected) {
+    stopifnot(identical(mtlapply(symbols, lookup), expected))
+    invisible(gc())
+    stopifnot(identical(lapply(rev(symbols), lookup), rev(expected)))
+}
+attach(setNames(values, keys), name = "wide", warn.conflicts = FALSE)
+check(values)
+invisible(list2env(setNames(rev(values), keys), envir = globalenv()))
+check(rev(values))
+rm(list = keys, envir = globalenv())
+check(values)
+detach("wide")
+invisible(gc())
+stopifnot(!exists(keys[[1L]], inherits = TRUE))
 cat("Explicit arguments and live lexical lookup across collection passed\n")

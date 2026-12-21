@@ -2346,6 +2346,12 @@ static int RunGenCollect(R_size_t size_needed)
     FORWARD_NODE(R_InBCInterpreter);
 
     FORWARD_NODE(R_GlobalEnv);	           /* Global environment */
+#ifdef R_LIVE_OWNER
+    /* Cache entries can refer to young cells. Scan them as roots so
+       installing a location never needs an R write barrier. */
+    for (i = 0; i < R_GLOBAL_CACHE_SIZE; i++)
+        FORWARD_NODE(atomic_load_explicit(&R_GlobalCache[i], memory_order_relaxed));
+#endif
     FORWARD_NODE(R_BaseEnv);
     FORWARD_NODE(R_EmptyEnv);
     FORWARD_NODE(R_Warnings);	           /* Warnings, if any */

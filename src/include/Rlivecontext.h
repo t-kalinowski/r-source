@@ -46,6 +46,10 @@ typedef enum {
 } RLiveLookup;
 
 #ifdef R_LIVE_OWNER
+/* One binding location per slot. Only the session traces the cache. */
+#define R_GLOBAL_CACHE_SIZE 16384
+extern attribute_hidden _Atomic(SEXP) R_GlobalCache[R_GLOBAL_CACHE_SIZE];
+
 /* Session-thread count, including queued and unpublished invocations. */
 extern attribute_hidden int R_live_jobs;
 /* Outermost operation that may have an in-place write in progress. */
@@ -173,7 +177,7 @@ attribute_hidden void R_live_free_encoder(void);
 #define SET_RSTEP(x, v) ((void)0)
 #define SET_RTRACE(x, v) ((void)0)
 
-/* The session writes BASE_SYM_CACHED into the same gp field. Workers
+/* The session can change binding flags in a symbol's gp field. Workers
    search all local frames and recognize ..n by its immutable spelling. */
 #undef IS_SPECIAL_SYMBOL
 #undef DDVAL

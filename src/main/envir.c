@@ -171,8 +171,10 @@ static void thread_udb_onAttach(Rdb_onAttach fun, R_ObjectTable *table)
 }
 
 
+#ifndef R_LIVE_OWNER
 #define FAST_BASE_CACHE_LOOKUP  /* Define to enable fast lookups of symbols */
 				/*    in global cache from base environment */
+#endif
 
 #define IS_USER_DATABASE(rho)  (OBJECT((rho)) && inherits((rho), "UserDefinedDatabase"))
 
@@ -703,9 +705,12 @@ static SEXP R_HashProfile(SEXP table)
 
 */
 
+#ifndef R_LIVE_HEAP
 #define USE_GLOBAL_CACHE
+#endif
 #ifdef USE_GLOBAL_CACHE  /* NB leave in place: see below */
-/* Global variable caching.  A cache is maintained in a hash table,
+/* Global variable caching. The threaded build stores locations in
+   atomic slots. The serial build maintains a hash table,
    R_GlobalCache.  The entry values are either R_UnboundValue (a
    flushed cache entry), the binding LISTSXP cell from the environment
    containing the binding found in a search from R_GlobalEnv, or a
@@ -747,9 +752,12 @@ static SEXP R_HashProfile(SEXP table)
 #define MARK_AS_LOCAL_FRAME(e) \
   SET_ENVFLAGS(e, ENVFLAGS(e) & (~ GLOBAL_FRAME_MASK))
 
+#ifdef R_LIVE_OWNER
+attribute_hidden _Atomic(SEXP) R_GlobalCache[R_GLOBAL_CACHE_SIZE];
+#else
 #define INITIAL_CACHE_SIZE 1000
-
 static SEXP R_GlobalCache, R_GlobalCachePreserve;
+#endif
 #endif
 #ifdef R_LIVE_HEAP
 extern attribute_hidden
@@ -775,9 +783,11 @@ attribute_hidden void InitGlobalEnv(void)
 #endif
 #ifdef USE_GLOBAL_CACHE
     MARK_AS_GLOBAL_FRAME(R_GlobalEnv);
+#ifndef R_LIVE_OWNER
     R_GlobalCache = R_NewHashTable(INITIAL_CACHE_SIZE);
     R_GlobalCachePreserve = CONS(R_GlobalCache, R_NilValue);
     R_PreserveObject(R_GlobalCachePreserve);
+#endif
 #endif
     R_BaseNamespace = NewEnvironment(R_NilValue, R_NilValue, R_GlobalEnv);
     R_PreserveObject(R_BaseNamespace);
@@ -796,6 +806,37 @@ attribute_hidden void InitGlobalEnv(void)
 }
 
 #ifdef USE_GLOBAL_CACHE
+#ifdef R_LIVE_OWNER
+/* The location identifies its own key. It is either the symbol itself
+   (base) or a binding cell tagged with the symbol. A collision evicts
+   one entry. Readers can fill a slot concurrently without allocating,
+   resizing a table or touching a symbol header. The session changes
+   frames only after readers finish, so the pointer is the only field
+   that needs atomic access. */
+static R_INLINE _Atomic(SEXP) *globalCacheSlot(SEXP symbol)
+{
+    uintptr_t key = (uintptr_t) symbol >> 3;
+    return &R_GlobalCache[(key ^ (key >> 16)) & (R_GLOBAL_CACHE_SIZE - 1)];
+}
+
+static R_INLINE SEXP R_GetGlobalCacheLoc(SEXP symbol)
+{
+    SEXP loc = atomic_load_explicit(globalCacheSlot(symbol), memory_order_relaxed);
+    if (loc == symbol || (loc && TYPEOF(loc) == LISTSXP && TAG(loc) == symbol))
+        return loc;
+    return R_UnboundValue;
+}
+
+static R_INLINE void R_AddGlobalCache(SEXP symbol, SEXP place)
+{
+    atomic_store_explicit(globalCacheSlot(symbol), place, memory_order_relaxed);
+}
+
+static void R_FlushGlobalCache(SEXP symbol)
+{
+    R_AddGlobalCache(symbol, NULL);
+}
+#else
 static int hashIndex(SEXP symbol, SEXP table)
 {
     SEXP c = PRINTNAME(symbol);
@@ -813,6 +854,8 @@ static void R_FlushGlobalCache(SEXP sym)
 #endif
     }
 }
+
+#endif
 
 static void R_FlushGlobalCacheFromTable(SEXP table)
 {
@@ -842,6 +885,7 @@ static void R_FlushGlobalCacheFromUserTable(SEXP udb)
 	R_FlushGlobalCache(Rf_installTrChar(STRING_ELT(names,i)));
 }
 
+#ifndef R_LIVE_OWNER
 static void R_AddGlobalCache(SEXP symbol, SEXP place)
 {
     int oldpri = HASHPRI(R_GlobalCache);
@@ -868,6 +912,17 @@ static SEXP R_GetGlobalCacheLoc(SEXP symbol)
 #endif
 
     return R_HashGet(hashIndex(symbol, R_GlobalCache), symbol, R_GlobalCache);
+}
+#endif
+
+static SEXP searchGlobalVarLoc(SEXP symbol, bool shared);
+
+/* Both interpreters cache only the first binding visible from
+   .GlobalEnv. A call can continue past a non-function. */
+static R_INLINE SEXP findGlobalVarLoc(SEXP symbol, bool shared)
+{
+    SEXP loc = R_GetGlobalCacheLoc(symbol);
+    return loc == R_UnboundValue ? searchGlobalVarLoc(symbol, shared) : loc;
 }
 #endif /* USE_GLOBAL_CACHE */
 
@@ -1005,13 +1060,19 @@ static SEXP live_binding(RLiveJob *job, SEXP env, SEXP symbol)
 
 /* NULL means the session must handle the operation. A missing name
    is an ordinary read and returns R_UnboundValue. */
-static R_INLINE SEXP read_binding(SEXP env, SEXP symbol)
+static R_INLINE SEXP read_binding(SEXP env, SEXP symbol, bool inherit)
 {
+    SEXP cell;
     if (OBJECT(env)) return NULL;
-    if (env == R_BaseEnv || env == R_BaseNamespace)
-        return IS_ACTIVE_BINDING(symbol) ? NULL : SYMVALUE(symbol);
     if (env == R_GlobalEnv && symbol == R_SeedsSymbol) return NULL;
-    SEXP cell = frame_binding(env, symbol);
+    if (env == R_BaseEnv || env == R_BaseNamespace) cell = symbol;
+    else if (env == R_GlobalEnv && inherit) {
+        cell = findGlobalVarLoc(symbol, true);
+        if (!cell) return NULL;
+    }
+    else cell = frame_binding(env, symbol);
+    if (cell == symbol)
+        return IS_ACTIVE_BINDING(symbol) ? NULL : SYMVALUE(symbol);
     if (cell == R_NilValue) return R_UnboundValue;
     if (IS_ACTIVE_BINDING(cell) || BNDCELL_TAG(cell)) return NULL;
     return CAR0(cell);
@@ -1024,7 +1085,7 @@ static SEXP method_argument(RLiveJob *job, SEXP frame, const char *key)
         return job->failure ? NULL : value;
     }
     SEXP symbol = R_live_find_symbol(key);
-    return symbol == R_NilValue ? NULL : read_binding(frame, symbol);
+    return symbol == R_NilValue ? NULL : read_binding(frame, symbol, false);
 }
 
 /* A delayed S3 registration forwards to get(method, envir = home).
@@ -1046,7 +1107,7 @@ static SEXP live_method(RLiveJob *job, SEXP promise)
     SEXP name = job ? installTrChar(key) : R_live_find_tr_symbol(key);
     if (name == R_NilValue) return NULL;
     for (SEXP env = home; env != R_EmptyEnv; env = ENCLOS(env)) {
-        SEXP value = job ? live_binding(job, env, name) : read_binding(env, name);
+        SEXP value = job ? live_binding(job, env, name) : read_binding(env, name, true);
         if (value != R_UnboundValue || (job && job->failure)) return value;
     }
     if (!job) return NULL;
@@ -1192,7 +1253,7 @@ attribute_hidden SEXP R_live_read_binding(RLiveJob *job, SEXP from, SEXP symbol,
                                           RLiveLookup mode, RLiveJob **unmarked)
 {
     for (SEXP env = from; env != R_EmptyEnv; env = ENCLOS(env)) {
-        SEXP value = read_binding(env, symbol);
+        SEXP value = read_binding(env, symbol, mode != LIVE_FRAME);
         if (!value) return NULL;
         if (TYPEOF(value) == PROMSXP) {
             if (LEVELS(value) == PROMISE_METHOD_MASK) {
@@ -1463,7 +1524,9 @@ attribute_hidden void R_live_resolve(void *data)
     else if (job->mode == LIVE_STRING)
         value = mkCharLenCE(job->text, job->length, job->encoding);
     else for (SEXP env = job->env; env != R_EmptyEnv; env = ENCLOS(env)) {
-        value = live_binding(job, env, symbol);
+        value = job->mode == LIVE_VALUE || job->mode == LIVE_FUNCTION
+            ? read_binding(env, symbol, true) : NULL;
+        if (!value) value = live_binding(job, env, symbol);
         if (job->failure) return;
         if (value != R_UnboundValue) {
             if (job->mode == LIVE_SUBSTITUTE) {
@@ -1928,26 +1991,31 @@ slowpath:
 */
 
 #ifdef USE_GLOBAL_CACHE
-/* findGlobalVar searches for a symbol value starting at R_GlobalEnv,
-   so the cache can be used. */
-static SEXP findGlobalVarLoc(SEXP symbol)
+/* A cache miss follows the same search path in either interpreter.
+   A user database can call R or supply a temporary cell. Keep that
+   lookup on the session and out of the shared cache. */
+static SEXP searchGlobalVarLoc(SEXP symbol, bool shared)
 {
     SEXP vl, rho;
     Rboolean canCache = TRUE;
-    vl = R_GetGlobalCacheLoc(symbol);
-    if (vl != R_UnboundValue)
-	return vl;
+    bool ordinary = true;
     for (rho = R_GlobalEnv; rho != R_EmptyEnv; rho = ENCLOS(rho)) {
 	if (rho != R_BaseEnv) { /* we won't have R_BaseNamespace */
+#ifdef R_LIVE_OWNER
+            if (OBJECT(rho)) {
+                if (shared) return NULL;
+                ordinary = false;
+            }
+#endif
 	    vl = findVarLocInFrame(rho, symbol, &canCache);
 	    if (vl != R_NilValue) {
-		if(canCache)
+		if (ordinary && canCache)
 		    R_AddGlobalCache(symbol, vl);
 		return vl;
 	    }
 	}
 	else {
-	    if (SYMVALUE(symbol) != R_UnboundValue)
+	    if (ordinary && SYMVALUE(symbol) != R_UnboundValue)
 		R_AddGlobalCache(symbol, symbol);
 	    return symbol;
 	}
@@ -1957,7 +2025,7 @@ static SEXP findGlobalVarLoc(SEXP symbol)
 
 static R_INLINE SEXP findGlobalVar(SEXP symbol)
 {
-    SEXP loc = findGlobalVarLoc(symbol);
+    SEXP loc = findGlobalVarLoc(symbol, false);
     switch (TYPEOF(loc)) {
     case NILSXP: return R_UnboundValue;
     case SYMSXP: return SYMBOL_BINDING_VALUE(symbol);
@@ -1969,46 +2037,23 @@ static R_INLINE SEXP findGlobalVar(SEXP symbol)
 
 attribute_hidden SEXP R_findVar(SEXP symbol, SEXP rho)
 {
-    SEXP vl;
-#ifdef R_LIVE_HEAP
-    if (R_live) {
-        while (rho != R_EmptyEnv) {
-            if (R_LIVE_FOREIGN(rho)) return R_live_lookup(rho, symbol, LIVE_VALUE);
-            vl = R_findVarInFrame(rho, symbol);
-            if (vl != R_UnboundValue) return vl;
-            rho = ENCLOS(rho);
-        }
-        return R_UnboundValue;
-    }
-#endif
-
     if (TYPEOF(rho) == NILSXP)
 	error(_("use of NULL environment is defunct"));
 
     if (!isEnvironment(rho))
 	error(_("argument to '%s' is not an environment"), "findVar");
 
-#ifdef USE_GLOBAL_CACHE
-    /* This first loop handles local frames, if there are any.  It
-       will also handle all frames if rho is a global frame other than
-       R_GlobalEnv */
-    while (rho != R_GlobalEnv && rho != R_EmptyEnv) {
-	vl = R_findVarInFrame(rho, symbol);
-	if (vl != R_UnboundValue) return (vl);
-	rho = ENCLOS(rho);
-    }
-    if (rho == R_GlobalEnv)
-	return findGlobalVar(symbol);
-    else
-	return R_UnboundValue;
-#else
     while (rho != R_EmptyEnv) {
-	vl = R_findVarInFrame(rho, symbol);
+#ifdef R_LIVE_HEAP
+        if (R_LIVE_FOREIGN(rho)) return R_live_lookup(rho, symbol, LIVE_VALUE);
+#elif defined(USE_GLOBAL_CACHE)
+        if (rho == R_GlobalEnv) return findGlobalVar(symbol);
+#endif
+	SEXP vl = R_findVarInFrame(rho, symbol);
 	if (vl != R_UnboundValue) return (vl);
 	rho = ENCLOS(rho);
     }
     return R_UnboundValue;
-#endif
 }
 
 SEXP findVar(SEXP symbol, SEXP rho)
@@ -2036,7 +2081,7 @@ static SEXP findVarLoc(SEXP symbol, SEXP rho)
 	rho = ENCLOS(rho);
     }
     if (rho == R_GlobalEnv)
-	return findGlobalVarLoc(symbol);
+	return findGlobalVarLoc(symbol, false);
     else
 	return R_NilValue;
 #else
