@@ -85,6 +85,22 @@ describe <- local({
 describe.item <- label.item
 stopifnot(identical(wait(background(describe, item)), describe(item)))
 
+# While the caller polls, dispatch and ordinary reads inside a method
+# on a shared environment should still finish entirely on the worker.
+describe.draws <- function(x) {
+    list(mean(x[["values"]]), length(x), attr(x, "unit"), getOption("digits"))
+}
+draws <- structure(new.env(parent = emptyenv()), class = "draws", unit = "min")
+draws$values <- minutes
+for (fn in list(describe, compiler::cmpfun(describe))) {
+    expected <- fn(draws)
+    stopifnot(identical(wait(background(fn, draws)), expected))
+    job <- background(fn, draws)
+    while (!resolved(job)) thread_poll()
+    stopifnot(identical(wait(job), expected),
+              thread_info(job)[["session_requests"]] == 0)
+}
+
 # The generic and its caller have different lexical parents.
 message <- function(c) list(class(c), conditionMessage(c), conditionCall(c))
 condition <- errorCondition("missing", index = 3L, class = "missing_value",

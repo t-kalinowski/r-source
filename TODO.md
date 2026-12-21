@@ -19,9 +19,9 @@ thread checks. These results do not establish general thread safety.
 - [x] Check the worker handoff of grouped values with Memcheck. Confirm
   private boxed scalars and the group are attached to the session heap
   before a session collection or result publication.
-- [ ] Rerun `make check-all` with local sockets enabled. The sandboxed
-  run stopped in `misc-devel.R` when `serverSocket()` could not bind a port.
-  Repeat the full native thread suite on the final build.
+- [ ] Run `make check-all` in the clean Ubuntu build with local sockets
+  enabled and no user startup profile. Repeat the full native thread
+  suite on the final build.
 
 ## Measure the current behavior
 
@@ -31,7 +31,7 @@ thread checks. These results do not establish general thread safety.
 - [ ] Profile any remaining gap from linear speedup on longer maps.
   Separate worker computation, shared writes, collections and result
   publication.
-- [ ] Check ordinary background reads while the session evaluates R,
+- [x] Check ordinary background reads while the session evaluates R,
   including S3 dispatch, environment metadata and `getOption()`. Check
   that repeated `resolved()` and `thread_poll()` add no session requests.
 
