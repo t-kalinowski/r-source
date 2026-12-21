@@ -1,14 +1,18 @@
 # What does a worker do when it sees list()?
 
+This experiment used `bd8c3c0f12`. The [shared lookup
+measurements](shared-lookup.md) show what changed when workers could
+populate the same cache as the session.
+
 Both interpreters use lexical scope. For a value, the first binding
 wins. A call keeps looking past non-functions. With `list <- 42`,
 `list` evaluates to 42 and `list(1)` can still call the base function.
 
 In R 4.6.2, once the search reaches `.GlobalEnv`, `findFun3()` can
 use a flag on the symbol indicating that its visible binding is in
-base. It reads the current value. The fork sends workers into
+base. It reads the current value. The baseline fork sent workers into
 `R_live_lookup()` at the first shared environment, before that check.
-They search each frame again.
+They searched each frame again.
 
 In a trace of 15 compiled calls, the session used the flag 15 times.
 The workers saw it set 15 times and examined 135 shared frames. Each
@@ -24,7 +28,7 @@ nearly as much work as the worker on this loop.
 
 | Build | Session | One worker | Five workers |
 | --- | ---: | ---: | ---: |
-| Current fork | 166.38 ms | 223.71 ms | 50.03 ms |
+| Baseline | 166.38 ms | 223.71 ms | 50.03 ms |
 | Both walk the frames | 217.12 ms | 221.67 ms | 49.45 ms |
 
 In a shorter run, the session went from 132.60 to 172.70 million
@@ -48,8 +52,8 @@ startup by doing this outside the timed region.
 
 | Build and prior lookup | One worker | Five workers |
 | --- | ---: | ---: |
-| Current fork, flag clear | 223.21 ms | 50.04 ms |
-| Current fork, flag set | 223.74 ms | 50.26 ms |
+| Baseline, flag clear | 223.21 ms | 50.04 ms |
+| Baseline, flag set | 223.74 ms | 50.26 ms |
 | Experiment, flag clear | 228.16 ms | 51.38 ms |
 | Experiment, flag set | 163.70 ms | 37.26 ms |
 
@@ -57,7 +61,7 @@ The experiment helped only when R already knew the location. A serial
 baseline run first can give workers this advantage. In the
 [separate comparison](lookup-times.csv) with that baseline, the session
 took 166.99 ms and one worker took 163.91 ms. For a loop reading an
-ordinary global variable, one worker took 44.83 ms in the current fork
+ordinary global variable, one worker took 44.83 ms in the baseline
 and 44.68 ms in the experiment. Five workers took 9.82 and 9.78 ms
 respectively for 2,000 bootstrap resamples.
 

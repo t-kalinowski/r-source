@@ -9,6 +9,10 @@ five workers kept 4.95 to 4.99 cores busy. Those runs also measured
 one actual worker, to separate scaling from the difference between
 evaluating R code in the session and on a worker.
 
+The [shared lookup comparison](shared-lookup.md) repeats the list
+loop with a newer build. It varies which interpreter first looks up
+`list` and measures one through five workers.
+
 Changing when workers [collect temporary objects](heaps.md) improved
 the π simulation and the bootstrap with 2,000 resamples in a separate
 build. The measurements below use the original collection thresholds.

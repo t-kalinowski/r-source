@@ -1,6 +1,6 @@
 # What if we make each map longer?
 
-We increased the work until each of the first five maps took at least
+At `bd8c3c0f12` we increased the work until each of the first five maps took at least
 400 ms in the session. **Five workers were 4.43–4.63 times as fast as
 one worker** on the same inputs. They used 4.95–4.99 cores. Extra CPU
 time per input accounted for 90–97% of the gap from 5×.
@@ -114,7 +114,8 @@ a change to how names are resolved.
 A [follow-up experiment](lookup.md) made both interpreters walk the
 frames. In a separate build that used R's base lookup shortcut on
 workers, running the serial baseline first changed the speed of a
-later map.
+later map. We then [let either interpreter record the binding
+location](shared-lookup.md) and measured both orders again.
 
 ## Do the smaller heaps still help?
 
