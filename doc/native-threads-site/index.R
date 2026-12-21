@@ -121,6 +121,17 @@ page <- gsub("@SMALL_OVERHEAD@", outside("bootstrap"), page, fixed = TRUE)
 page <- gsub("@LARGE_OVERHEAD@", outside("larger"), page, fixed = TRUE)
 page <- gsub("@FUTURE_VISITS@", median(jobs$session), page, fixed = TRUE)
 
+lookup <- read.csv(file.path(examples, "long-maps", "shared-lookup.csv"))
+lookup <- subset(lookup, series == "order" & mode == "five")
+lookup_times <- function(build) {
+    rows <- lookup[lookup$build == build, ]
+    stopifnot(nrow(rows) == 2L, setequal(rows$case, c("cold", "warm")), all(rows$n == 16L))
+    rows$median_ms[match(c("cold", "warm"), rows$case)]
+}
+page[page == "@LOOKUPS@"] <- paste(sprintf(
+    '<tr><th scope="row">%s</th><td>%.2f ms</td><td>%.2f ms</td></tr>',
+    c("Worker", "Session"), lookup_times("bd8c3c0f12"), lookup_times("1564cc5917")), collapse = "\n")
+
 fields <- c("loops", "lexical", "uneven", "tiny")
 performance <- function(id, caption, labels, values, format) {
     rows <- sprintf(paste0('<tr><th scope="row">%s</th>',

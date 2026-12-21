@@ -212,7 +212,7 @@ counts() - before</code></pre>
         </details>
         <details>
           <summary>How much extra work do the threads do?</summary>
-          <p>For the original 200 resamples of 272 values, we counted CPU instructions across the whole process with Callgrind. The last column compares each run with the session doing all the work.</p>
+          <p>Before the shared lookup cache, we used Callgrind to count CPU instructions across the whole process for 200 resamples of 272 values. The last column compares each run with the session doing all the work.</p>
           <table class="instructions" aria-label="Instructions for 200 resamples of 272 values">
             <thead><tr><th scope="col">Execution</th><th scope="col">Instructions</th><th scope="col">Extra</th></tr></thead>
             <tbody>
@@ -306,7 +306,7 @@ now      2    3    4    5</pre>
 @PHASES@
           </table>
           <p>Start includes waking the pool. The loop time is the average across workers. Spread is the extra time from starting and finishing at different times. Finish includes returning results to the session.</p>
-          <p>These stages come from the middle run by elapsed time out of 15 in a separate diagnostic build. <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/@EXAMPLES@/README.md#what-do-the-workers-have-to-coordinate">How workers coordinate</a></p>
+          <p>These stages come from the middle run by elapsed time out of 15 in a diagnostic build before the shared lookup cache. <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/@EXAMPLES@/README.md#what-do-the-workers-have-to-coordinate">How workers coordinate</a></p>
         </details>
       </div>
     </div>
@@ -316,6 +316,18 @@ now      2    3    4    5</pre>
         <p>Each of 60 compiled calls adds a number 52,428 times. Compare passing the number as an argument with looking it up by name on every iteration.</p>
         <p>For uneven work, all 60 long calls come first, followed by 1,140 short ones. Each free worker takes the next input. The last column times 40 maps of 200 increments, where scheduling can cost more than the work.</p>
         <a class="secondary" href="guide.html#performance">Explore the measurements →</a>
+        <details id="binding-search">
+          <summary>How workers find list()</summary>
+          <p>R checks local bindings first. Once the search reaches <code>.GlobalEnv</code>, either a worker or the session can remember where it found <code>list</code>. Every call reads the current binding, so you can still define your own <code>list()</code>.</p>
+          <p>Five workers built and indexed 983,040 lists. We varied who looked up <code>list</code> first. Previously each worker searched the attached packages on every call.</p>
+          <table class="instructions" aria-label="Building lists with five workers">
+            <thead><tr><th scope="col">First lookup</th><th scope="col">Before</th><th scope="col">Shared cache</th></tr></thead>
+            <tbody>
+@LOOKUPS@
+            </tbody>
+          </table>
+          <p>Medians of 16 runs with the pool already running. <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/@EXAMPLES@/long-maps/shared-lookup.md">Lookup measurements</a></p>
+        </details>
       </div>
       <div>
         <div class="choices" role="group" aria-label="Performance metric" id="metric">

@@ -102,7 +102,7 @@ const curves = {
     "R loops": {
         a: ["Lookup", "#speedup", 2],
         b: ["Argument", "#speedup", 1],
-        note: "A larger speedup can still mean a longer wait. The lookup loop starts with a slow serial time and runs fewer instructions on a worker. Passing the number as an argument finishes sooner at every thread count."
+        note: "Why does Lookup exceed 5×? The loop already runs faster on a single worker than in the session. The chart includes that difference in the speedup. Passing the number as an argument finishes sooner at every thread count."
     }
 };
 choices("#curves button", name => {

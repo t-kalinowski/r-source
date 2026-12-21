@@ -64,8 +64,23 @@ async function main() {
             const csv = await readFile(path.join(__dirname, "../../tests/native-thread/evidence/examples", file), "utf8");
             const [names, ...rows] = csv.trim().replaceAll('"', '').split("\n");
             const keys = names.split(",");
-            return rows.map(line => Object.fromEntries(line.split(",").map((v, i) => [keys[i], ["method", "name", "mode"].includes(keys[i]) ? v : Number(v)])));
+            const text = ["method", "name", "mode", "series", "case", "build"];
+            return rows.map(line => Object.fromEntries(line.split(",").map((v, i) =>
+                [keys[i], text.includes(keys[i]) ? v : Number(v)])));
         };
+        const lookup = page.getByText("How workers find list()", { exact: true });
+        assert.equal(await lookup.count(), 1);
+        await lookup.click();
+        const lists = table("Building lists with five workers");
+        const order = (await samples("long-maps/shared-lookup.csv"))
+            .filter(row => row.series === "order" && row.mode === "five");
+        const times = ["cold", "warm"].flatMap(state => ["bd8c3c0f12", "1564cc5917"].map(build =>
+            order.find(row => row.case === state && row.build === build).median_ms.toFixed(2) + " ms"));
+        assert.deepEqual(await lists.getByRole("rowheader").allTextContents(), ["Worker", "Session"]);
+        assert.deepEqual(await lists.getByRole("cell").allTextContents(), times);
+        assert.equal(await link("Lookup measurements").getAttribute("href"),
+                     data.replace("README.md", "long-maps/shared-lookup.md"));
+        await lookup.click();
         const extra = page.getByText("How much extra work do the threads do?", { exact: true });
         assert.equal(await extra.count(), 1);
         await extra.click();
