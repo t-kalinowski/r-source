@@ -690,7 +690,7 @@ static R_INLINE unsigned char *live_page_state(void *node)
 }
 
 #ifdef R_LIVE_OWNER
-static int mixed_heaps;
+static atomic_int mixed_heaps;
 #endif
 
 #ifdef R_LIVE_HEAP
@@ -1526,6 +1526,55 @@ static void live_publish_edge(SEXP x, void *unused)
     if (x && R_LIVE_FOREIGN(x)) INCREMENT_REFCNT(x);
 }
 
+/* Move an object out of its private heap. Only the session may link it
+   into a generation. A worker can do the first half for an immutable
+   string while it has read access to the intern table. */
+static void live_detach_node(RLiveJob *job, SEXP x)
+{
+    RLiveHeap *h = job->heap;
+    int cls = NODE_CLASS(x);
+    x->sxpinfo.worker = 0;
+    MARK_NOT_MUTABLE(x);
+    UNSNAP_NODE(x);
+    h->classes[cls].AllocCount--;
+    h->nodes--;
+    if (cls == LARGE_NODE_CLASS) {
+        R_size_t size = getVecSizeInVEC(x);
+        h->large -= size;
+        job->adopted_bytes += size * sizeof(VECREC) + sizeof(SEXPREC_ALIGN);
+    } else {
+        *live_page_state(x) = LIVE_RETAINED;
+        if (!h->mixed) {
+            h->mixed = 1;
+            mixed_heaps++;
+        }
+        h->small -= NodeClassSize[cls];
+    }
+}
+
+static void live_attach_node(SEXP x)
+{
+    int cls = NODE_CLASS(x);
+    SNAP_NODE(x, R_GenHeap[cls].Free);
+    R_GenHeap[cls].AllocCount++;
+    R_NodesInUse++;
+    if (cls == LARGE_NODE_CLASS) R_LargeVallocSize += getVecSizeInVEC(x);
+    else R_SmallVallocSize += NodeClassSize[cls];
+}
+
+/* All table readers have left. Attach the strings before a collector
+   can follow their references or a completed job can release its pages. */
+attribute_hidden void R_live_adopt_strings(RLiveJob *job)
+{
+    while (job->new_strings) {
+        SEXP x = job->new_strings;
+        job->new_strings = NEXT_NODE(x);
+        live_attach_node(x);
+    }
+    if (R_VSize < R_SmallVallocSize + R_LargeVallocSize)
+        R_VSize = R_SmallVallocSize + R_LargeVallocSize;
+}
+
 /* Transfer the graph reachable from the right-hand side. The worker is
    parked. Its mark stack is already sized for every private node, so no
    allocation or collection can interrupt the transfer. */
@@ -1541,32 +1590,11 @@ attribute_hidden void R_live_share(RLiveJob *job)
     live_trace(h);
     for (size_t k = 0; k < h->used; ++k) {
         SEXP x = h->work[k];
-        int cls = NODE_CLASS(x);
         if (TRACKREFS(x)) DO_CHILDREN(x, live_publish_edge, NULL);
         UNMARK_NODE(x);
-        x->sxpinfo.worker = 0;
-        MARK_NOT_MUTABLE(x);
-        UNSNAP_NODE(x);
-        SNAP_NODE(x, R_GenHeap[cls].Free);
-        h->classes[cls].AllocCount--;
-        R_GenHeap[cls].AllocCount++;
-        if (cls == LARGE_NODE_CLASS) {
-            R_size_t size = getVecSizeInVEC(x);
-            h->large -= size;
-            R_LargeVallocSize += size;
-            job->adopted_bytes += size * sizeof(VECREC) + sizeof(SEXPREC_ALIGN);
-        } else {
-            *live_page_state(x) = LIVE_RETAINED;
-            if (!h->mixed) {
-                h->mixed = 1;
-                mixed_heaps++;
-            }
-            h->small -= NodeClassSize[cls];
-            R_SmallVallocSize += NodeClassSize[cls];
-        }
+        live_detach_node(job, x);
+        live_attach_node(x);
     }
-    h->nodes -= h->used;
-    R_NodesInUse += h->used;
     h->used = 0;
     if (R_VSize < R_SmallVallocSize + R_LargeVallocSize)
         R_VSize = R_SmallVallocSize + R_LargeVallocSize;
@@ -3666,6 +3694,18 @@ attribute_hidden SEXP allocCharsxp(R_len_t len)
     return allocVector(intCHARSXP, len);
 }
 
+#ifdef R_LIVE_OWNER
+attribute_hidden SEXP R_live_new_string(R_len_t len)
+{
+    RLiveJob *job = R_live->job;
+    SEXP s = R_live_api.allocate(intCHARSXP, len);
+    live_detach_node(job, s);
+    SET_NEXT_NODE(s, job->new_strings);
+    job->new_strings = s;
+    return s;
+}
+#endif
+
 SEXP allocList(int n)
 {
     int i;
@@ -5108,18 +5148,6 @@ void (SET_STRING_ELT)(SEXP x, R_xlen_t i, SEXP v) {
 	ps[i] = v;
     }
 }
-
-#ifdef R_LIVE_OWNER
-/* SET_VECTOR_ELT's write barrier must precede publication of the new
-   chain. Only the session changes the head or the generation lists. */
-attribute_hidden void R_live_publish_string(unsigned int i, SEXP head)
-{
-    SEXP *slot = &VECTOR_ELT_0(R_StringHash, i);
-    FIX_REFCNT(R_StringHash, *slot, head);
-    CHECK_OLD_TO_NEW(R_StringHash, head);
-    R_publish_intern(slot, head);
-}
-#endif
 
 SEXP (SET_VECTOR_ELT)(SEXP x, R_xlen_t i, SEXP v) {
 #ifdef R_LIVE_OWNER

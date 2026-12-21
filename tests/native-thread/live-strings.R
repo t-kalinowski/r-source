@@ -64,6 +64,36 @@ stopifnot(identical(wait(job), expected), thread_info(job)[["session_requests"]]
           cancel(spin),
           inherits(tryCatch(wait(spin), error = identity), "thread_cancelled"))
 
+# A new spelling can be created on a worker. Competing creators must
+# return the same cached string, even if one job exits immediately.
+create <- function(prefix) paste0(prefix, "_new_", seq_len(128L))
+invisible(wait(background(create, "warm")))
+invisible(gc())
+first <- background(create, key)
+second <- background(create, key)
+while (!resolved(first) || !resolved(second)) thread_poll()
+one <- wait(first)
+two <- wait(second)
+stopifnot(thread_info(first)[["session_requests"]] == 0,
+          thread_info(second)[["session_requests"]] == 0)
+rm(first, second)
+invisible(gc())
+stopifnot(identical(one, two), identical(one, create(key)),
+          identical(match(one, two), seq_along(one)),
+          identical(unique(c(one, two, create(key))), one))
+
+# Force growth and collection of the weak string table while jobs
+# generate the same names as the caller, including non-ASCII strings.
+grow <- function(prefix) paste0(prefix, "_caf\u00e9_", seq_len(70000L))
+first <- background(grow, key)
+second <- background(grow, key)
+expected <- grow(key)
+invisible(gc())
+stopifnot(identical(wait(first), expected), identical(wait(second), expected),
+          identical(unique(c(wait(first), wait(second), expected)), expected))
+rm(first, second, expected)
+invisible(gc())
+
 compare <- function(x) {
     matches <- x == "different"
     while (active) matches <- x == "different"

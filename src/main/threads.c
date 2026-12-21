@@ -574,9 +574,11 @@ static void mark_borrowed(void)
 {
     for (int i = 0; i < worker_count; ++i) {
         RTWorker *worker = &workers[i];
-        for (RLiveJob *job = worker->unmarked; job; job = job->unmarked_next)
+        for (RLiveJob *job = worker->unmarked; job; job = job->unmarked_next) {
+            if (job->new_strings) R_live_adopt_strings(job);
             for (size_t j = 0; j < job->slots; ++j)
                 if (job->borrowed[j]) MARK_NOT_MUTABLE(job->borrowed[j]);
+        }
         worker->unmarked = NULL;
     }
 }

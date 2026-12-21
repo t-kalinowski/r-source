@@ -1144,6 +1144,16 @@ static SEXP live_frame_values(RLiveJob *job)
     return values;
 }
 
+static R_INLINE void note_borrow(RLiveJob *job, RLiveJob **unmarked)
+{
+    /* A worker executes one job at a time, so it can only add its
+       current job to the head of its own list. */
+    if (*unmarked != job) {
+        job->unmarked_next = *unmarked;
+        *unmarked = job;
+    }
+}
+
 /* A worker treats every foreign object as shared. Only the session
    may inspect or change its reference count, even on first borrow. */
 static int add_root(RLiveJob *job, SEXP x, RLiveJob **unmarked, size_t i)
@@ -1162,12 +1172,7 @@ static int add_root(RLiveJob *job, SEXP x, RLiveJob **unmarked, size_t i)
         i = R_live_slot(table, size, x, NULL);
     }
     if (!unmarked) MARK_NOT_MUTABLE(x);
-    else if (*unmarked != job) {
-        /* A worker executes one job at a time, so it can only add
-           its current job to the head of its own list. */
-        job->unmarked_next = *unmarked;
-        *unmarked = job;
-    }
+    else note_borrow(job, unmarked);
     table[i] = x;
     if (++job->count > job->peak_roots) job->peak_roots = job->count;
     return 1;
@@ -1281,6 +1286,8 @@ attribute_hidden int R_live_try_read(RLiveJob *job, RLiveJob **unmarked)
     if (job->mode == LIVE_STRING) {
         /* Unlike symbols, interned strings can be collected. */
         SEXP s = internChar(job->text, job->length, job->encoding, false);
+        /* A losing insertion still has a node to give to the collector. */
+        if (job->new_strings) note_borrow(job, unmarked);
         if (s == R_NilValue || !record_root(job, s, unmarked)) return 0;
         job->value = s;
         return 1;
@@ -5541,8 +5548,53 @@ SEXP mkCharLenCE(const char *name, int len, cetype_t enc)
     return internChar(name, len, enc, true);
 }
 
-/* A read-only probe leaves misses and error reporting to the session. */
-static SEXP internChar(const char *name, int len, cetype_t enc, bool create)
+static R_INLINE SEXP find_string(SEXP chain, const char *name, int len, int encoding)
+{
+    for (; chain != R_NilValue; chain = CXTAIL(chain)) {
+        SEXP val = CXHEAD(chain);
+        if (encoding == (ENC_KNOWN(val) | IS_BYTES(val)) &&
+            LENGTH(val) == len && (!len || memcmp(CHAR(val), name, len) == 0))
+            return val;
+    }
+    return R_NilValue;
+}
+
+#ifdef R_LIVE_OWNER
+static R_INLINE SEXP *string_bucket(unsigned int i)
+{
+    return &((SEXP *) STDVEC_DATAPTR(R_StringHash))[i];
+}
+
+static bool string_hash_full(void)
+{
+    R_xlen_t used = __atomic_load_n(&STDVEC_TRUELENGTH(R_StringHash), __ATOMIC_RELAXED);
+    return char_hash_size < 1073741824 && used > 0.85 * char_hash_size;
+}
+
+/* The weak cache is swept separately on every collection. A bucket
+   link, like CXTAIL, is not a strong reference or a generational edge.
+   Workers hold a read slot throughout. Only a resize or GC can remove
+   an old head. If another insertion wins, check its spelling before
+   retrying so neither interpreter can return a duplicate. */
+static SEXP publish_string(SEXP value, SEXP *bucket, SEXP head,
+                           const char *name, int len, int encoding)
+{
+    for (;;) {
+        SET_CXTAIL(value, head);
+        if (__atomic_compare_exchange_n(bucket, &head, value, false,
+                                       __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            if (head == R_NilValue)
+                __atomic_fetch_add(&STDVEC_TRUELENGTH(R_StringHash), 1, __ATOMIC_RELAXED);
+            return value;
+        }
+        SEXP other = find_string(head, name, len, encoding);
+        if (other != R_NilValue) return other;
+    }
+}
+#endif
+
+/* A worker leaves resizing and diagnostic errors to the session. */
+static SEXP internChar(const char *name, int len, cetype_t enc, bool session)
 {
     SEXP cval, chain;
     unsigned int hashcode;
@@ -5560,7 +5612,7 @@ static SEXP internChar(const char *name, int len, cetype_t enc, bool create)
     case CE_ANY:
 	break;
     default:
-	if (!create) return R_NilValue;
+	if (!session) return R_NilValue;
 	error(_("unknown encoding: %d"), enc);
     }
     for (int slen = 0; slen < len; slen++) {
@@ -5568,7 +5620,7 @@ static SEXP internChar(const char *name, int len, cetype_t enc, bool create)
 	if (!name[slen]) embedNul = TRUE;
     }
     if (embedNul) {
-	if (!create) return R_NilValue;
+	if (!session) return R_NilValue;
 	SEXP c;
 	/* This is tricky: we want to make a reasonable job of
 	   representing this string, and EncodeString() is the most
@@ -5594,28 +5646,27 @@ static SEXP internChar(const char *name, int len, cetype_t enc, bool create)
     default: need_enc = 0;
     }
 
-    hashcode = char_hash(name, len) & char_hash_mask;
+    unsigned int hash = char_hash(name, len);
+    hashcode = hash & char_hash_mask;
 
     /* Search for a cached value */
-    cval = R_NilValue;
 #ifdef R_LIVE_OWNER
-    chain = R_intern_head(&((SEXP *) STDVEC_DATAPTR(R_StringHash))[hashcode]);
+    chain = R_intern_head(string_bucket(hashcode));
 #else
     chain = VECTOR_ELT(R_StringHash, hashcode);
 #endif
-    for (; !ISNULL(chain) ; chain = CXTAIL(chain)) {
-	SEXP val = CXHEAD(chain);
-	if (TYPEOF(val) != CHARSXP) break; /* sanity check */
-	if (need_enc == (ENC_KNOWN(val) | IS_BYTES(val)) &&
-	    LENGTH(val) == len &&  /* quick pretest */
-	    (!len || (memcmp(CHAR(val), name, len) == 0))) { // called with len = 0
-	    cval = val;
-	    break;
-	}
-    }
-    if (create && cval == R_NilValue) {
+    cval = find_string(chain, name, len, need_enc);
+    if (cval == R_NilValue) {
 	/* no cached value; need to allocate one and add to the cache */
-	PROTECT(cval = allocCharsxp(len));
+#ifdef R_LIVE_OWNER
+        if (!session) {
+            if (string_hash_full() || (!is_ascii && checkValid) ||
+                enc == CE_SYMBOL || enc == CE_ANY)
+                return R_NilValue;
+            cval = R_live_new_string(len);
+        } else
+#endif
+            PROTECT(cval = allocCharsxp(len));
 	if (len) memcpy(CHAR_RW(cval), name, len);
 	switch(enc) {
 	case CE_NATIVE:
@@ -5634,29 +5685,47 @@ static SEXP internChar(const char *name, int len, cetype_t enc, bool create)
 	}
 	if (is_ascii) SET_ASCII(cval);
 	SET_CACHED(cval);  /* Mark it */
-	/* add the new value to the cache */
-	chain = VECTOR_ELT(R_StringHash, hashcode);
-	if (ISNULL(chain))
-	    SET_HASHPRI(R_StringHash, HASHPRI(R_StringHash) + 1);
-	/* this is a destructive modification */
-	chain = SET_CXTAIL(cval, chain);
 #ifdef R_LIVE_OWNER
-	R_live_publish_string(hashcode, chain);
-#else
-	SET_VECTOR_ELT(R_StringHash, hashcode, chain);
+        if (!session)
+            return publish_string(cval, string_bucket(hashcode), chain, name, len, need_enc);
+        if (R_live_jobs) {
+            /* Session allocation can have collected or resized the
+               table. A worker may already have inserted our string. */
+            SEXP *bucket = string_bucket(hash & char_hash_mask);
+            chain = R_intern_head(bucket);
+            SEXP other = find_string(chain, name, len, need_enc);
+            if (other == R_NilValue)
+                other = publish_string(cval, bucket, chain, name, len, need_enc);
+            if (other != cval) {
+                UNPROTECT(1);
+                return other;
+            }
+        } else
 #endif
+        {
+            hashcode = hash & char_hash_mask;
+            chain = VECTOR_ELT(R_StringHash, hashcode);
+            if (ISNULL(chain))
+                SET_HASHPRI(R_StringHash, HASHPRI(R_StringHash) + 1);
+            chain = SET_CXTAIL(cval, chain);
+            SET_VECTOR_ELT(R_StringHash, hashcode, chain);
+        }
 
 	/* resize the hash table if necessary with the new entry still
 	   protected.
 	   Maximum possible power of two is 2^30 for a VECSXP.
 	   FIXME: this has changed with long vectors.
 	*/
-	if (R_HashSizeCheck(R_StringHash)
-	    && char_hash_size < 1073741824 /* 2^30 */)
+#ifdef R_LIVE_OWNER
+	if (string_hash_full())
+#else
+	if (R_HashSizeCheck(R_StringHash) && char_hash_size < 1073741824)
+#endif
 	    R_StringHash_resize(char_hash_size * 2);
 
 	if (checkValid && !IS_ASCII(cval)) {
 	    if (checkValid == -1) {
+                bool outer = R_begin_table_update();
 		checkValid = 0;
 		/* _R_CHECK_STRING_VALIDITY_ = XY (decimal)
 
@@ -5685,6 +5754,7 @@ static SEXP internChar(const char *name, int len, cetype_t enc, bool create)
 		    if (actionWhenInvalid < 0 || actionWhenInvalid > 3)
 			actionWhenInvalid = 0;
 		}
+                R_end_table_update(outer);
 	    }
 	    if (checkValid >= 1) {
 		/* check strings flagged UTF-8 and latin1 */

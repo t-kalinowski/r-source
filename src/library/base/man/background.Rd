@@ -187,8 +187,9 @@ pool descriptor.
 
 Workers look up ordinary bindings directly, even while the session
 runs other code. A session update can briefly delay a lookup.
-Workers still need the session to handle shared writes, create new
-interned strings and publish results.
+Workers intern strings in the same table as the session. They still
+need the session to resize that table, install new symbols, apply
+shared writes and publish results.
 An event loop must also watch \code{thread_event_fd()} and call
 \code{thread_poll()} on readability. A job's own descriptor and its event
 set signal completion after the session has adopted or discarded the result.
