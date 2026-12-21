@@ -424,6 +424,44 @@ If the session has nothing else to do, `wait()` lets workers read ordinary
 bindings directly while it sleeps. Repeatedly testing `resolved()` keeps
 the session running and can introduce extra requests.
 
+### How can 12 bootstrap draws need a thousand requests?
+
+Run [coordination.R](coordination.R) with the fork's `Rscript --vanilla`
+in a fresh session. It computes the same 12 scores four ways and checks
+that they agree. Draw 7 triggers a warning. The paths are keys in an
+environment. The script never opens a file.
+
+| Four workers, median over 15 warm runs | Shared operations | Needed the session |
+| --- | ---: | ---: |
+| Cache with an S3 class, progress option and warning | 2,959 | 1,128 |
+| Same code with a plain environment | 1,615 | 453 |
+| Return scores with `mean()` | 1,036 | 152 |
+| Return scores with `mean.default()` | 604 | 0 |
+
+Here `requests` counts shared operations and `session_requests` counts
+the subset that queued for the session. The counts vary with scheduling.
+One worker asking for help can affect the others. When the session wakes
+to handle a request, it closes direct access to the tables. Ordinary
+lookups can then queue until the session waits again.
+
+The cache and reference statistic are lazy arguments in `...`. The
+session evaluates each once, at first use. That puts `gc()` and the
+native call in `sd()` on the session during the map. A full session
+collection parks workers. Calling `gc()` inside `FUN` would instead
+collect that worker's own heap.
+
+The class adds method searches for operations such as `[[`. Even
+without a cache, `mean()` uses S3 dispatch. Here the worker function
+is nested in `scores()`. Finding the top environment checks attributes
+and bindings of the enclosing session frame. The homepage's top-level
+function reaches `.GlobalEnv` directly. Calling the default method
+isolates dispatch for this plain numeric vector.
+
+The last comparison reads one unchanged variable 2,000 times in a
+future. An immediate `wait()` sent zero of 2,002 operations to the
+session. A caller looping over `resolved()` and `thread_poll()` sent all
+2,002. Neither run assigned to the variable.
+
 ## Reproduce
 
 Run from the source root. Set `candidate` and `stock` to the two
