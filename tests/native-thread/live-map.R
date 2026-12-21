@@ -5,14 +5,22 @@ visit <- function(i) calls <<- calls + 1L
 stopifnot(identical(mtlapply(1:3, visit), as.list(1:3)), calls == 3L,
           thread_info()$workers == 0L)
 
-# While one worker holds the first input, the other must be able to
-# claim *every* later input, including the one immediately after it.
+# Check a failing argument before any runners have started. An earlier
+# failed map could still be cancelling its siblings.
 options(threads = 2L)
+problem <- errorCondition("bad dot", class = "dot_error")
+bad <- tryCatch(mtlapply(1:20, function(i, y) y, y = stop(problem)),
+                error = identity)
+stopifnot(identical(bad, problem), thread_info()$pending == 0L,
+          thread_info()$workers == 0L)
+
 # Each invocation sees the same mutable object through its own argument.
 target <- new.env(parent = emptyenv())
 mapped <- mtlapply(1:10, function(i, shared) shared, shared = target)
 stopifnot(all(vapply(mapped, identical, FALSE, target)))
 
+# While one worker holds the first input, the other must be able to
+# claim *every* later input, including the one immediately after it.
 gate <- new.env(parent = emptyenv())
 gate$last <- FALSE
 gate$second <- FALSE
@@ -286,10 +294,6 @@ read <- make({ chose <<- TRUE; 1L })
 bad <- tryCatch(mtlapply(1:20, read, y = 1L), thread_error = identity)
 stopifnot(inherits(bad, "thread_error"), !chose)
 
-problem <- errorCondition("bad dot", class = "dot_error")
-bad <- tryCatch(mtlapply(1:20, function(i, y) y, y = stop(problem)),
-                error = identity)
-stopifnot(identical(bad, problem), thread_info()$pending == 0L)
 stopifnot(identical(mtlapply(1:20, `+`, 1L), as.list(2:21)))
 
 # The workers all write the same value. The order of the writes is immaterial.
