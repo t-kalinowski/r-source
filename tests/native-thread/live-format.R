@@ -20,6 +20,25 @@ jobs <- lapply(1:6, function(i) background(parts, paths))
 invisible(gc())
 for (job in jobs) stopifnot(identical(wait(job), parts(paths)))
 
+# Expand in worker-owned storage, including account names. A change
+# to HOME in the caller must be visible on the next call.
+expand <- function() {
+    old <- Sys.getenv("HOME", unset = NA_character_)
+    on.exit(if (is.na(old)) Sys.unsetenv("HOME") else Sys.setenv(HOME = old))
+    inputs <- rep(list(c(paths, "~root", "~root/name", "~no-such-r-user/path")), 12L)
+    for (home in c("/tmp/first home", "/tmp/second")) {
+        Sys.setenv(HOME = home)
+        expected <- lapply(inputs, path.expand)
+        stopifnot(identical(mtlapply(inputs, path.expand), expected))
+        before <- thread_info()$session_requests
+        stopifnot(identical(mtlapply(inputs, path.expand), expected),
+                  thread_info()$session_requests == before)
+    }
+    Sys.unsetenv("HOME")
+    stopifnot(identical(mtlapply(inputs, path.expand), lapply(inputs, path.expand)))
+}
+expand()
+
 widths <- function(x) {
     list(nchar(x, "width"), nchar(x), nchar(x, "bytes"), format.info(x),
          format(x, width = 8L, justify = "centre"))

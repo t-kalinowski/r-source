@@ -143,15 +143,12 @@ attribute_hidden const RLiveAPI R_live_api = {
 SEXP mkTrue(void) { return R_TrueValue; }
 SEXP mkFalse(void) { return R_FalseValue; }
 
-/* The Unix implementation uses a static buffer, environment variables
-   and the account database. Keep the expanded string on the R heap. */
+/* Readline and the session's return buffer belong to the caller.
+   Use the Unix expansion rules and one scratch buffer per thread. */
 const char *R_ExpandFileName(const char *path)
 {
-    if (path[0] != '~') return path;
-    SEXP key = PROTECT(mkChar(path));
-    SEXP result = R_live_lookup(key, R_NilValue, LIVE_EXPAND_PATH);
-    UNPROTECT(1);
-    return CHAR(result);
+    static _Thread_local char expanded[R_PATH_MAX];
+    return R_ExpandFileName_unix(path, expanded);
 }
 
 /* Sortedness and absence of NAs are optional hints. Leave a worker's

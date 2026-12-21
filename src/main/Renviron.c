@@ -238,7 +238,7 @@ static void Putenv(char *a, char *b)
     }
     *q = '\0';
 #ifdef HAVE_SETENV
-    if(setenv(a, buf, 1))
+    if(R_setenv(a, buf, 1))
 	failed = 1;
     free(buf);
 #elif defined(HAVE_PUTENV)

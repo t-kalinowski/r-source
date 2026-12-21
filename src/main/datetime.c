@@ -814,7 +814,7 @@ static bool set_tz(const char *tz, tzset_info *si)
     */
     int status = -1; // code = {set,put}env();
 #ifdef HAVE_SETENV
-    status = setenv("TZ", "UTC", 1);
+    status = R_setenv("TZ", "UTC", 1);
 #elif defined(HAVE_PUTENV)
     {
 	static char e[] = "TZ=UTC";
@@ -830,7 +830,7 @@ static bool set_tz(const char *tz, tzset_info *si)
 	    tz = si->oldtz;
 	} else {
 #ifdef HAVE_UNSETENV
-	    if(unsetenv("TZ")) warning(_("problem with unsetting timezone"));
+	    if(R_unsetenv("TZ")) warning(_("problem with unsetting timezone"));
 #elif defined(HAVE_PUTENV_UNSET)
 	    static char e[] = "TZ";
 	    if(putenv(e)) warning(_("problem with unsetting timezone"));
@@ -843,7 +843,7 @@ static bool set_tz(const char *tz, tzset_info *si)
 	}
     }
 #ifdef HAVE_SETENV
-    if(setenv("TZ", tz, 1)) warning(_("problem with setting timezone"));
+    if(R_setenv("TZ", tz, 1)) warning(_("problem with setting timezone"));
     else si->settz = true;
 #elif defined(HAVE_PUTENV)
     {
@@ -877,7 +877,7 @@ static void reset_tz(tzset_info *si)
     si->settz = false; /* better avoid recursive attempts */
     if(si->hadtz) {
 #ifdef HAVE_SETENV
-	if(setenv("TZ", si->oldtz, 1))
+	if(R_setenv("TZ", si->oldtz, 1))
 	    warning(_("problem with setting timezone"));
 #elif defined(HAVE_PUTENV)
 	{
@@ -889,7 +889,7 @@ static void reset_tz(tzset_info *si)
     } else {
 #ifdef HAVE_UNSETENV
 	// FreeBSD variants used not to return a value, but POSIX requires this
-	if(unsetenv("TZ")) warning(_("problem with unsetting timezone"));
+	if(R_unsetenv("TZ")) warning(_("problem with unsetting timezone"));
 #elif defined(HAVE_PUTENV_UNSET)
 	if(putenv("TZ")) warning(_("problem with unsetting timezone"));
 #elif defined(HAVE_PUTENV_UNSET2)

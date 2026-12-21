@@ -111,11 +111,28 @@ char *R_ExpandFileName_readline(const char *s, char *buff);  /* sys-std.c */
 # include <pwd.h>
 #endif
 
-static const char *R_ExpandFileName_unix(const char *s, char *buff)
+#ifdef R_NATIVE_THREADS
+/* getpwnam and getpwuid can overwrite each other's static result.
+   A directory service may need more space than the local passwd file. */
+static struct passwd *lookup_user(const char *user, struct passwd *entry,
+                                  char *buf, size_t size)
+{
+    struct passwd *result;
+    for (;;) {
+        int status = *user ? getpwnam_r(user, entry, buf, size, &result) :
+            getpwuid_r(getuid(), entry, buf, size, &result);
+        if (status != ERANGE) return status ? NULL : result;
+        size *= 2;
+        buf = R_alloc(size, 1);
+    }
+}
+#endif
+
+attribute_hidden const char *R_ExpandFileName_unix(const char *s, char *buff)
 {
     if(s[0] != '~') return s;
 
-    const char *user, *temp, *s2, *home;
+    const char *user, *temp, *home;
     char buff2[R_PATH_MAX];
     struct passwd *pass;
 
@@ -123,49 +140,49 @@ static const char *R_ExpandFileName_unix(const char *s, char *buff)
     if (temp == NULL) { // ~name
 	user = s + 1;
     } else { // ~name/path
-	/* extract text befoe first slash */
+	/* extract text before first slash */
 	size_t len = (size_t)(temp - s + 1);
+	if (len - 2 >= sizeof(buff2)) return s;
 	(void) strncpy(buff2, s + 1, len - 2);
 	buff2[len - 2] = '\0';
 	user = buff2;
-	s2 = s + len;
     }
-    if (user[0] == 0) {
-	// follow readline (and not libedit) in preferring HOME
-	home = getenv("HOME");
-#if defined(HAVE_GETPWUID) && defined(HAVE_GETUID)
-	if(home == NULL || streql(home, "")) {
-	   pass = getpwuid(getuid());
-           if(pass == NULL) return s;
-	   home = pass->pw_dir;
-	}
-#endif
-	if(home == NULL) return s;
-    } else {
-#ifdef HAVE_GETPWNAM
-	pass = getpwnam(user);
-	if(pass == NULL) return s;
-	home = pass->pw_dir;
+    /* Prefer HOME for the current user, as readline does. */
+    home = *user ? NULL : getenv("HOME");
+#ifdef R_NATIVE_THREADS
+    struct passwd entry;
+    char storage[4096];
+    if (!home || !*home) {
+        pass = lookup_user(user, &entry, storage, sizeof(storage));
+        if (!pass) return s;
+        home = pass->pw_dir;
+    }
 #else
-        return s;
+    if (*user) {
+#ifdef HAVE_GETPWNAM
+        pass = getpwnam(user);
+        if (!pass) return s;
+        home = pass->pw_dir;
 #endif
     }
-
-    if (temp == NULL) { // ~name
-	strcpy(buff, home);
-    } else { // ~name/path
-	// ask snprintf to compute the length, as GCC 12 complains otherwise.
-	size_t len = snprintf(NULL, 0, "%s/%s", home, s2);
-	// buff is passed from R_ExpandFileName, uses static array of
-	// size R_PATH_MAX.
-	if (len >= R_PATH_MAX) {
-	    warning(_("expanded path length %lld would be too long for\n%s\n"),
-		       (long long)len, s);
-	    return s;
-	}
-	(void)snprintf(buff, len + 1,  "%s/%s", home, s2);
+#if defined(HAVE_GETPWUID) && defined(HAVE_GETUID)
+    else if (!home || !*home) {
+        pass = getpwuid(getuid());
+        if (!pass) return s;
+        home = pass->pw_dir;
     }
+#endif
+    if (!home) return s;
+#endif
 
+    size_t len = strlen(home) + (temp ? strlen(temp) : 0);
+    if (len >= R_PATH_MAX) {
+        warning(_("expanded path length %lld would be too long for\n%s\n"),
+                (long long)len, s);
+        return s;
+    }
+    strcpy(buff, home);
+    if (temp) strcat(buff, temp);
     return buff;
 }
 

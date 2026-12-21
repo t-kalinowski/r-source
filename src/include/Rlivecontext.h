@@ -41,7 +41,7 @@ typedef enum {
     LIVE_SUBSTITUTE, LIVE_ENV_LOCKED, LIVE_BINDING_LOCKED, LIVE_BINDING_ACTIVE,
     LIVE_OPTION, LIVE_ATTRIBUTE_CELLS, LIVE_SAME_POINTER, LIVE_COLLATION,
     LIVE_COMPARE_LANGUAGE, LIVE_DEPARSE_OP, LIVE_CHECK_COLON, LIVE_LAPACK,
-    LIVE_EXPAND_PATH, LIVE_EXTERNAL, LIVE_EXTERNAL2, LIVE_DEFINE, LIVE_SET,
+    LIVE_EXTERNAL, LIVE_EXTERNAL2, LIVE_DEFINE, LIVE_SET,
     LIVE_REMOVE, LIVE_PROMISE_RESULT, LIVE_OPTIONS
 } RLiveLookup;
 
@@ -242,7 +242,7 @@ attribute_hidden void R_live_collect(void);
 attribute_hidden void R_live_finish_heap(SEXP);
 attribute_hidden void R_live_checkpoint(void);
 attribute_hidden void R_live_service(void);
-typedef enum { LIVE_PAUSE_NATIVE, LIVE_PAUSE_GC, LIVE_PAUSE_CLASS } RLivePause;
+typedef enum { LIVE_PAUSE_NATIVE, LIVE_PAUSE_GC, LIVE_PAUSE_MUTATION } RLivePause;
 attribute_hidden double R_live_time(void);
 attribute_hidden void R_live_pause(RLivePause);
 attribute_hidden void R_live_resume(void);
@@ -293,7 +293,7 @@ static R_INLINE void live_set_object(SEXP x, int value)
 {
     if (R_live_jobs && live_reference(x)) {
         if (OBJECT(x) == value) return;
-        R_live_pause(LIVE_PAUSE_CLASS);
+        R_live_pause(LIVE_PAUSE_MUTATION);
         SET_OBJECT(x, value);
         R_live_resume();
     }

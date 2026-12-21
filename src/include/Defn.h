@@ -1841,6 +1841,17 @@ extern0 int R_PCRE_limit_recursion;
 # include <Rlivecontext.h>
 #endif
 
+#ifdef Unix
+attribute_hidden const char *R_ExpandFileName_unix(const char *, char *);
+#endif
+#ifdef R_LIVE_OWNER
+attribute_hidden int R_setenv(const char *, const char *, int);
+attribute_hidden int R_unsetenv(const char *);
+#else
+# define R_setenv setenv
+# define R_unsetenv unsetenv
+#endif
+
 #ifdef R_USE_SIGNALS
 /* Coercion, warnings and allocation may re-enter R between a uniqueness
    check and the final store. Keep current readers running but grant no

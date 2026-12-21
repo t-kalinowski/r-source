@@ -458,6 +458,26 @@ static int Rputenv(const char *nm, const char *val)
 #endif
 
 
+#ifdef R_LIVE_OWNER
+/* Changing even an unrelated variable may replace the entire environ
+   array underneath getenv(). Stop readers only for the libc mutation. */
+attribute_hidden int R_setenv(const char *key, const char *value, int overwrite)
+{
+    R_live_pause(LIVE_PAUSE_MUTATION);
+    int result = setenv(key, value, overwrite);
+    R_live_resume();
+    return result;
+}
+
+attribute_hidden int R_unsetenv(const char *key)
+{
+    R_live_pause(LIVE_PAUSE_MUTATION);
+    int result = unsetenv(key);
+    R_live_resume();
+    return result;
+}
+#endif
+
 // .Internal(Sys.setenv(nm, val)) : (nm_1=val_1, nm_2=val_2, ..., nm_<n>=val_<n>)
 attribute_hidden SEXP do_setenv(SEXP call, SEXP op, SEXP args, SEXP env)
 {
@@ -478,7 +498,7 @@ attribute_hidden SEXP do_setenv(SEXP call, SEXP op, SEXP args, SEXP env)
     SEXP ans = PROTECT(allocVector(LGLSXP, n));
 #ifdef HAVE_SETENV
     for (i = 0; i < n; i++)
-	LOGICAL(ans)[i] = setenv(translateChar(STRING_ELT(nm, i)),
+	LOGICAL(ans)[i] = R_setenv(translateChar(STRING_ELT(nm, i)),
 				 translateChar(STRING_ELT(val, i)),
 				 1) == 0;
 #elif defined(Win32)
@@ -510,7 +530,7 @@ attribute_hidden SEXP do_unsetenv(SEXP call, SEXP op, SEXP args, SEXP env)
 
 #if defined(HAVE_UNSETENV) || defined(HAVE_PUTENV_UNSET) || defined(HAVE_PUTENV_UNSET2)
 #ifdef HAVE_UNSETENV
-    for (i = 0; i < n; i++) unsetenv(translateChar(STRING_ELT(nm, i)));
+    for (i = 0; i < n; i++) R_unsetenv(translateChar(STRING_ELT(nm, i)));
 #elif defined(HAVE_PUTENV_UNSET)
     for (i = 0; i < n; i++) {
 	char buf[1000];
@@ -540,7 +560,7 @@ attribute_hidden SEXP do_unsetenv(SEXP call, SEXP op, SEXP args, SEXP env)
     n = LENGTH(nm);
     for (i = 0; i < n; i++) {
 #ifdef HAVE_SETENV
-	setenv(translateChar(STRING_ELT(nm, i)), "", 1);
+	R_setenv(translateChar(STRING_ELT(nm, i)), "", 1);
 #else
 	Rputenv(translateChar(STRING_ELT(nm, i)), "");
 #endif
@@ -2742,7 +2762,7 @@ void R_reInitTempDir(int die_on_fail)
     }
 #ifndef Win32
 # ifdef HAVE_SETENV
-    if(setenv("R_SESSION_TMPDIR", tmp, 1)) {
+    if(R_setenv("R_SESSION_TMPDIR", tmp, 1)) {
 	free(tmp);
 	errorcall(R_NilValue, _("unable to set R_SESSION_TMPDIR"));
     }
