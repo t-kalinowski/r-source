@@ -62,7 +62,7 @@ thread_info()
 
 ## Try different worker counts
 
-The [π simulation and bootstrap](https://t-kalinowski.github.io/r-source/#simulation) show the same work at one through five threads. On a six-core i7-8700K the simulation took 139.1 ms with `lapply()`, 37.2 ms with four threads and 31.2 ms with five. The small bootstrap took 3.97, 1.30 and 1.11 ms respectively. Change the sample size to see how the speedup changes. These are medians of 15 runs after warmup in the [preview at `bd8c3c0f12`](https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/tests/native-thread/evidence/examples/README.md).
+The [π simulation and bootstrap](https://t-kalinowski.github.io/r-source/#simulation) show the same work at one through five threads. On a six-core i7-8700K the simulation took 140.5 ms with `lapply()`, 37.2 ms with four threads and 31.2 ms with five. The small bootstrap took 3.92, 1.27 and 1.09 ms respectively. Change the sample size to see how the speedup changes. These are medians of 15 runs after warmup in the [preview at `1564cc5917`](https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/tests/native-thread/evidence/examples/README.md).
 
 [Download compare.R](https://t-kalinowski.github.io/r-source/compare.R) to measure both examples on your machine. The script checks the results against `lapply()` in the same build and prints the times and speedups.
 

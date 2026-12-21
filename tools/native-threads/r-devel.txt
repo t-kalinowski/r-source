@@ -25,6 +25,8 @@ There are two entry points. The first is mtlapply().
 
 All four calls can read the same vector. The worker looks up x when
 it evaluates the expression, following the function's lexical scope.
+Once the search reaches .GlobalEnv, either the session or a worker
+can record where it found x. Each lookup reads the current value.
 While the caller waits, ordinary lookups need no lock per read.
 There's no need to predict which names a function will use or to
 export them to the workers.
@@ -53,14 +55,14 @@ median elapsed times in milliseconds over 15 runs after warmup on
 a six-core i7-8700K running Linux.
 
     Threads             lapply      1      2      3      4      5
-    Pi, mtlapply         139.1  139.2   67.8   47.9   37.2   31.2
-    Pi, 60 futures       139.1  136.2   79.9   58.6   47.1   40.7
-    Bootstrap, mtlapply   3.97   4.05   2.33   1.66   1.30   1.11
+    Pi, mtlapply         140.5  139.7   67.6   47.4   37.2   31.2
+    Pi, 60 futures       140.5  135.1   80.2   58.6   46.7   42.4
+    Bootstrap, mtlapply   3.92   4.02   2.26   1.62   1.27   1.09
 
 The lapply column uses the same build. At one thread mtlapply() runs
-in the session. With five workers the small bootstrap ran 3.6 times
+in the session. With five workers the small bootstrap ran 3.58 times
 as fast. Repeating the data to make each sample 64 times larger
-brought that to 4.9 times as fast.
+brought that to 4.85 times as fast.
 
 I tried one operation each from 200 CRAN packages on Ubuntu x86-64
 with the same binaries as stock R. All 200 matched stock R in an
