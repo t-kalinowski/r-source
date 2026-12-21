@@ -104,17 +104,32 @@ static SEXP Options(void)
     return sOptions;
 }
 
+static SEXP option_cell(SEXP lst, SEXP tag)
+{
+    while (lst != R_NilValue && TAG(lst) != tag) lst = CDR(lst);
+    return lst;
+}
+
 static SEXP FindTaggedItem(SEXP lst, SEXP tag)
 {
-    for ( ; lst != R_NilValue ; lst = CDR(lst)) {
-	if (TAG(lst) == tag) {
-	    if (CAR(lst) == R_NilValue)
-		error("option %s has NULL value", CHAR(PRINTNAME(tag)));
-	    return lst;
-	}
-    }
-    return R_NilValue;
+    SEXP cell = option_cell(lst, tag);
+    if (cell != R_NilValue && CAR(cell) == R_NilValue)
+        error("option %s has NULL value", CHAR(PRINTNAME(tag)));
+    return cell;
 }
+
+#ifdef R_LIVE_OWNER
+/* The session initializes Options() before starting any workers.
+   Leave diagnostics for a corrupted option list to the session. */
+attribute_hidden SEXP R_live_option(SEXP tag)
+{
+    SEXP options = SYMVALUE(Options());
+    if (!isList(options)) return NULL;
+    SEXP cell = option_cell(options, tag);
+    if (cell == R_NilValue) return R_NilValue;
+    return CAR0(cell) == R_NilValue ? NULL : CAR0(cell);
+}
+#endif
 
 static SEXP makeErrorCall(SEXP fun)
 {
@@ -472,7 +487,7 @@ attribute_hidden void InitOptions(void)
     set_rl_word_breaks(" \t\n\"\\'`><=;,|&{()}");
 #endif
 
-    SET_SYMVALUE(install(".Options"), val);
+    SET_SYMVALUE(Options(), val);
     UNPROTECT(1);
 }
 

@@ -1276,6 +1276,10 @@ attribute_hidden int R_live_try_read(RLiveJob *job, RLiveJob **unmarked)
     case LIVE_PARENT:
         value = ENCLOS(env);
         break;
+    case LIVE_OPTION:
+        value = R_live_option(job->symbol);
+        if (!value) return 0;
+        break;
     case LIVE_S4:
         value = IS_S4_OBJECT(env) ? R_TrueValue : R_FalseValue;
         break;

@@ -38,6 +38,19 @@ stopifnot(identical(wait(late), list(2L, 2L, 9L, 4L, 3L)))
 options(threads = 3L, warnPartialMatchDollar = FALSE)
 e <- new.env()
 options(worker.object = e, worker.vector = numeric(1000000L))
+
+# A warm option read returns the same live objects as getOption() in
+# the session, including from a registered C routine.
+inspect <- function(i) {
+    list(getOption("worker.object"), native_option(quote(worker.object)),
+         getOption("worker.remove", i), getOption("digits"))
+}
+expected <- lapply(1:12, inspect)
+stopifnot(identical(mtlapply(1:12, inspect), expected))
+before <- thread_info()$session_requests
+stopifnot(identical(mtlapply(1:12, inspect), expected),
+          thread_info()$session_requests == before)
+
 jobs <- lapply(1:6, function(i) background(getOption("worker.vector")))
 for (job in jobs) {
     stopifnot(identical(wait(job), getOption("worker.vector")),

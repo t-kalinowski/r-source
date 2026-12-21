@@ -16,10 +16,10 @@ thread_poll()
 stopifnot(identical(wait(job), 42L), thread_info(job)[["lookups"]] > 0,
           thread_info(job)[["session_requests"]] == 0)
 
-# A plain binding no longer wakes the host. Use an option to test the
-# lifetime of a reply that the session must supply. Remove its sole
-# reference and collect before the parked worker can read the reply.
-pack <- function(fun, read) fun(read("worker.payload"))
+# Reading an option no longer wakes the host. Removing it returns its
+# old value and drops its sole reference in the same call. Collect
+# before the parked worker can read that reply.
+pack <- function(fun, remove) fun(remove(worker.payload = NULL))
 for (compiled in c(FALSE, TRUE)) {
     fn <- if (compiled) compiler::cmpfun(pack) else pack
     finalized <- FALSE
@@ -30,25 +30,24 @@ for (compiled in c(FALSE, TRUE)) {
     rm(payload)
     before <- thread_info()$joint_collections
     hosted <- native_idle(fd, function() {
-        job <<- background(fn, list, getOption)
+        job <<- background(fn, list, options)
         thread_poll()
         job
     }, function() {
         thread_poll()
         if (resolved(job)) return(TRUE)
-        stopifnot(thread_info(job)[["lookups"]] == 2,
-                  is.environment(getOption("worker.payload")))
-        options(worker.payload = NULL)
+        stopifnot(thread_info(job)[["lookups"]] == 1,
+                  is.null(getOption("worker.payload")))
         invisible(gc())
         stopifnot(!finalized)
         FALSE
     }, collect = TRUE)
     result <- wait(hosted)
     info <- thread_info(hosted)
-    # getOption itself is compiled. Compiling pack also emits bytecode
+    # options itself is compiled. Compiling pack also emits bytecode
     # for the call and its argument.
     stopifnot(is.null(getOption("worker.payload")), !finalized,
-              identical(result[[1L]]$id, 42L), info[["session_requests"]] == 1,
+              identical(result[[1L]]$worker.payload$id, 42L), info[["session_requests"]] == 1,
               info[["bytecode"]] == if (compiled) 3L else 1L,
               info[["adopted_pages"]] > 0,
               thread_info()$joint_collections >= before + 3L)
