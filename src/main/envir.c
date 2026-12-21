@@ -1230,6 +1230,38 @@ static SEXP read_promise(RLiveJob *job, SEXP p, bool method)
     return value;
 }
 
+/* Resolve an ordinary group under one read slot. If a name needs
+   translation, lazy loading or a missing-value callback, leave the
+   whole request to the usual resolver, preserving evaluation order. */
+static int read_group(RLiveJob *job, RLiveJob **unmarked)
+{
+    SEXP env = job->env, names = job->symbol, defaults = R_NilValue;
+    if (database_frame(env)) return 0;
+    if (job->mode == LIVE_MGET) {
+        if (INTEGER_ELT(CADDR(job->symbol), 0)) return 0;
+        names = CAR(job->symbol);
+        defaults = CADR(job->symbol);
+    }
+    int n = LENGTH(names), count = LENGTH(defaults);
+    /* job->value protects the temporary result during scalar boxing. */
+    SEXP values = job->value = R_live_api.allocate(VECSXP, n);
+    for (int i = 0; i < n; ++i) {
+        SEXP key = R_live_find_tr_symbol(STRING_ELT(names, i));
+        if (key == R_NilValue) return 0;
+        SEXP value = read_binding(env, key, false);
+        if (value && TYPEOF(value) == PROMSXP)
+            value = read_promise(job, value, true);
+        if (!value || (value == R_UnboundValue &&
+                       (!count || mget_needs_eval(VECTOR_ELT(defaults, i % count)))))
+            return 0;
+        SET_VECTOR_ELT(values, i, value);
+    }
+    R_live_stage_group(job, values);
+    note_borrow(job, unmarked);
+    job->value = lend_value(job, env, values, unmarked);
+    return job->value != NULL;
+}
+
 /* Never run user code or change a session object here. NULL requests
    session handling. */
 attribute_hidden SEXP R_live_search_binding(RLiveJob *job, SEXP from, SEXP symbol,
@@ -1287,13 +1319,15 @@ attribute_hidden int R_live_try_read(RLiveJob *job, RLiveJob **unmarked)
         /* Unlike symbols, interned strings can be collected. */
         SEXP s = internChar(job->text, job->length, job->encoding, false);
         /* A losing insertion still has a node to give to the collector. */
-        if (job->new_strings) note_borrow(job, unmarked);
+        if (job->pending_nodes) note_borrow(job, unmarked);
         if (s == R_NilValue || !record_root(job, s, unmarked)) return 0;
         job->value = s;
         return 1;
     }
     SEXP env = job->env, value;
     switch (job->mode) {
+    case LIVE_FRAME_VALUES: case LIVE_MGET:
+        return read_group(job, unmarked);
     case LIVE_PROMISE:
         /* Map arguments are already forced. */
         value = read_promise(job, env, false);

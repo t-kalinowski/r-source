@@ -89,7 +89,8 @@ attribute_hidden SEXP R_live_search_binding(RLiveJob *, SEXP, SEXP, RLiveLookup,
 attribute_hidden int R_live_try_read(RLiveJob *, RLiveJob **);
 attribute_hidden SEXP R_live_find_symbol(const char *);
 attribute_hidden SEXP R_live_new_string(R_len_t);
-attribute_hidden void R_live_adopt_strings(RLiveJob *);
+attribute_hidden void R_live_stage_group(RLiveJob *, SEXP);
+attribute_hidden void R_live_adopt_pending(RLiveJob *);
 attribute_hidden SEXP R_live_find_tr_symbol(SEXP);
 attribute_hidden SEXP R_live_option(SEXP);
 attribute_hidden void R_live_share(RLiveJob *);
@@ -102,7 +103,7 @@ struct RLiveJob {
     RLiveHeap *heap;
     RLiveInterpreter *interpreter; /* inspect only while parked */
     SEXP *borrowed;
-    SEXP new_strings; /* published, awaiting the session's generation lists */
+    SEXP pending_nodes; /* awaiting the session's generation lists */
     RLiveJob *unmarked_next;
     size_t count, slots;
     /* thread_info() may sample these three while the worker is running. */

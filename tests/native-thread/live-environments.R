@@ -236,6 +236,18 @@ for (fn in list(select, compiler::cmpfun(select)))
 # Doubling its size needs no more requests for the frame or separate
 # roots, even when a missing-key callback precedes the selected bindings.
 invisible(compiler::enableJIT(0L))
+read_group <- function(e) {
+    list(mget(c("a", "b", "ref", "a"), e), as.list(e), eapply(e, identity))
+}
+for (fn in list(read_group, compiler::cmpfun(read_group))) {
+    expected <- fn(frame)
+    stopifnot(identical(wait(background(fn, frame)), expected))
+    job <- background(fn, frame)
+    while (!resolved(job)) thread_poll()
+    stopifnot(identical(wait(job), expected),
+              thread_info(job)[["session_requests"]] == 0)
+}
+
 frame_cost <- function(fn, n) {
     values <- setNames(as.list(seq_len(n)), paste0("key", seq_len(n)))
     frame <- list2env(values, parent = emptyenv())

@@ -1528,7 +1528,7 @@ static void live_publish_edge(SEXP x, void *unused)
 
 /* Move an object out of its private heap. Only the session may link it
    into a generation. A worker can do the first half for an immutable
-   string while it has read access to the intern table. */
+   string or a group of borrowed values while holding a read slot. */
 static void live_detach_node(RLiveJob *job, SEXP x)
 {
     RLiveHeap *h = job->heap;
@@ -1562,13 +1562,35 @@ static void live_attach_node(SEXP x)
     else R_SmallVallocSize += NodeClassSize[cls];
 }
 
-/* All table readers have left. Attach the strings before a collector
-   can follow their references or a completed job can release its pages. */
-attribute_hidden void R_live_adopt_strings(RLiveJob *job)
+static void live_stage_node(RLiveJob *job, SEXP x)
 {
-    while (job->new_strings) {
-        SEXP x = job->new_strings;
-        job->new_strings = NEXT_NODE(x);
+    live_detach_node(job, x);
+    SET_NEXT_NODE(x, job->pending_nodes);
+    job->pending_nodes = x;
+}
+
+/* The group contains borrowed session values. Only newly boxed
+   bytecode scalars can belong to this worker. */
+attribute_hidden void R_live_stage_group(RLiveJob *job, SEXP group)
+{
+    for (int i = 0; i < LENGTH(group); ++i) {
+        SEXP x = VECTOR_ELT_0(group, i);
+        if (R_LIVE_PRIVATE(x)) live_stage_node(job, x);
+    }
+    live_stage_node(job, group);
+}
+
+/* All table readers have left. Attach the nodes before a collector
+   can follow their references or a completed job can release its pages. */
+attribute_hidden void R_live_adopt_pending(RLiveJob *job)
+{
+    while (job->pending_nodes) {
+        SEXP x = job->pending_nodes;
+        job->pending_nodes = NEXT_NODE(x);
+        /* An individual element can outlive the group on the worker. */
+        if (TYPEOF(x) == VECSXP)
+            for (int i = 0; i < LENGTH(x); ++i)
+                MARK_NOT_MUTABLE(VECTOR_ELT_0(x, i));
         live_attach_node(x);
     }
     if (R_VSize < R_SmallVallocSize + R_LargeVallocSize)
@@ -3699,9 +3721,7 @@ attribute_hidden SEXP R_live_new_string(R_len_t len)
 {
     RLiveJob *job = R_live->job;
     SEXP s = R_live_api.allocate(intCHARSXP, len);
-    live_detach_node(job, s);
-    SET_NEXT_NODE(s, job->new_strings);
-    job->new_strings = s;
+    live_stage_node(job, s);
     return s;
 }
 #endif
