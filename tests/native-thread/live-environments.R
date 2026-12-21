@@ -248,6 +248,33 @@ for (fn in list(read_group, compiler::cmpfun(read_group))) {
               thread_info(job)[["session_requests"]] == 0)
 }
 
+# Removing the original binding must not collect an element already
+# returned by a grouped read. Use a lookup count to reach the gate.
+release_group <- TRUE
+hold_group <- function(e) {
+    saved <- mget(c("item", "other"), e)[[1L]]
+    while (!release_group) {}
+    saved
+}
+held_frame <- list2env(list(item = NULL, other = NULL),
+                       parent = emptyenv())
+control <- background(hold_group, held_frame)
+stopifnot(is.null(wait(control)))
+control_lookups <- thread_info(control)[["lookups"]]
+for (i in 1:12) {
+    held_frame$item <- list(id = i, data = rep.int(i, 16384L))
+    release_group <- FALSE
+    job <- background(hold_group, held_frame)
+    while (!resolved(job) && thread_info(job)[["lookups"]] <= control_lookups)
+        thread_poll()
+    stopifnot(!resolved(job))
+    rm(item, envir = held_frame)
+    invisible(gc())
+    release_group <- TRUE
+    stopifnot(identical(wait(job), list(id = i, data = rep.int(i, 16384L))),
+              thread_info(job)[["session_requests"]] == 0)
+}
+
 frame_cost <- function(fn, n) {
     values <- setNames(as.list(seq_len(n)), paste0("key", seq_len(n)))
     frame <- list2env(values, parent = emptyenv())
