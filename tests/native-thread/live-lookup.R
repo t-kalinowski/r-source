@@ -151,18 +151,19 @@ options(threads = 4L)
 items <- 1:32
 make <- compiler::cmpfun(function(i) list(i))
 read <- compiler::cmpfun(function(i) list)
-in_frame <- function(i) exists("list", envir = globalenv(), inherits = FALSE)
+in_frame <- function(i) get0("list", envir = globalenv(), inherits = FALSE)
 expected <- lapply(items, base::list)
 list <- 0L
 rm(list = "list", envir = globalenv())
 stopifnot(identical(mtlapply(items, make), expected),
           identical(lapply(items, make), expected),
-          !any(unlist(mtlapply(items, in_frame))))
+          identical(mtlapply(items, in_frame), rep(base::list(NULL), length(items))))
 
 # Values and calls share a search path, but a call skips a non-function.
 # Warm it in both directions, then change the search path itself.
 list <- 42L
 stopifnot(identical(mtlapply(items, read), rep(base::list(42L), length(items))),
+          identical(mtlapply(items, in_frame), rep(base::list(42L), length(items))),
           identical(mtlapply(items, make), expected))
 list <- function(i) i + 1L
 stopifnot(identical(lapply(items, make), as.list(items + 1L)),

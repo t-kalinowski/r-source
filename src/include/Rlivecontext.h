@@ -50,6 +50,22 @@ typedef enum {
 #define R_GLOBAL_CACHE_SIZE 16384
 extern attribute_hidden _Atomic(SEXP) R_GlobalCache[R_GLOBAL_CACHE_SIZE];
 
+static R_INLINE _Atomic(SEXP) *R_global_cache_slot(SEXP symbol)
+{
+    uintptr_t key = (uintptr_t) symbol >> 3;
+    return &R_GlobalCache[(key ^ (key >> 16)) & (R_GLOBAL_CACHE_SIZE - 1)];
+}
+
+/* The location identifies its own key, so even a simultaneous
+   replacement by another reader can only turn a hit into a miss. */
+static R_INLINE SEXP R_GetGlobalCacheLoc(SEXP symbol)
+{
+    SEXP loc = atomic_load_explicit(R_global_cache_slot(symbol), memory_order_relaxed);
+    if (loc == symbol || (loc && TYPEOF(loc) == LISTSXP && TAG(loc) == symbol))
+        return loc;
+    return R_UnboundValue;
+}
+
 /* Session-thread count, including queued and unpublished invocations. */
 extern attribute_hidden int R_live_jobs;
 /* Outermost operation that may have an in-place write in progress. */
@@ -61,7 +77,7 @@ attribute_hidden void R_live_retain_dll(RLiveJob *, DllInfo *);
 attribute_hidden void R_live_lapack(RLiveJob *);
 attribute_hidden void R_live_collation(RLiveJob *);
 attribute_hidden bool R_live_permanent_primitive(SEXP);
-attribute_hidden SEXP R_live_read_binding(RLiveJob *, SEXP, SEXP, RLiveLookup, RLiveJob **);
+attribute_hidden SEXP R_live_search_binding(RLiveJob *, SEXP, SEXP, RLiveLookup, RLiveJob **);
 attribute_hidden int R_live_try_read(RLiveJob *, RLiveJob **);
 attribute_hidden SEXP R_live_find_symbol(const char *);
 attribute_hidden SEXP R_live_find_tr_symbol(SEXP);
@@ -106,6 +122,29 @@ struct RLiveJob {
     struct RLiveJob *next;
     int pending;
 };
+
+#ifdef R_LIVE_OWNER
+/* Called only while the worker can read the session's tables. When both
+   the starting environment and the function have permanent roots, a
+   hit needs only the current value. The first miss follows the ordinary
+   search and publishes the location for all interpreters. */
+static R_INLINE SEXP R_live_read_binding(RLiveJob *job, SEXP env, SEXP symbol,
+                                        RLiveLookup mode, RLiveJob **unmarked)
+{
+    if (mode == LIVE_FUNCTION &&
+        (env == R_BaseEnv || env == R_BaseNamespace ||
+         (env == R_GlobalEnv && symbol != R_SeedsSymbol &&
+          R_GetGlobalCacheLoc(symbol) == symbol)) &&
+        !IS_ACTIVE_BINDING(symbol)) {
+        SEXP value = SYMVALUE(symbol);
+        if (isPrimitive(value) && R_live_permanent_primitive(value)) {
+            ++job->lookups;
+            return value;
+        }
+    }
+    return R_live_search_binding(job, env, symbol, mode, unmarked);
+}
+#endif
 
 /* Only wholly unused pages. Bound idle storage to 1 MiB per worker. */
 typedef struct RLivePages {

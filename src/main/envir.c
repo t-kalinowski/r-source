@@ -813,23 +813,9 @@ attribute_hidden void InitGlobalEnv(void)
    resizing a table or touching a symbol header. The session changes
    frames only after readers finish, so the pointer is the only field
    that needs atomic access. */
-static R_INLINE _Atomic(SEXP) *globalCacheSlot(SEXP symbol)
-{
-    uintptr_t key = (uintptr_t) symbol >> 3;
-    return &R_GlobalCache[(key ^ (key >> 16)) & (R_GLOBAL_CACHE_SIZE - 1)];
-}
-
-static R_INLINE SEXP R_GetGlobalCacheLoc(SEXP symbol)
-{
-    SEXP loc = atomic_load_explicit(globalCacheSlot(symbol), memory_order_relaxed);
-    if (loc == symbol || (loc && TYPEOF(loc) == LISTSXP && TAG(loc) == symbol))
-        return loc;
-    return R_UnboundValue;
-}
-
 static R_INLINE void R_AddGlobalCache(SEXP symbol, SEXP place)
 {
-    atomic_store_explicit(globalCacheSlot(symbol), place, memory_order_relaxed);
+    atomic_store_explicit(R_global_cache_slot(symbol), place, memory_order_relaxed);
 }
 
 static void R_FlushGlobalCache(SEXP symbol)
@@ -1042,6 +1028,8 @@ static Rboolean mget_needs_eval(SEXP value)
 static SEXP internChar(const char *, int, cetype_t, bool);
 
 #ifdef R_LIVE_OWNER
+static SEXP findVarLocInFrame(SEXP, SEXP, Rboolean *);
+
 static SEXP live_binding(RLiveJob *job, SEXP env, SEXP symbol)
 {
     if (env == R_GlobalEnv && symbol == R_SeedsSymbol)
@@ -1062,15 +1050,11 @@ static SEXP live_binding(RLiveJob *job, SEXP env, SEXP symbol)
    is an ordinary read and returns R_UnboundValue. */
 static R_INLINE SEXP read_binding(SEXP env, SEXP symbol, bool inherit)
 {
-    SEXP cell;
-    if (OBJECT(env)) return NULL;
-    if (env == R_GlobalEnv && symbol == R_SeedsSymbol) return NULL;
-    if (env == R_BaseEnv || env == R_BaseNamespace) cell = symbol;
-    else if (env == R_GlobalEnv && inherit) {
-        cell = findGlobalVarLoc(symbol, true);
-        if (!cell) return NULL;
-    }
-    else cell = frame_binding(env, symbol);
+    if (OBJECT(env) || (env == R_GlobalEnv && symbol == R_SeedsSymbol))
+        return NULL;
+    SEXP cell = env == R_GlobalEnv && inherit ? findGlobalVarLoc(symbol, true)
+                                            : findVarLocInFrame(env, symbol, NULL);
+    if (!cell) return NULL;
     if (cell == symbol)
         return IS_ACTIVE_BINDING(symbol) ? NULL : SYMVALUE(symbol);
     if (cell == R_NilValue) return R_UnboundValue;
@@ -1249,8 +1233,8 @@ static R_INLINE SEXP lend_value(RLiveJob *job, SEXP from, SEXP value, RLiveJob *
 /* While the session is waiting, workers can read its tables directly.
    Never allocate R objects, expand an immediate scalar, run user code
    or change a reference count here. NULL requests session handling. */
-attribute_hidden SEXP R_live_read_binding(RLiveJob *job, SEXP from, SEXP symbol,
-                                          RLiveLookup mode, RLiveJob **unmarked)
+attribute_hidden SEXP R_live_search_binding(RLiveJob *job, SEXP from, SEXP symbol,
+                                            RLiveLookup mode, RLiveJob **unmarked)
 {
     for (SEXP env = from; env != R_EmptyEnv; env = ENCLOS(env)) {
         SEXP value = read_binding(env, symbol, mode != LIVE_FRAME);
@@ -2026,12 +2010,9 @@ static SEXP searchGlobalVarLoc(SEXP symbol, bool shared)
 static R_INLINE SEXP findGlobalVar(SEXP symbol)
 {
     SEXP loc = findGlobalVarLoc(symbol, false);
-    switch (TYPEOF(loc)) {
-    case NILSXP: return R_UnboundValue;
-    case SYMSXP: return SYMBOL_BINDING_VALUE(symbol);
-    default: return BINDING_VALUE(loc);
-                    /* loc is protected by callee when needed */
-    }
+    if (loc == symbol) return SYMBOL_BINDING_VALUE(symbol);
+    if (loc == R_NilValue) return R_UnboundValue;
+    return BINDING_VALUE(loc);
 }
 #endif
 
