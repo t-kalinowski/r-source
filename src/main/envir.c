@@ -669,19 +669,19 @@ static SEXP R_HashProfile(SEXP table)
 #define USE_GLOBAL_CACHE
 #endif
 #ifdef USE_GLOBAL_CACHE  /* NB leave in place: see below */
-/* Global variable caching. The threaded build stores locations in
-   atomic slots. The serial build maintains a hash table,
-   R_GlobalCache.  The entry values are either R_UnboundValue (a
-   flushed cache entry), the binding LISTSXP cell from the environment
-   containing the binding found in a search from R_GlobalEnv, or a
-   symbol if the globally visible binding lives in the base package.
+/* R_GlobalCache stores the first binding found from R_GlobalEnv.
+   The location is the binding LISTSXP cell, or the symbol itself
+   for a binding in the base package. The threaded build uses atomic
+   slots cleared to NULL. The serial build uses a hash table with
+   R_UnboundValue for a flushed entry.
+
    The cache for a variable is flushed if a new binding for it is
    created in a global frame or if the variable is removed from any
    global frame.
 
-   Symbols in the global cache with values from the base environment
-   are flagged with BASE_SYM_CACHED, so that their value can be
-   returned immediately without needing to look in the hash table.
+   In the serial build, symbols in the global cache with values from
+   the base environment are flagged with BASE_SYM_CACHED, so their
+   values can be returned without looking in the hash table.
    They must still have entries in the hash table, however, so that
    they can be flushed as needed.
 
