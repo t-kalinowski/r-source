@@ -91,6 +91,7 @@ struct RTWorker {
     pthread_cond_t wake;
     /* A reader writes only its own line. A writer visits all active slots. */
     _Alignas(64) atomic_int reading;
+    _Atomic(SEXP) promise;
     RLiveJob *unmarked; /* jobs that borrowed since the last writer */
     int index, idle;
     unsigned long started;
@@ -120,9 +121,10 @@ static void future_finalizer(SEXP);
 attribute_hidden int R_live_jobs;
 static int live_readers, servicing, pause_depth, any_waiters;
 static atomic_int session_waiting, tables_closed, table_waiters;
+static _Atomic(SEXP) changing_promise;
 static pthread_cond_t readers_done = PTHREAD_COND_INITIALIZER;
 static int joint_required;
-static size_t young_collections, joint_collections;
+static size_t young_collections, joint_collections, table_updates;
 static size_t completed_requests, completed_session_requests;
 static RLivePause pause_reason;
 static double parked_at, park_seconds, gc_pause_seconds, native_pause_seconds;
@@ -581,6 +583,7 @@ static void mark_borrowed(void)
 
 attribute_hidden void R_live_close_reads(void)
 {
+    ++table_updates;
     tables_closed = 1;
     for (int i = 0; i < worker_count; ++i) {
         RTWorker *worker = &workers[i];
@@ -600,6 +603,41 @@ attribute_hidden void R_live_open_reads(void)
         pthread_cond_broadcast(&live_wake);
         pthread_mutex_unlock(&pool_mutex);
     }
+}
+
+/* A promise is the only mutable part of a binding read that changes
+   on nearly every call, even when no shared frame changes. Announce
+   the particular promise on both sides. Only a simultaneous access to
+   that same promise needs the ordinary writer protocol. */
+attribute_hidden bool R_live_watch_promise(RLiveJob *job, SEXP p)
+{
+    RTWorker *worker = job->task->worker;
+    worker->promise = p;
+    if (changing_promise != p) return true;
+    worker->promise = NULL;
+    return false;
+}
+
+attribute_hidden void R_live_leave_promise(RLiveJob *job)
+{
+    atomic_store_explicit(&job->task->worker->promise, NULL, memory_order_release);
+}
+
+attribute_hidden bool R_live_start_promise_write(SEXP p)
+{
+    changing_promise = p;
+    for (int i = 0; i < worker_count; ++i)
+        if (workers[i].promise == p) {
+            R_live_close_reads();
+            return true;
+        }
+    return false;
+}
+
+attribute_hidden void R_live_finish_promise_write(bool closed)
+{
+    atomic_store_explicit(&changing_promise, NULL, memory_order_release);
+    if (closed) R_live_open_reads();
 }
 
 static void end_lookups_locked(RTWorker *worker)
@@ -1467,6 +1505,9 @@ static SEXP run_map(void *data)
     SETCADR(formals, R_MissingArg);
     SEXP loop = PROTECT(mkCLOSXP(formals, expr, R_BaseNamespace));
     map->dots = PROTECT(R_findVarInFrame(env, R_DotsSymbol));
+    /* An unwinding caller can leave cancelled runners holding the dots
+       after the call frame would otherwise clear its arguments. */
+    if (TYPEOF(map->dots) == DOTSXP) MARK_NOT_MUTABLE(map->dots);
     SEXP values = PROTECT(allocVector(VECSXP, 2));
     SET_VECTOR_ELT(values, 0, x);
     SET_VECTOR_ELT(values, 1, R_findVarInFrame(env, install("FUN")));
@@ -1755,7 +1796,7 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
     const char *labels[] = {"backend", "workers", "pending", "max_workers",
                            "experimental", "live_tasks", "young_collections", "joint_collections", "park_seconds",
                            "gc_pause_seconds", "native_pause_seconds",
-                           "requests", "session_requests"};
+                           "requests", "session_requests", "table_updates"};
     int n = (int) (sizeof(labels) / sizeof(*labels));
     SEXP result = PROTECT(allocVector(VECSXP, n));
     SEXP names = PROTECT(allocVector(STRSXP, n));
@@ -1777,6 +1818,7 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
     SET_VECTOR_ELT(result, 10, ScalarReal(native_pause_seconds));
     SET_VECTOR_ELT(result, 11, ScalarReal((double)completed_requests));
     SET_VECTOR_ELT(result, 12, ScalarReal((double)completed_session_requests));
+    SET_VECTOR_ELT(result, 13, ScalarReal((double)table_updates));
     UNPROTECT(2);
     return result;
 }

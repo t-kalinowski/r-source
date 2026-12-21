@@ -492,12 +492,17 @@ typedef union { VECTOR_SEXPREC s; double align; } SEXPREC_ALIGN;
 #define CAD5R(e)	CAR(CDR(CDR(CDR(CDR(CDR(e))))))
 #define MISSING_MASK	15 /* reserve 4 bits--only 2 uses now */
 #define MISSING(x)	((x)->sxpinfo.gp & MISSING_MASK)/* for closure calls */
-#define SET_MISSING(x,v) do { \
+#define INIT_MISSING(x,v) do { \
   SEXP __x__ = (x); \
   int __v__ = (v); \
   int __other_flags__ = __x__->sxpinfo.gp & ~MISSING_MASK; \
-  if (MISSING(__x__) != __v__) \
-    R_TABLE_UPDATE(__x__->sxpinfo.gp = __other_flags__ | __v__); \
+  __x__->sxpinfo.gp = __other_flags__ | __v__; \
+} while (0)
+#define SET_MISSING(x,v) do { \
+  SEXP cell__ = (x); \
+  int missing__ = (v); \
+  if (MISSING(cell__) != missing__) \
+    R_TABLE_UPDATE(INIT_MISSING(cell__, missing__)); \
 } while (0)
 #define BNDCELL_TAG(e)	((e)->sxpinfo.extra)
 #define SET_BNDCELL_TAG(e, v) ((e)->sxpinfo.extra = (v))
@@ -741,6 +746,7 @@ int  (ENVFLAGS)(SEXP x);
 void (SET_ENVFLAGS)(SEXP x, int v);
 void SET_FRAME(SEXP x, SEXP v);
 void SET_ENCLOS(SEXP x, SEXP v);
+void R_clear_enclos(SEXP);
 void SET_HASHTAB(SEXP x, SEXP v);
 
 /* Promise Access Functions */
@@ -1313,7 +1319,7 @@ typedef struct {
 #define PROMISE_METHOD_MASK (1 << 6)
 #define PROMISE_LOCAL_MASK (PROMISE_LOADER_MASK | PROMISE_METHOD_MASK)
 #define PRSEEN(x)	((x)->sxpinfo.gp & ~PROMISE_LOCAL_MASK)
-#define SET_PRSEEN(x,v) R_TABLE_UPDATE((x)->sxpinfo.gp = (v))
+#define SET_PRSEEN(x,v) R_PROMISE_UPDATE(x, (x)->sxpinfo.gp = (v))
 #define SAVED_LEVELS(type, levels) \
     ((levels) & ((type) == PROMSXP ? ~PROMISE_LOCAL_MASK : -1))
 #ifdef IMMEDIATE_PROMISE_VALUES
@@ -1385,7 +1391,7 @@ typedef struct {
 #define SET_SPECIAL_SYMBOL(b) ((b)->sxpinfo.gp |= SPECIAL_SYMBOL_MASK)
 #define UNSET_SPECIAL_SYMBOL(b) ((b)->sxpinfo.gp &= (~SPECIAL_SYMBOL_MASK))
 #define IS_SPECIAL_SYMBOL(b) ((b)->sxpinfo.gp & SPECIAL_SYMBOL_MASK)
-#define SET_NO_SPECIAL_SYMBOLS(b) R_TABLE_UPDATE((b)->sxpinfo.gp |= SPECIAL_SYMBOL_MASK)
+#define SET_NO_SPECIAL_SYMBOLS(b) ((b)->sxpinfo.gp |= SPECIAL_SYMBOL_MASK)
 #define UNSET_NO_SPECIAL_SYMBOLS(b) R_TABLE_UPDATE((b)->sxpinfo.gp &= ~SPECIAL_SYMBOL_MASK)
 #define NO_SPECIAL_SYMBOLS(b) ((b)->sxpinfo.gp & SPECIAL_SYMBOL_MASK)
 
@@ -1878,6 +1884,19 @@ static R_INLINE void R_end_table_update(bool outer)
     change;                                        \
     R_end_table_update(outer__);                    \
 } while (0)
+
+/* A non-allocating update. Most promises belong to the session's
+   current call and have never been visible to another interpreter. */
+#ifdef R_LIVE_OWNER
+#define R_PROMISE_UPDATE(p, change) do {                   \
+    bool watch__ = R_live_jobs && !R_live_writer;          \
+    bool closed__ = watch__ && R_live_start_promise_write(p); \
+    change;                                               \
+    if (watch__) R_live_finish_promise_write(closed__);    \
+} while (0)
+#else
+#define R_PROMISE_UPDATE(p, change) do { change; } while (0)
+#endif
 
 #ifdef R_LIVE_OWNER
 static R_INLINE void live_set_s4(SEXP x, bool value)

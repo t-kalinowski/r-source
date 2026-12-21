@@ -1045,9 +1045,8 @@ static SEXP method_argument(RLiveJob *job, SEXP frame, const char *key)
 /* A delayed S3 registration forwards to get(method, envir = home).
    With a NULL job, follow that binding read-only on the worker. Never
    force the forwarding promise or save the target across lookups. */
-static SEXP live_method(RLiveJob *job, SEXP promise)
+static SEXP live_method(RLiveJob *job, SEXP frame)
 {
-    SEXP frame = PRENV(promise);
     SEXP method = method_argument(job, frame, "method");
     if (!method || (!job && ALTREP(method))) return NULL;
     SEXP home = method_argument(job, frame, "home");
@@ -1072,7 +1071,7 @@ static SEXP live_method(RLiveJob *job, SEXP promise)
 static SEXP live_value(RLiveJob *job, SEXP env, SEXP value)
 {
     if (TYPEOF(value) == PROMSXP && LEVELS(value) == PROMISE_METHOD_MASK) {
-        value = live_method(job, value);
+        value = live_method(job, PRENV(value));
         if (job->failure) return R_UnboundValue;
     }
     if (TYPEOF(value) != PROMSXP) return value;
@@ -1190,6 +1189,21 @@ static R_INLINE SEXP lend_value(RLiveJob *job, SEXP from, SEXP value, RLiveJob *
     return value;
 }
 
+static SEXP read_promise(RLiveJob *job, SEXP p, bool method)
+{
+    if (!R_live_watch_promise(job, p)) return NULL;
+    if (method && LEVELS(p) == PROMISE_METHOD_MASK) {
+        SEXP frame = PRENV(p);
+        R_live_leave_promise(job);
+        SEXP value = live_method(NULL, frame);
+        if (!value || TYPEOF(value) != PROMSXP) return value;
+        return read_promise(job, value, false);
+    }
+    SEXP value = !PROMISE_TAG(p) && PROMISE_IS_EVALUATED(p) ? PRVALUE0(p) : NULL;
+    R_live_leave_promise(job);
+    return value;
+}
+
 /* Never allocate R objects, expand an immediate scalar, run user code
    or change a reference count here. NULL requests session handling. */
 attribute_hidden SEXP R_live_search_binding(RLiveJob *job, SEXP from, SEXP symbol,
@@ -1199,14 +1213,8 @@ attribute_hidden SEXP R_live_search_binding(RLiveJob *job, SEXP from, SEXP symbo
         SEXP value = read_binding(env, symbol, mode != LIVE_FRAME);
         if (!value) return NULL;
         if (TYPEOF(value) == PROMSXP) {
-            if (LEVELS(value) == PROMISE_METHOD_MASK) {
-                value = live_method(NULL, value);
-                if (!value) return NULL;
-            }
-            if (TYPEOF(value) == PROMSXP) {
-                if (PROMISE_TAG(value) || !PROMISE_IS_EVALUATED(value)) return NULL;
-                value = PRVALUE0(value);
-            }
+            value = read_promise(job, value, true);
+            if (!value) return NULL;
         }
         if (value != R_UnboundValue &&
             (mode != LIVE_FUNCTION || isFunction(value) || value == R_MissingArg))
@@ -1260,8 +1268,8 @@ attribute_hidden int R_live_try_read(RLiveJob *job, RLiveJob **unmarked)
     case LIVE_PROMISE:
         /* Map arguments are already forced. Expanding an immediate
            value still needs the session. */
-        if (PROMISE_TAG(env) || !PROMISE_IS_EVALUATED(env)) return 0;
-        value = PRVALUE0(env);
+        value = read_promise(job, env, false);
+        if (!value) return 0;
         break;
     case LIVE_PARENT:
         value = ENCLOS(env);
@@ -1271,7 +1279,9 @@ attribute_hidden int R_live_try_read(RLiveJob *job, RLiveJob **unmarked)
         if (!value) return 0;
         break;
     case LIVE_S4:
+        if (TYPEOF(env) == PROMSXP && !R_live_watch_promise(job, env)) return 0;
         value = IS_S4_OBJECT(env) ? R_TrueValue : R_FalseValue;
+        if (TYPEOF(env) == PROMSXP) R_live_leave_promise(job);
         break;
     case LIVE_ENV_LOCKED:
         value = FRAME_IS_LOCKED(env) ? R_TrueValue : R_FalseValue;

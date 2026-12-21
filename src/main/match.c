@@ -194,7 +194,7 @@ attribute_hidden SEXP matchArgs_NR(SEXP formals, SEXP supplied, SEXP call)
 	   used internally and so should not increment reference
 	   counts */
 	actuals = CONS_NR(R_MissingArg, actuals);
-	SET_MISSING(actuals, 1);
+	INIT_MISSING(actuals, 1);
     }
     /* We use fargused instead of ARGUSED/SET_ARGUSED on elements of
        formals to avoid modification of the formals SEXPs.  A gc can
@@ -241,7 +241,7 @@ attribute_hidden SEXP matchArgs_NR(SEXP formals, SEXP supplied, SEXP call)
 	                      _("argument %d matches multiple formal arguments"),
                               i);
 		      SETCAR(a, CAR(b));
-		      if(CAR(b) != R_MissingArg) SET_MISSING(a, 0);
+		      if(CAR(b) != R_MissingArg) INIT_MISSING(a, 0);
 		      used[i - 1] = 2;
 		      fargused[arg_i] = 2;
 		  }
@@ -289,7 +289,7 @@ attribute_hidden SEXP matchArgs_NR(SEXP formals, SEXP supplied, SEXP call)
 			    UNPROTECT(1);
 			}
 			SETCAR(a, CAR(b));
-			if (CAR(b) != R_MissingArg) SET_MISSING(a, 0);
+			if (CAR(b) != R_MissingArg) INIT_MISSING(a, 0);
 			used[i - 1] = 1;
 			fargused[arg_i] = 1;
 		    }
@@ -336,7 +336,7 @@ attribute_hidden SEXP matchArgs_NR(SEXP formals, SEXP supplied, SEXP call)
 	} else {
 	    /* We have a positional match */
 	    SETCAR(a, CAR(b));
-	    if(CAR(b) != R_MissingArg) SET_MISSING(a, 0);
+	    if(CAR(b) != R_MissingArg) INIT_MISSING(a, 0);
 	    used[i++] = 1;
 	    b = CDR(b);
 	    f = CDR(f);
@@ -346,7 +346,7 @@ attribute_hidden SEXP matchArgs_NR(SEXP formals, SEXP supplied, SEXP call)
 
     if (dots != R_NilValue) {
 	/* Gobble up all unused actuals */
-	SET_MISSING(dots, 0);
+	INIT_MISSING(dots, 0);
 	i = 0;
 	for (int j = 0; j < nsupplied; j++) if (!used[j]) i++;
 

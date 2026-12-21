@@ -3252,7 +3252,7 @@ attribute_hidden SEXP mkPROMISE(SEXP expr, SEXP rho)
     PRCODE(s) = CHK(expr); INCREMENT_REFCNT(expr);
     PRENV(s) = CHK(rho); INCREMENT_REFCNT(rho);
     PRVALUE0(s) = R_UnboundValue;
-    SET_PRSEEN(s, 0);
+    /* UnmarkedNodeTemplate has already cleared PRSEEN. */
     ATTRIB(s) = R_NilValue;
     return s;
 }
@@ -5499,6 +5499,15 @@ SEXP R_ParentEnv(SEXP x)
 attribute_hidden
 void (SET_FRAME)(SEXP x, SEXP v) { FIX_REFCNT(x, FRAME(x), v); CHECK_OLD_TO_NEW(x, v); FRAME(x) = v; }
 
+/* R_CleanupEnvir proved this frame unreachable. Clearing its parent is
+   part of releasing its last references, not a shared parent change. */
+attribute_hidden void R_clear_enclos(SEXP x)
+{
+    FIX_REFCNT(x, ENCLOS(x), R_EmptyEnv);
+    CHECK_OLD_TO_NEW(x, R_EmptyEnv);
+    ENCLOS(x) = R_EmptyEnv;
+}
+
 //attribute_hidden
 void (SET_ENCLOS)(SEXP x, SEXP v)
 {
@@ -5535,7 +5544,7 @@ void (SET_PRENV)(SEXP x, SEXP v)
 {
     FIX_REFCNT(x, PRENV(x), v);
     CHECK_OLD_TO_NEW(x, v);
-    R_TABLE_UPDATE(PRENV(x) = v);
+    R_PROMISE_UPDATE(x, PRENV(x) = v);
 }
 void (SET_PRCODE)(SEXP x, SEXP v) { FIX_REFCNT(x, PRCODE(x), v); CHECK_OLD_TO_NEW(x, v); PRCODE(x) = v; }
 attribute_hidden void (SET_PRSEEN)(SEXP x, int v) { SET_PRSEEN(CHK(x), v); }
@@ -5544,17 +5553,17 @@ void (SET_PRVALUE)(SEXP x, SEXP v)
 {
     if (TYPEOF(x) != PROMSXP)
 	error("expecting a 'PROMSXP', not a '%s'", R_typeToChar(x));
-    bool outer = R_begin_table_update();
 #ifdef IMMEDIATE_PROMISE_VALUES
     if (PROMISE_TAG(x)) {
-	SET_PROMISE_TAG(x, 0);
-	PRVALUE0(x) = R_UnboundValue;
+        R_PROMISE_UPDATE(x, {
+            SET_PROMISE_TAG(x, 0);
+            PRVALUE0(x) = R_UnboundValue;
+        });
     }
 #endif
     FIX_REFCNT(x, PRVALUE0(x), v);
     CHECK_OLD_TO_NEW(x, v);
-    PRVALUE0(x) = v;
-    R_end_table_update(outer);
+    R_PROMISE_UPDATE(x, PRVALUE0(x) = v);
 }
 
 attribute_hidden

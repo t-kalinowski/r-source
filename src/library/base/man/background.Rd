@@ -185,9 +185,10 @@ future is finalized. Without an argument, the descriptor signals pool
 activity. The normal R input handler and \code{thread_poll} drain only the
 pool descriptor.
 
-While the session waits, workers can look up ordinary bindings
-themselves. When the session runs other code, lookups can queue for it
-to handle. The session also publishes results.
+Workers look up ordinary bindings directly, even while the session
+runs other code. A session update can briefly delay a lookup.
+Workers still need the session to handle shared writes, create new
+interned strings and publish results.
 An event loop must also watch \code{thread_event_fd()} and call
 \code{thread_poll()} on readability. A job's own descriptor and its event
 set signal completion after the session has adopted or discarded the result.
@@ -237,6 +238,9 @@ records, including retained futures. While jobs are outstanding,
 \code{young_collections} counts session collection passes that leave
 workers running and \code{joint_collections} counts passes that trace
 parked workers. Both counts are cumulative across jobs.
+\code{table_updates} counts how often the session closes shared tables
+to readers, including for writes, collection and result publication.
+An update counts even if no reader had to wait.
 \code{park_seconds} totals elapsed time waiting for readers to stop.
 \code{gc_pause_seconds} and \code{native_pause_seconds} measure the
 subsequent time parked for session collections and native calls.
@@ -253,7 +257,7 @@ counts private garbage collections, excluding the final scan for surviving
 objects. \code{bytecode} counts entries into the worker bytecode evaluator.
 \code{native_calls} counts direct native calls authorized by the session.
 For a finished job, \code{requests} counts all shared operations,
-including interning and ordinary reads handled while the session waits.
+including interning and ordinary reads handled by the worker.
 \code{session_requests} counts the subset that needed the session thread.
 With no future, \code{thread_info()} reports cumulative totals for both
 counters across completed jobs, including \code{mtlapply} workers.

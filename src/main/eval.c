@@ -2237,7 +2237,7 @@ static R_INLINE void R_CleanupEnvir(SEXP rho, SEXP val)
 		}
 		SETCAR(b, R_NilValue);
 	    }
-	    SET_ENCLOS(rho, R_EmptyEnv);
+	    R_clear_enclos(rho);
 	}
     }
 }
@@ -2353,7 +2353,7 @@ static SEXP make_applyClosure_env(SEXP call, SEXP op, SEXP arglist, SEXP rho,
     while (f != R_NilValue) {
 	if (CAR(a) == R_MissingArg && CAR(f) != R_MissingArg) {
 	    SETCAR(a, mkPROMISE(CAR(f), newrho));
-	    SET_MISSING(a, 2);
+	    INIT_MISSING(a, 2);
 	}
 	f = CDR(f);
 	a = CDR(a);
@@ -6033,7 +6033,7 @@ static R_INLINE SEXP getvar(SEXP symbol, SEXP rho,
 #ifdef IMMEDIATE_PROMISE_VALUES
 # define SET_PROMISE_VALUE_FROM_STACKVAL(prom, ubval)  do {		\
 	SEXP value;							\
-	R_TABLE_UPDATE(SET_PROMISE_TAG(prom, ubval.tag));			\
+	R_PROMISE_UPDATE(prom, SET_PROMISE_TAG(prom, ubval.tag));		\
 	switch ((ubval).tag) {						\
 	case REALSXP: SET_PROMISE_DVAL(prom, (ubval).u.dval); break;	\
 	case INTSXP: SET_PROMISE_IVAL(prom, (ubval).u.ival); break;	\

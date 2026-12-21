@@ -98,6 +98,25 @@ for (fn in list(repeat_read, compiler::cmpfun(repeat_read))) {
               thread_info(active)[["session_requests"]] == 0)
 }
 
+# The session's own arguments to resolved() and thread_poll() are
+# private. Repeating those calls must not exclude unrelated readers.
+invisible(gc())
+spin <- background(repeat {})
+while (thread_status(spin) == "queued") {}
+poll_cost <- function(n) {
+    force(n)
+    before <- thread_info()$table_updates
+    for (i in seq_len(n)) {
+        if (resolved(spin)) stop("unexpected completion")
+        thread_poll()
+    }
+    thread_info()$table_updates - before
+}
+invisible(poll_cost(1L))
+stopifnot(is.numeric(thread_info()$table_updates),
+          identical(poll_cost(1L), poll_cost(100L)), cancel(spin),
+          inherits(tryCatch(wait(spin), error = identity), "thread_cancelled"))
+
 # Wait for the reader to reach its loop, then break the only
 # session binding to the saved value. No elapsed-time assumptions.
 gate <- TRUE
