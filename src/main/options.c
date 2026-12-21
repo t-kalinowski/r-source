@@ -248,23 +248,9 @@ Rboolean Rf_GetOptionDeviceAsk(void)
 /* Change the value of an option or add a new option or, */
 /* if called with value R_NilValue, remove that option. */
 
-static SEXP SetOption(SEXP tag, SEXP value)
+static SEXP change_option(SEXP t, SEXP tag, SEXP value)
 {
-    SEXP opt, old, t;
-    PROTECT(value);
-    t = opt = SYMVALUE(Options());
-    if (!isList(opt))
-	error(_("corrupted options list"));
-#ifdef R_LIVE_OWNER
-    /* .Options itself can be a borrowed argument. Keep all of its
-       cells intact, including links to added or removed options. */
-    if (R_live_jobs) {
-        t = opt = PROTECT(shallow_duplicate(t));
-        SET_SYMVALUE(Options(), t);
-        UNPROTECT(1);
-    }
-#endif
-    opt = FindTaggedItem(opt, tag);
+    SEXP old, opt = FindTaggedItem(t, tag);
 
     /* The option is being removed. */
     if (value == R_NilValue) {
@@ -272,10 +258,8 @@ static SEXP SetOption(SEXP tag, SEXP value)
 	    if (TAG(CDR(t)) == tag) {
 		old = CAR(CDR(t));
 		SETCDR(t, CDDR(t));
-		UNPROTECT(1); /* value */
 		return old;
 	    }
-	UNPROTECT(1); /* value */
 	return R_NilValue;
     }
     /* If the option is new, a new slot */
@@ -289,7 +273,27 @@ static SEXP SetOption(SEXP tag, SEXP value)
     }
     old = CAR(opt);
     SETCAR(opt, value);
-    UNPROTECT(1); /* value */
+    return old;
+}
+
+static SEXP SetOption(SEXP tag, SEXP value)
+{
+    SEXP options = SYMVALUE(Options());
+    if (!isList(options)) error(_("corrupted options list"));
+    PROTECT(value);
+#ifdef R_LIVE_OWNER
+    /* Readers of .Options can keep the old list. Publish only after
+       every link and value in the replacement is complete. */
+    if (R_live_jobs) {
+        SEXP copy = PROTECT(shallow_duplicate(options));
+        SEXP old = change_option(copy, tag, value);
+        SET_SYMVALUE(Options(), copy);
+        UNPROTECT(2);
+        return old;
+    }
+#endif
+    SEXP old = change_option(options, tag, value);
+    UNPROTECT(1);
     return old;
 }
 

@@ -496,7 +496,8 @@ typedef union { VECTOR_SEXPREC s; double align; } SEXPREC_ALIGN;
   SEXP __x__ = (x); \
   int __v__ = (v); \
   int __other_flags__ = __x__->sxpinfo.gp & ~MISSING_MASK; \
-  __x__->sxpinfo.gp = __other_flags__ | __v__; \
+  if (MISSING(__x__) != __v__) \
+    R_TABLE_UPDATE(__x__->sxpinfo.gp = __other_flags__ | __v__); \
 } while (0)
 #define BNDCELL_TAG(e)	((e)->sxpinfo.extra)
 #define SET_BNDCELL_TAG(e, v) ((e)->sxpinfo.extra = (v))
@@ -571,7 +572,7 @@ typedef union {
 #define ENCLOS(x)	((x)->u.envsxp.enclos)
 #define HASHTAB(x)	((x)->u.envsxp.hashtab)
 #define ENVFLAGS(x)	((x)->sxpinfo.gp)	/* for environments */
-#define SET_ENVFLAGS(x,v)	(((x)->sxpinfo.gp)=(v))
+#define SET_ENVFLAGS(x,v) R_TABLE_UPDATE((x)->sxpinfo.gp = (v))
 
 #endif /* USE_RINTERNALS */
 
@@ -1312,7 +1313,7 @@ typedef struct {
 #define PROMISE_METHOD_MASK (1 << 6)
 #define PROMISE_LOCAL_MASK (PROMISE_LOADER_MASK | PROMISE_METHOD_MASK)
 #define PRSEEN(x)	((x)->sxpinfo.gp & ~PROMISE_LOCAL_MASK)
-#define SET_PRSEEN(x,v)	(((x)->sxpinfo.gp)=(v))
+#define SET_PRSEEN(x,v) R_TABLE_UPDATE((x)->sxpinfo.gp = (v))
 #define SAVED_LEVELS(type, levels) \
     ((levels) & ((type) == PROMSXP ? ~PROMISE_LOCAL_MASK : -1))
 #ifdef IMMEDIATE_PROMISE_VALUES
@@ -1360,7 +1361,7 @@ typedef struct {
 #define SPECIAL_BINDING_MASK (ACTIVE_BINDING_MASK | BINDING_LOCK_MASK)
 #define IS_ACTIVE_BINDING(b) ((b)->sxpinfo.gp & ACTIVE_BINDING_MASK)
 #define BINDING_IS_LOCKED(b) ((b)->sxpinfo.gp & BINDING_LOCK_MASK)
-#define SET_ACTIVE_BINDING_BIT(b) ((b)->sxpinfo.gp |= ACTIVE_BINDING_MASK)
+#define SET_ACTIVE_BINDING_BIT(b) R_TABLE_UPDATE((b)->sxpinfo.gp |= ACTIVE_BINDING_MASK)
 /* Immediate scalars cannot be marked until R_expand_binding_value
    materializes an ordinary value. */
 #define LOCK_BINDING(b) do {						\
@@ -1371,9 +1372,9 @@ typedef struct {
 	    else if (! BNDCELL_TAG(lb__b__))				\
 		MARK_NOT_MUTABLE(CAR(lb__b__));				\
 	}								\
-	((lb__b__))->sxpinfo.gp |= BINDING_LOCK_MASK;			\
+	R_TABLE_UPDATE(lb__b__->sxpinfo.gp |= BINDING_LOCK_MASK);	\
     } while (0)
-#define UNLOCK_BINDING(b) ((b)->sxpinfo.gp &= (~BINDING_LOCK_MASK))
+#define UNLOCK_BINDING(b) R_TABLE_UPDATE((b)->sxpinfo.gp &= ~BINDING_LOCK_MASK)
 
 #define BASE_SYM_CACHED_MASK (1<<13)
 #define SET_BASE_SYM_CACHED(b) ((b)->sxpinfo.gp |= BASE_SYM_CACHED_MASK)
@@ -1384,8 +1385,8 @@ typedef struct {
 #define SET_SPECIAL_SYMBOL(b) ((b)->sxpinfo.gp |= SPECIAL_SYMBOL_MASK)
 #define UNSET_SPECIAL_SYMBOL(b) ((b)->sxpinfo.gp &= (~SPECIAL_SYMBOL_MASK))
 #define IS_SPECIAL_SYMBOL(b) ((b)->sxpinfo.gp & SPECIAL_SYMBOL_MASK)
-#define SET_NO_SPECIAL_SYMBOLS(b) ((b)->sxpinfo.gp |= SPECIAL_SYMBOL_MASK)
-#define UNSET_NO_SPECIAL_SYMBOLS(b) ((b)->sxpinfo.gp &= (~SPECIAL_SYMBOL_MASK))
+#define SET_NO_SPECIAL_SYMBOLS(b) R_TABLE_UPDATE((b)->sxpinfo.gp |= SPECIAL_SYMBOL_MASK)
+#define UNSET_NO_SPECIAL_SYMBOLS(b) R_TABLE_UPDATE((b)->sxpinfo.gp &= ~SPECIAL_SYMBOL_MASK)
 #define NO_SPECIAL_SYMBOLS(b) ((b)->sxpinfo.gp & SPECIAL_SYMBOL_MASK)
 
 #else /* USE_RINTERNALS */
@@ -1852,16 +1853,56 @@ attribute_hidden int R_unsetenv(const char *);
 # define R_unsetenv unsetenv
 #endif
 
+/* Only the session changes shared tables. An update can nest inside a
+   replacement or another update. R_jumpctxt releases an abandoned writer. */
+static R_INLINE bool R_begin_table_update(void)
+{
+#ifdef R_LIVE_OWNER
+    if (R_live_jobs && !R_live_writer) {
+        R_live_start_write();
+        return true;
+    }
+#endif
+    return false;
+}
+
+static R_INLINE void R_end_table_update(bool outer)
+{
+#ifdef R_LIVE_OWNER
+    if (outer) R_live_finish_write();
+#endif
+}
+
+#define R_TABLE_UPDATE(change) do {                 \
+    bool outer__ = R_begin_table_update();          \
+    change;                                        \
+    R_end_table_update(outer__);                    \
+} while (0)
+
+#ifdef R_LIVE_OWNER
+static R_INLINE void live_set_s4(SEXP x, bool value)
+{
+    bool outer = (live_reference(x) || TYPEOF(x) == SYMSXP || TYPEOF(x) == PROMSXP)
+        && R_begin_table_update();
+    if (value) SET_S4_OBJECT(x);
+    else UNSET_S4_OBJECT(x);
+    R_end_table_update(outer);
+}
+#undef SET_S4_OBJECT
+#undef UNSET_S4_OBJECT
+#define SET_S4_OBJECT(x) live_set_s4(x, true)
+#define UNSET_S4_OBJECT(x) live_set_s4(x, false)
+#endif
+
 #ifdef R_USE_SIGNALS
 /* Coercion, warnings and allocation may re-enter R between a uniqueness
-   check and the final store. Keep current readers running but grant no
-   new borrows in the interval. R_jumpctxt clears an abandoned marker.
-   Environments are reference objects with their own mutation protocol. */
+   check and the final store. Keep the marker even with no jobs so the
+   caller cannot submit a new one in the middle of an in-place write. */
 static R_INLINE bool R_begin_replacement(SEXP target)
 {
 #ifdef R_LIVE_OWNER
     if (!R_live_writer && TYPEOF(target) != ENVSXP) {
-	R_live_writer = R_GlobalContext;
+	R_live_start_write();
 	return true;
     }
 #endif
@@ -1871,7 +1912,7 @@ static R_INLINE bool R_begin_replacement(SEXP target)
 static R_INLINE void R_end_replacement(bool outer)
 {
 #ifdef R_LIVE_OWNER
-    if (outer) R_live_writer = NULL;
+    if (outer) R_live_finish_write();
 #endif
 }
 #endif

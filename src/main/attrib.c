@@ -429,7 +429,11 @@ static SEXP installAttrib(SEXP vec, SEXP name, SEXP val)
 	if (TAG(s) == name) {
 	    if (MAYBE_REFERENCED(val) && val != CAR(s))
 		val = R_FixupRHS(vec, val);
+            bool outer = TYPEOF(vec) == ENVSXP || TYPEOF(vec) == EXTPTRSXP ||
+                TYPEOF(vec) == WEAKREFSXP;
+            outer = outer && R_begin_table_update();
 	    SETCAR(s, val);
+            R_end_table_update(outer);
 	    return val;
 	}
 	t = s; // record last attribute, if any
@@ -442,7 +446,8 @@ static SEXP installAttrib(SEXP vec, SEXP name, SEXP val)
     if (MAYBE_REFERENCED(val)) ENSURE_NAMEDMAX(val);
     SEXP s = CONS(val, R_NilValue);
     SET_TAG(s, name);
-    if (ATTRIB(vec) == R_NilValue) SET_ATTRIB(vec, s); else SETCDR(t, s);
+    if (ATTRIB(vec) == R_NilValue) SET_ATTRIB(vec, s);
+    else R_TABLE_UPDATE(SETCDR(t, s));
     UNPROTECT(3);
     return val;
 }
@@ -458,9 +463,11 @@ static SEXP removeAttrib(SEXP vec, SEXP name)
 	return R_NilValue;
     }
     else {
+        bool outer = R_begin_table_update();
 	if (name == R_DimSymbol)
 	    SET_ATTRIB(vec, stripAttrib(R_DimNamesSymbol, ATTRIB(vec)));
 	SET_ATTRIB(vec, stripAttrib(name, ATTRIB(vec)));
+        R_end_table_update(outer);
 	if (name == R_ClassSymbol)
 	    SET_OBJECT(vec, 0);
     }
@@ -546,7 +553,7 @@ static SEXP commentgets(SEXP vec, SEXP comment)
 
     if (isNull(comment) || isString(comment)) {
 	if (length(comment) <= 0) {
-	    SET_ATTRIB(vec, stripAttrib(R_CommentSymbol, ATTRIB(vec)));
+	    R_TABLE_UPDATE(SET_ATTRIB(vec, stripAttrib(R_CommentSymbol, ATTRIB(vec))));
 	}
 	else {
 	    installAttrib(vec, R_CommentSymbol, comment);
@@ -583,7 +590,7 @@ SEXP classgets(SEXP vec, SEXP klass)
     if (isNull(klass) || isString(klass)) {
 	int ncl = length(klass);
 	if (ncl <= 0) {
-	    SET_ATTRIB(vec, stripAttrib(R_ClassSymbol, ATTRIB(vec)));
+	    R_TABLE_UPDATE(SET_ATTRIB(vec, stripAttrib(R_ClassSymbol, ATTRIB(vec))));
 	    SET_OBJECT(vec, 0);
 	    // problems when package building:  UNSET_S4_OBJECT(vec);
 	}

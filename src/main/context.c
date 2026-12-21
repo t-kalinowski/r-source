@@ -116,6 +116,18 @@
 attribute_hidden R_THREAD_LOCAL R_thread_native_scope *R_thread_native_parent;
 #ifdef R_LIVE_OWNER
 attribute_hidden RCNTXT *R_live_writer;
+
+attribute_hidden void R_live_start_write(void)
+{
+    R_live_writer = R_GlobalContext;
+    if (R_live_jobs) R_live_close_reads();
+}
+
+attribute_hidden void R_live_finish_write(void)
+{
+    if (R_live_jobs) R_live_open_reads();
+    R_live_writer = NULL;
+}
 #endif
 
 attribute_hidden void R_thread_enter_native(R_thread_native_scope *scope)
@@ -269,7 +281,7 @@ NORET attribute_hidden void R_jumpctxt(RCNTXT * targetcptr, int mask, SEXP val)
         ) {
         for (RCNTXT *c = R_GlobalContext; c; c = c->nextcontext) {
 #ifdef R_LIVE_OWNER
-            if (c == R_live_writer) R_live_writer = NULL;
+            if (c == R_live_writer) R_live_finish_write();
 #elif defined(R_LIVE_HEAP)
             R_live_unwind(c);
 #endif

@@ -70,6 +70,10 @@ static R_INLINE SEXP R_GetGlobalCacheLoc(SEXP symbol)
 extern attribute_hidden int R_live_jobs;
 /* Outermost operation that may have an in-place write in progress. */
 extern attribute_hidden struct RCNTXT *R_live_writer;
+attribute_hidden void R_live_close_reads(void);
+attribute_hidden void R_live_open_reads(void);
+attribute_hidden void R_live_start_write(void);
+attribute_hidden void R_live_finish_write(void);
 attribute_hidden int R_thread_host_wait(void (*)(void *), void *);
 attribute_hidden int R_live_dll_busy(DllInfo *);
 attribute_hidden void R_live_authorize_call(RLiveJob *);
@@ -94,11 +98,13 @@ struct RLiveJob {
     SEXP *borrowed;
     RLiveJob *unmarked_next;
     size_t count, slots;
-    size_t lookups, peak_roots, collections, adopted_pages, adopted_bytes, bytecode;
+    /* thread_info() may sample these three while the worker is running. */
+    _Atomic size_t lookups, peak_roots, native_calls;
+    size_t collections, adopted_pages, adopted_bytes, bytecode;
     size_t requests, session_requests, peak_heap_bytes;
     double first_request_seconds, request_seconds, collection_seconds;
     DllInfo **libraries; /* membership and lifetime managed by the session */
-    size_t library_count, native_calls;
+    size_t library_count;
     DL_FUNC routine;
     CCODE lapack;
     char *message;
@@ -125,6 +131,14 @@ struct RLiveJob {
 };
 
 #ifdef R_LIVE_OWNER
+/* A job has one producer at a time (the worker or the session while it
+   is parked). Sampling progress needs no atomic read-modify-write. */
+static R_INLINE void R_live_count_lookup(RLiveJob *job)
+{
+    size_t n = atomic_load_explicit(&job->lookups, memory_order_relaxed);
+    atomic_store_explicit(&job->lookups, n + 1, memory_order_relaxed);
+}
+
 /* Called only while the worker can read the session's tables. When both
    the starting environment and the function have permanent roots, a
    hit needs only the current value. The first miss follows the ordinary
@@ -139,7 +153,7 @@ static R_INLINE SEXP R_live_read_binding(RLiveJob *job, SEXP env, SEXP symbol,
         !IS_ACTIVE_BINDING(symbol)) {
         SEXP value = SYMVALUE(symbol);
         if (isPrimitive(value) && R_live_permanent_primitive(value)) {
-            ++job->lookups;
+            R_live_count_lookup(job);
             return value;
         }
     }

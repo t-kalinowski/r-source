@@ -1361,7 +1361,8 @@ SEXP install(const char *name)
     sym = mkSYMSXP(mkChar(name), R_UnboundValue);
     R_cacheSymbolHash(PRINTNAME(sym), hashcode);
 
-    R_SymbolTable[i] = CONS(sym, R_SymbolTable[i]);
+    SEXP cell = CONS(sym, R_SymbolTable[i]);
+    R_TABLE_UPDATE(R_SymbolTable[i] = cell);
     return (sym);
 }
 
@@ -1400,7 +1401,8 @@ SEXP installNoTrChar(SEXP charSXP)
 	UNPROTECT(1);
     }
 
-    R_SymbolTable[i] = CONS(sym, R_SymbolTable[i]);
+    SEXP cell = CONS(sym, R_SymbolTable[i]);
+    R_TABLE_UPDATE(R_SymbolTable[i] = cell);
     return (sym);
 }
 

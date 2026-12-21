@@ -366,8 +366,9 @@ static void R_HashSet(int hashcode, SEXP symbol, SEXP table, SEXP value,
     if (ISNULL(chain))
 	SET_HASHPRI(table, HASHPRI(table) + 1);
     /* Add the value into the chain */
-    SET_VECTOR_ELT(table, hashcode, CONS(value, VECTOR_ELT(table, hashcode)));
-    SET_TAG(VECTOR_ELT(table, hashcode), symbol);
+    SEXP cell = CONS(value, VECTOR_ELT(table, hashcode));
+    SET_TAG(cell, symbol);
+    R_TABLE_UPDATE(SET_VECTOR_ELT(table, hashcode, cell));
     return;
 }
 
@@ -1124,18 +1125,8 @@ static SEXP live_frame_values(RLiveJob *job)
     return values;
 }
 
-static bool needs_mark(SEXP x)
-{
-#ifdef SWITCH_TO_REFCNT
-    return REFCNT(x) != REFCNTMAX;
-#else
-    return NAMED(x) != NAMEDMAX;
-#endif
-}
-
-/* A worker treats every foreign object as shared. While the session
-   waits, only the worker touches this job's roots. Leave reference count
-   changes to the session before it can modify any of these objects. */
+/* A worker treats every foreign object as shared. Only the session
+   may inspect or change its reference count, even on first borrow. */
 static int add_root(RLiveJob *job, SEXP x, RLiveJob **unmarked, size_t i)
 {
     SEXP *table = job->borrowed;
@@ -1152,7 +1143,7 @@ static int add_root(RLiveJob *job, SEXP x, RLiveJob **unmarked, size_t i)
         i = R_live_slot(table, size, x, NULL);
     }
     if (!unmarked) MARK_NOT_MUTABLE(x);
-    else if (*unmarked != job && needs_mark(x)) {
+    else if (*unmarked != job) {
         /* A worker executes one job at a time, so it can only add
            its current job to the head of its own list. */
         job->unmarked_next = *unmarked;
@@ -1195,12 +1186,11 @@ static R_INLINE SEXP lend_value(RLiveJob *job, SEXP from, SEXP value, RLiveJob *
     if (value != R_UnboundValue &&
         (!record_root(job, from, unmarked) || !record_root(job, value, unmarked)))
         return NULL;
-    ++job->lookups;
+    R_live_count_lookup(job);
     return value;
 }
 
-/* While the session is waiting, workers can read its tables directly.
-   Never allocate R objects, expand an immediate scalar, run user code
+/* Never allocate R objects, expand an immediate scalar, run user code
    or change a reference count here. NULL requests session handling. */
 attribute_hidden SEXP R_live_search_binding(RLiveJob *job, SEXP from, SEXP symbol,
                                             RLiveLookup mode, RLiveJob **unmarked)
@@ -1223,7 +1213,7 @@ attribute_hidden SEXP R_live_search_binding(RLiveJob *job, SEXP from, SEXP symbo
             return lend_value(job, from, value, unmarked);
         if (mode == LIVE_FRAME) break;
     }
-    ++job->lookups;
+    R_live_count_lookup(job);
     return R_UnboundValue;
 }
 
@@ -1432,7 +1422,7 @@ attribute_hidden void R_live_resolve(void *data)
         UNPROTECT(1);
         return;
     }
-    if (job->mode != LIVE_STRING) ++job->lookups;
+    if (job->mode != LIVE_STRING) R_live_count_lookup(job);
     if (job->mode == LIVE_MISSING) {
         SEXP p = findRootPromise(job->env);
         int missing = !PROMISE_IS_EVALUATED(p) && isSymbol(PREXPR(p)) &&
@@ -1667,6 +1657,7 @@ attribute_hidden void unbindVar(SEXP symbol, SEXP rho)
 	error(_("unbind in the base environment is unimplemented"));
     if (FRAME_IS_LOCKED(rho))
 	error(_("cannot remove bindings from a locked environment"));
+    bool outer = R_begin_table_update();
     if (HASHTAB(rho) == R_NilValue) {
 	SEXP list;
 	list = RemoveFromList(symbol, FRAME(rho), &found);
@@ -1689,6 +1680,7 @@ attribute_hidden void unbindVar(SEXP symbol, SEXP rho)
 	     R_FlushGlobalCache(symbol);
 #endif
     }
+    R_end_table_update(outer);
 }
 
 
@@ -2623,10 +2615,6 @@ void defineVar(SEXP symbol, SEXP value, SEXP rho)
     if (rho == R_BaseNamespace || rho == R_BaseEnv) {
 	gsetVar(symbol, value, rho);
     } else {
-#ifdef USE_GLOBAL_CACHE
-	if (IS_GLOBAL_FRAME(rho)) R_FlushGlobalCache(symbol);
-#endif
-
 	if (IS_SPECIAL_SYMBOL(symbol))
 	    UNSET_NO_SPECIAL_SYMBOLS(rho);
 
@@ -2643,8 +2631,9 @@ void defineVar(SEXP symbol, SEXP value, SEXP rho)
 	    }
 	    if (FRAME_IS_LOCKED(rho))
 		error(_("cannot add bindings to a locked environment"));
-	    SET_FRAME(rho, CONS(value, FRAME(rho)));
-	    SET_TAG(FRAME(rho), symbol);
+	    SEXP cell = CONS(value, FRAME(rho));
+	    SET_TAG(cell, symbol);
+	    R_TABLE_UPDATE(SET_FRAME(rho, cell));
 	}
 	else {
 	    c = PRINTNAME(symbol);
@@ -2652,8 +2641,13 @@ void defineVar(SEXP symbol, SEXP value, SEXP rho)
 	    R_HashSet(hashcode, symbol, HASHTAB(rho), value,
 		      (Rboolean) FRAME_IS_LOCKED(rho));
 	    if (R_HashSizeCheck(HASHTAB(rho)))
-		SET_HASHTAB(rho, R_HashResize(HASHTAB(rho)));
+		R_TABLE_UPDATE(SET_HASHTAB(rho, R_HashResize(HASHTAB(rho))));
 	}
+#ifdef USE_GLOBAL_CACHE
+        /* Invalidate after publishing the cell. No earlier search can
+           repopulate the previous location once the update has drained. */
+	if (IS_GLOBAL_FRAME(rho)) R_FlushGlobalCache(symbol);
+#endif
     }
 }
 
@@ -2947,6 +2941,7 @@ static int RemoveVariable(SEXP name, int hashcode, SEXP env)
 	return(thread_udb_remove(table->remove, CHAR(PRINTNAME(name)), table));
     }
 
+    bool outer = R_begin_table_update();
     if (IS_HASHED(env)) {
 	R_HashDelete(hashcode, name, env, &found);
 #ifdef USE_GLOBAL_CACHE
@@ -2964,6 +2959,7 @@ static int RemoveVariable(SEXP name, int hashcode, SEXP env)
 #endif
 	}
     }
+    R_end_table_update(outer);
     return found;
 }
 
@@ -3645,15 +3641,9 @@ attribute_hidden SEXP do_attach(SEXP call, SEXP op, SEXP args, SEXP env)
     for (t = R_GlobalEnv; ENCLOS(t) != R_BaseEnv && pos > 2; t = ENCLOS(t))
 	pos--;
 
-    if (ENCLOS(t) == R_BaseEnv) {
-	SET_ENCLOS(t, s);
-	SET_ENCLOS(s, R_BaseEnv);
-    }
-    else {
-	x = ENCLOS(t);
-	SET_ENCLOS(t, s);
-	SET_ENCLOS(s, x);
-    }
+    /* Finish the parent link before publishing the new search path. */
+    SET_ENCLOS(s, ENCLOS(t));
+    SET_ENCLOS(t, s);
 
     if(!isSpecial) { /* Temporary: need to remove the elements identified by objects(CAR(args)) */
 #ifdef USE_GLOBAL_CACHE
@@ -4568,6 +4558,7 @@ void R_MakeActiveBinding(SEXP sym, SEXP fun, SEXP env)
 	TYPEOF((env = simple_as_environment(env))) != ENVSXP)
 	error(_("not an environment"));
     require_local_frame(env);
+    bool outer = R_begin_table_update();
     if (env == R_BaseEnv || env == R_BaseNamespace) {
 	if (SYMVALUE(sym) != R_UnboundValue && ! IS_ACTIVE_BINDING(sym))
 	    error(_("symbol already has a regular binding"));
@@ -4592,6 +4583,7 @@ void R_MakeActiveBinding(SEXP sym, SEXP fun, SEXP env)
 	else
 	    SETCAR(binding, fun);
     }
+    R_end_table_update(outer);
 }
 
 #ifdef R_LIVE_HEAP
@@ -5390,7 +5382,8 @@ static void R_StringHash_resize(unsigned int newsize)
     new_table = R_NewHashTable(newsize);
     newmask = newsize - 1;
 
-    /* transfer chains from old table to new table */
+    /* Rehashing overwrites the links followed by a string lookup. */
+    bool outer = R_begin_table_update();
     for (counter = 0; counter < LENGTH(old_table); counter++) {
 	chain = VECTOR_ELT(old_table, counter);
 	while (!ISNULL(chain)) {
@@ -5411,6 +5404,7 @@ static void R_StringHash_resize(unsigned int newsize)
     R_StringHash = new_table;
     char_hash_size = newsize;
     char_hash_mask = newmask;
+    R_end_table_update(outer);
 #ifdef DEBUG_GLOBAL_STRING_HASH
     newsize = HASHSIZE(new_table);
     newpri = HASHPRI(new_table);
@@ -5597,7 +5591,7 @@ static SEXP internChar(const char *name, int len, cetype_t enc, bool create)
 	    SET_HASHPRI(R_StringHash, HASHPRI(R_StringHash) + 1);
 	/* this is a destructive modification */
 	chain = SET_CXTAIL(cval, chain);
-	SET_VECTOR_ELT(R_StringHash, hashcode, chain);
+	R_TABLE_UPDATE(SET_VECTOR_ELT(R_StringHash, hashcode, chain));
 
 	/* resize the hash table if necessary with the new entry still
 	   protected.

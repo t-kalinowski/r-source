@@ -89,6 +89,15 @@ stopifnot(short[["lookups"]] - read_cost(4096L, TRUE)[["lookups"]] == 4096L,
           long[["lookups"]] - read_cost(8192L, TRUE)[["lookups"]] == 8192L,
           long[["peak_roots"]] == short[["peak_roots"]])
 
+# The caller stays in R for the entire computation. Polling a future
+# must not turn ordinary lexical reads into requests to the caller.
+for (fn in list(repeat_read, compiler::cmpfun(repeat_read))) {
+    active <- background(fn, 4096L)
+    while (!resolved(active)) thread_poll()
+    stopifnot(identical(wait(active), 4096L * weight),
+              thread_info(active)[["session_requests"]] == 0)
+}
+
 # Wait for the reader to reach its loop, then break the only
 # session binding to the saved value. No elapsed-time assumptions.
 gate <- TRUE

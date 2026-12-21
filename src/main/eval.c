@@ -5816,20 +5816,26 @@ typedef int BCODE;
 
 static R_INLINE void NEW_BNDCELL_DVAL(SEXP cell, double dval)
 {
+    bool outer = R_begin_table_update();
     INIT_BNDCELL(cell, REALSXP);
     SET_BNDCELL_DVAL(cell, dval);
+    R_end_table_update(outer);
 }
 
 static R_INLINE void NEW_BNDCELL_IVAL(SEXP cell, int ival)
 {
+    bool outer = R_begin_table_update();
     INIT_BNDCELL(cell, INTSXP);
     SET_BNDCELL_IVAL(cell, ival);
+    R_end_table_update(outer);
 }
 
 static R_INLINE void NEW_BNDCELL_LVAL(SEXP cell, int lval)
 {
+    bool outer = R_begin_table_update();
     INIT_BNDCELL(cell, LGLSXP);
     SET_BNDCELL_LVAL(cell, lval);
+    R_end_table_update(outer);
 }
 
 static R_INLINE SEXP BINDING_VALUE(SEXP loc)
@@ -6027,7 +6033,7 @@ static R_INLINE SEXP getvar(SEXP symbol, SEXP rho,
 #ifdef IMMEDIATE_PROMISE_VALUES
 # define SET_PROMISE_VALUE_FROM_STACKVAL(prom, ubval)  do {		\
 	SEXP value;							\
-	SET_PROMISE_TAG(prom, ubval.tag);				\
+	R_TABLE_UPDATE(SET_PROMISE_TAG(prom, ubval.tag));			\
 	switch ((ubval).tag) {						\
 	case REALSXP: SET_PROMISE_DVAL(prom, (ubval).u.dval); break;	\
 	case INTSXP: SET_PROMISE_IVAL(prom, (ubval).u.ival); break;	\

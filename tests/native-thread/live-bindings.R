@@ -2,6 +2,23 @@
 options(threads = 4L, warn = 2L)
 invisible(compiler::enableJIT(0L))
 target <- new.env(parent = emptyenv())
+
+# Each input changes one binding. Readers can walk the frame before
+# and after that write without asking the session to do the lookup.
+keys <- paste0("key", seq_len(128L))
+write_read <- function(key) {
+    target[[key]] <- key
+    list(target[[key]], exists(key, target, inherits = FALSE), parent.env(target))
+}
+expected <- lapply(keys, write_read)
+stopifnot(identical(mtlapply(keys, write_read), expected))
+target <- new.env(parent = emptyenv(), size = 3L)
+before <- thread_info()$session_requests
+stopifnot(identical(mtlapply(keys, write_read), expected),
+          thread_info()$session_requests - before == length(keys),
+          length(target) == length(keys))
+target <- new.env(parent = emptyenv())
+
 publish <- function(e, key) {
     value <- list(NULL, NA, 1:1000000, c(2L, 3L), 1+2i, as.raw(7L),
                   c(a = "first", b = "second"), quote(x + 1),

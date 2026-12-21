@@ -2253,6 +2253,7 @@ static void ForwardThreadRoot(SEXP root, SEXP *list)
 static int RunGenCollect(R_size_t size_needed)
 {
 #ifdef R_LIVE_OWNER
+    bool outer = R_begin_table_update();
     int paused = 0;
 #endif
     int i, gen, gens_collected;
@@ -2603,6 +2604,7 @@ static int RunGenCollect(R_size_t size_needed)
 
 #ifdef R_LIVE_OWNER
     if (paused) R_live_resume();
+    R_end_table_update(outer);
 #endif
     return gens_collected;
 }
@@ -4663,6 +4665,12 @@ void (SET_ATTRIB)(SEXP x, SEXP v) {
 	      R_typeToChar(v));
     FIX_REFCNT(x, ATTRIB(x), v);
     CHECK_OLD_TO_NEW(x, v);
+#ifdef R_LIVE_OWNER
+    if (live_reference(x)) {
+        R_TABLE_UPDATE(ATTRIB(x) = v);
+        return;
+    }
+#endif
     ATTRIB(x) = v;
 }
 void (SET_OBJECT)(SEXP x, int v) {
@@ -5170,8 +5178,10 @@ void (SET_PROMISE_TAG)(SEXP cell, int val) { SET_PROMISE_TAG(cell, val); }
 attribute_hidden
 void SET_BNDCELL(SEXP cell, SEXP val)
 {
+    bool outer = R_begin_table_update();
     CLEAR_BNDCELL_TAG(cell);
     SETCAR(cell, val);
+    R_end_table_update(outer);
 }
 
 attribute_hidden void R_expand_binding_value(SEXP b)
@@ -5452,7 +5462,7 @@ void (SET_SYMVALUE)(SEXP x, SEXP v)
 	return;
     FIX_BINDING_REFCNT(x, SYMVALUE(x), v);
     CHECK_OLD_TO_NEW(x, v);
-    SYMVALUE(x) = v;
+    R_TABLE_UPDATE(SYMVALUE(x) = v);
 }
 
 attribute_hidden
@@ -5502,7 +5512,7 @@ void (SET_ENCLOS)(SEXP x, SEXP v)
 	    error(_("cycles in parent chains are not allowed"));
     FIX_REFCNT(x, ENCLOS(x), v);
     CHECK_OLD_TO_NEW(x, v);
-    ENCLOS(x) = v;
+    R_TABLE_UPDATE(ENCLOS(x) = v);
 }
 
 void (SET_HASHTAB)(SEXP x, SEXP v) { FIX_REFCNT(x, HASHTAB(x), v); CHECK_OLD_TO_NEW(x, v); HASHTAB(x) = v; }
@@ -5521,7 +5531,12 @@ int (PROMISE_IS_EVALUATED)(SEXP x)
     return PROMISE_IS_EVALUATED(x);
 }
 
-void (SET_PRENV)(SEXP x, SEXP v){ FIX_REFCNT(x, PRENV(x), v); CHECK_OLD_TO_NEW(x, v); PRENV(x) = v; }
+void (SET_PRENV)(SEXP x, SEXP v)
+{
+    FIX_REFCNT(x, PRENV(x), v);
+    CHECK_OLD_TO_NEW(x, v);
+    R_TABLE_UPDATE(PRENV(x) = v);
+}
 void (SET_PRCODE)(SEXP x, SEXP v) { FIX_REFCNT(x, PRCODE(x), v); CHECK_OLD_TO_NEW(x, v); PRCODE(x) = v; }
 attribute_hidden void (SET_PRSEEN)(SEXP x, int v) { SET_PRSEEN(CHK(x), v); }
 
@@ -5529,6 +5544,7 @@ void (SET_PRVALUE)(SEXP x, SEXP v)
 {
     if (TYPEOF(x) != PROMSXP)
 	error("expecting a 'PROMSXP', not a '%s'", R_typeToChar(x));
+    bool outer = R_begin_table_update();
 #ifdef IMMEDIATE_PROMISE_VALUES
     if (PROMISE_TAG(x)) {
 	SET_PROMISE_TAG(x, 0);
@@ -5538,6 +5554,7 @@ void (SET_PRVALUE)(SEXP x, SEXP v)
     FIX_REFCNT(x, PRVALUE0(x), v);
     CHECK_OLD_TO_NEW(x, v);
     PRVALUE0(x) = v;
+    R_end_table_update(outer);
 }
 
 attribute_hidden
