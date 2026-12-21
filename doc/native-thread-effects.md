@@ -9,9 +9,23 @@ native routine can also bypass copy-on-modify by writing through a pointer.
 ## Reading a shared binding
 
 Two workers can read the same environment at the same time. While the
-session waits for a map, each worker follows the actual chain of
-environments at every use. There is no lock per lookup and no cached
-answer for a name. Each job keeps the objects it has used alive.
+session waits for a map, workers read ordinary bindings directly without
+taking a lock per lookup. Each job keeps the objects it has used alive.
+
+R searches the local and enclosing environments first. If it reaches
+`.GlobalEnv`, the session and workers share one cache of binding
+locations. Whoever finds a name first can record its location. Every
+lookup reads the current value there. This works for a vector, a
+function or any other ordinary binding. A call keeps looking if it
+finds a non-function, so after `list <- 42`, `list` is 42 and
+`list(1)` can still call the base function.
+
+The location is one pointer, either a binding cell tagged with the
+symbol or the symbol itself for base. A worker can store it atomically
+without allocating on the session heap. A collision replaces one entry.
+The next reader checks the name and searches again if it differs.
+R clears affected entries when a name is masked or removed or the
+search path changes.
 
 For example, suppose a worker has evaluated `saved <- x`. A subsequent
 assignment to `x` can change what the worker finds on its next lookup.

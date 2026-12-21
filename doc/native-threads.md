@@ -112,10 +112,13 @@ deadlock and raises an error. Prefer `then()` for a single dependency.
 
 ## Shared state
 
-Each use of a free variable follows the actual chain of environments.
-While the caller waits, workers can read ordinary bindings in parallel
-without acquiring a lock for each lookup. A job can keep using a value
-after the binding changes. Environments retain their identity.
+Each use of a free variable follows R's lexical scope. Once a search
+reaches `.GlobalEnv`, the session and workers can reuse the
+[location of the binding](native-thread-effects.md#reading-a-shared-binding).
+Each lookup reads its current value. While the caller waits, workers can
+read ordinary bindings in parallel without acquiring a lock for each
+lookup. A job can keep using a value after the binding changes.
+Environments retain their identity.
 
 ```r
 out <- new.env(parent = emptyenv())
