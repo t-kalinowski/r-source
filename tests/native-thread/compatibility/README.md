@@ -1,7 +1,7 @@
 # Testing the fork with 200 CRAN packages
 
 On 21 December 2026 UTC, all 200 packages attached to the preview at
-`1564cc5917` and matched stock R 4.6.2 for one operation each, both
+`e94a278795` and matched stock R 4.6.2 for one operation each, both
 before starting work and after a job finished. The two interpreters used
 the same read-only package library. No package needed recompilation.
 
@@ -20,11 +20,11 @@ identical to the stock result. Versions 0.1.1 and 0.1.2 produced the same
 1,028 serialized values, including the stock references. They also produced
 the same errors. All 1,024 values common to 0.1.0 and 0.1.1 matched.
 
-We repeated all six scenarios with the same package binaries on seven
+We repeated all six scenarios with the same package binaries on eight
 0.1.3 previews. We tested `4ee7de0fa5` and `8f93a531c6` on 19 December
 2026. On 20 December, we tested `8a5f4231b8`, `668a9d7600`, `5e28d7be65`
-and `bd8c3c0f12`. On 21 December, we tested `1564cc5917` after the global
-lookup changes. All seven matched the 1,028 serialized values from 0.1.2
+and `bd8c3c0f12`. On 21 December, we tested `1564cc5917` and
+`e94a278795`. All eight matched the 1,028 serialized values from 0.1.2
 byte for byte. The same operations failed with the same errors, and all
 2,949 native registrations were unchanged.
 
@@ -71,12 +71,35 @@ These 169 errors apply to the selected expressions. Other operations in
 the same package can take different paths. See the [worker restrictions](../../../doc/native-threads.md)
 and [examples for package authors](../integration/packages/README.md).
 
+## Separate check of S3 dispatch
+
+We ran two consecutive `mtlapply()` calls with three workers in each of
+five fresh sessions per preview. Each call applied `stats::start()` to
+48 coda chains, separate from the ranked `coda::effectiveSize()` probe.
+All 20 maps matched stock `lapply()`. On `1564cc5917`, the first map
+made 347–383 requests to the session and the second made 304–398.
+On `e94a278795`, the first made 19–21 requests and the second made
+zero in all five trials. Counts can vary with scheduling.
+
+```r
+options(threads = 3L)
+chains <- lapply(seq_len(48L), function(i) coda::mcmc(1:5, start = i))
+fun <- stats::start
+n0 <- thread_info()$session_requests
+first <- mtlapply(chains, fun)
+n1 <- thread_info()$session_requests
+second <- mtlapply(chains, fun)
+n2 <- thread_info()$session_requests
+stopifnot(identical(first, second), identical(first, lapply(chains, fun)))
+diff(c(n0, n1, n2))
+```
+
 ## Binary checks
 
 We compared [Posit's stock R 4.6.2](https://cdn.posit.co/r/ubuntu-2404/pkgs/r-4.6.2_1_amd64.deb)
-with the Ubuntu installer for `1564cc5917`. All 1,960 files in its R tree
-matched those in `r-threads:0.1.3-pre.1564cc5917` (`ef560fb45e92`).
-We compared the results with the `bd8c3c0f12` preview (`53ba35cb03e0`).
+with the Ubuntu installer for `e94a278795`. All 1,960 files in its R tree
+matched those in `r-threads:0.1.3-pre.e94a278795` (`5cfcea72cc74`).
+We compared the results with the `1564cc5917` preview (`ef560fb45e92`).
 Earlier runs used 0.1.2 (`cb96772fba6a` at `0a637ae952`), 0.1.1
 (`f3457a12c726` at `e4b7e5921b`) and 0.1.0 (`e009aabd3c7e`).
 
@@ -130,7 +153,7 @@ only approximate use.
 ## Reproduce
 
 Use x86-64 Linux with Docker, Bash, Python 3.11 or later, curl and dpkg-deb.
-Load the preview image with `docker load -i r-threads-0.1.3-pre.1564cc5917-amd64.tar.gz`.
+Load the preview image with `docker load -i r-threads-0.1.3-pre.e94a278795-amd64.tar.gz`.
 From this directory, choose an unused output directory and run
 
 ```sh
