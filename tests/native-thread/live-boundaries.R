@@ -128,6 +128,6 @@ for (start in c(100000L, 3e9)) {
 
 danger <- function() .Call("unsupported")
 message <- tryCatch(wait(background(danger)), thread_error = conditionMessage)
-stopifnot(grepl(".Call", message, fixed = TRUE))
+stopifnot(identical(message, tryCatch(danger(), error = conditionMessage)))
 stopifnot(identical(wait(background(first, list(12L))), 12L))
 cat("Shared ALTREP and native boundaries passed\n")

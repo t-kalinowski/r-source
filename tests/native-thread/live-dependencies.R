@@ -103,7 +103,9 @@ stopifnot(identical(wait(then(total, `+`, 2L)), 17L),
 unsafe <- then(total, .Call)
 err <- tryCatch(wait(unsafe), error = identity)
 stopifnot(inherits(err, "thread_error"),
-          grepl("'.Call' is not supported", conditionMessage(err), fixed = TRUE))
+          identical(conditionMessage(err),
+                    tryCatch(.Call(15L), error = conditionMessage)),
+          thread_info(unsafe)[["native_calls"]] == 0)
 
 # Propagate a failure down a chain without launching another evaluator.
 bad <- function() stop("upstream failure")

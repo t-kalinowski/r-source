@@ -230,7 +230,7 @@ static SEXP live_events(SEXP, SEXP, SEXP, SEXP);
 static CCODE worker_entry(const FUNTAB *op)
 {
     CCODE f = op->cfun;
-    if (f == do_lazyLoadDBfetch) return exclusive;
+    if (f == do_lazyLoadDBfetch || f == do_dotCode) return exclusive;
     for (size_t i = 0; i < sizeof(concurrent) / sizeof(*concurrent); i++) {
         if (f != concurrent[i]) continue;
         if (f == do_syssleep) return live_sleep;

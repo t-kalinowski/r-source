@@ -77,12 +77,17 @@ other <- calls$native_pointer
 fake <- entry
 fake$address <- other$address
 for (job in list(background(.Call(entry)), background(.Call(entry, 1L, 2L)),
-                 background(.Call("native_identity", 1L)),
                  background(.Call(other)), background(.Call(fake, 1L)))) {
     err <- tryCatch(wait(job), error = identity)
     stopifnot(inherits(err, "thread_error"), grepl(".Call", conditionMessage(err), fixed = TRUE),
               thread_info(job)[["native_calls"]] == 0)
 }
+# R_forceSymbols() must also apply to the ordinary name resolver.
+by_name <- function() .Call("native_identity", 1L)
+job <- background(by_name())
+err <- tryCatch(wait(job), error = identity)
+stopifnot(inherits(err, "thread_error"), thread_info(job)[["native_calls"]] == 0,
+          identical(conditionMessage(err), tryCatch(by_name(), error = conditionMessage)))
 
 # R registers both .External conventions in one table. The opt-in must
 # distinguish their signatures, including a variadic registration.

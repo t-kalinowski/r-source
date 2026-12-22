@@ -50,4 +50,25 @@ err <- tryCatch(wait(background(native_callback(function() delayed))),
 stopifnot(inherits(err, "thread_error"), grepl("setwd", conditionMessage(err)),
           !attempt$first, identical(suppressWarnings(delayed), 42L))
 
-cat("Stock native registration, calling thread, nested GC and errors passed\n")
+# Exercise all the ordinary ways a stock DLL can be called. PACKAGE is
+# metadata for dispatch, including when the routine is already resolved.
+raw_address <- getNativeSymbolInfo("native_callback", "threadpolicy")$address
+reg <- getDLLRegisteredRoutines("threadpolicy")
+interfaces <- function(i) {
+    list(.Call("native_callback", function() i, PACKAGE = "threadpolicy"),
+         .Call(raw_address, function() i * 2L),
+         .Call(reg$.Call$native_callback, function() i + 1L, PACKAGE = "threadpolicy"),
+         .Call(reg$.Call$native_unspecified, function() i - 1L),
+         .External("native_nargs", i, 2L, PACKAGE = "threadpolicy"),
+         .External(reg$.External$native_nargs, i, PACKAGE = "threadpolicy"),
+         .C("native_increment", x = i, PACKAGE = "threadpolicy"),
+         .Fortran(reg$.Fortran$native_inc, x = i))
+}
+for (fn in list(interfaces, compiler::cmpfun(interfaces))) {
+    expected <- fn(10L)
+    job <- background(fn, 10L)
+    stopifnot(identical(wait(job), expected),
+              thread_info(job)[["native_calls"]] == 8L)
+    stopifnot(identical(mtlapply(1:4, fn), lapply(1:4, fn)))
+}
+cat("Stock native interfaces, calling thread, nested GC and errors passed\n")

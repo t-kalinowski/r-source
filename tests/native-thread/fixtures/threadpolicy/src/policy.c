@@ -279,7 +279,25 @@ static SEXP native_integer_view(SEXP x, SEXP on_length) {
     return view;
 }
 
+static SEXP native_nargs(SEXP args) {
+    return Rf_ScalarInteger(Rf_length(CDR(args)));
+}
+static void native_increment(int *x) { ++*x; }
+
+static const R_CMethodDef c_methods[] = {
+    {"native_increment", (DL_FUNC) &native_increment, 1, NULL},
+    {NULL, NULL, 0, NULL}
+};
+static const R_FortranMethodDef fortran_methods[] = {
+    {"native_inc", (DL_FUNC) &native_increment, 1, NULL},
+    {NULL, NULL, 0, NULL}
+};
+static const R_ExternalMethodDef external_methods[] = {
+    {"native_nargs", (DL_FUNC) &native_nargs, -1},
+    {NULL, NULL, 0}
+};
 static const R_CallMethodDef methods[] = {
+    {"native_unspecified", (DL_FUNC) &native_callback, -1},
     {"native_lazy_list", (DL_FUNC) &native_lazy_list, 2},
     {"native_lazy_strings", (DL_FUNC) &native_lazy_strings, 2},
     {"native_lazy_raw", (DL_FUNC) &native_lazy_raw, 2},
@@ -312,7 +330,6 @@ void attribute_visible R_init_threadpolicy(DllInfo *dll) {
     integer_view = R_make_altinteger_class("integer_view", "threadpolicy", dll);
     R_set_altrep_Length_method(integer_view, view_length);
     R_set_altvec_Dataptr_method(integer_view, view_data);
-    R_registerRoutines(dll, NULL, methods, NULL, NULL);
+    R_registerRoutines(dll, c_methods, methods, fortran_methods, external_methods);
     R_useDynamicSymbols(dll, FALSE);
-    R_forceSymbols(dll, TRUE);
 }

@@ -29,13 +29,16 @@ cases <- list(
     function() do.call("setwd", list("/")),
     function() Sys.setenv(THREAD_TEST_VALUE = "hello"),
     function() file("unused", "r"),
-    function() dyn.load("unavailable"),
-    function() .C("unavailable")
+    function() dyn.load("unavailable")
 )
 for (f in cases) for (fun in list(f, compiler::cmpfun(f))) {
     err <- tryCatch(wait(background(fun())), error = identity)
     stopifnot(inherits(err, "thread_error"),
               grepl("not supported in a shared-heap worker", conditionMessage(err), fixed = TRUE))
 }
-stopifnot(identical(getwd(), cwd), identical(wait(background(sum(1:50))), 1275L))
+missing_routine <- function() .C("unavailable", PACKAGE = "threadpolicy")
+err <- tryCatch(wait(background(missing_routine())), error = identity)
+stopifnot(inherits(err, "thread_error"),
+          identical(conditionMessage(err), tryCatch(missing_routine(), error = conditionMessage)),
+          identical(getwd(), cwd), identical(wait(background(sum(1:50))), 1275L))
 cat("Nested native scopes and worker primitive dispatch passed\n")

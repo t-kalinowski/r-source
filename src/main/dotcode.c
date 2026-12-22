@@ -176,13 +176,25 @@ checkValidSymbolId(SEXP op, SEXP call, DL_FUNC *fun,
 }
 
 #ifdef R_LIVE_RUNTIME
+/* A direct call with a registered pointer can run on private pages.
+   Name resolution and PACKAGE processing use R's normal loader path. */
+static bool direct_native_args(SEXP args)
+{
+    for (SEXP p = CDR(args); p != R_NilValue; p = CDR(p))
+        if (TAG(p) != R_NilValue && !strcmp(CHAR(PRINTNAME(TAG(p))), "PACKAGE"))
+            return false;
+    return true;
+}
+
+static void resolved_native_call(R_RegisteredNativeSymbol *, RLiveLookup,
+                                 DL_FUNC, int, const char *);
+
 static DL_FUNC live_native_fn(SEXP op, int nargs, RLiveLookup mode, const char *entry)
 {
     /* Never take an address or calling convention from the R list.
        Check the actual registration and hold its DLL for this job. */
     SEXP address = isNativeSymbolInfo(op) ? VECTOR_ELT(op, 1) : op;
-    if (TYPEOF(address) != EXTPTRSXP || !R_LIVE_FOREIGN(address))
-        R_live_fail("'%s' is not supported without a registered shared routine", entry);
+    if (TYPEOF(address) != EXTPTRSXP || !R_LIVE_FOREIGN(address)) return NULL;
     RLiveJob *job = R_live->job;
     job->mode = mode;
     job->env = address;
@@ -193,7 +205,8 @@ static DL_FUNC live_native_fn(SEXP op, int nargs, RLiveLookup mode, const char *
     if (job->exclusive) R_live_authorize_call(job);
     else R_live_request(job);
     job->env = NULL;
-    if (job->failure || !job->routine)
+    if (job->failure) R_live_fail("%s", job->failure);
+    if (!job->routine && !job->needs_exclusive)
         R_live_fail("'%s' requires a registered shared routine with matching arity", entry);
     if (job->needs_exclusive) R_live_exclusive();
     return job->routine;
@@ -580,14 +593,14 @@ attribute_hidden SEXP do_External(SEXP call, SEXP op, SEXP args, SEXP env)
     if (length(args) < 1) errorcall(call, _("'.NAME' is missing"));
     check1arg2(args, call, ".NAME");
 #ifdef R_LIVE_RUNTIME
-    if (R_live) {
-        RLiveLookup mode = PRIMVAL(op) ? LIVE_EXTERNAL2 : LIVE_EXTERNAL;
+    RLiveLookup mode = PRIMVAL(op) ? LIVE_EXTERNAL2 : LIVE_EXTERNAL;
+    if (R_live && direct_native_args(args))
         ofun = live_native_fn(CAR(args), length(args) - 1, mode, PRIMNAME(op));
-        R_live->job->routine = NULL;
-    }
-    else
 #endif
-    {
+    if (!ofun) {
+#ifdef R_LIVE_RUNTIME
+        if (R_live) R_live_exclusive();
+#endif
         R_RegisteredNativeSymbol symbol = {R_EXTERNAL_SYM, {NULL}, NULL};
         char buf[MaxSymbolBytes];
         args = resolveNativeRoutine(args, &ofun, &symbol, buf, NULL, NULL,
@@ -600,7 +613,13 @@ attribute_hidden SEXP do_External(SEXP call, SEXP op, SEXP args, SEXP env)
                           _("Incorrect number of arguments (%d), expecting %d for '%s'"),
                           nargs, symbol.symbol.external->numArgs, buf);
         }
+#ifdef R_LIVE_RUNTIME
+        if (R_live) resolved_native_call(&symbol, mode, ofun, length(args)-1, PRIMNAME(op));
+#endif
     }
+#ifdef R_LIVE_RUNTIME
+    if (R_live) R_live->job->routine = NULL;
+#endif
 
     /* args is escaping into user C code and might get captured, so
        make sure it is reference counting. */
@@ -847,12 +866,38 @@ attribute_hidden void R_live_register_methods(DllInfo *dll)
                     dll->ExternalSymbols, dll->numExternalSymbols);
 }
 
-/* Called by the session or while it is waiting. The session cannot
-   unload a library until all readers have finished registering use. */
+/* Both .External conventions share the same registration type.
+   A method table specifies the exact convention, including omissions. */
+static bool permits_call(Rf_DotCallSymbol *call, RLiveLookup kind)
+{
+    unsigned mode = kind == LIVE_NATIVE ? SHARED_CALL :
+        kind == LIVE_EXTERNAL ? SHARED_EXTERNAL : SHARED_EXTERNAL2;
+    return !(call->thread_modes & DECLARED) || (call->thread_modes & mode);
+}
+
+/* The loader is quiescent while this worker holds exclusive access. */
+static void resolved_native_call(R_RegisteredNativeSymbol *record, RLiveLookup kind,
+                                 DL_FUNC routine, int nargs, const char *entry)
+{
+    RLiveJob *job = R_live->job;
+    Rf_DotCallSymbol *call = kind == LIVE_NATIVE ?
+        record->symbol.call : record->symbol.external;
+    if (call && !permits_call(call, kind))
+        R_live_fail("'%s' requires a registered shared routine with matching arity", entry);
+    ++job->native_calls;
+    job->routine = routine;
+    job->length = nargs;
+}
+
+/* The session cannot unload a library until all readers have finished
+   registering use. Unregistered addresses use checkValidSymbolId. */
 attribute_hidden void R_live_authorize_call(RLiveJob *job)
 {
     SEXP address = job->env;
-    if (R_ExternalPtrTag(address) != R_live_find_symbol("registered native symbol")) return;
+    if (R_ExternalPtrTag(address) != R_live_find_symbol("registered native symbol")) {
+        job->needs_exclusive = true;
+        return;
+    }
     R_RegisteredNativeSymbol *record = R_ExternalPtrAddr(address);
     bool external = job->mode != LIVE_NATIVE;
     if (!record || !record->dll ||
@@ -860,19 +905,9 @@ attribute_hidden void R_live_authorize_call(RLiveJob *job)
     DllInfo *dll = record->dll;
     Rf_DotCallSymbol *call = external ? record->symbol.external : record->symbol.call;
     if (!dll->handle || !call || !call->fun ||
-        (call->numArgs != job->length && !(external && call->numArgs == -1)))
-        return;
-    /* The two .External ABIs share the same registration type in R.
-       The opt-in table must explicitly name the calling convention. */
-    unsigned mode = job->mode == LIVE_EXTERNAL2 ? SHARED_EXTERNAL2 :
-        external ? SHARED_EXTERNAL : SHARED_CALL;
-    /* An explicit method table is a contract, including its omissions.
-       A DLL with ordinary registration alone needs exclusive access. */
-    if (call->thread_modes & DECLARED) {
-        if (!(call->thread_modes & mode)) return;
-    }
-    else job->needs_exclusive = true;
-
+        (call->numArgs >= 0 && call->numArgs != job->length) ||
+        !permits_call(call, job->mode)) return;
+    job->needs_exclusive = !(call->thread_modes & DECLARED);
     R_live_retain_dll(job, dll);
     job->routine = call->fun;
 }
@@ -1588,10 +1623,15 @@ attribute_hidden SEXP do_dotcall(SEXP call, SEXP op, SEXP args, SEXP env)
     check1arg2(args, call, ".NAME");
 
 #ifdef R_LIVE_RUNTIME
-    if (R_live) ofun = R_dotCallFn(CAR(args), call, length(args) - 1);
-    else
+    if (R_live && direct_native_args(args))
+        ofun = R_dotCallFn(CAR(args), call, length(args) - 1);
+#endif
+    if (!ofun) {
+#ifdef R_LIVE_RUNTIME
+        if (R_live) R_live_exclusive();
 #endif
         args = resolveNativeRoutine(args, &ofun, &symbol, buf, NULL, NULL, call, env);
+    }
     args = CDR(args);
 
     for(nargs = 0, pargs = args ; pargs != R_NilValue; pargs = CDR(pargs)) {
@@ -1607,6 +1647,10 @@ attribute_hidden SEXP do_dotcall(SEXP call, SEXP op, SEXP args, SEXP env)
 		      nargs, symbol.symbol.call->numArgs, buf);
     }
 
+#ifdef R_LIVE_RUNTIME
+    if (R_live && !R_live->job->routine)
+        resolved_native_call(&symbol, LIVE_NATIVE, ofun, nargs, ".Call");
+#endif
     if (R_check_constants < 4)
 	retval = R_doDotCall(ofun, nargs, cargs, call);
     else {
@@ -2129,6 +2173,9 @@ attribute_hidden SEXP do_dotCode(SEXP call, SEXP op, SEXP args, SEXP env)
 
     R_thread_native_scope thread_scope;
     R_thread_enter_native(&thread_scope);
+#ifdef R_LIVE_RUNTIME
+    if (R_live) ++R_live->job->native_calls;
+#endif
     /* FIXME: Calling a function via an incompatible function pointer is
        undefined behavior. */ 
     switch (nargs) {
