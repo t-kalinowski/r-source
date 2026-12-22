@@ -225,13 +225,13 @@ const char *sexptype2char(SEXPTYPE type) {
 
 #define GC_TORTURE
 
-static R_THREAD_LOCAL int gc_pending = 0;
+static R_FAST_THREAD_LOCAL int gc_pending = 0;
 #ifdef GC_TORTURE
 /* **** if the user specified a wait before starting to force
    **** collections it might make sense to also wait before starting
    **** to inhibit releases */
 #ifdef R_LIVE_RUNTIME
-#define R_HEAP_STATE(name, field) (*(R_live_heap ? &R_live_heap->field : &name))
+#define R_HEAP_STATE(name, field) (*(R_private_heap() ? &R_live_heap->field : &name))
 #endif
 static int gc_force_wait = 0;
 static int gc_force_gap = 0;
@@ -274,7 +274,7 @@ static void mem_err_malloc(R_size_t size);
 static SEXPREC UnmarkedNodeTemplate;
 #ifdef R_LIVE_RUNTIME
 static SEXPREC WorkerNodeTemplate = { .sxpinfo.worker = 1 };
-#define UnmarkedNodeTemplate (*(R_live_heap ? &WorkerNodeTemplate : &UnmarkedNodeTemplate))
+#define UnmarkedNodeTemplate (*(R_private_heap() ? &WorkerNodeTemplate : &UnmarkedNodeTemplate))
 #endif
 #define NODE_IS_MARKED(s) (MARK(s)==1)
 #define MARK_NODE(s) (MARK(s)=1)
@@ -1074,7 +1074,7 @@ static void GetNewPage(int node_class)
     page_count = (R_PAGE_SIZE - sizeof(PAGE_HEADER)) / node_size;
 
 #ifdef R_LIVE_RUNTIME
-    if (R_live_heap) {
+    if (R_private_heap()) {
         live_reserve(R_live->heap, page_count);
         RLivePages *reserve = R_live->reserve;
         page = reserve->pages[node_class];
@@ -1153,7 +1153,7 @@ static void ReleasePage(PAGE_HEADER *page, int node_class)
     /* The final sweep releases only pages with no published or surviving
        nodes. Unless a previous sweep moved a slot, unlink the entire page
        in one operation and leave its internal links ready for reuse. */
-    if (R_live_heap) {
+    if (R_private_heap()) {
         RLivePages *reserve = R_live->reserve;
         if (*live_page_state(page) == LIVE_ORDERED) {
             SEXP first = (SEXP) (data + (page_count - 1) * node_size);
@@ -1934,10 +1934,10 @@ static R_INLINE void drop_stored_reference(SEXP old)
 #ifdef R_LIVE_RUNTIME
 /* Worker pages have one generation. A borrowed object cannot acquire
    an edge into them. Session stores use the usual generation barrier. */
-#define CHECK_OLD_TO_NEW(x,y) do {                                   \
-    if (R_live_heap) {                                                    \
+#define CHECK_OLD_TO_NEW(x,y) do {                                          \
+    if (R_private_heap()) {                                                 \
         if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify a shared object"); \
-    } else if (NODE_IS_OLDER(CHK(x), CHK(y))) old_to_new(x,y);        \
+    } else if (NODE_IS_OLDER(CHK(x), CHK(y))) old_to_new(x,y);               \
 } while (0)
 #else
 #define CHECK_OLD_TO_NEW(x,y) do { \
@@ -2820,7 +2820,7 @@ attribute_hidden SEXP do_gc(SEXP call, SEXP op, SEXP args, SEXP rho)
     int reset_max = asLogical(CADR(args));
     R_size_t used;
 #ifdef R_LIVE_RUNTIME
-    if (R_live_heap) {
+    if (R_private_heap()) {
         /* Private heaps have one generation and no session finalizers. */
         if (asLogical(CAR(args)) == TRUE)
             R_live_fail("verbose gc is not supported in a shared-heap worker");
@@ -3645,7 +3645,7 @@ SEXP allocVector3(SEXPTYPE type, R_xlen_t length, R_allocator_t *allocator)
 	    R_size_t hdrsize = sizeof(SEXPREC_ALIGN);
 	    void *mem = NULL; /* initialize to suppress warning */
 #ifdef R_LIVE_RUNTIME
-            if (R_live_heap) live_reserve(R_live->heap, 1);
+            if (R_private_heap()) live_reserve(R_live->heap, 1);
 #endif
 	    if (size < (R_SIZE_T_MAX / sizeof(VECREC)) - hdrsize) { /*** not sure this test is quite right -- why subtract the header? LT */
 		/* I think subtracting the header is fine, "size" (*VSize)
@@ -3967,7 +3967,7 @@ static void R_gc_internal(R_size_t size_needed)
 {
     R_CHECK_THREAD;
 #ifdef R_LIVE_RUNTIME
-    if (R_live_heap) {
+    if (R_private_heap()) {
         R_N_maxused = R_MAX(R_N_maxused, R_NodesInUse);
         R_V_maxused = R_MAX(R_V_maxused, R_VSize - VHEAP_FREE());
         R_live_collect();
@@ -4478,7 +4478,7 @@ static void publish_preserved(SEXP list)
 void R_PreserveObject(SEXP object)
 {
 #ifdef R_LIVE_RUNTIME
-    if (R_live_heap) {
+    if (R_private_heap()) {
         if (R_LIVE_PRIVATE(object))
             R_live_heap->preserved = CONS(object, R_live_heap->preserved);
         else R_live_lookup(object, R_NilValue, LIVE_PRESERVE);
@@ -4505,7 +4505,7 @@ void R_PreserveObject(SEXP object)
 void R_ReleaseObject(SEXP object)
 {
 #ifdef R_LIVE_RUNTIME
-    if (R_live_heap) {
+    if (R_private_heap()) {
         if (R_LIVE_PRIVATE(object))
             R_live_heap->preserved = DeleteFromList(object, R_live_heap->preserved);
         else R_live_lookup(object, R_NilValue, LIVE_RELEASE);

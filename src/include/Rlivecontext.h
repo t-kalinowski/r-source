@@ -273,25 +273,27 @@ attribute_hidden int R_live_ddval(SEXP);
 #undef SET_RDEBUG
 #undef SET_RSTEP
 #undef SET_RTRACE
-#define RDEBUG(x) (!R_live && (x)->sxpinfo.debug)
-#define RSTEP(x) (!R_live && (x)->sxpinfo.spare)
-#define RTRACE(x) (!R_live && (x)->sxpinfo.trace)
-#define SET_RDEBUG(x, v) do { if (!R_live) (x)->sxpinfo.debug = (v); } while (0)
-#define SET_RSTEP(x, v) do { if (!R_live) (x)->sxpinfo.spare = (v); } while (0)
-#define SET_RTRACE(x, v) do { if (!R_live) (x)->sxpinfo.trace = (v); } while (0)
+#define RDEBUG(x) (!R_running_worker() && (x)->sxpinfo.debug)
+#define RSTEP(x) (!R_running_worker() && (x)->sxpinfo.spare)
+#define RTRACE(x) (!R_running_worker() && (x)->sxpinfo.trace)
+#define SET_RDEBUG(x, v) do { if (!R_running_worker()) (x)->sxpinfo.debug = (v); } while (0)
+#define SET_RSTEP(x, v) do { if (!R_running_worker()) (x)->sxpinfo.spare = (v); } while (0)
+#define SET_RTRACE(x, v) do { if (!R_running_worker()) (x)->sxpinfo.trace = (v); } while (0)
 
 /* The session can change flags in a symbol's gp field. Workers search
    all local frames and recognize ..n by its immutable spelling. */
 #undef IS_SPECIAL_SYMBOL
 #undef DDVAL
-#define IS_SPECIAL_SYMBOL(x) (!R_live && ((x)->sxpinfo.gp & SPECIAL_SYMBOL_MASK))
-#define DDVAL(x) (R_live ? (CHAR(PRINTNAME(x))[0] == '.' && R_live_ddval(PRINTNAME(x))) \
-                       : ((x)->sxpinfo.gp & DDVAL_MASK))
+#define IS_SPECIAL_SYMBOL(x) (!R_running_worker() && ((x)->sxpinfo.gp & SPECIAL_SYMBOL_MASK))
+#define DDVAL(x) (R_running_worker() \
+                  ? (CHAR(PRINTNAME(x))[0] == '.' && R_live_ddval(PRINTNAME(x))) \
+                  : ((x)->sxpinfo.gp & DDVAL_MASK))
 #endif
 
 #undef PRIMFUN
 extern attribute_hidden CCODE R_live_dispatch[];
-#define PRIMFUN(x) (R_live ? R_live_dispatch[PRIMOFFSET(x)] : R_FunTab[PRIMOFFSET(x)].cfun)
+#define PRIMFUN(x) (R_running_worker() ? R_live_dispatch[PRIMOFFSET(x)] \
+                                      : R_FunTab[PRIMOFFSET(x)].cfun)
 attribute_hidden SEXP R_live_radixsort(SEXP, SEXP, SEXP, SEXP);
 
 attribute_hidden RLiveHeap *R_live_create_heap(void);
@@ -374,8 +376,9 @@ static R_INLINE void live_set_object(SEXP x, int value)
 /* S4 shares gp with frame locks, binding caches and promise flags. */
 static R_INLINE int live_s4(SEXP x)
 {
-    if ((live_reference(x) || TYPEOF(x) == SYMSXP || TYPEOF(x) == PROMSXP) &&
-        R_borrowed(x))
+    if (R_private_heap() &&
+        (live_reference(x) || TYPEOF(x) == SYMSXP || TYPEOF(x) == PROMSXP) &&
+        R_LIVE_FOREIGN(x))
         return R_live_lookup(x, R_NilValue, LIVE_S4) == R_TrueValue ? S4_OBJECT_MASK : 0;
     return IS_S4_OBJECT(x);
 }
@@ -390,7 +393,7 @@ static R_INLINE int live_s4(SEXP x)
 attribute_hidden SEXP R_live_attribute_cells(SEXP);
 static R_INLINE SEXP live_attrib(SEXP x)
 {
-    if (live_reference(x) && R_borrowed(x))
+    if (R_private_heap() && live_reference(x) && R_LIVE_FOREIGN(x))
         return R_live_attribute_cells(x);
     return ATTRIB(x);
 }

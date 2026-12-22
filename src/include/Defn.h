@@ -118,8 +118,11 @@ bool Rf_asBool2(SEXP x,SEXP call);
 #if defined(R_CORE_EXECUTION) && !defined(__MAIN__) && defined(R_NATIVE_THREADS)
 # define R_LIVE_RUNTIME 1
 # include <Rlive.h>
-# define R_running_worker() (R_live != NULL)
-# define R_private_heap() (R_live_heap != NULL)
+/* Keep the session path contiguous when these tests are inlined into
+   the evaluator, allocator and public C entry points. A worker can
+   switch to the session heap without switching interpreters. */
+# define R_running_worker() __builtin_expect(R_live != NULL, 0)
+# define R_private_heap() __builtin_expect(R_live_heap != NULL, 0)
 #else
 # define R_running_worker() false
 # define R_private_heap() false

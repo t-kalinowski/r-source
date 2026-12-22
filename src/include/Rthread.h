@@ -5,8 +5,12 @@
 struct RCNTXT;
 #ifdef R_NATIVE_THREADS
 # define R_THREAD_LOCAL _Thread_local
+/* As for R_live and R_live_heap, use a fixed TLS offset for counters
+   consulted on every allocation or interpreter interrupt check. */
+# define R_FAST_THREAD_LOCAL _Thread_local __attribute__((tls_model("initial-exec")))
 #else
 # define R_THREAD_LOCAL
+# define R_FAST_THREAD_LOCAL
 #endif
 extern attribute_hidden int R_thread_custom_connections;
 extern attribute_hidden size_t R_thread_custom_allocations;

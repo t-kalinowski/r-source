@@ -49,7 +49,7 @@ extern attribute_hidden _Thread_local RLiveHeap *R_live_heap
 /* Select the calling interpreter's storage, including for compiled
    extensions entering through the standard libR symbols. Taking the
    address keeps these lvalues and preserves the session's data ABI. */
-#define R_EXEC_STATE(name, field) (*(R_live ? &R_live->field : &name))
+#define R_EXEC_STATE(name, field) (*(R_running_worker() ? &R_live->field : &name))
 
 /* A worker can reach only its own private objects and session objects.
    Publication clears this byte before any other worker can see the value.
@@ -62,7 +62,7 @@ attribute_hidden bool R_LIVE_PRIVATE(SEXP);
 #endif
 #define R_LIVE_FOREIGN(x) (!R_LIVE_PRIVATE(x))
 
-#define R_borrowed(x) (R_live_heap && R_LIVE_FOREIGN(x))
+#define R_borrowed(x) (R_private_heap() && R_LIVE_FOREIGN(x))
 
 attribute_hidden void R_live_error(SEXP, const char *, va_list) __attribute__((noreturn));
 attribute_hidden void R_live_warning(SEXP, const char *, va_list);
