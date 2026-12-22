@@ -14,7 +14,11 @@ typedef struct {
     RLiveHeap *heap;
     RLiveJob *job;
     struct RLivePages *reserve;
-    struct RCNTXT *global, *toplevel, *session, *exit;
+    struct RCNTXT *global, *session, *exit;
+    /* Qualify the lvalue selected by R_EXEC_STATE. Otherwise GCC can
+       hoist a load of the session's top-level context out of a worker's
+       frame walk, even as a session finalizer replaces that pointer. */
+    struct RCNTXT *volatile toplevel;
     struct RPRSTACK *pending;
     struct R_bcstack *bcbase, *bctop, *bcend, *bcprotect, *bccommitted;
     struct R_bcFrame *bcframe;

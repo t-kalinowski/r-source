@@ -28,6 +28,22 @@ outside <- function() {
 }
 stopifnot(identical(outside(), list(1L, 0L, globalenv())))
 
+# Finalizers install a fresh top-level context for the session. A worker
+# walking its own frames must never read that context, even transiently.
+gate <- new.env(parent = emptyenv())
+walk <- function() {
+    gate$ready <- TRUE
+    repeat {
+        if (sys.nframe() != 1L || !identical(sys.frame(0L), globalenv())) return(FALSE)
+        if (isTRUE(gate$done)) return(TRUE)
+    }
+}
+job <- background(walk)
+while (!isTRUE(gate$ready)) {}
+reg.finalizer(new.env(), function(e) gate$done <- TRUE)
+invisible(gc())
+stopifnot(isTRUE(gate$done), isTRUE(wait(job)), thread_info(job)[["exclusive"]] == 0)
+
 # rm() matches the original call with unexpanded dots, then uses vapply.
 removed <- 42L
 erase <- function(i) {
