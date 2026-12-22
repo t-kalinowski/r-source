@@ -1,15 +1,9 @@
 # Random numbers in threaded R
 
-**Proposal.** Set the seed once in the session. Give each map element,
-future or continuation its own stream. A call to `set.seed()` inside that
-computation affects only its own draws. Reserve the streams at submission
-so the choice of stream is independent of worker count and execution order.
-
-The [current implementation](native-threads.md#random-numbers)
-still requires an explicit seed in a worker. The next examples describe
-the proposal.
-
-## What a user would write
+Set the seed once in the session. Each map position, future and
+continuation gets its own stream at submission. In the following example,
+changing the number of workers changes neither the bootstrap means nor
+the session's next draw.
 
 ```r
 bootstrap <- function(workers) {
@@ -24,7 +18,7 @@ bootstrap <- function(workers) {
 stopifnot(identical(bootstrap(1L), bootstrap(8L)))
 ```
 
-Give each call of `FUN` its own stream, identified by **position in X**.
+Each call of `FUN` gets a stream identified by **position in X**.
 Two copies of the same input get different streams. The worker number,
 the order of claims and the number of draws made by previous
 elements have no bearing on the result. A user can debug with one worker
@@ -42,7 +36,7 @@ wait(c)
 wait(a)
 ```
 
-Assign a stream when each of `a`, `b` and `c` is submitted. Reseeding the
+R assigns each stream when you submit `a`, `b` or `c`. Reseeding the
 session affects future submissions. Waiting, including a second wait on
 the same future, consumes no randomness. The continuation gets a fresh
 stream even when its predecessor fails and the continuation never runs.
@@ -54,7 +48,9 @@ stream even when its predecessor fails and the continuation never runs.
 * In an element, future or continuation, `set.seed()` resets only that
   computation's generator. Its R calls and eligible native routines
   advance the same private state. Nothing is copied back on success,
-  error, interruption or cancellation.
+  error, interruption or cancellation. In automatic mode, a bare
+  `set.seed(i)` uses the submitting generator even after automatic draws.
+  An explicit choice of kind persists within the invocation.
 * Calling `set.seed(1)` in every element deliberately reproduces the same
   sequence. This is useful when comparing two methods on the same simulated
   data. For an independent simulation, set the seed once in the session.
@@ -71,20 +67,27 @@ Use explicit mode below to preserve the caller's next draw too. If the
 fit itself draws a variable number of times, retain the serial loop for
 an exact replay.
 
-A lock around `set.seed()` would protect the update, but a different worker
-could draw the very next value. Locking every draw would let the scheduler
-decide who gets which values. Holding the lock from seed to last draw could
-serialize the entire simulation. This is a question of who owns a sequence
-of draws. It requires no change to ordinary shared binding lookup or to
-process-wide effects such as changing the working directory.
+### Explicit access to the global seed
+
+The binding `.Random.seed` in `.GlobalEnv` still names the session's
+actual state. A package may read it, install a saved state, draw, save
+the new state and restore the original. Once a computation explicitly
+reads or writes that binding, subsequent RNG calls within the invocation
+use the session generator. A read alone can proceed concurrently. A draw
+or reseed after it requires exclusive access and can change the session's
+next draw. This exception is important for packages that manage their
+own seeds. A local variable of the same name has no such effect.
+
+For ordinary draws, locking each call would let scheduling decide who
+gets which values. Holding a lock from `set.seed()` to the last draw
+could serialize the entire simulation. Per-position state avoids both.
 
 ## The cost of the default
 
-Reserve **one fixed block of session randomness per accepted submission**
-in submission order. A nonempty map counts once, regardless of length or
-width. Each future and each continuation counts once. Empty maps and calls
-rejected before acceptance reserve nothing. Never roll back a reservation.
-A cancelled job might have a later sibling already running.
+By default the caller advances by **six uniform draws** per submission.
+A nonempty map counts once regardless of length or width. Each future and
+each continuation counts once. An empty map consumes no draws. Cancellation
+does not roll back a reservation.
 
 This means that even `mtlapply(x, identity)` with nonempty `x` can create
 or advance `.Random.seed`. A call that seeds itself also pays this cost.
@@ -94,20 +97,17 @@ the first draw would make that outcome depend on timing. A separate
 invisible submission counter would also have to survive saving and
 restoring `.Random.seed`.
 
-I would expose **one option**. Capture it at submission, as we do for
-other scheduling choices.
+The caller reads the option at submission.
 
-| `options(threads.rng = ...)` | Session reservation | First draw in an element or future |
+| `options(threads.rng = ...)` | Session reservation | First ordinary draw in an element or future |
 | --- | --- | --- |
-| `"auto"` (default) | One block | Uses its assigned stream |
+| `"auto"` (default) | Six uniforms | Uses the assigned stream |
 | `"explicit"` | None | Errors unless that computation called `set.seed()` |
 
-The explicit setting lets a caller preserve the session stream and catch
-an unexpected draw in a supposedly deterministic calculation. In that
-mode the initial kind remains Mersenne-Twister, as in today's workers.
-Keep `seed` and `rng` available to functions receiving `...`. There is no
-need for a new argument on each entry point, a global-lock mode, a pool
-seed, or a separate API for drawing random numbers.
+Explicit mode catches accidental draws. In this mode the initial generator
+is Mersenne-Twister. Set a seed before entering an unreviewed native
+routine on a worker, since that code may draw through the C API. The
+argument names `seed` and `rng` are available for `FUN` through `...`.
 
 For example, a caller with an existing list of replicate seeds could
 scope the setting to one function. The option applies to other submissions
@@ -125,13 +125,11 @@ replay <- function(seeds, x) {
 }
 ```
 
-These rules cover draws made **by the computation**. An argument evaluated
-in the session still uses the session RNG. Put the draw in `FUN` if it
-should happen once per element. For example, passing `x = runif(1)` in
-`...` can force a single shared promise. Precompute shared inputs in
-the session. Code that
-depends on a race over shared data or submits new work in completion order
-can still vary across runs.
+R evaluates the arguments in `...` once in the caller, even for a
+one-worker map. If you pass `x = runif(1)`, every call receives the same
+value. Put the draw inside `FUN` for separate values. Results can still
+depend on scheduling if the code reads changing bindings or submits
+new work in completion order.
 
 ## What other implementations do
 
@@ -145,13 +143,10 @@ can still vary across runs.
 
 ## Two experiments that influence the design
 
-Before the scheduler change a job could share a stream across map elements. With 32 inputs,
-I called `set.seed()` only at position one and tried to sample at every
-position. At two workers the first four calls could draw. At four workers
-the first two could draw. At eight workers only the first could draw.
-Workers now discard the stream after each invocation of `FUN`. Running that experiment
-now requires a seed at every position. The width-one path still uses the
-session for all 32.
+An early prototype reused a stream across a worker's map inputs.
+Seeding only the first position allowed different numbers of later
+inputs to draw as the width changed. Each input now starts a new stream,
+including when `mtlapply()` runs in the calling session.
 
 I also compared twelve simulations drawing different numbers of uniforms
 at two and four workers on Linux with R 4.6.2. With an L'Ecuyer-CMRG
@@ -179,45 +174,41 @@ and then jumping a stream lands two draws past the same jump from the
 original state. Even a huge jump leaves almost the entire sequence in
 common. Checking only the first value of each job would miss this.
 
-## How I would prototype it
+## How it works
 
-1. Use R's existing [L'Ecuyer-CMRG streams](https://stat.ethz.ch/R-manual/R-devel/library/parallel/html/RngStream.html).
-   They have a six-word state and a jump of 2^127 draws between streams.
-   Do not switch the caller's RNG kind. Restrict the first prototype to
-   the built-in Mersenne-Twister and L'Ecuyer-CMRG parents. For other
-   generators, report the limitation at submission and offer explicit mode.
-2. For the reservation, try six consecutive session uniforms once per
-   call. Form a fresh CMRG root with word `1 + floor(u * (m - 1))`,
-   using the generator's first modulus for the first three words and
-   second modulus for the other three. This avoids invalid zero triples
-   and a bottleneck of one randomly chosen 31-bit integer seed. Apply
-   this rule to either parent kind to avoid reusing the parent's own
-   jump boundaries. This conversion is a candidate for statistical review.
-   The stream spacing within a map follows from the jump. Roots across
-   submissions have no such mathematical separation guarantee.
-3. Use the first stream jump from that root for position one, the second
-   for position two, and so on. Jump from the saved start each time,
-   independently of the actual number of draws. Factor the existing jump
-   arithmetic out of [parallel](../src/library/parallel/src/rngstream.c)
-   for reuse in base. Compute the state from the index on first use.
-   Avoid a list of seeds for every input and skip generator initialization in
-   elements that never draw.
-4. Give each invocation, including a continuation, its own RNG
-   context. Do the same around each width-one map element,
-   with cleanup on nonlocal exit. The session's generator, cached normal
-   variate and distribution caches must be protected. Keep ordinary
-   `lapply()` and the installed C API unchanged. In supported native calls,
-   `GetRNGstate()`, draws and `PutRNGstate()` use the active context.
-5. In automatic mode `RNGkind()` in a task reports L'Ecuyer-CMRG with
-   Inversion and Rejection. `set.seed(i)` uses the current local kind.
-   To retain this prototype's seeded Mersenne-Twister values, use
-   `set.seed(i, "Mersenne-Twister")` or explicit mode. Continue to reject
-   worker `set.seed(NULL)`, direct access to the session's `.Random.seed`
-   and unsupported generator settings. Nested submissions remain outside
-   the current contract.
+The [session RNG](../src/main/RNG.c) supports Mersenne-Twister and
+L'Ecuyer-CMRG as parents in automatic mode. It converts the six uniforms
+to a new CMRG root. Each word is `1 + floor(u * (m - 1))`, using the
+first CMRG modulus for the first three words and the second modulus for
+the remaining three. This avoids zero triples. It also avoids using the
+same jump boundaries for successive submissions by a CMRG parent.
+
+Position one uses the first stream jump from that root, position two
+the second, and so on. The implementation uses the same [jump
+arithmetic](../src/library/parallel/src/rngstream.h) as
+`parallel::nextRNGStream()`. It computes the state from the index on
+first use. Elements that never draw need no initialized generator.
+The spacing between starting states within a map is 2^127 draws.
+Separate submissions have separate roots without a corresponding
+mathematical guarantee of separation.
+
+Inside a task the automatic stream starts with L'Ecuyer-CMRG, Inversion
+and Rejection. A local `set.seed(i)` can reset to the caller's uniform
+generator. In a private stream, `set.seed(NULL)` and unsupported kinds
+raise an error. R's public `GetRNGstate()`, draw functions and
+`PutRNGstate()` use the calling interpreter. The private state includes
+cached normal deviates and distribution parameters.
+
+## Checks
+
+The [runtime test](../tests/native-thread/rng-streams.R) compares the
+streams with `parallel::nextRNGStream()` at different widths using both
+parent kinds. It mixes R and native draws, reverses waits, checks
+cancellation, exercises code that swaps the global seed and verifies
+that a failed one-worker map keeps the caller's spare Box-Muller draw.
 
 I tested the scheduling rule with a [standalone R model](../tests/native-thread/evidence/rng-streams.R)
-that assigns the proposed states to ordinary forked processes. All 200
+that assigns these states to ordinary forked processes. All 200
 bootstrap means and the next five session draws matched with one, two,
 four and eight processes, including reversed input order and dynamic
 scheduling. I tried both parent kinds and varied the number of draws by
@@ -227,7 +218,7 @@ implementation.
 The script also compares sequences of 1,000 uniforms after eight successive
 maps of twelve elements each. It includes draws from the parent and, for
 CMRG, repeats the experiment with a second parent one stream away. The
-control recovered a 998-draw overlap. With the proposed reservation I found
+control recovered a 998-draw overlap. With the six-draw reservation I found
 no run of eight identical draws at any offset in 4,656 pairs for
 Mersenne-Twister and 18,721 pairs for CMRG.
 
@@ -237,16 +228,6 @@ To reproduce on Unix with stock R, run this from the source directory.
 Rscript --vanilla tests/native-thread/evidence/rng-streams.R
 ```
 
-Before adopting the conversion, check the resulting streams together and
-across successive submissions with established statistical test batteries.
-Exercise both parent kinds, including a parent already assigned a stream
-by another parallel backend. A deterministic R model can confirm the
-scheduling contract. It cannot establish statistical quality.
-
-For the runtime tests, compare values and the caller's next several draws
-across widths, backends, uneven work, reversed waits, reseeding while work
-is pending, failure, cancellation and worker reuse. Check that a saved
-session seed replays a submission, a local seed cannot leak to its neighbor,
-and successive calls never reproduce the shifted overlap above. Include
-mixed R and native draws, a caller with a spare Box-Muller variate, empty
-inputs, unused arguments and the unchanged serial `lapply()` path.
+A deterministic R model can check the scheduling contract. Statistical
+quality across independently reserved roots still needs evaluation with
+established test batteries.
