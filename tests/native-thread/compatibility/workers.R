@@ -21,7 +21,8 @@ values <- lapply(jobs, function(job) tryCatch(base::wait(job), thread_error = id
 info <- do.call(rbind, lapply(jobs, base::thread_info))
 errors <- vapply(values, function(x)
     if (inherits(x, "thread_error")) conditionMessage(x) else "", "")
-write.csv(data.frame(info[, c("worker", "exclusive", "native_calls"), drop = FALSE],
+write.csv(data.frame(info[, c("worker", "exclusive", "native_calls", "promoted",
+                             "host_calls"), drop = FALSE],
                      error = errors), paste0(output, ".jobs"), row.names = FALSE)
 stopifnot(length(unique(info[, "worker"])) == width)
 for (i in which(errors == "")) {

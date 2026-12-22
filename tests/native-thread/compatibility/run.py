@@ -83,6 +83,8 @@ def workers(package: str, mode: str) -> dict[str, str]:
         matches=str(matches),
         exclusive=str(sum(int(job["exclusive"]) for job in jobs)),
         native_calls=str(sum(int(float(job["native_calls"])) for job in jobs)),
+        promoted=str(sum(int(job["promoted"]) for job in jobs)),
+        host_calls=str(sum(int(float(job["host_calls"])) for job in jobs)),
     )
 
 
@@ -123,6 +125,8 @@ def main() -> None:
         "matches",
         "exclusive",
         "native_calls",
+        "promoted",
+        "host_calls",
         "reason",
     ]
     with (
@@ -151,9 +155,19 @@ def main() -> None:
             )
     for mode, counts in totals.items():
         print(mode, dict(counts))
-    if totals["serial"]["match"] != 200 or totals["postjoin"]["match"] != 200:
+    failed = []
+    for mode, counts in totals.items():
+        expected = Counter(match=200)
+        if mode == "stock":
+            expected = Counter(ok=200)
+        elif WIDTHS.get(mode, 1) > 1:
+            expected = Counter(match=200 - len(EXCLUDED), excluded=len(EXCLUDED))
+        if counts != expected:
+            failed.append(mode)
+    if failed:
         raise SystemExit(
-            "A caller result differed from stock R while no job was active"
+            f"Default scenarios did not match stock R: {', '.join(failed)}. "
+            "See run.log and logs/."
         )
 
 
