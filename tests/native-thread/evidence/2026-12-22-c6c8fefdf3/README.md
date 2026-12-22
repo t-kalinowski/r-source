@@ -82,6 +82,10 @@ a pool. Vector arithmetic and environment lookup took 2% and 13% less
 time, respectively. Adding four idle workers changed the fork's medians
 by −0.6% to +2.9%. Small differences can be noise.
 
+The [serial profiles](serial-profile/README.md) trace the overhead to
+interpreter state selection, allocation and ownership checks. They
+include instruction counts for the same fork with threading compiled out.
+
 ## Reproduce
 
 Configure and build in separate directories with `src` pointing to each
