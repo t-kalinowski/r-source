@@ -2,7 +2,7 @@
 
 ## Serial overhead, 22 December 2026
 
-The [profile](tests/native-thread/evidence/2026-12-22-8df4218898/README.md)
+The [profile](tests/native-thread/evidence/2026-12-22-0a1e91c538/README.md)
 compares stock R, the preview and the optimized interpreter. The local
 preview and its downloads still describe `c6c8fefdf3`.
 
@@ -23,14 +23,27 @@ preview and its downloads still describe `c6c8fefdf3`.
   binding replacements. Check GCC at `-O0` and Clang 18 at `-O2` on the
   affected interpreter, allocator, frame, context and arithmetic files.
 - [x] Repeat the [bootstrap instruction profile](tests/native-thread/evidence/2026-12-22-8df4218898/README.md#effect-on-a-parallel-bootstrap).
-  The five-worker map now takes 6.31% more instructions than width one.
+  At `8df4218898` the five-worker map took 6.31% more instructions than width one.
 - [x] Finish upstream checks offline (29 packages OK) and the delegated
   package replay in the original stock environment (2,218/2,218 matches).
   The extra strict-barrier build reproduced two preview exceptions in
   122 scripts. See the [validation notes](tests/native-thread/evidence/2026-12-22-8df4218898/README.md#validation).
-- [ ] Check elapsed times at widths one through five on an idle host.
-  Compare further allocator changes with these measurements before
-  adopting them.
+- [x] At `0a1e91c538`, check the native scope before the job count
+  on reference updates and initialize new object headers in one step.
+  On an idle host the gaps to stock fell to 1.0%, 10.4% and 10.1%.
+  All 210 serial results matched and the worker study recorded 345
+  observations at widths zero through five. Forced alignment helped
+  the compiled argument loop but slowed arithmetic. Keep the default.
+- [x] Repeat both minimal builds at `0a1e91c538`, both sanitizer suites,
+  nine Memcheck cases, all 125 development checks and concurrent updates.
+  The installed headers, exports and normalized debug reports matched
+  the previous builds.
+- [x] Pass the updated guide at four screen widths and the homepage
+  checks with the preview image. Record the [example timings](tests/native-thread/evidence/2026-12-22-0a1e91c538/README.md#website-examples-on-matched-builds).
+  The five-worker bootstrap took 6.76% more instructions than width one.
+- [ ] Finish upstream checks, the installer and strict-barrier suites
+  and the delegated package comparison for `0a1e91c538`. Time the
+  installed builds once the host is idle.
 
 Scratch data are in `unified/serial-study/`. Keep the serial-only
 diagnostic libraries separate from any threaded run.

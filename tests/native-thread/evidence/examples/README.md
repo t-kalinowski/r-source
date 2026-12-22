@@ -50,9 +50,10 @@ The small bootstrap in serial R took 35% longer in the fork. The
 difference explains why the same five-worker run gives 3.87× relative
 to the fork and 2.85× relative to stock. For tiny maps, stock R was
 faster than five workers. Compiler settings can differ between
-distributions. The [longer loops in the guide](../2026-12-22-c6c8fefdf3/README.md)
+distributions. The [longer loops in the guide](../2026-12-22-0a1e91c538/README.md)
 compare stock and fork builds with matching settings, including the
-cost of running serial R with four idle workers.
+cost of running serial R with four idle workers. The guide uses a newer
+build than these homepage examples.
 
 The [shared lookup study](long-maps/shared-lookup.md) compares
 `1564cc5917` with `bd8c3c0f12`. The wakeup and scheduler experiments

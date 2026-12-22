@@ -164,8 +164,8 @@ middle. Each starts a direct job on every worker, waits for them all
 and checks that the pool is idle before beginning the same serial work.
 The runner checks results against stock R across all modes.
 
-The [serial profile](evidence/2026-12-22-8df4218898/README.md) compares
-stock R with the fork before and after reducing interpreter overhead.
+The [serial profile](evidence/2026-12-22-0a1e91c538/README.md) compares
+stock R with the fork before and after the interpreter and allocator changes.
 It links the raw elapsed times, native samples and instruction counts.
 Use the [Callgrind instructions](evidence/2026-12-22-c6c8fefdf3/serial-profile/README.md#repeat-the-instruction-profile)
 to measure one warmed workload with `baseline.R --callgrind`.

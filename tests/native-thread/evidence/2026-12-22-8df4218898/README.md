@@ -1,5 +1,9 @@
 # Serial R before and after the interpreter changes
 
+The [allocator follow-up](../2026-12-22-0a1e91c538/README.md)
+continues this study with two further changes to reference updates
+and object initialization.
+
 The overhead was present in the instructions executed by the session.
 The [original profile](../2026-12-22-c6c8fefdf3/serial-profile/README.md)
 shows how often a single arithmetic loop selected interpreter state,

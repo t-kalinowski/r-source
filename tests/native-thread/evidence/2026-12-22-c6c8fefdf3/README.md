@@ -1,7 +1,9 @@
 # One worker pool and stock R 4.6.2
 
+The preview used these measurements from 22 December 2026 UTC.
 The [interactive guide](../../../../doc/native-threads-guide/README.md)
-uses these measurements from 22 December 2026 UTC. We compared two
+now uses the [allocator follow-up](../2026-12-22-0a1e91c538/README.md).
+For the preview we compared two
 minimal builds from source, stock `e85781e32c` and the fork at `c6c8fefdf3`.
 Both used the same configuration, GCC 13.3.0 with `-g -O2` and the bundled
 BLAS and LAPACK on Ubuntu 24.04.5 x86-64, Linux 6.8.0-155-generic. The
