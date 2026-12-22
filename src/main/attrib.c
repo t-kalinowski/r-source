@@ -269,13 +269,17 @@ static R_INLINE void check_env_attributes(SEXP x)
 #endif
 }
 
-SEXP setAttrib(SEXP vec, SEXP name, SEXP val)
+static R_INLINE void check_attribute_write(SEXP vec)
 {
-    check_env_attributes(vec);
 #ifdef R_LIVE_RUNTIME
     if (vec != R_NilValue && R_borrowed(vec))
         R_live_fail("cannot change attributes of a shared object");
 #endif
+}
+
+SEXP setAttrib(SEXP vec, SEXP name, SEXP val)
+{
+    check_env_attributes(vec);
     PROTECT(vec);
     PROTECT(name);
 
@@ -420,7 +424,11 @@ static SEXP installAttrib(SEXP vec, SEXP name, SEXP val)
     /* this does no allocation */
     for (SEXP s = ATTRIB(vec); s != R_NilValue; s = CDR(s)) {
 	if (TAG(s) == name) {
-	    if (MAYBE_REFERENCED(val) && val != CAR(s))
+	    /* A native caller may put back the exact value it just read.
+	       No attribute cell or reference count changes in that case. */
+	    if (val == CAR(s)) return val;
+	    check_attribute_write(vec);
+	    if (MAYBE_REFERENCED(val))
 		val = R_FixupRHS(vec, val);
             bool outer = TYPEOF(vec) == ENVSXP || TYPEOF(vec) == EXTPTRSXP ||
                 TYPEOF(vec) == WEAKREFSXP;
@@ -435,6 +443,7 @@ static SEXP installAttrib(SEXP vec, SEXP name, SEXP val)
     /* The usual convention is that the caller protects,
        but a lot of existing code depends assume that
        setAttrib/installAttrib protects its arguments */
+    check_attribute_write(vec);
     PROTECT(vec); PROTECT(name); PROTECT(val);
     if (MAYBE_REFERENCED(val)) ENSURE_NAMEDMAX(val);
     SEXP s = CONS(val, R_NilValue);
@@ -448,6 +457,7 @@ static SEXP installAttrib(SEXP vec, SEXP name, SEXP val)
 static SEXP removeAttrib(SEXP vec, SEXP name)
 {
     SEXP t;
+    check_attribute_write(vec);
     if(TYPEOF(vec) == CHARSXP)
 	error("cannot set an attribute on a CHARSXP");
     if (name == R_NamesSymbol && isPairList(vec)) {
@@ -546,6 +556,7 @@ static SEXP commentgets(SEXP vec, SEXP comment)
 
     if (isNull(comment) || isString(comment)) {
 	if (length(comment) <= 0) {
+	    check_attribute_write(vec);
 	    R_TABLE_UPDATE(SET_ATTRIB(vec, stripAttrib(R_CommentSymbol, ATTRIB(vec))));
 	}
 	else {
@@ -580,6 +591,8 @@ attribute_hidden SEXP do_comment(SEXP call, SEXP op, SEXP args, SEXP env)
  */
 SEXP classgets(SEXP vec, SEXP klass)
 {
+    /* Class assignment also sets the object bit. */
+    check_attribute_write(vec);
     if (isNull(klass) || isString(klass)) {
 	int ncl = length(klass);
 	if (ncl <= 0) {
@@ -1074,6 +1087,7 @@ SEXP namesgets(SEXP vec, SEXP val)
 
     if (isList(vec) || isLanguage(vec)) {
 	/* Cons-cell based objects */
+	check_attribute_write(vec);
 	i = 0;
 	for (s = vec; s != R_NilValue; s = CDR(s), i++)
 	    if (STRING_ELT(val, i) != R_NilValue
@@ -1158,6 +1172,7 @@ static SEXP as_char_simpl(SEXP val1)
 
 SEXP dimnamesgets(SEXP vec, SEXP val)
 {
+    check_attribute_write(vec);
     PROTECT(vec);
     PROTECT(val);
 
@@ -1290,6 +1305,8 @@ attribute_hidden SEXP do_dimgets(SEXP call, SEXP op, SEXP args, SEXP env)
 // called from setAttrib(vec, R_DimSymbol, val) and do_array()
 SEXP dimgets(SEXP vec, SEXP val)
 {
+    /* Assigning dimensions can remove the existing dimnames. */
+    check_attribute_write(vec);
     PROTECT(vec);
     PROTECT(val);
     if (!isVector(vec) && !isList(vec))
