@@ -9,7 +9,8 @@ stopifnot(package %in% names(probes), getRversion() == "4.6.2",
 setwd(tempdir())
 Sys.setenv(HOME = getwd())
 set.seed(42)
-options(threads = 2L)
+width <- switch(scenario, workers2 = 2L, workers5 = 5L, 1L)
+options(threads = max(width, 2L))
 probe <- as.function(list(probes[[package]]), envir = .GlobalEnv)
 
 start_job <- function() {
@@ -52,16 +53,12 @@ writeLines(paste(sort(own), collapse = " "), paste0(output, ".dll"))
 
 if (scenario == "preload")
     job <- start_job()
-value <- if (scenario == "worker") {
-    tryCatch(base::wait(base::background(probe)), thread_error = function(e) {
-        writeLines(conditionMessage(e), paste0(output, ".thread-error"))
-        stop(e)
-    })
+if (scenario == "worker" || width > 1L) {
+    source("/study/workers.R")
 } else {
-    probe()
+    value <- probe()
+    if (scenario %in% c("active", "preload"))
+        finish_job(job)
+    stopifnot(length(value) > 0L)
+    saveRDS(value, paste0(output, ".rds"), compress = FALSE)
 }
-if (scenario %in% c("active", "preload"))
-    finish_job(job)
-
-stopifnot(length(value) > 0L)
-saveRDS(value, paste0(output, ".rds"), compress = FALSE)

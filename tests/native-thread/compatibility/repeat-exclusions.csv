@@ -1,0 +1,27 @@
+package,reason
+withr,Temporarily changes the digits option
+dplyr,Shared selection and summarise contexts
+rmarkdown,Writes title.md and title.html
+pkgconfig,Sets configuration for the same key
+tidyr,Shared selection context when pivoting
+knitr,Shared knitting options and output capture
+tidyselect,Shared vars_env selection context
+shiny,Shared reactive context and seed management
+evaluate,Shared output capture
+later,Drains the session event queue
+askpass,Changes the askpass option
+rprojroot,Creates marker
+promises,Drains the session event queue
+ragg,Uses the current graphics device
+lubridate,Calls Sys.setlocale for LC_TIME
+brio,Writes lines.txt
+watcher,Watches the same working directory with callbacks
+haven,Writes table.dta
+openxlsx,Writes table.xlsx
+inline,Registers the Rcpp plugin on first use
+cowplot,Uses a temporary graphics device
+dbplyr,Shared sql_context connection
+zip,Writes data.txt and archive.zip
+future,Shared output capture and time limits
+renv,Writes example.R
+writexl,Writes table.xlsx

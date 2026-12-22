@@ -7,8 +7,12 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from subprocess import STDOUT, TimeoutExpired, run
 
-MODES = ("stock", "serial", "preload", "active", "postjoin", "worker")
+CALLER = ("stock", "serial", "preload", "active", "postjoin")
+MODES = (*CALLER, "worker")
+WIDTHS = {"worker": 1, "workers2": 2, "workers5": 5}
 LOGS = Path("/work/logs")
+with Path("/study/repeat-exclusions.csv").open() as stream:
+    EXCLUDED = {r["package"]: r["reason"] for r in csv.DictReader(stream)}
 
 
 def exercise(package: str, mode: str) -> str:
@@ -26,33 +30,74 @@ def exercise(package: str, mode: str) -> str:
             ).returncode
         except TimeoutExpired:
             return "timeout"
-    if status == 1:
-        if Path(f"{prefix}.thread-error").exists():
-            return "thread_error"
-        if "cannot change locale while shared-heap jobs are active" in log.read_text():
-            return "locale_call" if Path(f"{prefix}.dll").exists() else "locale_load"
+    if status < 0:
+        return f"signal {-status}"
     if status:
         return f"exit {status}"
-    result = Path(f"{prefix}.rds").read_bytes()
     if mode == "stock":
         return "ok"
-    if result == (LOGS / f"{package}.stock.rds").read_bytes():
+    if (
+        Path(f"{prefix}.dll").read_bytes()
+        != (LOGS / f"{package}.stock.dll").read_bytes()
+    ):
+        return "dll_mismatch"
+    if mode in WIDTHS:
+        return "ok"
+    if (
+        Path(f"{prefix}.rds").read_bytes()
+        == (LOGS / f"{package}.stock.rds").read_bytes()
+    ):
         return "match"
     return "different"
 
 
-def compare(row: dict[str, str]) -> dict[str, str]:
+def workers(package: str, mode: str) -> dict[str, str]:
+    width = WIDTHS[mode]
+    row = {"package": package, "width": str(width)}
+    if width > 1 and package in EXCLUDED:
+        return dict(row, status="excluded", reason=EXCLUDED[package])
+    status = exercise(package, mode)
+    if status != "ok":
+        return dict(row, status=status)
+
+    prefix = LOGS / f"{package}.{mode}"
+    with Path(f"{prefix}.jobs").open() as stream:
+        jobs = list(csv.DictReader(stream))
+    assert len(jobs) == width
+    reference = (LOGS / f"{package}.stock.rds").read_bytes()
+    matches = 0
+    errors = []
+    for i, job in enumerate(jobs, 1):
+        if job["error"]:
+            errors.append(job["error"])
+        else:
+            suffix = "" if width == 1 else f".{i}"
+            matches += Path(f"{prefix}{suffix}.rds").read_bytes() == reference
+    status = "match" if matches == width else "different"
+    if errors:
+        status = "thread_error"
+        row["reason"] = errors[0].removeprefix("background evaluation failed: ")
+    return dict(
+        row,
+        status=status,
+        matches=str(matches),
+        exclusive=str(sum(int(job["exclusive"]) for job in jobs)),
+        native_calls=str(sum(int(float(job["native_calls"])) for job in jobs)),
+    )
+
+
+def compare(row: dict[str, str]) -> tuple[dict[str, str], list[dict[str, str]]]:
     package = row["package"]
     del row["sha256"]
-    for mode in MODES:
+    for mode in CALLER:
         row[mode] = exercise(package, mode)
         if mode == "stock" and row[mode] != "ok":
             raise RuntimeError(f"Stock baseline failed. See {package}.stock.log")
     row["dll"] = (LOGS / f"{package}.stock.dll").read_text().strip()
-    if row["worker"] == "thread_error":
-        reason = (LOGS / f"{package}.worker.thread-error").read_text().strip()
-        row["worker_message"] = reason.removeprefix("background evaluation failed: ")
-    return row
+    batches = [workers(package, mode) for mode in WIDTHS]
+    row["worker"] = batches[0]["status"]
+    row["worker_message"] = batches[0].get("reason", "")
+    return row, batches
 
 
 def main() -> None:
@@ -60,6 +105,7 @@ def main() -> None:
     with Path("/study/packages.csv").open() as manifest:
         ranked = [row for row in csv.DictReader(manifest) if row["rank"]]
     assert len(ranked) == len({row["package"] for row in ranked}) == 200
+    assert EXCLUDED.keys() <= {row["package"] for row in ranked}
     columns = [
         "rank",
         "package",
@@ -69,16 +115,40 @@ def main() -> None:
         *MODES,
         "worker_message",
     ]
-    totals = {mode: Counter() for mode in MODES}
-    with Path("results.csv").open("w") as csvfile, ThreadPoolExecutor(4) as pool:
+    totals = {mode: Counter() for mode in (*CALLER, *WIDTHS)}
+    batch_columns = [
+        "package",
+        "width",
+        "status",
+        "matches",
+        "exclusive",
+        "native_calls",
+        "reason",
+    ]
+    with (
+        Path("results.csv").open("w") as csvfile,
+        Path("workers.csv").open("w") as jobs,
+        ThreadPoolExecutor(4) as pool,
+    ):
         writer = csv.DictWriter(csvfile, fieldnames=columns, lineterminator="\n")
         writer.writeheader()
-        for row in pool.map(compare, ranked):
+        batches = csv.DictWriter(jobs, fieldnames=batch_columns, lineterminator="\n")
+        batches.writeheader()
+        for row, widths in pool.map(compare, ranked):
             writer.writerow(row)
             csvfile.flush()
-            for mode in MODES:
+            batches.writerows(widths)
+            jobs.flush()
+            for mode in CALLER:
                 totals[mode][row[mode]] += 1
-            print(row["package"], *(row[mode] for mode in MODES), flush=True)
+            for mode, batch in zip(WIDTHS, widths, strict=True):
+                totals[mode][batch["status"]] += 1
+            print(
+                row["package"],
+                *(row[mode] for mode in CALLER),
+                *(batch["status"] for batch in widths),
+                flush=True,
+            )
     for mode, counts in totals.items():
         print(mode, dict(counts))
     if totals["serial"]["match"] != 200 or totals["postjoin"]["match"] != 200:

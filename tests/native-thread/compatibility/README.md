@@ -168,6 +168,31 @@ and runs the probes in network-disabled containers. It leaves logs, serialized
 values and CSVs in the output directory and compares the results to this report.
 It does not install R or packages into the host's library.
 
+To test a new Ubuntu installer with the same packages, keep the prepared
+directory and its Docker image. Choose a second unused directory and run
+
+```sh
+./run.sh /tmp/r-threads-replay /tmp/r-threads-compat /path/to/candidate.deb
+```
+
+Replay extracts the entire installer, mounts the existing package library
+and both test libraries read-only, checks their hashes before and after the
+run, and compares each fresh stock result with its saved bytes. It skips
+downloads and package installation.
+
+The six original scenarios appear in `results.csv`. A separate `workers.csv`
+records one job for each package and batches of two and five jobs for
+174 operations. The [26 exclusions](repeat-exclusions.csv) cover conflicts
+such as writing the same file, changing a process option or draining the
+same event queue. They apply only to batches. Each batch starts in a fresh
+process with the default native policy. The [worker script](workers.R)
+releases the jobs together after all are running, checks for distinct worker
+IDs and saves each answer. The report counts byte matches, jobs that entered
+exclusive execution and native calls. Files ending in `.jobs` preserve
+individual counters and errors. Jobs in flight at the same time can still
+run package code serially. These checks do not establish parallel speedup
+or the absence of other shared state.
+
 Before running the sessions, the harness uses `readelf` to compare both
 copies of `libR.so` and inspect the package libraries listed in `results.csv`.
 `symbols.log` summarizes the differences. `symbols.csv` lists every export,
