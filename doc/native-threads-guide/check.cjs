@@ -125,6 +125,16 @@ async function main() {
             await page.getByText("Serial overhead", {exact: true}).click();
             await visible("Environment lookup");
             await visible("Four idle");
+            const serial = await page.locator("#serial tr").evaluateAll(rows =>
+                rows.map(row => Array.from(row.cells, cell => cell.textContent)));
+            assert.equal(serial.length, 5);
+            for (const [name, stock, noPool, idle, change] of serial) {
+                assert.ok(Number(stock) > 0 && Number(noPool) > 0 && Number(idle) > 0);
+                const percent = 100 * (noPool - stock) / stock;
+                assert.equal(change, (percent > 0 ? "+" : "") + percent.toFixed(1) + "%", name);
+            }
+            await page.locator("table.serial").scrollIntoViewIfNeeded();
+            await screenshot("serial-" + width);
             await page.getByText("Scheduling and data movement", {exact: true}).click();
             await visible(/32,000,048/);
             await page.getByText("Local writes and shared bindings", {exact: true}).click();

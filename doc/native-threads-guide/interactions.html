@@ -315,8 +315,12 @@ function evidence() {
     };
     $("serial").innerHTML = Object.entries(names).map(([id, name]) => {
         const elapsed = mode => fmt(data.serial[mode][id]);
+        const stock = data.serial.baseline[id];
+        const percent = 100 * (data.serial.candidate[id] - stock) / stock;
+        const change = (percent > 0 ? "+" : "") + percent.toFixed(1) + "%";
         return '<tr><th scope="row">' + name + '</th><td>' + elapsed("baseline") +
-            '</td><td>' + elapsed("candidate") + '</td><td>' + elapsed("idle") + '</td></tr>';
+            '</td><td>' + elapsed("candidate") + '</td><td>' + elapsed("idle") +
+            '</td><td>' + change + '</td></tr>';
     }).join("");
     const micros = s => fmt(s.elapsed_ms * 1000 / s.units);
     $("startup").textContent = "With four warm workers, submitting 1,000 jobs took about " +

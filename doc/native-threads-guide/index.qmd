@@ -243,13 +243,15 @@ A worker cannot submit another job. Create futures and continuations in the sess
     </details>
     <details>
       <summary>Serial overhead</summary>
-      <p>In the fork, the arithmetic loop, closures and allocation took 33–40% longer than in stock R before the pool even started. Those times changed by less than 1% when four workers were idle. Environment lookup was faster in the fork.</p>
-      <p>Each workload ran in six fresh processes. We ran stock, the candidate with no pool and the candidate with four idle workers, then repeated in reverse order. The table gives the median of 14 warmed samples per mode, in milliseconds. Small differences can be noise.</p>
+      <p>In the earlier preview (<code>c6c8fefdf3</code>), the first three workloads took 33–40% longer than in stock R before the pool even started. The interpreter spent extra CPU time selecting the right stack and heap, reading thread-local counters and checking who owned each object.</p>
+      <p>The bytecode loop now selects its stack once on entry. The allocator initializes the type, reference count and ownership together. The session still checks ownership when it updates references.</p>
+      <p>Times are in milliseconds. Change compares the fork with no pool to stock R. A positive value means the fork took longer.</p>
       <table class="serial">
         <caption class="visually-hidden">Serial performance in milliseconds</caption>
-        <thead><tr><th>Workload</th><th>Stock</th><th>No pool</th><th>Four idle</th></tr></thead>
+        <thead><tr><th>Workload</th><th>Stock</th><th>No pool</th><th>Four idle</th><th>Change</th></tr></thead>
         <tbody id="serial"></tbody>
       </table>
+      <p>Each time is the median of 14 warmed samples. We ran stock, the fork with no pool and the fork with four idle workers, then repeated in reverse order. Each run started a fresh process. Small differences can be noise.</p>
     </details>
     <details>
       <summary>Scheduling and data movement</summary>

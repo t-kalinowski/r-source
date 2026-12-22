@@ -7,7 +7,7 @@ from pathlib import Path
 from statistics import median
 
 PROJECT = Path(__file__).resolve().parent
-RUN = "2026-12-22-c6c8fefdf3"
+RUN = "2026-12-22-0a1e91c538"
 EVIDENCE = PROJECT.parents[1] / "tests/native-thread/evidence" / RUN
 
 
@@ -24,9 +24,12 @@ def read_parallel() -> dict[str, dict[int, dict[str, float]]]:
             assert len({row["units"] for row in run}) == 1
             sample = {key: median(float(row[key]) for row in run)
                       for key, value in run[0].items()
-                      if key not in ("workload", "threads", "sample") and value != "NA"}
-            elapsed = [float(row["elapsed_ms"]) for row in run]
-            sample.update(min_ms=min(elapsed), max_ms=max(elapsed))
+                      if key not in ("workload", "threads", "sample", "elapsed_ms") and value != "NA"}
+            # proc.time() has millisecond resolution on this host. Subtracting
+            # its seconds can leave a fractional tail that breaks ties.
+            elapsed = [round(float(row["elapsed_ms"])) for row in run]
+            sample.update(elapsed_ms=median(elapsed),
+                          min_ms=min(elapsed), max_ms=max(elapsed))
             series.setdefault(workload, {})[width] = sample
             if workload.startswith(("map_", "jobs_")):
                 stock = series[workload.replace("jobs_", "map_")][0]
