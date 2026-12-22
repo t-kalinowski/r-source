@@ -8,7 +8,6 @@
   1% at every width. List allocation took 5.1% longer in serial R and
   3.6–4.6% longer with one to five workers. Both experimental policies
   passed the 125 native-thread checks.
-
 - [x] Store the maximum on first borrow, keep the owner from overwriting
   it and remove the session's delayed scan of borrowed values. A warmed
   read-only job can now finish without closing binding tables.
@@ -19,9 +18,13 @@
 - [x] At `0989f693af` drop the second pass over references in a result.
   Returning a list with 524,288 references to a single vector took the
   session 135,506 instructions, down from 10,097,048.
-- [ ] Finish validation and the paired timing comparison at `0989f693af`.
-  Check the lifetime of the file monitor in the `watcher` probe and
-  document the warm-session `tidyselect` exception separately.
+- [x] [Validate the installer and runtime](tests/native-thread/evidence/2026-12-22-2005a248a3/validation.md)
+  at `2005a248a3`. An unchanged names pointer no longer triggers a
+  write error in `tidyselect`. All 2,218 original comparisons and 200
+  warm worker calls matched. The separate `watcher` test verified
+  shutdown in 120 processes.
+- [ ] Compare the final build with the original fork and stock R.
+  Count private and joint collections under ordinary allocation.
 
 ## Serial overhead, 22 December 2026
 

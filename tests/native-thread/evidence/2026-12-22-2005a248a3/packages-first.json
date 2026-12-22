@@ -1,0 +1,199 @@
+{
+  "commit": "bb17e603727d5f05ccd593bdd2f7c448affa8442",
+  "installer": {
+    "Package": "r-4.6.2-threads",
+    "Version": "4.6.2-0.1.3-pre.bb17e60372",
+    "Architecture": "amd64"
+  },
+  "installer_sha256": "117156dc1ead99e045bd9c26329e4c26585172fb0ab90f7eda811a942f19690e",
+  "stock_installer_sha256": "9cd22ded77ab8097a939ef4d8205f23404657879b30ef6ab8ceaedbb761bc4d7",
+  "docker_image": "sha256:3c299d0c7ea6e28a4b95e98ad799c7282bfb77c3453417f7e96465ee8b7d28f9",
+  "manifest_sha256": "43d857cbef7291b74b0f96b9f8b1fa363c11e5f95ac3a5072cace438cb31bc1d",
+  "library": {
+    "ranked": 200,
+    "dependencies": 40,
+    "archive_hashes": 240,
+    "identical_files": 29498,
+    "symlinks": 3,
+    "native_hashes": 141
+  },
+  "standard": {
+    "sessions": 1548,
+    "stock_references": 200,
+    "stock_baselines": [
+      "prepared",
+      "c6c8fefdf3",
+      "8df4218898",
+      "0a1e91c538"
+    ],
+    "matches": {
+      "serial": 200,
+      "postjoin": 200,
+      "preload": 200,
+      "active": 200,
+      "worker": 200,
+      "workers2": 348,
+      "workers5": 870
+    },
+    "total": 2218,
+    "repeat_exclusions_per_width": 26,
+    "worker_paths": {
+      "1": {
+        "jobs": 200,
+        "no_pause": 44,
+        "resumed": 41,
+        "promoted": 115
+      },
+      "2": {
+        "jobs": 348,
+        "no_pause": 82,
+        "resumed": 77,
+        "promoted": 189
+      },
+      "5": {
+        "jobs": 870,
+        "no_pause": 205,
+        "resumed": 191,
+        "promoted": 474
+      }
+    },
+    "promotion_changes_vs_0a1e91c538": [
+      [
+        "proxy",
+        "5",
+        "3",
+        "2"
+      ]
+    ],
+    "warnings": {
+      "BiocManager": [
+        "active",
+        "postjoin",
+        "preload",
+        "serial",
+        "stock",
+        "worker",
+        "workers2",
+        "workers5"
+      ],
+      "callr": [
+        "workers2",
+        "workers5"
+      ],
+      "sass": [
+        "workers2",
+        "workers5"
+      ]
+    },
+    "recovery": "pass",
+    "status": "pass"
+  },
+  "warm_supplement": {
+    "protocol": "serial call, set.seed(42), then background(probe)",
+    "sessions": 200,
+    "warmup_matches": 200,
+    "worker_matches": 199,
+    "failures": [
+      {
+        "package": "tidyselect",
+        "stage": "status",
+        "status": "thread_error",
+        "error": "cannot change attributes of a shared object"
+      }
+    ],
+    "warnings": {
+      "BiocManager": [
+        "worker"
+      ]
+    },
+    "status": "failed"
+  },
+  "abi": {
+    "exports": 1258,
+    "data_exports": 153,
+    "imported": 453,
+    "imported_data": 32,
+    "ranked_packages_with_dll": 101,
+    "ranked_dlls": 102,
+    "unimported_R_FunTab_bytes": [
+      30760,
+      31480
+    ],
+    "registrations": 2949,
+    "providers": 97,
+    "interfaces": {
+      ".Call": 2833,
+      ".External": 40,
+      ".Fortran": 51,
+      ".C": 25
+    }
+  },
+  "supplements": {
+    "first_attempt": {
+      "status": "failed",
+      "stock_references": 200,
+      "sessions": 1548,
+      "matching_serializations": {
+        "serial": 200,
+        "preload": 200,
+        "active": 200,
+        "postjoin": 200,
+        "worker": 200,
+        "workers2": 348,
+        "workers5": 870
+      },
+      "serialized_total": 2218,
+      "matches_with_clean_exit": 2217,
+      "process_failures": [
+        {
+          "package": "watcher",
+          "scenario": "serial",
+          "status": "signal 6",
+          "log": "terminate called after throwing an instance of 'std::bad_array_new_length'\n  what():  std::bad_array_new_length"
+        }
+      ],
+      "registration": "not reached"
+    },
+    "watcher": {
+      "version": "0.2.3",
+      "unchanged_probe": {
+        "blocks": 4,
+        "concurrent_processes": 4,
+        "sessions_per_runtime": 400,
+        "matching_serializations": 800,
+        "sigabrt": {
+          "serial": 2,
+          "stock": 1
+        },
+        "exception": "std::bad_alloc"
+      },
+      "stop_status": {
+        "per_runtime": 20,
+        "stop_false": 40,
+        "still_running": 40,
+        "extra_task_alive": 40
+      },
+      "synchronized_probe": {
+        "file": "watcher-lifecycle-public/probes.R",
+        "clean_matches": {
+          "stock": 20,
+          "serial": 20,
+          "preload": 20,
+          "active": 20,
+          "postjoin": 20,
+          "worker": 20
+        }
+      }
+    },
+    "warm_tidyselect": {
+      "failures_by_revision": {
+        "c6c8fefdf3": 3,
+        "0a1e91c538": 3,
+        "bb17e60372": 3
+      },
+      "source": "rlang 1.3.0 src/internal/dots.c:826",
+      "call": "r_attrib_poke_names(dots, nms)",
+      "trace": "tidyselect/trace/trace.log"
+    }
+  }
+}

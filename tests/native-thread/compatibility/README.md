@@ -9,6 +9,11 @@ didn't rebuild any package.
 [Results by package](results.csv) · [Worker counts](workers.csv) ·
 [Operations tested](probes.R) · [Versions and archive checksums](packages.csv)
 
+The [replay at `2005a248a3`](../evidence/2026-12-22-2005a248a3/validation.md#package-behavior)
+matched all 2,218 original comparisons and all 200 worker calls after
+the same operation ran in the session. The linked probes now check
+that `watcher` shuts down. That stronger check ran separately.
+
 ## What matched stock R?
 
 We started a fresh `Rscript --vanilla` process for each package and
