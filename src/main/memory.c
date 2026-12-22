@@ -5047,8 +5047,13 @@ SEXP (VECTOR_ELT)(SEXP x, R_xlen_t i) {
 	MARK_NOT_MUTABLE(ans);
         return ans;
     }
-    else
-        return CHK(VECTOR_ELT_0(CHK(x), i));
+    SEXP value = CHK(VECTOR_ELT_0(CHK(x), i));
+#ifdef R_LIVE_RUNTIME
+    /* A bytecode operand or a C pointer can outlive this list slot
+       without creating a counted reference. Share just this element. */
+    if (R_borrowed(x)) MARK_NOT_MUTABLE(value);
+#endif
+    return value;
 }
 
 #ifdef CATCH_ZERO_LENGTH_ACCESS

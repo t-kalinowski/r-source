@@ -12,6 +12,16 @@ read_one <- function(x) {
 stopifnot(wait(background(read_one, box)) == 32L,
           identical(native_shared_elements(box), c(TRUE, FALSE, FALSE, FALSE)))
 
+# A chained subscript can take the child straight from the list to
+# the bytecode stack without ever binding it to a local name.
+first_number <- function(x) x[[1L]][[1L]]
+for (fn in list(first_number, compiler::cmpfun(first_number))) {
+    values <- list(rep(4, 32L), rep(5, 32L))
+    stopifnot(!any(native_shared_elements(values)),
+              identical(wait(background(fn, values)), 4),
+              identical(native_shared_elements(values), c(TRUE, FALSE)))
+}
+
 # A stock-built extension can encounter the other children directly.
 options(threads = 3L, threads.native = "concurrent")
 probe <- function(i, x) native_shared_elements(x)
@@ -91,8 +101,8 @@ invisible(gc())
 stopifnot("child" %in% finalized)
 
 # An ordinary replacement after a native detach must still copy. The
-# worker has already read this child, but its reference is invisible to
-# the session's count. Exercise both interpreters with and without a GC.
+# worker has already read this child. Exercise both interpreters with
+# and without a GC.
 read_child <- function(x) {
     held <- x[[1L]]
     while (!gate) {}
