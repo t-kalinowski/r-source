@@ -122,3 +122,38 @@ For a single such list, [Callgrind](../2026-12-22-bb17e60372/README.md#returning
 counted 10,097,048 session instructions before removing that pass and
 135,506 afterwards. The worker still has to build the list and trace
 its own result.
+
+## Why the 60 futures got faster
+
+We [put the old close and reopen calls back](publish.patch) under
+a switch in a diagnostic build of `2005a248a3`. This changes only
+what happens as each job's result becomes available. The same executable
+ran the [π calculation](publish.R) with the switch on and off.
+The worker can keep a read slot while the caller waits. Closing reads
+forces the caller to wait for workers to release their slots. That
+can delay looking up a binding in a job that is still running.
+
+| Workers | Close ms | Open ms | Change | Faster pairs |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 138.119 | 135.389 | −2.0% | 5/6 |
+| 2 | 79.858 | 69.618 | −12.8% | 6/6 |
+| 3 | 56.201 | 47.621 | −15.3% | 6/6 |
+| 4 | 44.988 | 35.864 | −20.3% | 6/6 |
+| 5 | 39.460 | 30.426 | −22.9% | 6/6 |
+
+The [300 samples](publish.csv) cover six pairs of processes and five
+measurements per process at each width. The old behavior closed reads
+181 times per 60 futures. Leaving the tables open on completion cut
+this to 121. R counts each time it closes the tables, even if nobody waited.
+Neither mode recorded a young or joint collection or a worker request
+requiring session handling. At five workers this one change reproduced
+most of the difference between builds.
+
+To repeat, use a separate source tree at `2005a248a3`. Set `d` as
+in the reproduction steps below. From the checkout with these results
+run `patch -F0 -p1 -d "$DIAGNOSTIC_SRC" < "$d/publish.patch"`.
+Build that tree with the same settings, then run
+`bash "$d/publish.sh" "$DIAGNOSTIC/bin/Rscript"`. Our run recompiled
+only `threads.c`, linked the diagnostic `libR.so` with the existing
+objects and ran the matching `bin/exec/R`. The ordinary build has
+no switch.

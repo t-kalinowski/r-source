@@ -1,0 +1,23 @@
+--- a/src/main/threads.c
++++ b/src/main/threads.c
+@@ -114,3 +114,4 @@
+ static int worker_count, pool_limit, pool_started, outstanding, reaping, shutting_down;
++static int close_on_publish;
+ static unsigned long started_sequence, completed_sequence;
+ static RTTask *all_tasks, *reap_tasks;
+@@ -407,6 +408,10 @@
+ static void publish_live(RTTask *task)
+ {
+     RLiveJob *job = &task->job;
++    if (close_on_publish) {
++        R_live_close_reads();
++        R_live_open_reads();
++    }
+     R_live_adopt(job, job->box ? job->result : NULL);
+     job->heap = NULL;
+     if (job->box) {
+@@ -1255,3 +1260,4 @@
+     if (!pool_started) {
++        close_on_publish = getenv("R_STUDY_CLOSE_ON_PUBLISH") != NULL;
+         if (pipe2(notification_pipe, O_CLOEXEC | O_NONBLOCK))
+             error("cannot create native thread notification pipe");
