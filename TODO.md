@@ -1,5 +1,18 @@
 # Native threads follow-up
 
+## Atomic reference counting, 22 December 2026
+
+- [x] [Measure the cost of atomic updates](tests/native-thread/evidence/2026-12-22-atomic-refcount/README.md)
+  in isolated builds at `cc33ee15e1`. Switching updates on in the same
+  executable changed the time for the two compiled loops by less than
+  1% at every width. List allocation took 5.1% longer in serial R and
+  3.6–4.6% longer with one to five workers. Both experimental policies
+  passed the 125 native-thread checks.
+
+The runtime is unchanged. The current fork treats borrowed values as
+already shared. The measurements leave open the cost of several
+interpreters updating the same unsaturated counts on a shared heap.
+
 ## Serial overhead, 22 December 2026
 
 The [profile](tests/native-thread/evidence/2026-12-22-0a1e91c538/README.md)

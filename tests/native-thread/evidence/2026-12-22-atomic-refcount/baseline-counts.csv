@@ -1,0 +1,16 @@
+name,sample,inc,dec,retry
+arithmetic_loop,1,3000012,3000004,0
+arithmetic_loop,2,3000012,3000004,0
+arithmetic_loop,3,3000012,3000004,0
+closures,1,5500086,5000044,0
+closures,2,5500086,5000044,0
+closures,3,5500086,5000044,0
+allocations,1,3600081,3400043,0
+allocations,2,3600081,3400043,0
+allocations,3,3600081,3400043,0
+vector_arithmetic,1,16,7,0
+vector_arithmetic,2,16,7,0
+vector_arithmetic,3,16,7,0
+environment_lookup,1,47,24,0
+environment_lookup,2,45,24,0
+environment_lookup,3,45,24,0
