@@ -11,9 +11,10 @@ straightforward. After y <- x, if x is an ordinary vector, I can
 change x[1] without changing y. The same rule works when the second
 reference belongs to a function running on another thread.
 
-Each worker has its own evaluation state and allocation pages. Workers
-can share the input and run CPU-bound R code in parallel without a
-global interpreter lock.
+The session and workers run the same evaluator. Each has its own
+evaluation state and allocation pages. That lets them share the input
+and run CPU-bound R code in parallel without a global interpreter
+lock.
 
 There are two entry points. The first is mtlapply().
 
@@ -51,32 +52,36 @@ A concurrent lookup can see either value. Ordering is up to the caller.
 
 I estimated pi with 60 calls drawing 50,000 points each, and
 bootstrapped the mean of faithful$waiting with 200 resamples of 272
-values. Each call uses set.seed(i) with the input index. The random
-stream belongs to that invocation, so scheduling can vary. Here are
-median elapsed times in milliseconds over 15 runs after warmup on
-a six-core i7-8700K running Linux.
+values. I used set.seed(i) in each call to get the same draws as
+lapply(). Normally you can just call set.seed() before the map. Each
+input gets its own random stream, independent of scheduling.
+
+Here are median elapsed times in milliseconds over 15 runs after
+warmup on a six-core i7-8700K running Linux.
 
     Threads             lapply      1      2      3      4      5
-    Pi, mtlapply         145.1  143.5   67.8   47.6   37.3   31.4
-    Pi, 60 futures       145.1  135.5   77.9   55.1   45.0   39.3
-    Bootstrap, mtlapply   3.98   4.03   2.34   1.67   1.31   1.12
+    Pi, mtlapply         142.9  153.6   69.7   48.7   38.4   32.0
+    Pi, 60 futures       142.9  137.4   79.1   55.6   45.5   39.7
+    Bootstrap, mtlapply   5.11   5.34   2.79   1.98   1.58   1.32
 
-The lapply column uses the same build. At one thread mtlapply() runs
-in the session. With five workers the small bootstrap ran 3.56 times
-as fast. Repeating the data to make each sample 64 times larger
-brought that to 4.95 times as fast.
+The lapply column uses the fork. At one thread mtlapply() runs in
+the session. Five workers ran the bootstrap 3.87 times as fast as
+lapply() in the fork. There's a cost to serial code in this prototype.
+Stock R took 3.77 ms for the same bootstrap, so the speedup over
+stock was 2.85 times.
 
-I tried one operation each from 200 CRAN packages on Ubuntu x86-64
-with the same binaries as stock R. All 200 matched stock R in an
-idle session and after wait(). During a job, 199 matched if I loaded
-the packages beforehand and 198 if I loaded them during the job.
-The failures involved changing the process locale.
+I tried one operation from each of 200 CRAN packages on Ubuntu
+x86-64 using the same binaries as stock R 4.6.2. All 200 matched
+stock R both in the session and in a background job. I also ran 174
+of those operations on two and five workers. All the results matched.
+I left out cases where the calls could interfere with each other,
+for example by writing to the same file.
 
-Inside a worker, 31 operations matched and the rest raised errors.
-For 81, the first obstacle was a native routine without a worker
-registration. I tried opting in six rlang predicates by adding a
-registration table. For matrixStats::rowMedians() and colMedians()
-I also had to change how the native code reads shared inputs.
+The public C API uses the calling interpreter's state. Packages can
+also have their own shared state. By default the session thread runs
+unreviewed native calls while other workers pause. Of the 200 single
+jobs, 44 needed no pause, 41 resumed after short calls on the session
+thread and 115 needed exclusive access through the end of the job.
 
 The backend needs Linux with glibc. There's an Ubuntu 24.04 package
 you can install alongside stock R with apt or rig, and a Docker image

@@ -1,7 +1,7 @@
 # Native thread validation
 
-The package checks cover the Linux/glibc preview at `e94a278795` on
-Ubuntu 24.04 x86-64. The starting point is R 4.6.2 at
+These checks cover the Linux/glibc preview at `c6c8fefdf3` on
+Ubuntu 24.04 x86-64, tested on 22 December 2026. The starting point is R 4.6.2 at
 `e85781e32cde2aa7021b921ee183972bd7988448` (SVN revision 90785).
 
 ## What works with existing packages?
@@ -13,119 +13,152 @@ automated installations and dependencies. We ran one operation per
 package in stock R 4.6.2 and in the packaged fork using the same
 binaries built for R 4.6.0.
 
-| Where the operation ran | Matched the stock result |
+| Where the operation ran | Answers matching stock |
 | --- | ---: |
 | In a fresh session | 200/200 |
 | After `wait()` | 200/200 |
-| With a job running, package already loaded | 199/200 |
-| With a job running, loading the package for the first time | 198/200 |
-| On a worker, package already loaded | 31/200 |
+| During a job, package already loaded | 200/200 |
+| During a job, loading the package for the first time | 200/200 |
+| In a new worker job, package already loaded | 200/200 |
+| In two jobs released together | 348/348 |
+| In five jobs released together | 870/870 |
 
-The session failures involved `lubridate` and `renv` changing the
-process locale. All 169 unsuccessful worker calls raised errors.
-Of these, 81 reached a native routine without a worker registration.
-See the [results and first errors by package](../tests/native-thread/compatibility/results.csv).
-Each match covers the operation tested. Broader compatibility and
-worker safety require more testing.
+All 2,218 candidate answers matched the stock serialization byte for
+byte. The [26 exclusions](../tests/native-thread/compatibility/repeat-exclusions.csv)
+apply only to the two repeated scenarios. They cover conflicts such
+as sharing the same file or changing a session option. Repeated
+`callr` and `sass` examples warned about shared directories. The
+[earlier study](../tests/native-thread/compatibility/worker-study.md)
+matched 31/200 individual worker probes at `e94a278795`.
 
-In a [separate S3 test](../tests/native-thread/compatibility/README.md#separate-check-of-s3-dispatch)
-we applied `stats::start()` to 48 coda chains on three workers. The
-first map needed 19–21 session requests. The repeat needed zero in
-all five trials, down from 304–398 on `1564cc5917`. Both builds returned
-the same values as stock R.
+**When did the workers run in parallel?** In the individual jobs,
+[44 needed no exclusive access, 41 resumed after short host calls
+and 115 needed the session heap](../tests/native-thread/compatibility/workers.csv).
+Those 115 held exclusive access until the job finished. In a
+[separate CPU study](../tests/native-thread/compatibility/README.md#did-the-workers-run-at-the-same-time)
+we repeated 16 expressions that could finish without this transfer.
+The workers' combined CPU time, adjusted for measurement overhead,
+exceeded elapsed time in 36/48 two-worker runs and 48/48 five-worker
+runs. All 70,896 answers matched. A [repeat](../tests/native-thread/compatibility/overlap-repeat.csv)
+matched all the same answers and showed overlap in 82/96 runs, with
+two additional inconclusive five-worker runs of the short magrittr
+expression. A short host call can still serialize
+a native routine while the surrounding R code runs concurrently.
+
+Keep `threads.native = "auto"` for general use. A diagnostic allowing
+every registered routine to run on workers raised R errors for V8
+and rstan. A previous bit64 test found silent errors in formatting
+under that policy. No single expression proves a package thread-safe.
+
+### Binary interfaces
 
 All 102 shared libraries from 101 ranked packages loaded unchanged.
-The packaged fork provided all 1,258 symbols exported by Posit's stock
-`libR.so`, including all 453 imported by those libraries. With all
-200 namespaces loaded, the two runtimes reported the same 2,949 native
-registrations. Among 42 installed headers only the version macros in
-`Rversion.h` differed from the Posit build.
+All 141 native-file hashes matched before and after testing. The
+packaged fork exported the same 1,258 symbols as Posit's stock
+`libR.so`, including all 453 imported by those libraries. The
+32 imported data symbols retained their sizes. With all 200 namespaces
+loaded, the two runtimes reported the same 2,949 native registrations.
+Of 42 installed headers, only version macros in `Rversion.h` differed
+from Posit's build (SVN revision 90784).
 
-A [second comparison](../tests/native-thread/evidence/2026-12-22-e94a278795/README.md#binary-interfaces)
-used the fork at `e94a278795` and stock R, with matching version
-macros, compiler settings and configure options. All 42 installed headers
-were byte-identical and both builds exported the same 1,256 symbols.
-The internal object header and native registration record use previously
-unused space. The bytecode stack entry has a struct tag for forward
-declarations. The internal primitive table grew. Code relying on
-private layouts or primitive offsets can break.
+Our [matching source builds](../tests/native-thread/evidence/2026-12-22-c6c8fefdf3/README.md#binary-interfaces)
+used the same version macros, compiler settings and configuration.
+The threaded build and a control with the backend disabled each
+retained all 1,256 stock exports and all 42 headers byte for byte.
+The debug information comparison reported changes in private types,
+the larger internal primitive table and an out-of-line implementation
+of `DATAPTR` in the threaded build. Code relying on private layouts
+or primitive offsets can break.
 
 ## How does it scale?
 
 The [homepage examples](../tests/native-thread/evidence/examples/README.md)
-run fixed inputs on a six-core i7-8700K. The table compares with `lapply()`
-in the `e94a278795` preview. Each entry uses 15 measurements after warmup,
-including submission and collection.
+run fixed inputs on a six-core i7-8700K. Each number divides the median
+time of `lapply()` in the packaged fork by the median time at the given
+width. We took 15 measurements after warmup, including submission and
+collection. At width one `mtlapply()` runs in the caller. A future runs
+on a worker even at width one.
 
-| Workload | 2 | 3 | 4 | 5 |
-| --- | ---: | ---: | ---: | ---: |
-| 3 million points, one map | 2.14× | 3.05× | 3.89× | 4.62× |
-| Same points, 60 futures | 1.86× | 2.64× | 3.22× | 3.69× |
-| 200 resamples of 272 values | 1.70× | 2.39× | 3.03× | 3.56× |
-| 200 resamples of 17,408 values | 2.10× | 3.06× | 4.04× | 4.95× |
-| 60 compiled loops | 1.94× | 2.83× | 3.71× | 4.57× |
-| 60 long calls then 1,140 short calls | 1.93× | 2.82× | 3.70× | 4.56× |
-| 40 maps of 200 increments | 0.96× | 1.08× | 1.18× | 1.12× |
+| Workload | 1 | 2 | 3 | 4 | 5 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 3 million points, one map | 0.93× | 2.05× | 2.94× | 3.73× | 4.46× |
+| Same points, 60 futures | 1.04× | 1.81× | 2.57× | 3.14× | 3.60× |
+| 200 resamples of 272 values | 0.96× | 1.83× | 2.59× | 3.24× | 3.87× |
+| 200 resamples of 17,408 values | 0.92× | 1.93× | 2.82× | 3.74× | 4.57× |
+| 60 compiled loops | 1.00× | 2.13× | 3.10× | 4.07× | 5.02× |
+| Same loops with a free variable | 1.00× | 2.67× | 3.93× | 5.18× | 6.38× |
+| 60 long calls then 1,140 short calls | 1.00× | 2.14× | 3.12× | 4.11× | 5.04× |
+| 40 maps of 200 increments | 1.00× | 1.14× | 1.31× | 1.44× | 1.38× |
 
-At width one the map runs in the caller. In 15 warm five-worker runs
-of the small bootstrap the workers handled all 11,805 operations on
-session data themselves. The session did no work on their behalf
-inside the loop. It still had to submit the jobs and collect the answers.
+**Which baseline matters?** The smaller bootstrap took 5.11 ms in
+the fork with `lapply()`, 3.77 ms with stock R and 1.32 ms with
+five workers. That makes the parallel result 3.87× as fast as the
+fork's serial result and 2.85× as fast as stock R. Five workers
+estimated π 4.26× as fast as stock R. Stock R won on the tiny maps,
+3.10 ms versus 3.43 ms with five workers. The separate single-worker
+control for the free variable took 177.17 ms on a worker and 245.01 ms
+in the session. That difference contributes to the 6.38× speedup.
+
+The [matched builds](../tests/native-thread/evidence/2026-12-22-c6c8fefdf3/README.md)
+used the same compiler settings. A longer map of 60 loops with
+131,072 additions each took 164 ms in stock R, 180 ms in the fork
+at width one and 37 ms with five workers. Before starting the pool,
+the fork's serial arithmetic, closure and allocation benchmarks took
+33–40% longer than stock. With four idle workers the five serial
+medians changed by −0.6% to +2.9% relative to the fork with no pool.
+
+**Where did the time go?** Across 15 warm five-worker runs of the
+small bootstrap, each map counted 11,805 operations on shared data
+and zero requests to the session. The [instruction profile](../tests/native-thread/evidence/examples/README.md#instruction-counts)
+counted 44.34 million instructions at width five and 41.37 million
+at width one, a 7.19% difference. Running the entire map on a single
+worker already accounted for a similar difference. The extra work
+includes locating shared bindings and keeping borrowed values alive.
+
 In a [timing build](../tests/native-thread/evidence/examples/README.md#where-the-time-goes),
-starting and finishing the map took 15.9% of the elapsed time for
-the small bootstrap and 0.6% for the larger one. Adding a cache write
-and a progress option update to each small draw sent 400 requests
-to the session. Without instrumentation, the map with writes took
-10.35 ms on five workers and 5.46 ms in the caller.
-
-The [shared lookup comparison](../tests/native-thread/evidence/examples/long-maps/shared-lookup.md)
-varies which interpreter resolves `list` first. In a run with one worker,
-including the caller, the instruction count fell from 184.36 million
-at `bd8c3c0f12` to 146.91 million at `1564cc5917`. We also traced a
-worker publishing a location and the session reading it, then reversed
-the order.
-
-An earlier [instruction profile](../tests/native-thread/evidence/examples/README.md#instruction-counts)
-compared `bd8c3c0f12` with `bfc25110c7`. On the small bootstrap the
-extra instructions across the process fell from 16.24% to 0.29% at
-two workers and from 18.67% to 1.25% at five.
-
-A [CPU control](../tests/native-thread/evidence/examples/README.md#why-isnt-speedup-linear)
+starting and finishing the map took 14.3% of the elapsed time for
+the small bootstrap and 0.6% for the larger one. A [CPU control](../tests/native-thread/evidence/examples/README.md#why-isnt-speedup-linear)
 ran five independent stock R processes on separate physical cores.
-Each took 7–12% longer than one process alone. The difference depends
-on the workload.
+Median time per process rose by 7.5–10.4% depending on the workload.
 
-The [matching builds](../tests/native-thread/evidence/2026-12-22-e94a278795/README.md)
-use longer loops and include serial overhead with and without an
-idle pool. A compiled loop of 60 calls with 131,072 additions each
-took 164 ms on stock R, 135 ms on the fork at width one and 29 ms
-with five workers. With four idle workers, serial medians ranged from
-0.5% lower to 1.2% higher than the fork before starting the pool.
+With a cache write and a progress option update on every small draw,
+the session handled 400 requests. In a [paired test](../tests/native-thread/evidence/examples/README.md#when-can-the-cache-wait)
+the live updates took 13.92 ms with five workers. Filling the cache
+once in the caller after the map took 1.44 ms including publication.
+Only the first version reports progress during the map.
 
 ## Runtime checks
 
-All 119 native-thread checks passed on the installed `e94a278795`
-package, including a check that the caller can poll during S3 dispatch
-without adding session requests. The same runtime passed all 119 checks
-in a minimal build and under AddressSanitizer with leak detection disabled.
-Fourteen targeted checks, including the bootstrap example, passed under
-ThreadSanitizer. Memcheck reported zero errors while a worker retained
-grouped values after the session removed their bindings and collected
-garbage.
+The [native thread runner](../tests/native-thread/README.md) passed
+all 123 checks against the extracted installer. These include 122 R
+scripts and the lifecycle suite. The clean threaded build also passed
+two optional checks with unchanged packages, for 125 checks in total.
+The runtime at `0964589760` is the same as in the installer. We built
+with and without the thread backend and verified the serial build
+rejects worker submission.
 
-In a [12-draw bootstrap](../tests/native-thread/evidence/examples/README.md#bootstrap-coordination-before-and-after)
-at four workers, the classed cache went from a median of 1,105 session
+* All 122 R scripts passed under ThreadSanitizer and under
+  AddressSanitizer. Leak and stack-use-after-return detection were
+  disabled for AddressSanitizer.
+* Memcheck reported zero errors in the
+  [host handoff](../tests/native-thread/legacy-native.R),
+  [concurrent C API](../tests/native-thread/concurrent-native.R) and
+  [shared dots](../tests/native-thread/native-dots.R) tests.
+* A separate stress test checked 17,920 shared replacements with
+  concurrent readers and collection on two, four and eight workers.
+  It used interpreted and compiled functions.
+* Upstream `make check-all` finished with all 29 base and recommended
+  package checks reporting `Status: OK`. The executable section of
+  `libR.so` matched the installed library byte for byte. The container
+  ran offline with local CRAN and Bioconductor indexes. Some optional
+  packages were unavailable for documentation cross-references.
+
+In the [12-draw bootstrap](../tests/native-thread/evidence/examples/README.md#bootstrap-coordination-before-and-after)
+at four workers, the classed cache went from a median of 1,113 session
 requests on `63aab4ed51` to 24 on this build. The elapsed time fell
-from 21.00 to 15.86 ms, including an explicit `gc()`. At every width
+from 20.88 to 16.44 ms, including an explicit `gc()`. At every width
 from two to five, both cache variants made 24 requests per run. Scoring
 alone made zero.
-
-The upstream `make check-all` run completed at `e94a278795` with all
-29 base and recommended package checks reporting `Status: OK`. The
-executable code in `libR.so` matched the installed package byte for
-byte. The container used local copies of the CRAN and Bioconductor
-indexes to check documentation links offline. A separate stress test
-completed 17,920 shared replacements with concurrent readers and GC.
 
 ### Earlier checks at `1564cc5917`
 
@@ -177,7 +210,7 @@ round trips for 2,822 functions from base, stats, utils and compiler,
 and exercised publication of a frame during a default argument and
 reuse of partially occupied pages after collection.
 
-## Native integrations
+## Earlier native integration checks
 
 The [integration drivers](../tests/native-thread/integration/README.md)
 exercised RStudio's session and Positron's Ark kernel. A loopback
@@ -199,9 +232,11 @@ The [build workflow](../tools/native-threads/README.md) produces a
 Debian package for Ubuntu and a Docker image containing the same
 package. Locally the x86-64 build passed the distribution checks with
 both `R` and `Rscript`. The saved image was loaded and tested again.
+All 1,960 files in the R tree matched the extracted installer.
 In a disposable Ubuntu installation, `rig add --without-pak` installed
-the package from a loopback URL and `rig rm` removed it. Stock R 4.6.2
-remained the default.
+the package from a loopback URL. During removal, dpkg warned that the
+`etc` directory still contained files. `rig rm` finished removing the
+fork's directory and stock R 4.6.2 remained the default.
 
 The workflow also targets ARM64. The instructions for Apple silicon
 and Windows x64 use Docker Desktop with Linux containers. The checks
