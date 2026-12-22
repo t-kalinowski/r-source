@@ -37,6 +37,15 @@ async function main() {
         const url = "http://127.0.0.1:" + server.address().port + "/r-source/";
         const release = "https://github.com/t-kalinowski/r-source/releases/download/native-threads-" + version;
         await page.goto(url);
+        const overlap = page.getByText("Did the workers run at the same time?", { exact: true });
+        assert.equal(await overlap.count(), 1);
+        await overlap.click();
+        const evidence = await overlap.locator("..").innerText();
+        assert.match(evidence, /16 expressions/);
+        assert.match(evidence, /36 of 48 runs with two workers/);
+        assert.match(evidence, /48 of 48 with five/);
+        assert.match(evidence, /70,896 answers/);
+        await overlap.click();
         const table = name => page.getByRole("table", { name, exact: true });
         const map = table("Estimate π with mtlapply");
         const futures = table("Estimate π with 60 futures");
@@ -333,9 +342,16 @@ async function main() {
         assert.equal(await link("Test method").getAttribute("href"), study + "README.md");
         assert.equal(await link("Results by package").getAttribute("href"), study + "results.csv");
         assert.equal(await link("Worker counts").getAttribute("href"), study + "workers.csv");
+        assert.equal(await link("CPU measurements").getAttribute("href"),
+            study + "README.md#did-the-workers-run-at-the-same-time");
         const packages = page.getByRole("combobox", { name: "Look up a package" });
         assert.equal(await packages.getByRole("option").count(), 200);
         const result = page.getByRole("region", { name: "Tested operation" });
+        const cpu = result.getByText("CPU overlap", { exact: true });
+        assert.equal(await packages.inputValue(), "vctrs");
+        assert.match(await cpu.locator("..").innerText(), /Inconclusive at two workers\. Observed in 3 of 3 runs at five\./);
+        await packages.selectOption("numDeriv");
+        assert.match(await cpu.locator("..").innerText(), /Observed in 3 of 3 runs at two workers and 3 of 3 at five\./);
         const both = /Matched at 2 and 5 workers/;
         for (const [name, call, worker, repeats] of [
             ["withr", /withr::with_options/, /no exclusive access/, /digits option/],
@@ -353,6 +369,7 @@ async function main() {
             assert.match(await result.getByText("Repeated", { exact: true }).locator("..").innerText(), repeats);
         }
         assert.equal(await packages.locator("option:checked").innerText(), "ggplot2 4.0.5");
+        assert.equal(await cpu.isVisible(), false);
         const examples = "https://github.com/t-kalinowski/r-source/blob/native-threads-" + version +
             "/tests/native-thread/integration/packages/README.md";
         assert.equal(await link("Native package examples").count(), 1);

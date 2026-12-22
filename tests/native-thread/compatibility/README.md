@@ -60,6 +60,39 @@ session heap. Which job first loads a dependency can change these
 counts. Releasing jobs together tests results under contention. It
 doesn't measure speedup.
 
+### Did the workers run at the same time?
+
+We repeated 16 expressions that had finished without promotion. Each
+ran in three fresh processes at two workers and three at five, using
+the same installer and stock-built packages. We checked 70,896 answers
+against the stock bytes. All matched.
+
+| Workers | Runs | CPU overlap without host calls | CPU overlap with host calls | Inconclusive |
+| ---: | ---: | ---: | ---: | ---: |
+| 2 | 48 | 24 | 12 | 12 |
+| 5 | 48 | 27 | 21 | 0 |
+
+The [CPU measurements](overlap.csv) use a separate timing DLL. It
+recorded Linux thread IDs, wall time and per-thread CPU time around
+each expression. We summed the workers' CPU times and subtracted the
+largest mean cost per answer in a matching no-op control. We counted
+overlap only when intervals overlapped and the adjusted CPU time
+exceeded the wall time from the first start to the last finish.
+
+This gives evidence that at least two workers ran simultaneously
+during part of a run. Individual unreviewed native calls still ran
+one at a time. The 12 inconclusive runs were short two-worker tests
+of magrittr, vctrs, stringi and bitops. This was a selected sample.
+It doesn't estimate how often an arbitrary package will run in parallel.
+
+For the table, use the `default` rows for ranked package names at
+widths two and five. Each row covers three runs. The columns
+`overlap` and `host_handoffs_overlap` count runs meeting the CPU
+criterion without and with host calls. The remaining rows are
+one-worker and bit64 controls. The adjusted CPU ratios measure
+concurrent CPU use. For speedups at fixed input size, see the
+[homepage examples](../evidence/examples/README.md).
+
 ### Native opt-in
 
 In a separate diagnostic, enabling `threads.native = "concurrent"` for
@@ -76,6 +109,11 @@ text, which still used one host call. Both policies matched 24,576
 of 24,576 answers across arithmetic, formatting, distinct inputs and the
 original expression at one, two and five workers. These are separate
 controls, outside the 2,218 answers above.
+
+In the separate CPU study the arithmetic-only case (`bit64_number`)
+with the three selected registrations met the overlap criterion in
+all six two- and five-worker runs. Measuring just the first call in
+each job was inconclusive with two workers. The later calls overlapped.
 
 See [shared state and C calls](../../../doc/native-thread-effects.md)
 and the [package examples](../integration/packages/README.md).

@@ -4,18 +4,28 @@ results <- read.csv("tests/native-thread/compatibility/results.csv",
                     colClasses = "character", na.strings = character())
 source("tests/native-thread/compatibility/probes.R")
 workers <- read.csv("tests/native-thread/compatibility/workers.csv")
+cpu <- read.csv("tests/native-thread/compatibility/overlap.csv")
+cpu <- subset(cpu, policy == "default" & width %in% c(2L, 5L) & package %in% results$package)
+cpu$observed <- cpu$overlap + cpu$host_handoffs_overlap
+two_cpu <- subset(cpu, width == 2L)
+five_cpu <- subset(cpu, width == 5L)
 single <- subset(workers, width == 1L)
 pair <- subset(workers, width == 2L)
 five <- subset(workers, width == 5L)
 tested <- pair$status == "match"
-stopifnot(length(version) == 1L, identical(results$package, names(probes)),
+stopifnot(length(version) == 1L, nrow(results) == 200L, all(results$stock == "ok"),
+          identical(results$package, names(probes)),
           all(results[c("serial", "postjoin", "preload", "active", "worker")] == "match"),
           identical(results$package, single$package),
           identical(results$package, pair$package),
           identical(results$package, five$package),
           all(single$status == "match"), identical(pair$status, five$status),
           all(pair$status[!tested] == "excluded"), all(nzchar(pair$reason[!tested])),
-          all(pair$matches[tested] == 2L), all(five$matches[tested] == 5L))
+          all(pair$matches[tested] == 2L), all(five$matches[tested] == 5L),
+          nrow(two_cpu) == 16L, !anyDuplicated(two_cpu$package),
+          identical(two_cpu$package, five_cpu$package),
+          all(cpu$matched_runs == 3L), all(cpu$different == 0L),
+          all(cpu$observed + cpu$inconclusive == cpu$matched_runs))
 
 escape <- function(x) {
     x <- gsub("&", "&amp;", x, fixed = TRUE)
@@ -31,15 +41,24 @@ path <- with(single, ifelse(promoted == 1L,
                    ifelse(host_calls == 1L, "", "s")))))
 repeated <- ifelse(tested, "Matched at 2 and 5 workers.",
                    paste("Skipped.", pair$reason))
+overlap <- setNames(character(nrow(results)), results$package)
+overlap[two_cpu$package] <- paste0(
+    ifelse(two_cpu$observed == 0L, "Inconclusive at two workers. Observed in ",
+           sprintf("Observed in %d of 3 runs at two workers and ", two_cpu$observed)),
+    sprintf("%d of 3%s at five.", five_cpu$observed,
+            ifelse(two_cpu$observed == 0L, " runs", "")))
 options <- with(results, sprintf(
-    '<option value="%s" data-call="%s" data-path="%s" data-repeat="%s">%s %s</option>',
-    package, escape(calls), escape(path), escape(repeated), package, version))
+    '<option value="%s" data-call="%s" data-path="%s" data-repeat="%s" data-cpu="%s">%s %s</option>',
+    package, escape(calls), escape(path), escape(repeated), overlap, package, version))
 page <- readLines("doc/native-threads-site/index.html")
 page <- gsub("@VERSION@", version, page, fixed = TRUE)
 page <- gsub("@REPEATED@", sum(tested), page, fixed = TRUE)
 page <- gsub("@NO_PAUSE@", sum(single$exclusive == 0L), page, fixed = TRUE)
 page <- gsub("@RESUMED@", sum(single$exclusive - single$promoted), page, fixed = TRUE)
 page <- gsub("@PROMOTED@", sum(single$promoted), page, fixed = TRUE)
+page <- gsub("@TWO_CPU@", sum(two_cpu$observed), page, fixed = TRUE)
+page <- gsub("@FIVE_CPU@", sum(five_cpu$observed), page, fixed = TRUE)
+page <- gsub("@CPU_ANSWERS@", format(sum(cpu$checked), big.mark = ","), page, fixed = TRUE)
 page[page == "@PACKAGES@"] <- paste(options[order(tolower(results$package))], collapse = "\n")
 
 # The examples compare with lapply in the same image.

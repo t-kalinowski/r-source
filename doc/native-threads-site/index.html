@@ -380,6 +380,7 @@ now      2    3    4    5</pre>
         <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/tests/native-thread/compatibility/README.md">Test method</a>
         <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/tests/native-thread/compatibility/results.csv">Results by package</a>
         <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/tests/native-thread/compatibility/workers.csv">Worker counts</a>
+        <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/tests/native-thread/compatibility/README.md#did-the-workers-run-at-the-same-time">CPU measurements</a>
       </div>
       <div class="lookup">
         <div class="row">
@@ -393,6 +394,7 @@ now      2    3    4    5</pre>
           <p><strong>Session</strong> Matched stock R in all four scenarios.</p>
           <p><strong>Worker</strong> <span id="in-worker"></span></p>
           <p><strong>Repeated</strong> <span id="repeated"></span></p>
+          <p id="cpu-result" hidden><strong>CPU overlap</strong> <span id="overlap"></span></p>
         </div>
         <p class="fine">Each result covers this expression with the test setup described in the report.</p>
       </div>
@@ -411,7 +413,12 @@ now      2    3    4    5</pre>
         </tbody>
       </table>
       <p>Of 200 individual worker calls, @NO_PAUSE@ needed no exclusive access. Another @RESUMED@ resumed after short calls on the session thread. The remaining @PROMOTED@ switched to the session heap and held exclusive access through completion.</p>
-      <p class="fine">Each match covers one operation. We omitted calls that could interfere with each other from the repeated tests. A match alone tells us nothing about speedup.</p>
+      <p class="fine">We left 26 operations out of the repeated tests because they could interfere with each other. For example, two calls could write to the same file.</p>
+      <details>
+        <summary>Did the workers run at the same time?</summary>
+        <p>We timed 16 expressions that could finish without holding exclusive access. We saw workers using CPU simultaneously in @TWO_CPU@ of 48 runs with two workers and @FIVE_CPU@ of 48 with five. All @CPU_ANSWERS@ answers matched stock R.</p>
+        <p>We compared the workers’ combined CPU time with elapsed time, allowing for the cost of the timers. Short calls were sometimes inconclusive. Even when the R code overlapped, individual native calls could still run one at a time on the session thread.</p>
+      </details>
       <details>
         <summary>Which calls need extra care?</summary>
         <p>Keep the default <code>threads.native = "auto"</code> for existing packages. Some DLLs use shared buffers or need the thread that loaded them. Allowing every registered routine to run concurrently produced incorrect results in an integer formatting test.</p>
