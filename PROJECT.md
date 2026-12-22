@@ -70,14 +70,18 @@ before executing R.
    estimate and grows as needed.
 4. The session adopts each part and fills the final list in input order.
    It restores names. A warning can return a partial list early so an
-   R handler can resume or unwind the map. Leaving the map cancels
-   only its own unfinished work.
+   R handler can resume or unwind the map. A runner that acquired
+   exclusive access yields at the end of its current input. The pool
+   claims remaining indices from the same cursor. Leaving the map
+   cancels only its own unfinished work.
 
 The session forces all supplied arguments in `...` once, in call order,
 before choosing the width. This includes unused arguments and empty
-maps. The worker resets its random stream between calls to `FUN`.
-The [RNG proposal](doc/native-thread-rng.md) describes how reproducible
-per-input streams could be allocated in a future version.
+maps. By default, the caller reserves six uniform draws for each
+nonempty map, future or continuation. Each input receives its own
+[random stream](doc/native-thread-rng.md), indexed by position. It
+uses the same stream at width one or after a different worker claims
+that index.
 
 ### A future
 
@@ -96,7 +100,8 @@ A worker can also use `wait()` inside an expression. A conditional branch
 that never reaches a wait creates no dependency. A worker can wait on
 a result being published or a job that started before it. Following a
 chain of waits must lead back to a producer that can finish. Waiting
-on a queued job could hold the very slot it needs. The
+on a queued job could hold the very slot it needs. An exclusive job
+cannot wait for a peer it has already parked. The
 [wait tests](tests/native-thread/live-wait.R) cover these cases.
 
 ## Lookup design
@@ -122,8 +127,10 @@ at that location. There is no need to predict the free variables.
   Installing new symbols, loading a function from a package database,
   shared writes and some native operations require the session. Other
   workers can keep evaluating local code unless the operation needs a
-  pause. Shared active bindings and unforced shared user promises remain
-  outside the supported subset.
+  pause. Workers can inspect shared active binding metadata without
+  triggering a getter. A read that needs the getter during concurrent
+  evaluation raises an error. Forcing an ordinary shared user promise
+  takes exclusive access and uses the promise's own environment.
 
 `thread_info()$requests` includes direct reads. Only the subset in
 `session_requests` had to go to the session. The [lookup tests](tests/native-thread/live-lookup.R)
@@ -164,8 +171,9 @@ no private node is visible to another worker, a single ownership bit
 of information is sufficient. The session clears the byte at publication.
 
 The [worker collector](src/main/memory.c) marks from the private stacks,
-interpreter state and active call. It stops at shared objects. A private
-collection can run on one worker without pausing the others. A young
+interpreter state, native preserves and active call. It stops at shared
+objects. A private collection can run on one worker without pausing
+the others. A young
 session collection can trace the job's shared roots while workers run.
 A joint collection parks workers and follows edges out of the live
 private heaps as well. The mark stack is sized when the heap grows so
@@ -213,13 +221,31 @@ ordinary returns, warnings and nonlocal exits.
 
 ## Native code and event loops
 
-Native code can write through a pointer and bypass copy-on-modify.
-The session pauses readers around unaudited native calls. Reviewed
-routines can opt into concurrent execution in the initialized DLL.
-The [registration contract](doc/native-threads.md#package-author-opt-in)
-lists supported API calls. The [package examples](tests/native-thread/integration/packages/README.md)
-exercise both a registration-only port and one that needed changes
-to how the native code reads input.
+The [native dispatcher](src/main/dotcode.c) resolves a name, address
+or registered handle with the ordinary loader. An initialized DLL is
+shared by all interpreters. Native code can write through a pointer,
+retain objects and reach storage outside R's control.
+
+| Operation in a worker | Where it runs |
+| --- | --- |
+| Reviewed routine or explicitly selected registration | On the calling worker using its private pages and protection stack |
+| Unreviewed native call under the default policy | On the thread that started R, using the calling job's interpreter and the session heap |
+| Operation that needs exclusive access without thread affinity, such as parsing | On the calling worker using the session heap |
+
+On the first exclusive request, the session parks the other workers
+and [transfers](src/main/memory.c) all reachable private objects to
+the session heap in place. A collection now visits both the suspended
+session and the active job. An ordinary DLL call can then run on the
+host thread with the worker's handlers and the host's C stack bounds.
+An unwind stops at the [stack boundary](src/main/threads.c) and
+continues on the originating thread. R never restarts the expression.
+Only the end of this invocation releases the other interpreters.
+
+For unmodified binaries, callers can select [individual
+registrations](doc/native-threads.md#existing-package-binaries). Package
+authors can also supply a [registration table](doc/native-threads.md#package-author-opt-in).
+R cannot make a DLL's static buffers or external libraries reentrant.
+A package-created thread has no R interpreter.
 
 When the caller blocks in `wait()`, `wait_any()` or `mtlapply()` inside
 a native callback, the suspended caller cannot use its pointers.
