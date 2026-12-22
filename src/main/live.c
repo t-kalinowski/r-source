@@ -101,7 +101,7 @@ static void *private_data(SEXP x)
 /* The partial link binds each entry to the worker copy. ScalarLogical
    only selects one of the session's immutable constants. */
 attribute_hidden const RLiveAPI R_live_api = {
-    .push = Rf_protect, .pop = Rf_unprotect, .allocate = Rf_allocVector,
+    .allocate = Rf_allocVector,
     .evaluate = Rf_eval, .references = REFCNT, .copy_no_ts = Rf_copyMostAttribNoTs,
     .get_var = R_getVar, .get_var_ex = R_getVarEx,
     .exists_in_frame = R_existsVarInFrame, .remove_var = R_removeVarFromFrame,
@@ -112,7 +112,6 @@ attribute_hidden const RLiveAPI R_live_api = {
     .utf8_string = Rf_translateCharUTF8, .one_line = Rf_deparse1line,
     .string_scalar = Rf_ScalarString, .string = Rf_mkString, .intern = R_live_intern,
     .as_logical = Rf_asLogical, .as_char = Rf_asChar,
-    .push_index = R_ProtectWithIndex, .replace_index = R_Reprotect,
     .as_real = Rf_asReal,
     .matrix = Rf_allocMatrix, .real_scalar = Rf_ScalarReal,
     .as_integer = Rf_asInteger, .as_bool = Rf_asBool,

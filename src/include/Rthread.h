@@ -3,7 +3,7 @@
 #define R_THREAD_INTERNAL_H
 
 struct RCNTXT;
-#ifdef R_LIVE_HEAP
+#ifdef R_NATIVE_THREADS
 # define R_THREAD_LOCAL _Thread_local
 #else
 # define R_THREAD_LOCAL

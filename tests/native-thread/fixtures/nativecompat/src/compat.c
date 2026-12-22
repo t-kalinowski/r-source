@@ -33,6 +33,9 @@ static SEXP native_apply(SEXP f, SEXP x) {
     UNPROTECT(1);
     return out;
 }
+static SEXP native_context(SEXP env) {
+    return Rf_ScalarLogical(R_GetCurrentEnv() == env);
+}
 static SEXP native_error(void) {
     Rf_error("native expected condition");
     return R_NilValue;
@@ -193,6 +196,7 @@ static SEXP native_worker(SEXP x) {
 
 /* Reentrant calls in the initialized session DLL. Stock R ignores this. */
 const R_CallMethodDef attribute_visible R_ThreadSharedMethods_v1[] = {
+    {"native_context", (DL_FUNC) &native_context, 1},
     {"native_apply", (DL_FUNC) &native_apply, 2},
     {"native_option", (DL_FUNC) &native_option, 1},
     {"native_read", (DL_FUNC) &native_read, 3},
@@ -212,6 +216,7 @@ const R_CallMethodDef attribute_visible R_ThreadSharedMethods_v1[] = {
     {NULL, NULL, 0}
 };
 static const R_CallMethodDef methods[] = {
+    {"native_context", (DL_FUNC) &native_context, 1},
     {"native_option", (DL_FUNC) &native_option, 1},
     {"native_read", (DL_FUNC) &native_read, 3},
     {"native_bind", (DL_FUNC) &native_bind, 4},

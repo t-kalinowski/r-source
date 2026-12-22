@@ -1,6 +1,12 @@
 options(threads = 3L, warn = 2)
 library(nativecompat)
 # The DLL was built by stock R and initialized once by the session.
+current <- getDLLRegisteredRoutines("nativecompat")$.Call$native_context
+in_frame <- function(i) .Call(current, environment())
+for (fn in list(in_frame, compiler::cmpfun(in_frame))) {
+    stopifnot(fn(1L), wait(background(fn, 1L)),
+              identical(mtlapply(1:12, fn), rep(list(TRUE), 12L)))
+}
 stopifnot(identical(native_apply(identity, 3L), 3L),
           identical(native_trycatch(identity, 7L), 7L),
           identical(native_trycatch(function(x) stop("x"), 7L), "caught"),

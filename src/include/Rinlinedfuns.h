@@ -538,17 +538,14 @@ LibExtern int R_PPStackSize;
 LibExtern int R_PPStackTop;
 LibExtern SEXP* R_PPStack;
 
-#ifdef R_LIVE_HEAP
-# define R_PPStackSize (R_live->stack_size)
-# define R_PPStackTop (R_live->stack_top)
-# define R_PPStack (R_live->stack)
+#if defined(R_LIVE_HEAP) || defined(R_LIVE_OWNER)
+# define R_PPStackSize R_EXEC_STATE(R_PPStackSize, stack_size)
+# define R_PPStackTop R_EXEC_STATE(R_PPStackTop, stack_top)
+# define R_PPStack R_EXEC_STATE(R_PPStack, stack)
 #endif
 
 INLINE_FUN SEXP protect(SEXP s)
 {
-#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
-    if (R_live) return R_live_api.push(s);
-#endif
     R_CHECK_THREAD;
     if (R_PPStackTop < R_PPStackSize)
 	R_PPStack[R_PPStackTop++] = s;
@@ -558,9 +555,6 @@ INLINE_FUN SEXP protect(SEXP s)
 
 INLINE_FUN void unprotect(int l)
 {
-#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
-    if (R_live) { R_live_api.pop(l); return; }
-#endif
     R_CHECK_THREAD;
 #ifdef PROTECT_PARANOID
     if (R_PPStackTop >=  l)
@@ -573,24 +567,18 @@ INLINE_FUN void unprotect(int l)
 
 INLINE_FUN void R_ProtectWithIndex(SEXP s, PROTECT_INDEX *pi)
 {
-#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
-    if (R_live) { R_live_api.push_index(s, pi); return; }
-#endif
     protect(s);
     *pi = R_PPStackTop - 1;
 }
 
 INLINE_FUN void R_Reprotect(SEXP s, PROTECT_INDEX i)
 {
-#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
-    if (R_live) { R_live_api.replace_index(s, i); return; }
-#endif
     R_CHECK_THREAD;
     if (i >= R_PPStackTop || i < 0)
 	R_signal_reprotect_error(i);
     R_PPStack[i] = s;
 }
-#ifdef R_LIVE_HEAP
+#if defined(R_LIVE_HEAP) || defined(R_LIVE_OWNER)
 # undef R_PPStackSize
 # undef R_PPStackTop
 # undef R_PPStack

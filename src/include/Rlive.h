@@ -41,7 +41,6 @@ typedef struct {
    when a registered extension calls back into libR. Ordinary evaluator
    calls to inline functions remain local to their own build. */
 typedef struct {
-    SEXP (*push)(SEXP);
     SEXP (*evaluate)(SEXP, SEXP);
     SEXP (*get_var)(SEXP, SEXP, Rboolean);
     SEXP (*get_var_ex)(SEXP, SEXP, Rboolean, SEXP);
@@ -50,9 +49,6 @@ typedef struct {
     void (*set_var)(SEXP, SEXP, SEXP);
     void (*remove_var)(SEXP, SEXP);
     int (*references)(SEXP);
-    void (*pop)(int);
-    void (*push_index)(SEXP, PROTECT_INDEX *);
-    void (*replace_index)(SEXP, PROTECT_INDEX);
     SEXP (*allocate)(SEXPTYPE, R_xlen_t);
     char *(*scratch)(size_t, int);
     void *(*scratch_top)(void);
@@ -124,6 +120,11 @@ extern attribute_hidden const RLiveAPI R_live_api;
 attribute_hidden void R_live_fail(const char *, ...) __attribute__((noreturn));
 extern attribute_hidden _Thread_local RLiveInterpreter *R_live
     __attribute__((tls_model("initial-exec")));
+
+/* Select the calling interpreter's storage, including for compiled
+   extensions entering through the standard libR symbols. Taking the
+   address keeps these lvalues and preserves the session's data ABI. */
+#define R_EXEC_STATE(name, field) (*(R_live ? &R_live->field : &name))
 
 /* A worker can reach only its own private objects and session objects.
    Publication clears this byte before any other worker can see the value.
