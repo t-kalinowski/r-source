@@ -1,0 +1,65 @@
+--- a/src/include/Defn.h
++++ b/src/include/Defn.h
+@@ -307,4 +307,11 @@
+ # endif
+ # ifdef R_NATIVE_THREADS
++extern int rc_record;
++extern unsigned long rc_counts[2][4];
++# define RECORD(i) do { \
++    if (__atomic_load_n(&rc_record, __ATOMIC_RELAXED)) \
++        __atomic_fetch_add(&rc_counts[R_running_worker()][i], 1UL, __ATOMIC_RELAXED); \
++} while (0)
++
+ /* Object publication is synchronized separately. A foreign interpreter
+    can only set MAX. An owner racing that store must never write back a
+@@ -318,4 +325,5 @@
+     if (n != REFCNTMAX && R_borrowed(x)) {
+         __atomic_store_n(&REFCNT_FIELD(x), REFCNTMAX, __ATOMIC_RELAXED);
++        RECORD(0);
+         return REFCNTMAX;
+     }
+@@ -326,6 +334,10 @@
+ static R_HOT_INLINE void R_saturate_refcnt(SEXP x)
+ {
+-    if (__atomic_load_n(&REFCNT_FIELD(x), __ATOMIC_RELAXED) != REFCNTMAX)
++    if (__atomic_load_n(&REFCNT_FIELD(x), __ATOMIC_RELAXED) != REFCNTMAX) {
+         __atomic_store_n(&REFCNT_FIELD(x), REFCNTMAX, __ATOMIC_RELAXED);
++#  ifdef R_LIVE_RUNTIME
++        if (R_borrowed(x)) RECORD(0);
++#  endif
++    }
+ }
+
+@@ -334,7 +346,9 @@
+     unsigned short n = R_refcnt(x);
+     while (n != REFCNTMAX && (delta > 0 || n)) {
++        RECORD(delta > 0 ? 1 : 2);
+         if (__atomic_compare_exchange_n(&REFCNT_FIELD(x), &n, n + delta, true,
+                                         __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+             return;
++        RECORD(3);
+     }
+ }
+--- a/src/main/threads.c
++++ b/src/main/threads.c
+@@ -2078,2 +2078,5 @@
+ UNAVAILABLE(do_thread_events)
+ #endif
++
++attribute_visible int rc_record;
++attribute_visible unsigned long rc_counts[2][4];
+--- a/src/main/memory.c
++++ b/src/main/memory.c
+@@ -1523,3 +1523,11 @@
+ {
+-    if (x && R_LIVE_FOREIGN(x)) INCREMENT_REFCNT(x);
++    static unsigned long misses[32];
++    if (x && R_LIVE_FOREIGN(x)) {
++        if (REFCNT(x) != REFCNTMAX) {
++            if (misses[TYPEOF(x)]++ < 4)
++                fprintf(stderr, "live edge type=%d rc=%u\n", TYPEOF(x), REFCNT(x));
++            RECORD(0);
++        }
++        INCREMENT_REFCNT(x);
++    }
+ }
