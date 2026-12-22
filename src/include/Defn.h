@@ -357,16 +357,19 @@ typedef union { VECTOR_SEXPREC s; double align; } SEXPREC_ALIGN;
 
 #define ASSIGNMENT_PENDING_MASK (1 << 11)
 #define ASSIGNMENT_PENDING(x) ((x)->sxpinfo.gp & ASSIGNMENT_PENDING_MASK)
-#define SET_ASSIGNMENT_PENDING(x, v) do {			\
+#define SET_ASSIGNMENT_BIT(x, v) do {				\
 	if (v) (((x)->sxpinfo.gp) |= ASSIGNMENT_PENDING_MASK);	\
 	else (((x)->sxpinfo.gp) &= ~ASSIGNMENT_PENDING_MASK);	\
     } while (0)
+/* The binding's pending bit shares storage with the active and locked
+   flags read during lookup. Only its writer needs to close the table. */
+#define SET_ASSIGNMENT_PENDING(x, v) R_TABLE_UPDATE(SET_ASSIGNMENT_BIT(x, v))
 
 /* The same bit can be used to mark calls used in complex assignments
    to allow replacement functions to determine when they are being
    called in an assignment context and can modify an object with one
    reference */
-#define MARK_ASSIGNMENT_CALL(call) SET_ASSIGNMENT_PENDING(call, TRUE)
+#define MARK_ASSIGNMENT_CALL(call) SET_ASSIGNMENT_BIT(call, TRUE)
 #define IS_ASSIGNMENT_CALL(call) ASSIGNMENT_PENDING(call)
 
 #ifdef SWITCH_TO_REFCNT

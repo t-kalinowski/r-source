@@ -72,4 +72,27 @@ for (fn in list(race, compiler::cmpfun(race))) {
     stopifnot(box$current$k %in% keys, identical(box$current$value, rep(box$current$k, 64L)),
               identical(unname(unlist(mget(paste0("item", keys), box))), keys))
 }
+# The pending-assignment bit on the binding of 'gate' shares a word with
+# the active-binding bit. Read that binding throughout each replacement.
+for (compiled in c(FALSE, TRUE)) {
+    gate <- new.env(parent = emptyenv())
+    gate$step <- 0L
+    gate$seen <- 0L
+    advance <- quote({
+        for (step in 1:100) {
+            gate$step <- step
+            while (gate$seen != step) thread_poll()
+        }
+    })
+    if (compiled) advance <- compiler::compile(advance)
+    job <- background({
+        for (i in 1:100) {
+            while (gate$step != i) {}
+            gate$seen <- i
+        }
+        gate$step
+    })
+    eval(advance, globalenv())
+    stopifnot(identical(wait(job), 100L))
+}
 cat("Concurrent readers, publishers, rebinding and hash growth passed\n")
