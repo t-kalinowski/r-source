@@ -1,0 +1,10 @@
+workload,build,samples,runs,median_s,total_s
+arithmetic_loop,stock,26566,13,0.314,4.109
+arithmetic_loop,preview,35801,13,0.424,5.536
+arithmetic_loop,headers,26998,13,0.316,4.175
+closures,stock,22493,13,0.267,3.481
+closures,preview,30728,13,0.356,4.756
+closures,headers,24846,13,0.294,3.843
+allocations,stock,18862,13,0.213,2.916
+allocations,preview,24313,13,0.289,3.76
+allocations,headers,19092,13,0.227,2.952

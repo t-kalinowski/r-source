@@ -64,6 +64,14 @@ million instructions and the dynamic thread-local resolver fell from
 than the preview and 9.2% more than stock. Elapsed time depends on
 how the processor executes those instructions.
 
+We also repeated the [native sampling experiment](../2026-12-22-c6c8fefdf3/serial-profile/README.md#native-sampling).
+Multiplying each [sample share](samples.csv) by the
+[mean sampled duration](sampling.csv) puts the arithmetic loop's time
+in the bytecode evaluator at about 103 ms in stock R, 137 ms in the
+preview and 104 ms now. Building argument cells in `CONS_NR` took about
+23, 43 and 24 ms respectively. These are estimates from 13 calls per
+build. Use the unsampled times above for comparisons.
+
 ## What remains
 
 In the closure test, `Rf_eval` still ran 48 million more instructions
@@ -117,6 +125,35 @@ requests to the session. The free-variable loop takes a different
 lookup path on a worker. The 6.75× comparison with stock includes
 that difference. The 1 ms timer limits comparisons of tiny maps.
 
+## Website examples on matched builds
+
+We reran [the examples](../../../../doc/native-threads-site/compare.R)
+against stock R, the preview and the optimized fork with the same
+compiler and BLAS settings. The homepage describes the packaged preview.
+Here each time is the median of [15 warmed calls](examples.csv) in
+milliseconds. The first three columns use `lapply()`. The numbered
+columns use the optimized fork. The last column divides stock time
+by the five-worker time before rounding.
+
+| Workload | Stock | Preview | Now | 1 | 2 | 3 | 4 | 5 | Stock / 5 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| π, one map | 136.16 | 148.32 | 146.57 | 151.06 | 69.45 | 48.54 | 37.76 | 31.32 | 4.35× |
+| π, 60 futures | 136.16 | 148.32 | 146.57 | 137.40 | 78.84 | 56.11 | 44.48 | 39.94 | 3.41× |
+| Bootstrap | 3.86 | 5.08 | 4.31 | 4.58 | 2.93 | 2.07 | 1.60 | 1.36 | 2.84× |
+| Compiled loops | 65.84 | 72.07 | 62.98 | 63.14 | 35.20 | 23.98 | 18.24 | 14.85 | 4.43× |
+| Lexical lookup | 245.53 | 234.81 | 231.21 | 231.39 | 87.32 | 59.50 | 45.19 | 36.53 | 6.72× |
+| Uneven work | 68.87 | 75.94 | 66.25 | 66.58 | 36.90 | 25.26 | 19.17 | 15.57 | 4.42× |
+| Tiny maps | 3.09 | 4.32 | 3.63 | 3.66 | 3.98 | 3.46 | 3.25 | 3.37 | 0.92× |
+
+The serial bootstrap took 15.2% less time than the preview. Its
+five-worker median went the other way, from 1.311 to 1.357 ms
+(+3.5%). The [instruction profile](boot.csv) for the same 200 draws
+fell from 44.34 to 41.94 million at width five. Width one fell from
+41.37 to 39.29 million. The gap between the two widths was 6.76%.
+Submitting the full map to a single worker already cost 6.53% extra.
+The [function counts](boot-functions.csv) include shared lookups and
+keeping borrowed objects alive.
+
 ## Reproduce
 
 Use the [matched build settings](../2026-12-22-c6c8fefdf3/README.md#reproduce)
@@ -131,9 +168,20 @@ taskset -c 0-5 python3 run-serial-comparison.py \
     "$stock/bin/Rscript" "$fork/bin/Rscript" --idle-workers 4 --output serial
 taskset -c 0-5 python3 run-shared.py \
     "$stock/bin/Rscript" "$fork/bin/Rscript" parallel
+taskset -c 0-5 "$stock/bin/Rscript" --vanilla \
+    ../../doc/native-threads-site/compare.R --stock stock.csv
+taskset -c 0-5 "$fork/bin/Rscript" --vanilla \
+    ../../doc/native-threads-site/compare.R fork.csv
 ```
 
 The [raw CSVs](serial/) retain the timing rows from each log before
 the session information. For instruction counts follow the
 [Callgrind instructions](../2026-12-22-c6c8fefdf3/serial-profile/README.md#repeat-the-instruction-profile)
 for each revision using the same `baseline.R`.
+For the website examples we ran three batches, rotating the last
+build to the front after each batch. The starting order was stock,
+preview and optimized. In the combined CSV, `before` is the preview,
+`after` is the optimized build and width zero is `lapply()`. The
+bootstrap profile uses [the same procedure](../2026-12-22-8df4218898/README.md#repeat-the-measurements)
+as the preceding run, including the idle thread in the single-worker
+control.
