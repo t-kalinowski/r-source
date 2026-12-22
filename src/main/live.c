@@ -64,6 +64,7 @@ static const CCODE concurrent[] = {
     do_vapply, do_rapply, do_eapply, do_env2list, do_ls, do_asvector, do_substitute,
     do_expression, do_eval,
     do_delayed, do_lockEnv, do_envIsLocked, do_lockBnd, do_bndIsLocked,
+    do_delayedBindingExpr, do_delayedBindingEnv, do_forcedBindingExpr,
     do_mkActiveBnd, do_bndIsActive, do_bindingType, do_activeBndFun, do_getOption,
     do_dim, do_dimgets, do_dimnames, do_dimnamesgets, do_attr, do_attrgets,
     do_class, do_classgets, R_do_set_class, do_namesgets,

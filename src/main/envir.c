@@ -928,14 +928,6 @@ static R_BindingType_t binding_type(SEXP cell, SEXP *promise)
     return R_BindingTypeDelayed;
 }
 
-attribute_hidden
-R_BindingType_t R_GetVarLocType(R_varloc_t vl)
-{
-    SEXP p = NULL;
-    R_BindingType_t kind = binding_type(vl.cell, &p);
-    return p && PROMISE_IS_EVALUATED(p) ? R_BindingTypeForced : kind;
-}
-
 static void check_binding(SEXP env, SEXP sym)
 {
     if (TYPEOF(sym) != SYMSXP)
@@ -944,22 +936,53 @@ static void check_binding(SEXP env, SEXP sym)
         error(_("not an environment"));
 }
 
-static R_varloc_t R_findVarLocInFrameCheck(SEXP env, SEXP sym)
+static SEXP lookup_frame_location(SEXP, SEXP, Rboolean *);
+
+typedef enum { BIND_TYPE, BIND_EXPR, BIND_ENV, BIND_FUN } BindingField;
+
+/* Keep the location inside the read. Return only the requested object,
+   never a mutable cell. Inspect the promise's state and environment in
+   the same read, as forcing it clears the environment. */
+static SEXP binding_field(SEXP env, SEXP sym, BindingField field,
+                          R_BindingType_t *type)
 {
-    check_binding(env, sym);
-    return R_findVarLocInFrame(env, sym);
+    SEXP cell = lookup_frame_location(env, sym, NULL), p = NULL;
+    *type = binding_type(cell, &p);
+    if (field == BIND_FUN && *type == R_BindingTypeActive)
+        return TYPEOF(cell) == SYMSXP ? SYMVALUE(cell) : CAR(cell);
+    if (!p) return R_NilValue;
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(p) && !R_live_watch_promise(R_live->job, p)) return NULL;
+#endif
+    if (PROMISE_IS_EVALUATED(p)) *type = R_BindingTypeForced;
+    SEXP value = field == BIND_ENV ? PRENV(p) :
+        field == BIND_EXPR ? R_PromiseExpr(p) : R_NilValue;
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(p)) R_live_leave_promise(R_live->job);
+#endif
+    return value;
 }
 
-R_BindingType_t R_GetBindingType(SEXP sym, SEXP env)
+static SEXP binding_info(SEXP sym, SEXP env, BindingField field,
+                         R_BindingType_t *type)
 {
     check_binding(env, sym);
 #ifdef R_LIVE_RUNTIME
     if (R_borrowed(env)) {
-        R_live_lookup(env, sym, LIVE_BINDING_TYPE);
-        return (R_BindingType_t) R_live->job->length;
+        R_live->job->length = field;
+        SEXP value = R_live_lookup(env, sym, LIVE_BINDING_INFO);
+        *type = R_live->job->binding_type;
+        return value;
     }
 #endif
-    return R_GetVarLocType(R_findVarLocInFrame(env, sym));
+    return binding_field(env, sym, field, type);
+}
+
+R_BindingType_t R_GetBindingType(SEXP sym, SEXP env)
+{
+    R_BindingType_t type;
+    binding_info(sym, env, BIND_TYPE, &type);
+    return type;
 }
 
 #ifdef R_LIVE_RUNTIME
@@ -972,7 +995,10 @@ static Rboolean mget_needs_eval(SEXP value)
 static SEXP internChar(const char *, int, cetype_t, bool);
 
 #ifdef R_LIVE_RUNTIME
-static SEXP lookup_frame_location(SEXP, SEXP, Rboolean *);
+static SEXP live_binding_info(RLiveJob *job)
+{
+    return binding_field(job->env, job->symbol, job->length, &job->binding_type);
+}
 
 static SEXP live_binding(RLiveJob *job, SEXP env, SEXP symbol)
 {
@@ -1321,18 +1347,11 @@ attribute_hidden int R_live_try_read(RLiveJob *job, RLiveJob **unmarked)
     case LIVE_ENV_LOCKED:
         value = FRAME_IS_LOCKED(env) ? R_TrueValue : R_FalseValue;
         break;
-    case LIVE_BINDING_TYPE: {
+    case LIVE_BINDING_INFO:
         if (database_frame(env)) return 0;
-        SEXP cell = lookup_frame_location(env, job->symbol, NULL), p = NULL;
-        job->length = binding_type(cell, &p);
-        if (p) {
-            if (!R_live_watch_promise(job, p)) return 0;
-            if (PROMISE_IS_EVALUATED(p)) job->length = R_BindingTypeForced;
-            R_live_leave_promise(job);
-        }
-        value = R_NilValue;
+        value = live_binding_info(job);
+        if (!value) return 0;
         break;
-    }
     case LIVE_BINDING_ACTIVE: case LIVE_BINDING_LOCKED: case LIVE_EXISTS:
         if (database_frame(env)) return 0;
         value = binding_flag(env, job->symbol, job->mode);
@@ -1571,13 +1590,12 @@ attribute_hidden void R_live_resolve(void *data)
     }
     else if (job->mode == LIVE_ENV_LOCKED)
         value = R_EnvironmentIsLocked(job->env) ? R_TrueValue : R_FalseValue;
-    else if (job->mode == LIVE_BINDING_TYPE) {
+    else if (job->mode == LIVE_BINDING_INFO) {
         if (IS_USER_DATABASE(job->env)) {
             job->failure = "cannot access user database binding";
             return;
         }
-        job->length = R_GetBindingType(symbol, job->env);
-        value = R_NilValue;
+        value = live_binding_info(job);
     }
     else if (job->mode == LIVE_EXISTS || job->mode == LIVE_BINDING_LOCKED ||
              job->mode == LIVE_BINDING_ACTIVE) {
@@ -4758,76 +4776,29 @@ attribute_hidden Rboolean R_HasFancyBindings(SEXP rho)
     }
 }
 
-/* Like BINDING_VALUE but handles symbol cells (base namespace) via
-   SYMVALUE instead of CAR. Also signals an error for active bindings. */
-static R_INLINE SEXP BINDING_OR_SYMBOL_VALUE(SEXP cell)
-{
-    if (IS_ACTIVE_BINDING(cell))
-	error("BINDING_OR_SYMBOL_VALUE called on active binding");
-
-    if (TYPEOF(cell) == SYMSXP)
-	return SYMVALUE(cell);
-
-    if (BNDCELL_TAG(cell)) {
-	R_expand_binding_value(cell);
-	return CAR0(cell);
-    }
-
-    return CAR(cell);
-}
-
-// get the expression for a delayed or forced binding
-static SEXP R_GetVarLocExpression(R_varloc_t loc)
-{
-    SEXP cell = loc.cell;
-    if (cell == NULL || cell == R_UnboundValue)
-	error(_("unbound variable"));
-
-    SEXP value = BINDING_OR_SYMBOL_VALUE(cell);
-    if (TYPEOF(value) != PROMSXP)
-	error(_("not a delayed or forced binding"));
-
-    Rboolean forced;
-    SEXP inner = promiseUnwrap(value, &forced);
-
-    /* This has special handling for bytecode, unlike `PREXPR()` */
-    return R_PromiseExpr(inner);
-
-}
-
 SEXP R_DelayedBindingExpression(SEXP sym, SEXP env)
 {
-    R_varloc_t loc = R_findVarLocInFrameCheck(env, sym);
-    if (R_GetVarLocType(loc) != R_BindingTypeDelayed)
-	error(_("not a delayed binding"));	
-    return R_GetVarLocExpression(loc);
+    R_BindingType_t type;
+    SEXP expr = binding_info(sym, env, BIND_EXPR, &type);
+    if (type != R_BindingTypeDelayed) error(_("not a delayed binding"));
+    return expr;
 }
 
 SEXP R_ForcedBindingExpression(SEXP sym, SEXP env)
 {
-    R_varloc_t loc = R_findVarLocInFrameCheck(env, sym);
-    if (R_GetVarLocType(loc) != R_BindingTypeForced)
-	error(_("not a forced binding"));	
-    return R_GetVarLocExpression(loc);
+    R_BindingType_t type;
+    SEXP expr = binding_info(sym, env, BIND_EXPR, &type);
+    if (type != R_BindingTypeForced) error(_("not a forced binding"));
+    return expr;
 }
 
-// get the environment for a delayed binding
-SEXP R_DelayedBindingEnvironment(SEXP sym, SEXP env) {
-    R_varloc_t loc = R_findVarLocInFrameCheck(env, sym);
-    SEXP cell = loc.cell;
-    if (cell == NULL || cell == R_UnboundValue)
-	error(_("unbound variable"));
-
-    SEXP value = BINDING_OR_SYMBOL_VALUE(cell);
-    if (TYPEOF(value) != PROMSXP)
-	error(_("not a delayed binding"));
-
-    Rboolean forced;
-    SEXP inner = promiseUnwrap(value, &forced);
-    if (forced)
-	error(_("not a delayed binding"));
-
-    return PRENV(inner);
+SEXP R_DelayedBindingEnvironment(SEXP sym, SEXP env)
+{
+    R_BindingType_t type;
+    SEXP where = binding_info(sym, env, BIND_ENV, &type);
+    if (type == R_BindingTypeUnbound) error(_("unbound variable"));
+    if (type != R_BindingTypeDelayed) error(_("not a delayed binding"));
+    return where;
 }
 
 SEXP R_ActiveBindingFunction(SEXP sym, SEXP env)
@@ -4839,27 +4810,13 @@ SEXP R_ActiveBindingFunction(SEXP sym, SEXP env)
     if (TYPEOF(env) != ENVSXP &&
 	TYPEOF((env = simple_as_environment(env))) != ENVSXP)
 	error(_("not an environment"));
-#ifdef R_LIVE_RUNTIME
-    if (R_borrowed(env)) R_live_fail("cannot read active binding");
-#endif
-    if (env == R_BaseEnv || env == R_BaseNamespace) {
-	SEXP val = SYMVALUE(sym);
-	if (val == R_UnboundValue)
-	    error(_("no binding for \"%s\""), EncodeChar(PRINTNAME(sym)));
-	if (! IS_ACTIVE_BINDING(sym))
-	    error(_("no active binding for \"%s\""),
-		  EncodeChar(PRINTNAME(sym)));
-	return val;
-    }
-    else {
-	SEXP binding = findVarLocInFrame(env, sym, NULL);
-	if (binding == R_NilValue)
-	    error(_("no binding for \"%s\""), EncodeChar(PRINTNAME(sym)));
-	if (! IS_ACTIVE_BINDING(binding))
-	    error(_("no active binding for \"%s\""),
-		  EncodeChar(PRINTNAME(sym)));
-	return CAR(binding);
-    }
+    R_BindingType_t type;
+    SEXP fun = binding_info(sym, env, BIND_FUN, &type);
+    if (type == R_BindingTypeUnbound)
+        error(_("no binding for \"%s\""), EncodeChar(PRINTNAME(sym)));
+    if (type != R_BindingTypeActive)
+        error(_("no active binding for \"%s\""), EncodeChar(PRINTNAME(sym)));
+    return fun;
 }
 
 attribute_hidden SEXP do_lockBnd(SEXP call, SEXP op, SEXP args, SEXP rho)

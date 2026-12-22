@@ -249,6 +249,16 @@ static SEXP native_binding_type(SEXP sym, SEXP env) {
     return Rf_ScalarInteger(R_GetBindingType(sym, env));
 }
 
+static SEXP native_binding_field(SEXP sym, SEXP env, SEXP field) {
+    switch (Rf_asInteger(field)) {
+    case 1: return R_DelayedBindingExpression(sym, env);
+    case 2: return R_DelayedBindingEnvironment(sym, env);
+    case 3: return R_ForcedBindingExpression(sym, env);
+    case 4: return R_ActiveBindingFunction(sym, env);
+    default: Rf_error("invalid field");
+    }
+}
+
 static SEXP native_set_call(SEXP token, SEXP x) {
     SEXP call = R_ExternalPtrProtected(token);
     SETCADR(call, Rf_duplicate(x));
@@ -442,6 +452,7 @@ static const R_CallMethodDef methods[] = {
     {"native_parse", (DL_FUNC) &native_parse, 1},
     {"native_take", (DL_FUNC) &native_take, 1},
     {"native_binding_type", (DL_FUNC) &native_binding_type, 2},
+    {"native_binding_field", (DL_FUNC) &native_binding_field, 3},
     {"native_roundtrip", (DL_FUNC) &native_roundtrip, 3},
     {"native_custom_vector", (DL_FUNC) &native_custom_vector, 2},
     {"native_custom_connection", (DL_FUNC) &native_custom_connection, 0},

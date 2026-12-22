@@ -174,6 +174,32 @@ for (hash in c(TRUE, FALSE)) {
               thread_info()$session_requests == requests)
 }
 
+# Metadata is a read. It must not execute the getter or force the promise,
+# and a later call must see a replacement in the same environment.
+field <- reg$.Call$native_binding_field
+metadata <- function(env) {
+    list(.Call(field, quote(later), env, 1L), .Call(field, quote(later), env, 2L),
+         .Call(field, quote(now), env, 3L), .Call(field, quote(get), env, 4L),
+         activeBindingFunction("get", env))
+}
+for (hash in c(TRUE, FALSE)) {
+    scope <- new.env()
+    frame <- new.env(hash = hash, parent = emptyenv())
+    delayedAssign("later", stop("forced"), scope, frame)
+    delayedAssign("now", 21L * 2L, scope, frame)
+    stopifnot(identical(frame$now, 42L))
+    makeActiveBinding("get", function() stop("getter"), frame)
+    for (fn in list(metadata, compiler::cmpfun(metadata))) {
+        expected <- fn(frame)
+        job <- background(fn, frame)
+        stopifnot(identical(wait(job), expected), thread_info(job)[["exclusive"]] == 0)
+        before <- thread_info()$session_requests
+        stopifnot(identical(mtlapply(list(frame, frame), fn), list(expected, expected)),
+                  thread_info()$session_requests == before)
+        delayedAssign("later", stop("replacement"), frame, frame)
+    }
+}
+
 # Admit selected registrations from an unmodified DLL. A fresh query
 # returns different R handles for the same routines.
 selected <- getDLLRegisteredRoutines("threadpolicy")

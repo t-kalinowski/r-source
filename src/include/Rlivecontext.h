@@ -58,7 +58,7 @@ typedef enum {
     LIVE_FRAME_SIZE, LIVE_FRAME_NAMES, LIVE_FRAME_VALUES, LIVE_MGET,
     LIVE_S4, LIVE_EXISTS,
     LIVE_SUBSTITUTE, LIVE_ENV_LOCKED, LIVE_BINDING_LOCKED, LIVE_BINDING_ACTIVE,
-    LIVE_BINDING_TYPE,
+    LIVE_BINDING_INFO,
     LIVE_OPTION, LIVE_ATTRIBUTE_CELLS, LIVE_SAME_POINTER, LIVE_COLLATION,
     LIVE_COMPARE_LANGUAGE, LIVE_DEPARSE_OP, LIVE_CHECK_COLON, LIVE_LAPACK,
     LIVE_DEFINE, LIVE_SET,
@@ -162,6 +162,7 @@ struct RLiveJob {
        of the value while the worker is parked. */
     RLiveLookup mode;
     SEXP env, symbol, value; /* for LIVE_SAME_POINTER both keys are handles */
+    R_BindingType_t binding_type;
     const char *text;
     int length;
     cetype_t encoding;
