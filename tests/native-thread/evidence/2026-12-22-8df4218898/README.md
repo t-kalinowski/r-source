@@ -73,6 +73,29 @@ work and group small functions into `other`. Compiler choices move costs
 between rows. For example, the local frame search now appears in
 `R_findVar` and `Rf_findFun3`. Use whole-call totals to compare builds.
 
+## Effect on a parallel bootstrap
+
+The [same 200 resamples](../examples/README.md#instruction-counts)
+also took fewer instructions on workers. Each row is the middle
+process total from [three runs](bootstrap.csv). Width one executes the
+map in the session. The single-worker control submits the entire
+`lapply()` as one item.
+
+| Execution | Before | After | After vs width one |
+| --- | ---: | ---: | ---: |
+| Width one | 41,368,308 | 39,997,908 | — |
+| One actual worker | 44,362,889 | 42,472,439 | +6.19% |
+| Two workers | 44,200,545 | 42,400,259 | +6.01% |
+| Three workers | 44,242,157 | 42,425,541 | +6.07% |
+| Four workers | 44,325,726 | 42,489,683 | +6.23% |
+| Five workers | 44,341,508 | 42,523,197 | +6.31% |
+
+At five workers the gap to width one fell from 7.19% to 6.31%.
+The [function counts](bootstrap-functions.csv) show 776,045 instructions
+in `R_live_lookup`, 244,200 in `R_live_search_binding` and 161,125 in
+`record_root`. Even a single worker looks up shared bindings and keeps
+the returned objects alive.
+
 ## Repeat the measurements
 
 Use the [matched build instructions](../2026-12-22-c6c8fefdf3/README.md#reproduce)
@@ -103,3 +126,23 @@ Each log starts with CSV records in seconds. The combined file gives
 milliseconds. For the [instruction profile](../2026-12-22-c6c8fefdf3/serial-profile/README.md#repeat-the-instruction-profile),
 use the same driver for every revision. The intermediate profiles use
 each revision's `libR.so` with the original fork's unchanged R library.
+
+To repeat the bootstrap profile, copy [region.R](../examples/region.R)
+into the directory containing `region.so` from those instructions.
+Run the following for each build.
+
+```sh
+for i in 1 2 3
+do
+    for mode in 1 worker 2 3 4 5
+    do
+        out="boot-$mode-$i.cg"
+        "$build/bin/R" -d "valgrind --tool=callgrind --fair-sched=yes --instr-atstart=no --separate-threads=yes --callgrind-out-file=$out" \
+            --vanilla --slave -f region.R --args boot "$mode"
+        grep '^totals:' "$out"-*
+    done
+done
+```
+
+The first thread is the session. Add all thread totals and compare
+the sum to Callgrind's process total. An idle thread can report zero.
