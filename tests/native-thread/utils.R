@@ -15,6 +15,12 @@ f <- background(utils::head)
 stopifnot(identical(environment(wait(f)), asNamespace("utils")),
           identical(wait(then(f, function(fun) fun(df))), head(df)))
 
+# The bundled implementation recursively checks the current C stack.
+# A worker has different bounds even after switching to the session heap.
+size <- function(x) as.numeric(utils::object.size(x))
+stopifnot(identical(wait(background(size, df)), size(df)),
+          identical(mtlapply(items, size), lapply(items, size)))
+
 # A local promise shadows the export but belongs to the caller.
 shadow <- function() {
     delayedAssign("head", function(x) x + 1L)

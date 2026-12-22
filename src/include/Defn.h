@@ -933,7 +933,11 @@ R_xlen_t  (XTRUELENGTH)(SEXP x);
 #undef isObject
 #define isObject(s)	(OBJECT(s) != 0)
 
-/* macro version of R_CheckStack */
+/* Only libR can inline the calling interpreter's stack bounds. A bundled
+   DLL using this private header must enter via the public function. */
+#if defined(R_NATIVE_THREADS) && !defined(R_LIVE_RUNTIME)
+# include <R_ext/Utils.h>
+#else
 #define R_CheckStack() do {						\
 	NORET void R_SignalCStackOverflow(intptr_t);				\
 	int dummy;							\
@@ -941,6 +945,7 @@ R_xlen_t  (XTRUELENGTH)(SEXP x);
 	if(R_CStackLimit != (uintptr_t)(-1) && usage > ((intptr_t) R_CStackLimit)) \
 	    R_SignalCStackOverflow(usage);				\
     } while (FALSE)
+#endif
 
 #ifdef __has_feature
 # if __has_feature(address_sanitizer)
