@@ -7,7 +7,7 @@ from pathlib import Path
 from statistics import median
 
 PROJECT = Path(__file__).resolve().parent
-RUN = "2026-12-22-0a1e91c538"
+RUN = "2026-12-22-2005a248a3"
 EVIDENCE = PROJECT.parents[1] / "tests/native-thread/evidence" / RUN
 
 
@@ -54,8 +54,27 @@ def read_serial() -> dict[str, dict[str, float]]:
     return series
 
 
+def read_collections() -> dict[str, dict[int, dict[str, float]]]:
+    with (EVIDENCE / "collections.csv").open() as handle:
+        rows = list(csv.DictReader(handle))
+    expected = {(r, b) for r in range(1, 4) for b in range(1, 11)}
+    series = {}
+    for name in ("pi", "bootstrap", "allocate", "both", "return"):
+        series[name] = {}
+        for width in range(1, 6):
+            group = [r for r in rows if r["workload"] == name and int(r["width"]) == width]
+            assert len(group) == len(expected)
+            assert {(int(r["round"]), int(r["batch"])) for r in group} == expected
+            series[name][width] = {
+                key: sum(float(r[key]) for r in group)
+                for key in ("private", "young", "joint", "joint_ms", "elapsed_ms")
+            }
+    return series
+
+
 def main() -> None:
-    data = {"run": RUN, "parallel": read_parallel(), "serial": read_serial()}
+    data = {"run": RUN, "parallel": read_parallel(), "serial": read_serial(),
+            "collections": read_collections()}
     encoded = json.dumps(data, allow_nan=False, separators=(",", ":"))
     (PROJECT / "_measurements.html").write_text(
         f'<script type="application/json" id="measurements">{encoded}</script>\n'

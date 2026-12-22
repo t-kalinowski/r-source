@@ -23,8 +23,23 @@
   write error in `tidyselect`. All 2,218 original comparisons and 200
   warm worker calls matched. The separate `watcher` test verified
   shutdown in 120 processes.
-- [ ] Compare the final build with the original fork and stock R.
-  Count private and joint collections under ordinary allocation.
+- [x] [Compare the final build](tests/native-thread/evidence/2026-12-22-2005a248a3/README.md)
+  with the earlier fork and stock R. At five workers 60 π futures
+  took 23.5% less time than before and the list loop took 4.4% more.
+  Restoring the old read barrier on completion in one binary accounted
+  for most of the difference in the futures example.
+- [x] [Count automatic collections](tests/native-thread/evidence/2026-12-22-2005a248a3/README.md#when-did-workers-have-to-stop-for-gc)
+  across 66,000 futures. The list loop made 9,000 private collections
+  and no joint passes. When the caller allocated 60 MiB per batch too,
+  joint pauses took 1.51% of elapsed time at five workers. The
+  [runtime guide](doc/native-threads-guide/README.md) shows all widths.
+
+For a future shared heap, keep local collection as the usual response
+to a full allocation area. Occasional joint passes are acceptable.
+Before allowing a nested future to borrow a running parent's private
+frame, decide how to track that reference or transfer ownership so
+the parent can collect independently. Setting a count to the maximum
+handles copy-on-modify. It does not keep an object alive.
 
 ## Serial overhead, 22 December 2026
 

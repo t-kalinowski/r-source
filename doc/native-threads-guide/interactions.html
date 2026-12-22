@@ -2,7 +2,7 @@
 "use strict";
 {
 const $ = id => document.getElementById(id);
-const state = { api: "direct", timing: "queued", mode: "r", step: "2", workers: "2", outcome: "ok", dependency: "direct", workload: "argument", submission: "map" };
+const state = { api: "direct", timing: "queued", mode: "r", step: "2", workers: "2", outcome: "ok", dependency: "direct", workload: "argument", submission: "map", gcwidth: "5" };
 const data = JSON.parse($("measurements").textContent);
 const fmt = n => n.toLocaleString("en-US", {maximumFractionDigits: 1});
 const escape = text => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
@@ -308,6 +308,19 @@ function performanceChart() {
     $("gc-note").hidden = !jobs;
 }
 
+function collections() {
+    const names = {pi: "π simulation", bootstrap: "Bootstrap", allocate: "List loop",
+                   both: "List loop + caller", return: "Return vectors"};
+    $("collections").innerHTML = Object.entries(names).map(([key, name]) => {
+        const s = data.collections[key][state.gcwidth];
+        const percent = 100 * s.joint_ms / s.elapsed_ms;
+        const share = percent > 0 && percent < 0.01 ? "&lt;0.01%" : percent.toFixed(2) + "%";
+        return '<tr><th scope="row">' + name + '</th><td>' + fmt(s.private) +
+            '</td><td>' + fmt(s.young) + '</td><td>' + fmt(s.joint) + '</td><td>' +
+            share + '</td></tr>';
+    }).join("");
+}
+
 function evidence() {
     const names = {
         arithmetic_loop: "Arithmetic loop", closures: "Closures", allocations: "Allocations",
@@ -334,6 +347,7 @@ function evidence() {
         fmt(produce.adopted_bytes) + " adopted bytes, including the new vector’s header.";
     $("run-note").textContent = "Five samples per width · " + data.run.slice(0, 10) +
         " · build " + data.run.slice(11) + ". Times and RSS are medians. RSS includes the whole process and earlier allocations. Speedups compare equal work with stock lapply().";
+    $("gc-run").textContent = data.run;
 }
 
 function download() {
@@ -356,7 +370,7 @@ function download() {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-const render = {api: runtime, timing: runtime, mode: memory, step: memory, workers: scheduling, outcome: scheduling, dependency: scheduling, workload: performanceChart, submission: performanceChart};
+const render = {api: runtime, timing: runtime, mode: memory, step: memory, workers: scheduling, outcome: scheduling, dependency: scheduling, workload: performanceChart, submission: performanceChart, gcwidth: collections};
 for (const group of document.querySelectorAll("[data-controls]")) {
     const key = group.dataset.controls;
     group.addEventListener("click", event => {
@@ -389,6 +403,7 @@ runtime();
 memory();
 scheduling();
 evidence();
+collections();
 performanceChart();
 }
 </script>

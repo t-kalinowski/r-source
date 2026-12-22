@@ -7,7 +7,8 @@ and compare explicit arguments with lexical lookup. Follow a vector
 from submission to adoption, change which thread writes it, or compare a
 continuation with a worker waiting for another job. Diagrams show possible execution orders. The benchmarks compare
 stock R, serial R with and without a pool, parallel maps and individual
-futures on the same machine.
+futures on the same machine. The GC table separates private, young and
+joint collections and shows the fraction of elapsed time spent paused.
 
 ## Render
 
@@ -17,13 +18,14 @@ Run from the source root with Quarto and Python 3.9 or newer.
 quarto render doc/native-threads-guide
 ```
 
-The pre-render script reads the [matched stock and candidate measurements](../../tests/native-thread/evidence/2026-12-22-0a1e91c538/README.md).
+The pre-render script reads the [matched stock and candidate measurements](../../tests/native-thread/evidence/2026-12-22-2005a248a3/README.md).
 Keep that directory when moving the project. To use a new run, change
 `RUN` in `prepare.py` after recording the serial summary and raw CSVs.
 Rendering checks the serial medians and computes the parallel medians,
-ranges and speedups from the five timed samples at each width. The browser
-tests check the displayed measurements and the downloaded CSV against
-their baselines.
+ranges and speedups from the five timed samples at each width. The
+separate automatic GC study uses 30 batches per width and workload in
+`collections.csv`. The browser tests check all five widths against the
+raw GC counts and pause times and verify the downloaded timing CSV.
 
 ## Verify
 
