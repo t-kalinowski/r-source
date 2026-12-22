@@ -37,6 +37,20 @@ for (kind in c("Mersenne-Twister", "L'Ecuyer-CMRG")) {
                   identical(mtlapply(seq_len(n), draw), more),
                   identical(runif(3L), after))
     }
+
+    # An explicit seed is a request to reproduce ordinary R, including
+    # when the automatic stream has already been used.
+    reset <- function(i) {
+        runif(i)
+        set.seed(42L)
+        list(RNGkind(), sample(letters, 10L), rnorm(2L))
+    }
+    expected <- lapply(1:6, reset)
+    for (width in c(1L, 3L)) {
+        options(threads = width)
+        stopifnot(identical(mtlapply(1:6, reset), expected),
+                  identical(wait(background(reset, 2L)), expected[[2L]]))
+    }
 }
 
 # Waiting order, reseeding the caller and cancelling a job after

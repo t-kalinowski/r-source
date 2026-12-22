@@ -8,7 +8,10 @@
 
 /* Word zero is nonzero for automatic reservations. Each invocation
    starts at its own stream and creates the generator on first use. */
-typedef struct { unsigned int word[6]; } RLiveSeed;
+typedef struct {
+    unsigned int word[6];
+    int kind; /* generator for an explicit set.seed() */
+} RLiveSeed;
 typedef struct RLiveStreams {
     RLiveSeed seed;
     R_xlen_t index;

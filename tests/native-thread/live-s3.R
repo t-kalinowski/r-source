@@ -4,7 +4,7 @@ options(threads = 3L, warn = 2)
 # A second map should resolve the registered method on the workers.
 minutes <- faithful$waiting
 resample <- function(i) {
-    set.seed(i, "Mersenne-Twister")
+    set.seed(i)
     draw <- sample(minutes, replace = TRUE)
     mean(draw)
 }

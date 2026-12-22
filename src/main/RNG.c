@@ -85,7 +85,7 @@ attribute_hidden _Thread_local RLiveStreams *R_live_streams;
 static R_CMRG_Jump jumps[8 * sizeof(R_xlen_t)];
 
 struct RLiveRNG {
-    RNGtype kind;
+    RNGtype kind, reset_kind;
     Int32 state[628];
     RRandomCache params;
 };
@@ -124,7 +124,7 @@ static struct RLiveRNG *start_stream(RNGtype kind)
         if (!s->storage) error("cannot allocate random stream");
     }
     s->rng = s->storage;
-    s->rng->kind = kind;
+    s->rng->kind = s->rng->reset_kind = kind;
     s->rng->params = (RRandomCache) R_RANDOM_CACHE_INIT;
     return s->rng;
 }
@@ -562,6 +562,7 @@ void GetRNGstate(void)
         if (!s->seed.word[0])
             error("call set.seed() in this background job before drawing random numbers");
         struct RLiveRNG *rng = start_stream(LECUYER_CMRG);
+        rng->reset_kind = s->seed.kind;
         memcpy(rng->state, s->seed.word, sizeof(s->seed.word));
         R_xlen_t n = s->index;
         for (int bit = 0; n; n >>= 1, bit++)
@@ -754,7 +755,12 @@ attribute_hidden SEXP do_setseed (SEXP call, SEXP op, SEXP args, SEXP env)
     sampkind = CADDDR(args);
 #ifdef R_LIVE_RUNTIME
     if (RNG_JOB) {
-	int kind = isNull(skind) ? (int)STREAM_KIND : asInteger(skind);
+	/* An explicit seed reproduces the submitting generator, even if
+	   earlier draws came from the position's automatic CMRG stream.
+	   A kind chosen explicitly persists within the invocation. */
+	int kind = STREAM_SEEDED ? (int)R_live_streams->rng->reset_kind :
+	    R_live_streams->seed.kind;
+	if (!isNull(skind)) kind = asInteger(skind);
 	if (kind == -1) kind = RNG_DEFAULT;
 	if ((kind != MERSENNE_TWISTER && kind != LECUYER_CMRG) ||
 	    !isNull(nkind) || !isNull(sampkind))
@@ -780,7 +786,7 @@ attribute_hidden SEXP do_setseed (SEXP call, SEXP op, SEXP args, SEXP env)
    successive submissions overlapping sequences. */
 attribute_hidden RLiveSeed R_live_reserve_rng(void)
 {
-    RLiveSeed seed = {0};
+    RLiveSeed seed = { .kind = RNG_DEFAULT };
     SEXP opt = GetOption1(install("threads.rng"));
     if (!isNull(opt)) {
         const char *policy = isString(opt) && XLENGTH(opt) == 1 ?
@@ -798,6 +804,7 @@ attribute_hidden RLiveSeed R_live_reserve_rng(void)
         init_jumps();
         ready = true;
     }
+    seed.kind = STREAM_KIND;
     for (int i = 0; i < 6; i++)
         seed.word[i] = 1 + (unsigned int)(unif_rand() * (cmrg_modulus[i / 3] - 1));
     PutRNGstate();
