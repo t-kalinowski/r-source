@@ -136,6 +136,11 @@ phaseTable <- function(work) {
           collapse = "\n")
 }
 page[page == "@PHASES@"] <- paste(vapply(names(cases), phaseTable, ""), collapse = "\n")
+updates <- subset(read.csv(file.path(examples, "publish.csv")), width == 5L)
+stopifnot(all(table(updates$when) == 15L))
+elapsed <- with(updates, tapply(ms, when, median))
+page <- gsub("@EACH_DRAW@", sprintf("%.2f", elapsed["each"]), page, fixed = TRUE)
+page <- gsub("@AFTER_MAP@", sprintf("%.2f", elapsed["after"]), page, fixed = TRUE)
 outside <- function(work) {
     x <- subset(phases, name == work & threads == 5L)
     stopifnot(nrow(x) == 15L)

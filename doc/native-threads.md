@@ -138,6 +138,13 @@ can both read the same value. To publish only after success, assign
 `out$result <- wait(job)` in the caller. Completed assignments survive
 errors and cancellation.
 
+When readers only need the final values, return them from the map and
+fill the environment in the caller with `list2env()`. In the
+[200-draw bootstrap](../tests/native-thread/evidence/examples/README.md#when-can-the-cache-wait)
+we also set the progress option once at the end. Together these changes
+avoided 400 session requests from the workers. Other readers may see
+individual writes as the caller fills the environment.
+
 `getOption()` and `options()` use session settings, including `warn`.
 Use `file.path()` to join strings. Change the working directory in
 the session. See [native calls and shared state](native-thread-effects.md)

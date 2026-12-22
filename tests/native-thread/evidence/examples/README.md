@@ -146,6 +146,40 @@ Without the timers, this workload took 10.35 ms on five workers and
 If the results only need to be visible at the end, return each score
 and update the environment in the caller after `mtlapply()` returns.
 
+### When can the cache wait?
+
+In a [separate comparison](publish.R), both versions return the same
+200 means and update the same 200 cache entries. The first makes each
+value visible as it arrives and sets a progress option on each draw.
+The second updates the cache after the map succeeds. Its option reports
+the last input, so it cannot track progress during the map.
+
+```r
+means <- mtlapply(input, sample_mean)
+keys <- paste0("draw-", input)
+list2env(setNames(means, keys), envir = cache)
+options(boot.last = keys[length(keys)])
+```
+
+| When the cache changes | Width 1 | 2 | 3 | 4 | 5 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| On every draw | 5.24 | 10.88 | 9.61 | 10.13 | 10.83 |
+| After the map | 4.08 | 2.57 | 1.84 | 1.48 | 1.28 |
+
+The [times](publish.csv) are medians in milliseconds over 15 warmed
+pairs per width, including the final update. The session handled 400
+worker requests per parallel map with live writes and zero when it
+filled the cache itself. At width one both run in the caller. Updating
+once also saves work in serial R. Each pair alternated the order of
+the two approaches. Before each trial we reset every cache entry to
+`NA_real_` and cleared the option. Afterward we checked every returned
+mean and every cache entry against the serial result.
+
+Run `Rscript --vanilla publish.R` with the fork. An optional file path
+saves the observations as CSV.
+
+### Starting and finishing small maps
+
 **How much does the pause between maps matter?** The homepage calls
 `gc()` before timing, which gives workers time to sleep. In an earlier
 [experiment](continuous.R) on the packaged fork, the

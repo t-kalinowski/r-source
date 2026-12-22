@@ -16,7 +16,7 @@ the worker counts, both ways to run the simulation, all four bootstrap
 sample sizes, session requests and times with shared writes, the
 package selector, downloads and
 [interactive guide](../../doc/native-threads-guide/README.md).
-The browser test runs the copied examples and all three downloaded timing scripts
+The browser test runs the copied examples and all four downloaded timing scripts
 in the image. It checks the answers and output format. The displayed
 times always come from the recorded measurements.
 

@@ -156,6 +156,7 @@ choices("#curves button", name => {
 
 const phaseCase = get("phase-case");
 phaseCase.onchange = () => {
+    get("publish-note").hidden = phaseCase.value !== "writes";
     for (const body of document.querySelectorAll("[data-case]")) {
         body.hidden = body.dataset.case !== phaseCase.value;
         if (!body.hidden) get("phase-note").textContent = body.dataset.detail;

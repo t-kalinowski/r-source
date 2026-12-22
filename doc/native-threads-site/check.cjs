@@ -64,7 +64,7 @@ async function main() {
             const csv = await readFile(path.join(__dirname, "../../tests/native-thread/evidence/examples", file), "utf8");
             const [names, ...rows] = csv.trim().replaceAll('"', '').split("\n");
             const keys = names.split(",");
-            const text = ["method", "name", "mode", "series", "case", "build"];
+            const text = ["method", "name", "mode", "series", "case", "build", "when"];
             return rows.map(line => Object.fromEntries(line.split(",").map((v, i) =>
                 [keys[i], text.includes(keys[i]) ? v : Number(v)])));
         };
@@ -159,8 +159,25 @@ async function main() {
         const waitNote = page.getByRole("status", { name: "Session work during the map" });
         assert.equal(await waitNote.count(), 1);
         assert.match(await waitNote.innerText(), /0 session requests/);
+        const publish = link("Download publish.R");
+        assert.equal(await publish.count(), 0);
         await workload.selectOption("writes");
         assert.match(await waitNote.innerText(), /400 session requests/);
+        assert.equal(await publish.count(), 1);
+        const updateText = await publish.locator("..").innerText();
+        const updates = await samples("publish.csv");
+        for (const when of ["each", "after"]) {
+            const ms = middle(updates.filter(s => s.when === when && s.width === 5).map(s => s.ms));
+            assert.ok(updateText.includes(ms.toFixed(2) + " ms"));
+        }
+        assert.ok(updateText.includes("list2env()"));
+        const saveUpdates = page.waitForEvent("download");
+        await publish.click();
+        const updateLog = run(await readFile(await (await saveUpdates).path()));
+        assert.match(updateLog, /Each draw\s+400\s/);
+        assert.match(updateLog, /After the map\s+0\s/);
+        await workload.selectOption("bootstrap");
+        assert.equal(await publish.count(), 0);
         await breakdown.click();
         const writes = page.getByText("What changes when workers write?", {exact: true});
         assert.equal(await writes.count(), 1);
