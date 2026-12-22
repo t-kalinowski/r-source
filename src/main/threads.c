@@ -100,7 +100,6 @@ struct RTWorker {
     /* A reader writes only its own line. A writer visits all active slots. */
     _Alignas(64) atomic_int reading;
     _Atomic(SEXP) promise;
-    RLiveJob *unmarked; /* jobs that borrowed since the last writer */
     int index, idle;
     unsigned long started;
     RTTask *waiting_for;
@@ -408,10 +407,6 @@ attribute_hidden int R_live_dll_busy(DllInfo *dll)
 static void publish_live(RTTask *task)
 {
     RLiveJob *job = &task->job;
-    /* The worker may already be reading for another job. Detach this
-       job from the list of outstanding borrows before freeing it. */
-    R_live_close_reads();
-    R_live_open_reads();
     R_live_adopt(job, job->box ? job->result : NULL);
     job->heap = NULL;
     if (job->box) {
@@ -573,8 +568,6 @@ static void host_boundary(RLiveHostCall *call)
     endcontext(&boundary);
 }
 
-static void mark_borrowed(void);
-
 static void serve_host_call(RLiveJob *job)
 {
     RLiveHostCall *call = job->host_call;
@@ -599,7 +592,6 @@ static void serve_host_call(RLiveJob *job)
     R_live_heap = NULL;
     R_live = NULL;
     R_live_streams = call->session_streams;
-    mark_borrowed();
     if (!job->promoted) R_live_publish_preserved(job);
     R_thread_native_parent = parent;
     c->escape = previous;
@@ -706,19 +698,6 @@ attribute_hidden void R_live_service(void)
    pairs the reader's announcement and gate check with the writer's
    close and scan. At least one side must observe the other. Once the
    caller is asleep, a reader can retain its slot across many reads. */
-static void mark_borrowed(void)
-{
-    for (int i = 0; i < worker_count; ++i) {
-        RTWorker *worker = &workers[i];
-        for (RLiveJob *job = worker->unmarked; job; job = job->unmarked_next) {
-            if (job->pending_nodes) R_live_adopt_pending(job);
-            for (size_t j = 0; j < job->slots; ++j)
-                if (job->borrowed[j]) MARK_NOT_MUTABLE(job->borrowed[j]);
-        }
-        worker->unmarked = NULL;
-    }
-}
-
 attribute_hidden void R_live_close_reads(void)
 {
     ++table_updates;
@@ -730,7 +709,6 @@ attribute_hidden void R_live_close_reads(void)
         while (worker->reading) pthread_cond_wait(&readers_done, &pool_mutex);
         pthread_mutex_unlock(&pool_mutex);
     }
-    mark_borrowed();
 }
 
 attribute_hidden void R_live_open_reads(void)
@@ -896,7 +874,6 @@ attribute_hidden void R_live_exclusive(void)
     if (R_live_on_host()) {
         R_live_heap = NULL;
         R_live = NULL;
-        mark_borrowed();
         promote(job, job->host_call->session);
         R_live = job->interpreter;
         return;
@@ -944,11 +921,10 @@ attribute_hidden SEXP R_live_host_native(SEXP (*invoke)(void *), void *data)
    that owns these pages and all its peers are already parked. */
 static void host_request(RLiveJob *job)
 {
-    if (R_live_try_read(job, &job->task->worker->unmarked)) return;
+    if (R_live_try_read(job)) return;
     R_live = NULL;
     R_live_heap = NULL;
     R_live_streams = job->host_call->session_streams;
-    mark_borrowed();
     serve_request(job);
     R_live_streams = job->host_call->streams;
     R_live_heap = job->heap;
@@ -977,7 +953,7 @@ static void dispatch_request(RLiveJob *job, int read_attempted)
     /* Only futures expose per-job durations. Maps report counts. */
     double start = job->map ? 0 : R_live_time();
     if (!worker->reading) start_lookups(job);
-    if (read_attempted || !R_live_try_read(job, &worker->unmarked))
+    if (read_attempted || !R_live_try_read(job))
         session_request(job);
     ++job->requests;
     if (!job->map) {
@@ -1005,7 +981,7 @@ attribute_hidden SEXP R_live_lookup(SEXP env, SEXP symbol, RLiveLookup mode)
     int direct = mode <= LIVE_FUNCTION && job->map && worker->reading &&
         !pause_requested(worker) && !atomic_load(&job->task->cancel);
     if (direct) {
-        SEXP value = R_live_read_binding(job, env, symbol, mode, &worker->unmarked);
+        SEXP value = R_live_read_binding(job, env, symbol, mode);
         if (value) {
             ++job->requests;
             return value;
@@ -1044,7 +1020,6 @@ static void pause_readers_locked(RLivePause reason)
     double start = R_live_time();
     live_paused = 1;
     while (live_readers) pthread_cond_wait(&main_wake, &pool_mutex);
-    mark_borrowed();
     parked_at = R_live_time();
     park_seconds += parked_at - start;
 }
@@ -1134,6 +1109,10 @@ attribute_hidden int R_thread_host_wait(void (*block)(void *), void *data)
    aggregate. A joint trace restores the invariant after promotion. */
 attribute_hidden int R_live_prepare_gc(int old_generations)
 {
+    /* The collector has closed table reads. Attach freshly interned
+       strings and groups before following any pointer into them. */
+    for (RTTask *task = all_tasks; task; task = task->next)
+        if (task->job.pending_nodes) R_live_adopt_pending(&task->job);
     if (!old_generations && !pause_depth && !joint_required) return 0;
     R_live_pause(LIVE_PAUSE_GC);
     joint_required = 0;

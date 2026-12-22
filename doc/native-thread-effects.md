@@ -32,9 +32,15 @@ assignment to `x` can change what the worker finds on its next lookup.
 It still has the original object in `saved`. If the original object is
 an environment, changes to its contents remain visible through `saved`.
 
+When a worker first borrows a value, it atomically raises its reference
+count to the maximum. For an ordinary vector this means either
+interpreter will copy before modifying it. The count stays at the
+maximum even after the worker returns. Environments keep their identity.
+Garbage collection still determines when to reclaim each object.
+
 The session closes reads before it changes a shared binding or relinks
-a hash table. It waits for readers to finish and marks borrowed objects
-as shared. The same coordination protects collection. Workers can
+a hash table. It waits for readers to finish. It can publish a read-only
+job's result without closing reads. Workers can
 intern strings in the shared table. A new symbol or lazy package load
 can still require the session. Looking up an active
 binding's function is a metadata read. Invoking the getter implicitly

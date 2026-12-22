@@ -1578,17 +1578,13 @@ attribute_hidden void R_live_stage_group(RLiveJob *job, SEXP group)
     live_stage_node(job, group);
 }
 
-/* All table readers have left. Attach the nodes before a collector
-   can follow their references or a completed job can release its pages. */
+/* Only the collector and the owner of a completed job touch these
+   generation links. The values are already shared before publication. */
 attribute_hidden void R_live_adopt_pending(RLiveJob *job)
 {
     while (job->pending_nodes) {
         SEXP x = job->pending_nodes;
         job->pending_nodes = NEXT_NODE(x);
-        /* An individual element can outlive the group on the worker. */
-        if (TYPEOF(x) == VECSXP)
-            for (int i = 0; i < LENGTH(x); ++i)
-                MARK_NOT_MUTABLE(VECTOR_ELT_0(x, i));
         live_attach_node(x);
     }
     if (R_VSize < R_SmallVallocSize + R_LargeVallocSize)
@@ -1685,6 +1681,7 @@ attribute_hidden void R_live_adopt(RLiveJob *job, SEXP result)
 {
     RLiveHeap *h = job->heap;
     if (!h) return;
+    if (job->pending_nodes) R_live_adopt_pending(job);
     for (SEXP p = job->forcing; p != R_NilValue; p = CDR(p))
         if (PRSEEN(CAR(p)) == 1) SET_PRSEEN(CAR(p), 2);
     job->forcing = R_NilValue;
@@ -2979,9 +2976,6 @@ attribute_hidden void InitMemory(void)
        because of checks for nil */
     GET_FREE_NODE(R_NilValue);
     R_NilValue->sxpinfo = fresh_header(NILSXP, true);
-#ifdef SWITCH_TO_REFCNT
-    MARK_NOT_MUTABLE(R_NilValue);
-#endif
     CAR0(R_NilValue) = R_NilValue;
     CDR(R_NilValue) = R_NilValue;
     TAG(R_NilValue) = R_NilValue;

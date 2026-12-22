@@ -98,6 +98,17 @@ for (fn in list(repeat_read, compiler::cmpfun(repeat_read))) {
               thread_info(active)[["session_requests"]] == 0)
 }
 
+# Finishing a read-only job should not close the shared tables to
+# unrelated readers. All names, strings and code are already warm.
+complete_read <- function() {
+    before <- thread_info()$table_updates
+    stopifnot(identical(wait(background(repeat_read, 4L)), 4L * weight))
+    thread_info()$table_updates - before
+}
+invisible(complete_read())
+invisible(gc())
+stopifnot(complete_read() == 0)
+
 # The session's own arguments to resolved() and thread_poll() are
 # private. Repeating those calls must not exclude unrelated readers.
 invisible(gc())

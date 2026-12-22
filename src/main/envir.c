@@ -1168,19 +1168,10 @@ static SEXP live_frame_values(RLiveJob *job)
     return values;
 }
 
-static R_INLINE void note_borrow(RLiveJob *job, RLiveJob **unmarked)
-{
-    /* A worker executes one job at a time, so it can only add its
-       current job to the head of its own list. */
-    if (*unmarked != job) {
-        job->unmarked_next = *unmarked;
-        *unmarked = job;
-    }
-}
-
-/* A worker treats every foreign object as shared. Only the session
-   may inspect or change its reference count, even on first borrow. */
-static int add_root(RLiveJob *job, SEXP x, RLiveJob **unmarked, size_t i)
+/* Share the value as soon as it crosses interpreters. The root table
+   protects its lifetime through the next collection independently of
+   its copy-on-modify count. */
+static int add_root(RLiveJob *job, SEXP x, size_t i)
 {
     SEXP *table = job->borrowed;
     size_t n = job->slots;
@@ -1195,8 +1186,7 @@ static int add_root(RLiveJob *job, SEXP x, RLiveJob **unmarked, size_t i)
         job->slots = size;
         i = R_live_slot(table, size, x, NULL);
     }
-    if (!unmarked) MARK_NOT_MUTABLE(x);
-    else note_borrow(job, unmarked);
+    MARK_NOT_MUTABLE(x);
     table[i] = x;
     if (++job->count > job->peak_roots) job->peak_roots = job->count;
     return 1;
@@ -1204,7 +1194,7 @@ static int add_root(RLiveJob *job, SEXP x, RLiveJob **unmarked, size_t i)
 
 /* Record each handoff once between session collections. A young pass
    promotes these roots. A joint pass can trace live references instead. */
-static R_INLINE int record_root(RLiveJob *job, SEXP x, RLiveJob **unmarked)
+static R_INLINE int record_root(RLiveJob *job, SEXP x)
 {
     /* Check the actual object after each lookup. A binding that refers to
        a permanent object now can refer to a collectable one next time. */
@@ -1221,18 +1211,18 @@ static R_INLINE int record_root(RLiveJob *job, SEXP x, RLiveJob **unmarked)
     size_t n = job->slots;
     size_t i = n ? R_live_slot(job->borrowed, n, x, NULL) : 0;
     if (n && job->borrowed[i]) return 1;
-    return add_root(job, x, unmarked, i);
+    return add_root(job, x, i);
 }
 
 static void borrow_value(RLiveJob *job, SEXP x)
 {
-    if (!record_root(job, x, NULL)) error("cannot record a shared-heap lookup");
+    if (!record_root(job, x)) error("cannot record a shared-heap lookup");
 }
 
-static R_INLINE SEXP lend_value(RLiveJob *job, SEXP from, SEXP value, RLiveJob **unmarked)
+static R_INLINE SEXP lend_value(RLiveJob *job, SEXP from, SEXP value)
 {
     if (value != R_UnboundValue && !R_LIVE_PRIVATE(value) &&
-        (!record_root(job, from, unmarked) || !record_root(job, value, unmarked)))
+        (!record_root(job, from) || !record_root(job, value)))
         return NULL;
     R_live_count_lookup(job);
     return value;
@@ -1257,7 +1247,7 @@ static SEXP read_promise(RLiveJob *job, SEXP p, bool method)
 /* Resolve an ordinary group under one read slot. If a name needs
    translation, lazy loading or a missing-value callback, leave the
    whole request to the usual resolver, preserving evaluation order. */
-static int read_group(RLiveJob *job, RLiveJob **unmarked)
+static int read_group(RLiveJob *job)
 {
     SEXP env = job->env, names = job->symbol, defaults = R_NilValue;
     if (database_frame(env)) return 0;
@@ -1281,15 +1271,13 @@ static int read_group(RLiveJob *job, RLiveJob **unmarked)
         SET_VECTOR_ELT(values, i, value);
     }
     R_live_stage_group(job, values);
-    note_borrow(job, unmarked);
-    job->value = lend_value(job, env, values, unmarked);
+    job->value = lend_value(job, env, values);
     return job->value != NULL;
 }
 
-/* Never run user code or change a session object here. NULL requests
-   session handling. */
+/* Never run user code here. NULL requests session handling. */
 attribute_hidden SEXP R_live_search_binding(RLiveJob *job, SEXP from, SEXP symbol,
-                                            RLiveLookup mode, RLiveJob **unmarked)
+                                            RLiveLookup mode)
 {
     for (SEXP env = from; env != R_EmptyEnv; env = ENCLOS(env)) {
         SEXP value = read_binding(env, symbol, mode != LIVE_FRAME);
@@ -1300,7 +1288,7 @@ attribute_hidden SEXP R_live_search_binding(RLiveJob *job, SEXP from, SEXP symbo
         }
         if (value != R_UnboundValue &&
             (mode != LIVE_FUNCTION || isFunction(value) || value == R_MissingArg))
-            return lend_value(job, from, value, unmarked);
+            return lend_value(job, from, value);
         if (mode == LIVE_FRAME) break;
     }
     R_live_count_lookup(job);
@@ -1324,10 +1312,10 @@ static SEXP binding_flag(SEXP env, SEXP symbol, RLiveLookup mode)
             IS_ACTIVE_BINDING(cell)) ? R_TrueValue : R_FalseValue;
 }
 
-attribute_hidden int R_live_try_read(RLiveJob *job, RLiveJob **unmarked)
+attribute_hidden int R_live_try_read(RLiveJob *job)
 {
     if (job->mode <= LIVE_FUNCTION) {
-        job->value = R_live_read_binding(job, job->env, job->symbol, job->mode, unmarked);
+        job->value = R_live_read_binding(job, job->env, job->symbol, job->mode);
         return job->value != NULL;
     }
     if (job->mode == LIVE_INSTALL) {
@@ -1337,16 +1325,14 @@ attribute_hidden int R_live_try_read(RLiveJob *job, RLiveJob **unmarked)
     if (job->mode == LIVE_STRING) {
         /* Unlike symbols, interned strings can be collected. */
         SEXP s = internChar(job->text, job->length, job->encoding, false);
-        /* A losing insertion still has a node to give to the collector. */
-        if (job->pending_nodes) note_borrow(job, unmarked);
-        if (s == R_NilValue || !record_root(job, s, unmarked)) return 0;
+        if (s == R_NilValue || !record_root(job, s)) return 0;
         job->value = s;
         return 1;
     }
     SEXP env = job->env, value;
     switch (job->mode) {
     case LIVE_FRAME_VALUES: case LIVE_MGET:
-        return read_group(job, unmarked);
+        return read_group(job);
     case LIVE_PROMISE:
         /* Map arguments are already forced. */
         value = read_promise(job, env, false);
@@ -1403,7 +1389,7 @@ attribute_hidden int R_live_try_read(RLiveJob *job, RLiveJob **unmarked)
         SEXP a = (ATTRIB)(env);
         job->value = allocVector(LISTSXP, length(a));
         for (SEXP dst = job->value; a != R_NilValue; a = CDR(a), dst = CDR(dst)) {
-            if (!record_root(job, CAR0(a), unmarked)) {
+            if (!record_root(job, CAR0(a))) {
                 job->failure = "cannot record a shared attribute";
                 return 1;
             }
@@ -1429,7 +1415,7 @@ attribute_hidden int R_live_try_read(RLiveJob *job, RLiveJob **unmarked)
     default:
         return 0;
     }
-    job->value = lend_value(job, env, value, unmarked);
+    job->value = lend_value(job, env, value);
     return job->value != NULL;
 }
 

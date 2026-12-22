@@ -104,8 +104,8 @@ attribute_hidden SEXP R_live_native_policy(void);
 attribute_hidden void R_live_retain_dll(RLiveJob *, DllInfo *);
 attribute_hidden void R_live_lapack(RLiveJob *);
 attribute_hidden bool R_live_permanent_primitive(SEXP);
-attribute_hidden SEXP R_live_search_binding(RLiveJob *, SEXP, SEXP, RLiveLookup, RLiveJob **);
-attribute_hidden int R_live_try_read(RLiveJob *, RLiveJob **);
+attribute_hidden SEXP R_live_search_binding(RLiveJob *, SEXP, SEXP, RLiveLookup);
+attribute_hidden int R_live_try_read(RLiveJob *);
 attribute_hidden SEXP R_live_find_symbol(const char *);
 attribute_hidden SEXP R_live_new_string(R_len_t);
 attribute_hidden SEXP R_live_immediate(SEXP);
@@ -139,7 +139,6 @@ struct RLiveJob {
     _Atomic bool promoted; /* session heap for the rest of this invocation */
     SEXP *borrowed;
     SEXP pending_nodes; /* awaiting the session's generation lists */
-    RLiveJob *unmarked_next;
     size_t count, slots;
     /* thread_info() may sample these three while the worker is running. */
     _Atomic size_t lookups, peak_roots, native_calls;
@@ -185,7 +184,7 @@ static R_INLINE void R_live_count_lookup(RLiveJob *job)
    hit needs only the current value. The first miss follows the ordinary
    search and publishes the location for all interpreters. */
 static R_INLINE SEXP R_live_read_binding(RLiveJob *job, SEXP env, SEXP symbol,
-                                        RLiveLookup mode, RLiveJob **unmarked)
+                                        RLiveLookup mode)
 {
     if (mode == LIVE_FUNCTION &&
         (env == R_BaseEnv || env == R_BaseNamespace ||
@@ -197,7 +196,7 @@ static R_INLINE SEXP R_live_read_binding(RLiveJob *job, SEXP env, SEXP symbol,
             return value;
         }
     }
-    return R_live_search_binding(job, env, symbol, mode, unmarked);
+    return R_live_search_binding(job, env, symbol, mode);
 }
 
 /* Only wholly unused pages. Bound idle storage to 1 MiB per worker. */

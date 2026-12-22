@@ -74,7 +74,7 @@ description: An interactive guide to the experimental Linux native-thread implem
 ### How the shared heap works
 
 1. **One evaluator.** The session and workers share the same evaluator, bytecode and public C functions in `libR`. Each call uses the current interpreter's protection stack, handlers, random stream and allocation pages. The session keeps the usual exported globals. A package that reads those globals directly bypasses the thread-aware functions.
-2. **Independent evaluation.** Each worker runs R expressions or bytecode in private call frames. Workers look up ordinary bindings while the session runs R, without taking a lock per read. Once a search reaches `.GlobalEnv`, either the session or a worker can remember where it found the binding. All interpreters can reuse that location and read its current value. The session marks borrowed values as shared before a write or collection can remove their last binding. Workers intern new strings. The session handles new symbols and lazy loading.
+2. **Independent evaluation.** Each worker runs R expressions or bytecode in private call frames. Workers look up ordinary bindings while the session runs R, without taking a lock per read. Once a search reaches `.GlobalEnv`, either the session or a worker can remember where it found the binding. All interpreters can reuse that location and read its current value. A worker marks a value shared on first borrow by setting its reference count to the maximum. Subsequent reference updates leave that count alone. Workers intern new strings. The session handles new symbols and lazy loading.
 3. **Separate allocation pages.** A worker collects its own pages and stops tracing at shared objects. Shared values count as already referenced for copy-on-modify. For a shared assignment the session takes ownership of the value and updates the binding. It can collect young objects while workers run. Older generations and unaudited native writes require coordination.
 4. **Return by adoption.** The worker traces from its result. The caller takes ownership of surviving storage, links it into R's generation lists and releases temporary roots. Pointers to returned vectors and environments stay valid. No serialization, proxy header or ALTREP view is needed for this transfer.
 
@@ -244,7 +244,7 @@ A worker cannot submit another job. Create futures and continuations in the sess
     <details>
       <summary>Serial overhead</summary>
       <p>In the earlier preview (<code>c6c8fefdf3</code>), the first three workloads took 33–40% longer than in stock R before the pool even started. The interpreter spent extra CPU time selecting the right stack and heap, reading thread-local counters and checking who owned each object.</p>
-      <p>The bytecode loop now selects its stack once on entry. The allocator initializes the type, reference count and ownership together. The session still checks ownership when it updates references.</p>
+      <p>The bytecode loop selects its stack once on entry. The allocator initializes the type, reference count and ownership together. The measurements below predate the switch to atomic reference counts.</p>
       <p>Times are in milliseconds. Change compares the fork with no pool to stock R. A positive value means the fork took longer.</p>
       <table class="serial">
         <caption class="visually-hidden">Serial performance in milliseconds</caption>
