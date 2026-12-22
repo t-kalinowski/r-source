@@ -2210,8 +2210,8 @@ attribute_hidden SEXP do_addRestart(SEXP call, SEXP op, SEXP args, SEXP rho)
 #ifdef R_LIVE_RUNTIME
     if (R_live) {
         SEXP exit = VECTOR_ELT(CAR(args), 1);
-        if (TYPEOF(exit) != ENVSXP || R_LIVE_FOREIGN(exit))
-            R_live_fail("a worker restart requires a private environment");
+        if (TYPEOF(exit) != ENVSXP || R_borrowed(exit))
+            R_live_fail("a worker restart requires a local environment");
     }
 #endif
     R_RestartStack = CONS(CAR(args), R_RestartStack);

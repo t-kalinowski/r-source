@@ -66,5 +66,10 @@ withCallingHandlers(wait(f), custom_warning = function(w) {
 stopifnot(identical(seen, list(warn)), identical(wait(f), "borrowed"))
 options(warn = 2L)
 recover <- function(i) withRestarts(invokeRestart("retry", i), retry = function(x) x + 1L)
+recover_exclusive <- function(i) {
+    getwd()
+    recover(i)
+}
+stopifnot(identical(wait(background(recover_exclusive, 3L)), 4L))
 stopifnot(identical(wait(background(recover, 41L)), 42L))
 cat("Worker condition constructors, typed signalling, restarts and copying passed\n")
