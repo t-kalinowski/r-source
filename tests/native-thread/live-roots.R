@@ -28,6 +28,44 @@ probe <- function(i, x) native_shared_elements(x)
 stopifnot(identical(mtlapply(1:12, probe, box), rep(list(rep(TRUE, 4L)), 12L)))
 invisible(gc())
 stopifnot(all(native_shared_elements(box)))
+
+# Let the owner acquire and drop ordinary references while several
+# workers borrow the same children. Check from the owner after the
+# workers have gone away. A late decrement must not undo sharing.
+options(threads = 5L)
+make_values <- function(n) {
+    x <- vector("list", n)
+    for (i in seq_along(x)) x[[i]] <- rep.int(i, 4L)
+    x
+}
+reference <- function(x) {
+    for (i in seq_along(x)) {
+        tmp <- x[[i]]
+        tmp <- NULL
+    }
+}
+probe_many <- function(i, x, ready) {
+    ready[[as.character(i)]] <- TRUE
+    while (!go) {}
+    all(native_shared_elements(x))
+}
+control <- make_values(8192L)
+reference(control)
+stopifnot(!any(native_shared_elements(control)))
+values <- make_values(8192L)
+ready <- new.env(parent = emptyenv())
+go <- FALSE
+jobs <- lapply(1:5, function(i) background(probe_many, i, values, ready))
+while (length(ready) != 5L) {
+    stopifnot(!any(vapply(jobs, resolved, logical(1))))
+    thread_poll()
+}
+go <- TRUE
+reference(values)
+stopifnot(all(vapply(jobs, wait, logical(1))))
+invisible(gc())
+stopifnot(all(native_shared_elements(values)))
+rm(control, values, ready, jobs)
 options(threads = 1L, threads.native = "auto")
 
 # The registry holds only weak references to these environments.
