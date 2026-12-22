@@ -38,13 +38,19 @@ interpreter will copy before modifying it. The count stays at the
 maximum even after the worker returns. Environments keep their identity.
 Garbage collection still determines when to reclaim each object.
 
+Reading one element from a shared list makes that element shared too.
+It leaves unread siblings alone. When returning a newly created list,
+the worker has already counted its private references and marked the
+borrowed ones. The session can take ownership of the list without
+rechecking each element.
+
 The session closes reads before it changes a shared binding or relinks
 a hash table. It waits for readers to finish. It can publish a read-only
-job's result without closing reads. Workers can
-intern strings in the shared table. A new symbol or lazy package load
-can still require the session. Looking up an active
-binding's function is a metadata read. Invoking the getter implicitly
-during a concurrent lookup remains unsupported.
+job's result without closing reads. Workers can intern strings in the
+shared table. A new symbol or lazy package load can still require the
+session. Looking up an active binding's function is a metadata read.
+Invoking the getter implicitly during a concurrent lookup remains
+unsupported.
 
 To tell the two kinds of work apart, compare `thread_info()` before and
 after a map. The increase in `requests` counts operations involving

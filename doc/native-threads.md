@@ -283,6 +283,12 @@ The following operations have direct coverage in the public API tests.
   for example `const double *p = REAL(x)`. A pointer to a shared argument
   is read-only even if the C type lacks `const`. R cannot intercept
   writes through an existing C pointer.
+* A package may pass the original names vector or an ordinary attribute
+  straight back to `Rf_setAttrib`. Reusing the exact pointer leaves the
+  attribute in place. A different pointer, even to an equal value,
+  would replace it. Some setters have additional effects. For example,
+  assigning dimensions can remove dimnames. Make a private copy before
+  using those setters.
 * Use `R_getVar`, `R_getVarEx` and `R_existsVarInFrame` for lookups.
   Use `Rf_defineVar`, `Rf_setVar` and `R_removeVarFromFrame` to change
   bindings. `R_GetBindingType`, `R_ActiveBindingFunction` and the delayed
