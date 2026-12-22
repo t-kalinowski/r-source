@@ -1893,7 +1893,7 @@ static R_INLINE void drop_stored_reference(SEXP old)
        A worker may have followed that edge without incrementing the
        child's count. Preserve copy-on-modify through any other alias,
        including in a callback before the native frame returns. */
-    if (!R_live && R_live_jobs && R_thread_native_parent) {
+    if (R_thread_native_parent && !R_running_worker() && R_live_jobs) {
         MARK_NOT_MUTABLE(old);
         return;
     }
@@ -5506,9 +5506,10 @@ SEXP (SETCAR)(SEXP x, SEXP y)
     if (CHKCONS(x) == NULL || x == R_NilValue)
 	error(_("bad value"));
     CLEAR_BNDCELL_TAG(x);
-    if (y == CAR(x))
+    SEXP old = CAR(x);
+    if (y == old)
 	return y;
-    FIX_BINDING_REFCNT(x, CAR(x), y);
+    FIX_BINDING_REFCNT(x, old, y);
     CHECK_OLD_TO_NEW(x, y);
     CAR0(x) = y;
     return y;

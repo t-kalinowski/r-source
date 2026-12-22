@@ -5,8 +5,8 @@
 struct RCNTXT;
 #ifdef R_NATIVE_THREADS
 # define R_THREAD_LOCAL _Thread_local
-/* As for R_live and R_live_heap, use a fixed TLS offset for counters
-   consulted on every allocation or interpreter interrupt check. */
+/* As for R_live and R_live_heap, use fixed TLS offsets for state
+   consulted on allocation, reference updates and interrupt checks. */
 # define R_FAST_THREAD_LOCAL _Thread_local __attribute__((tls_model("initial-exec")))
 #else
 # define R_THREAD_LOCAL
@@ -33,7 +33,7 @@ typedef struct R_thread_native_scope {
     struct RCNTXT *context;
     struct R_thread_native_scope *previous;
 } R_thread_native_scope;
-extern attribute_hidden R_THREAD_LOCAL R_thread_native_scope *R_thread_native_parent;
+extern attribute_hidden R_FAST_THREAD_LOCAL R_thread_native_scope *R_thread_native_parent;
 
 attribute_hidden void R_thread_enter_native(R_thread_native_scope *);
 attribute_hidden void R_thread_leave_native(R_thread_native_scope *);

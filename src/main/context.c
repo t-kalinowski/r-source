@@ -113,7 +113,7 @@
 
 /* Only the outermost call needs a main-heap barrier. Keep the enclosing
    R context of each native activation for nonlocal exits on either heap. */
-attribute_hidden R_THREAD_LOCAL R_thread_native_scope *R_thread_native_parent;
+attribute_hidden R_FAST_THREAD_LOCAL R_thread_native_scope *R_thread_native_parent;
 #ifdef R_LIVE_RUNTIME
 attribute_hidden RCNTXT *R_live_writer;
 
