@@ -653,15 +653,24 @@ typedef union PAGE_HEADER {
    both counts.*/
 /*#define EXPEL_OLD_TO_NEW*/
 typedef struct {
-    SEXP Old[NUM_OLD_GENERATIONS], New, Free;
-    SEXPREC OldPeg[NUM_OLD_GENERATIONS], NewPeg;
+    SEXP Old[NUM_OLD_GENERATIONS];
+    SEXPREC OldPeg[NUM_OLD_GENERATIONS];
 #ifndef EXPEL_OLD_TO_NEW
     SEXP OldToNew[NUM_OLD_GENERATIONS];
     SEXPREC OldToNewPeg[NUM_OLD_GENERATIONS];
 #endif
-    int OldCount[NUM_OLD_GENERATIONS], AllocCount, PageCount;
+    int OldCount[NUM_OLD_GENERATIONS];
+} RGeneration;
+
+/* Only the allocation lists and their cursors are local. All objects
+   that leave an allocation area join the same set of old generations. */
+typedef struct {
+    SEXP New, Free;
+    SEXPREC NewPeg;
+    int AllocCount, PageCount;
     PAGE_HEADER *pages;
 } RHeapClass;
+static RGeneration R_OldHeap[NUM_NODE_CLASSES];
 static RHeapClass R_GenHeap[NUM_NODE_CLASSES];
 
 static R_size_t R_NodesInUse = 0;
@@ -899,8 +908,8 @@ static void live_reserve(RLiveHeap *h, size_t extra)
 	SEXP pn__n__ = (s);					\
 	int __cls__ = NODE_CLASS(pn__n__);			\
 	int __gen__ = NODE_GENERATION(pn__n__);			\
-	SNAP_NODE(pn__n__, R_GenHeap[__cls__].Old[__gen__]);	\
-	R_GenHeap[__cls__].OldCount[__gen__]++;			\
+	SNAP_NODE(pn__n__, R_OldHeap[__cls__].Old[__gen__]);	\
+	R_OldHeap[__cls__].OldCount[__gen__]++;			\
     } while (0)
 
 /* avoid pushing on the forwarding stack when possible */
@@ -996,8 +1005,8 @@ static void DEBUG_CHECK_NODE_COUNTS(char *where)
 	for (gen = 0, OldCount = 0, OldToNewCount = 0;
 	     gen < NUM_OLD_GENERATIONS;
 	     gen++) {
-	    for (s = NEXT_NODE(R_GenHeap[i].Old[gen]);
-		 s != R_GenHeap[i].Old[gen];
+	    for (s = NEXT_NODE(R_OldHeap[i].Old[gen]);
+		 s != R_OldHeap[i].Old[gen];
 		 s = NEXT_NODE(s)) {
 		OldCount++;
 		if (i != NODE_CLASS(s))
@@ -1006,8 +1015,8 @@ static void DEBUG_CHECK_NODE_COUNTS(char *where)
 		    gc_error("Inconsistent node generation\n");
 		DO_CHILDREN(s, CheckNodeGeneration, gen);
 	    }
-	    for (s = NEXT_NODE(R_GenHeap[i].OldToNew[gen]);
-		 s != R_GenHeap[i].OldToNew[gen];
+	    for (s = NEXT_NODE(R_OldHeap[i].OldToNew[gen]);
+		 s != R_OldHeap[i].OldToNew[gen];
 		 s = NEXT_NODE(s)) {
 		OldToNewCount++;
 		if (i != NODE_CLASS(s))
@@ -1030,7 +1039,7 @@ static void DEBUG_GC_SUMMARY(int full_gc)
 	     R_SmallVallocSize + R_LargeVallocSize);
     for (i = 1; i < NUM_NODE_CLASSES; i++) {
 	for (gen = 0, OldCount = 0; gen < NUM_OLD_GENERATIONS; gen++)
-	    OldCount += R_GenHeap[i].OldCount[gen];
+	    OldCount += R_OldHeap[i].OldCount[gen];
 	REprintf(", class %d: %d", i, OldCount);
     }
 }
@@ -1065,7 +1074,7 @@ static void DEBUG_RELEASE_PRINT(int rel_pages, int maxrel_pages, int i)
 	REprintf("Class: %d, pages = %d, maxrel = %d, released = %d\n", i,
 		 R_GenHeap[i].PageCount, maxrel_pages, rel_pages);
 	for (gen = 0, n = 0; gen < NUM_OLD_GENERATIONS; gen++)
-	    n += R_GenHeap[i].OldCount[gen];
+	    n += R_OldHeap[i].OldCount[gen];
 	REprintf("Allocated = %d, in use = %d\n", R_GenHeap[i].AllocCount, n);
     }
 }
@@ -1234,7 +1243,7 @@ static void TryToReleasePages(void)
 	    maxrel = R_GenHeap[i].AllocCount;
 	    for (gen = 0; gen < NUM_OLD_GENERATIONS; gen++)
 		maxrel -= (int)((1.0 + R_MaxKeepFrac) *
-				R_GenHeap[i].OldCount[gen]);
+				R_OldHeap[i].OldCount[gen]);
 	    maxrel_pages = maxrel > 0 ? maxrel / page_count : 0;
 
 	    /* all nodes in New space should be both free and unmarked */
@@ -1848,7 +1857,7 @@ static void AdjustHeapSize(R_size_t size_needed)
   int an__g__ = (g); \
   if (an__n__ && NODE_GEN_IS_YOUNGER(an__n__, an__g__)) { \
     if (NODE_IS_MARKED(an__n__)) \
-       R_GenHeap[NODE_CLASS(an__n__)].OldCount[NODE_GENERATION(an__n__)]--; \
+       R_OldHeap[NODE_CLASS(an__n__)].OldCount[NODE_GENERATION(an__n__)]--; \
     else \
       MARK_NODE(an__n__); \
     SET_NODE_GENERATION(an__n__, an__g__); \
@@ -1867,8 +1876,8 @@ static void AgeNodeAndChildren(SEXP s, int gen)
 	forwarded_nodes = NEXT_NODE(forwarded_nodes);
 	if (NODE_GENERATION(s) != gen)
 	    gc_error("****snapping into wrong generation\n");
-	SNAP_NODE(s, R_GenHeap[NODE_CLASS(s)].Old[gen]);
-	R_GenHeap[NODE_CLASS(s)].OldCount[gen]++;
+	SNAP_NODE(s, R_OldHeap[NODE_CLASS(s)].Old[gen]);
+	R_OldHeap[NODE_CLASS(s)].OldCount[gen]++;
 	DO_CHILDREN(s, AGE_NODE, gen);
     }
 }
@@ -1879,7 +1888,7 @@ static void old_to_new(SEXP x, SEXP y)
     AgeNodeAndChildren(y, NODE_GENERATION(x));
 #else
     UNSNAP_NODE(x);
-    SNAP_NODE(x, R_GenHeap[NODE_CLASS(x)].OldToNew[NODE_GENERATION(x)]);
+    SNAP_NODE(x, R_OldHeap[NODE_CLASS(x)].OldToNew[NODE_GENERATION(x)]);
 #endif
 }
 
@@ -2387,14 +2396,14 @@ static int RunGenCollect(R_size_t size_needed)
        transferring referenced nodes to referring generation */
     for (gen = 0; gen < num_old_gens_to_collect; gen++) {
 	for (i = 0; i < NUM_NODE_CLASSES; i++) {
-	    s = NEXT_NODE(R_GenHeap[i].OldToNew[gen]);
-	    while (s != R_GenHeap[i].OldToNew[gen]) {
+	    s = NEXT_NODE(R_OldHeap[i].OldToNew[gen]);
+	    while (s != R_OldHeap[i].OldToNew[gen]) {
 		SEXP next = NEXT_NODE(s);
 		DO_CHILDREN(s, AgeNodeAndChildren, gen);
 		UNSNAP_NODE(s);
 		if (NODE_GENERATION(s) != gen)
 		    gc_error("****snapping into wrong generation\n");
-		SNAP_NODE(s, R_GenHeap[i].Old[gen]);
+		SNAP_NODE(s, R_OldHeap[i].Old[gen]);
 		s = next;
 	    }
 	}
@@ -2407,17 +2416,17 @@ static int RunGenCollect(R_size_t size_needed)
        move to New space */
     for (gen = 0; gen < num_old_gens_to_collect; gen++) {
 	for (i = 0; i < NUM_NODE_CLASSES; i++) {
-	    R_GenHeap[i].OldCount[gen] = 0;
-	    s = NEXT_NODE(R_GenHeap[i].Old[gen]);
-	    while (s != R_GenHeap[i].Old[gen]) {
+	    R_OldHeap[i].OldCount[gen] = 0;
+	    s = NEXT_NODE(R_OldHeap[i].Old[gen]);
+	    while (s != R_OldHeap[i].Old[gen]) {
 		SEXP next = NEXT_NODE(s);
 		if (gen < NUM_OLD_GENERATIONS - 1)
 		    SET_NODE_GENERATION(s, gen + 1);
 		UNMARK_NODE(s);
 		s = next;
 	    }
-	    if (NEXT_NODE(R_GenHeap[i].Old[gen]) != R_GenHeap[i].Old[gen])
-		BULK_MOVE(R_GenHeap[i].Old[gen], R_GenHeap[i].New);
+	    if (NEXT_NODE(R_OldHeap[i].Old[gen]) != R_OldHeap[i].Old[gen])
+		BULK_MOVE(R_OldHeap[i].Old[gen], R_GenHeap[i].New);
 	}
     }
 
@@ -2427,8 +2436,8 @@ static int RunGenCollect(R_size_t size_needed)
     /* scan nodes in uncollected old generations with old-to-new pointers */
     for (gen = num_old_gens_to_collect; gen < NUM_OLD_GENERATIONS; gen++)
 	for (i = 0; i < NUM_NODE_CLASSES; i++)
-	    for (s = NEXT_NODE(R_GenHeap[i].OldToNew[gen]);
-		 s != R_GenHeap[i].OldToNew[gen];
+	    for (s = NEXT_NODE(R_OldHeap[i].OldToNew[gen]);
+		 s != R_OldHeap[i].OldToNew[gen];
 		 s = NEXT_NODE(s))
 		FORWARD_CHILDREN(s);
 #endif
@@ -2662,9 +2671,9 @@ static int RunGenCollect(R_size_t size_needed)
     R_SmallVallocSize = 0;
     for (gen = 0; gen < NUM_OLD_GENERATIONS; gen++) {
 	for (i = 1; i < NUM_SMALL_NODE_CLASSES; i++)
-	    R_SmallVallocSize += R_GenHeap[i].OldCount[gen] * NodeClassSize[i];
+	    R_SmallVallocSize += R_OldHeap[i].OldCount[gen] * NodeClassSize[i];
 	for (i = 0; i < NUM_NODE_CLASSES; i++)
-	    R_Collected -= R_GenHeap[i].OldCount[gen];
+	    R_Collected -= R_OldHeap[i].OldCount[gen];
     }
     R_NodesInUse = R_NSize - R_Collected;
 
@@ -2949,17 +2958,17 @@ attribute_hidden void InitMemory(void)
 
     for (i = 0; i < NUM_NODE_CLASSES; i++) {
       for (gen = 0; gen < NUM_OLD_GENERATIONS; gen++) {
-	R_GenHeap[i].Old[gen] = &R_GenHeap[i].OldPeg[gen];
-	SET_PREV_NODE(R_GenHeap[i].Old[gen], R_GenHeap[i].Old[gen]);
-	SET_NEXT_NODE(R_GenHeap[i].Old[gen], R_GenHeap[i].Old[gen]);
+	R_OldHeap[i].Old[gen] = &R_OldHeap[i].OldPeg[gen];
+	SET_PREV_NODE(R_OldHeap[i].Old[gen], R_OldHeap[i].Old[gen]);
+	SET_NEXT_NODE(R_OldHeap[i].Old[gen], R_OldHeap[i].Old[gen]);
 
 #ifndef EXPEL_OLD_TO_NEW
-	R_GenHeap[i].OldToNew[gen] = &R_GenHeap[i].OldToNewPeg[gen];
-	SET_PREV_NODE(R_GenHeap[i].OldToNew[gen], R_GenHeap[i].OldToNew[gen]);
-	SET_NEXT_NODE(R_GenHeap[i].OldToNew[gen], R_GenHeap[i].OldToNew[gen]);
+	R_OldHeap[i].OldToNew[gen] = &R_OldHeap[i].OldToNewPeg[gen];
+	SET_PREV_NODE(R_OldHeap[i].OldToNew[gen], R_OldHeap[i].OldToNew[gen]);
+	SET_NEXT_NODE(R_OldHeap[i].OldToNew[gen], R_OldHeap[i].OldToNew[gen]);
 #endif
 
-	R_GenHeap[i].OldCount[gen] = 0;
+	R_OldHeap[i].OldCount[gen] = 0;
       }
       R_GenHeap[i].New = &R_GenHeap[i].NewPeg;
       SET_PREV_NODE(R_GenHeap[i].New, R_GenHeap[i].New);
@@ -4128,8 +4137,8 @@ attribute_hidden SEXP do_memoryprofile(SEXP call, SEXP op, SEXP args, SEXP env)
       for (gen = 0; gen < NUM_OLD_GENERATIONS; gen++) {
 	for (i = 0; i < NUM_NODE_CLASSES; i++) {
 	  SEXP s;
-	  for (s = NEXT_NODE(R_GenHeap[i].Old[gen]);
-	       s != R_GenHeap[i].Old[gen];
+	  for (s = NEXT_NODE(R_OldHeap[i].Old[gen]);
+	       s != R_OldHeap[i].Old[gen];
 	       s = NEXT_NODE(s)) {
 	      tmp = TYPEOF(s);
 	      if(tmp > LGLSXP) tmp -= 2;
