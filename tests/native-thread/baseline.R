@@ -1,7 +1,8 @@
 # Run with the same flags and workload in pristine and modified R.
 options(warn = 2)
 args <- commandArgs(trailingOnly = TRUE)
-if (length(args)) local({
+profile <- identical(args[1L], "--callgrind")
+if (!profile && length(args)) local({
   width <- as.integer(args)
   stopifnot(length(width) == 1L, width %in% 1:8)
   options(threads = width)
@@ -62,6 +63,23 @@ cases <- list(
     s
   }
 )
+# Use the same inputs in the profiler. Only count the warmed call.
+if (profile) {
+  stopifnot(length(args) == 2L, args[[2L]] %in% names(cases))
+  dyn.load(paste0("region", .Platform$dynlib.ext))
+  work <- cases[[args[[2L]]]]
+  expected <- work()
+  stopifnot(identical(work(), expected))
+  invisible(gc())
+  invisible(gc())
+  invisible(.C("measure_start"))
+  value <- work()
+  invisible(.C("measure_end"))
+  stopifnot(identical(value, expected))
+  print(value)
+  quit(save = "no")
+}
+
 # Warm each workload once, then collect raw timings rather than only a summary.
 records <- list()
 for (nm in names(cases)) {
