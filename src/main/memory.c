@@ -1496,6 +1496,7 @@ attribute_hidden void R_live_mark_job(RLiveJob *job, SEXP *list, int joint)
     ForwardThreadRoot(job->box, list);
     ForwardThreadRoot(job->parent_box, list);
     ForwardThreadRoot(job->dots, list);
+    ForwardThreadRoot(job->native_policy, list);
     ForwardThreadRoot(job->forcing, list);
     if (joint && job->heap) live_mark_parked(job, list);
     else if (job->exclusive) ForwardThreadRoot(job->result, list);

@@ -209,7 +209,7 @@ static DL_FUNC live_native_fn(SEXP op, int nargs, RLiveLookup mode, const char *
     if (!job->routine && !job->ordinary_native)
         R_live_fail("'%s' does not match the registered routine's interface or arity", entry);
     if (job->ordinary_native) {
-        if (!job->routine || !job->concurrent_native) R_live_exclusive();
+        if (!job->routine || job->host_native) R_live_exclusive();
         if (job->routine) R_live_check_native_rng();
     }
     return job->routine;
@@ -651,7 +651,7 @@ attribute_hidden SEXP do_External(SEXP call, SEXP op, SEXP args, SEXP env)
         R_thread_enter_native(&thread_scope);
     ExternalCall entry = { ofun, call, op, args, env };
 #ifdef R_LIVE_RUNTIME
-    if (R_live && R_live->job->ordinary_native && !R_live->job->concurrent_native)
+    if (R_live && R_live->job->host_native)
         retval = R_live_host_call(invoke_external, &entry);
     else
 #endif
@@ -894,6 +894,50 @@ static bool permits_call(Rf_DotCallSymbol *call, RLiveLookup kind)
     return call->thread_modes & (kind == LIVE_EXTERNAL ? SHARED_EXTERNAL : SHARED_EXTERNAL2);
 }
 
+/* Resolve the option on the submitting thread, once per future or map.
+   Keep the actual handles rooted. The loader clears them on unload. */
+attribute_hidden SEXP R_live_native_policy(void)
+{
+    SEXP opt = GetOption1(install("threads.native"));
+    if (isNull(opt)) return R_NilValue;
+    if (isString(opt) && XLENGTH(opt) == 1) {
+        const char *name = CHAR(STRING_ELT(opt, 0));
+        if (!strcmp(name, "auto")) return R_NilValue;
+        if (!strcmp(name, "concurrent")) return R_TrueValue;
+    }
+    if (TYPEOF(opt) != VECSXP)
+        error("options(threads.native=) must be 'auto', 'concurrent' or a list of registered routines");
+    SEXP tag = install("registered native symbol");
+    SEXP handles = PROTECT(allocVector(VECSXP, XLENGTH(opt)));
+    for (R_xlen_t i = 0; i < XLENGTH(opt); ++i) {
+        SEXP ref = VECTOR_ELT(opt, i);
+        if (isNativeSymbolInfo(ref)) ref = VECTOR_ELT(ref, 1);
+        R_RegisteredNativeSymbol *rec =
+            TYPEOF(ref) == EXTPTRSXP && R_ExternalPtrTag(ref) == tag ?
+            R_ExternalPtrAddr(ref) : NULL;
+        if (!rec || (rec->type != R_CALL_SYM && rec->type != R_EXTERNAL_SYM))
+            error("threads.native requires registered .Call or .External routines");
+        SET_VECTOR_ELT(handles, i, ref);
+    }
+    UNPROTECT(1);
+    return handles;
+}
+
+/* Separate lookups of the same registration make distinct handles.
+   Match the registration, not the R list's name or a shared C address. */
+static bool selected_routine(SEXP policy, R_RegisteredNativeSymbol *record)
+{
+    if (policy == R_NilValue) return false;
+    if (policy == R_TrueValue) return true;
+    for (R_xlen_t i = 0; i < XLENGTH(policy); ++i) {
+        R_RegisteredNativeSymbol *r = R_ExternalPtrAddr(VECTOR_ELT(policy, i));
+        if (r && r->type == record->type && r->dll == record->dll &&
+            (r->type == R_CALL_SYM ? r->symbol.call == record->symbol.call :
+             r->symbol.external == record->symbol.external)) return true;
+    }
+    return false;
+}
+
 /* The loader is quiescent while this worker holds exclusive access. */
 static void resolved_native_call(R_RegisteredNativeSymbol *record, RLiveLookup kind,
                                  DL_FUNC routine, int nargs, const char *entry)
@@ -904,6 +948,7 @@ static void resolved_native_call(R_RegisteredNativeSymbol *record, RLiveLookup k
     if (call && !permits_call(call, kind))
         R_live_fail("'%s' does not match the registered calling convention", entry);
     job->ordinary_native = !call || !call->thread_modes;
+    job->host_native = job->ordinary_native;
     if (job->ordinary_native) R_live_check_native_rng();
     job->routine = routine;
     job->length = nargs;
@@ -928,6 +973,7 @@ attribute_hidden void R_live_authorize_call(RLiveJob *job)
         (call->numArgs >= 0 && call->numArgs != job->length) ||
         !permits_call(call, job->mode)) return;
     job->ordinary_native = !call->thread_modes;
+    job->host_native = job->ordinary_native && !selected_routine(job->native_policy, record);
     R_live_retain_dll(job, dll);
     job->routine = call->fun;
 }
@@ -970,7 +1016,7 @@ attribute_hidden SEXP R_doDotCall(DL_FUNC fun, int nargs, SEXP *cargs,
         RLiveJob *job = R_live->job;
         if (!fun || fun != job->routine || nargs != job->length)
             R_live_fail("unauthorized worker '.Call'");
-        if (job->ordinary_native && !job->concurrent_native && !R_live_on_host()) {
+        if (job->host_native && !R_live_on_host()) {
             HostDotCall op = { fun, nargs, cargs, call };
             return R_live_host_call(host_dotcall, &op);
         }

@@ -102,6 +102,7 @@ attribute_hidden void R_live_leave_promise(RLiveJob *);
 attribute_hidden int R_thread_host_wait(void (*)(void *), void *);
 attribute_hidden int R_live_dll_busy(DllInfo *);
 attribute_hidden void R_live_authorize_call(RLiveJob *);
+attribute_hidden SEXP R_live_native_policy(void);
 attribute_hidden void R_live_retain_dll(RLiveJob *, DllInfo *);
 attribute_hidden void R_live_lapack(RLiveJob *);
 attribute_hidden void R_live_collation(RLiveJob *, bool);
@@ -125,7 +126,8 @@ struct RLiveJob {
     RLiveInterpreter *interpreter; /* inspect only while parked */
     RLiveInterpreter *suspended; /* session roots during exclusive execution */
     struct RLiveHostCall *host_call;
-    bool exclusive, concurrent_native, ordinary_native;
+    SEXP native_policy;
+    bool exclusive, host_native, ordinary_native;
     SEXP *borrowed;
     SEXP pending_nodes; /* awaiting the session's generation lists */
     RLiveJob *unmarked_next;

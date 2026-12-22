@@ -424,7 +424,7 @@ static void publish_live(RTTask *task)
     }
     /* Stop tracing the invocation. The future and any consumers now
        own the box, which can itself refer back to the future. */
-    job->call = job->parent_box = job->dots = NULL;
+    job->call = job->parent_box = job->dots = job->native_policy = NULL;
     free(job->libraries);
     job->libraries = NULL;
     free(job->borrowed);
@@ -1325,23 +1325,10 @@ typedef struct {
     R_xlen_t length;
     RLiveMap *cursor;
     RLiveSeed seed;
-    bool concurrent_native;
+    SEXP native_policy;
     int submitted, slot;
     RTTask *tasks[RT_MAX_WORKERS];
 } RTMap;
-
-/* Sample the policy once, on the submitting thread. A change to options
-   while the map runs must not change admission halfway through a map. */
-static bool concurrent_native(void)
-{
-    SEXP opt = GetOption1(install("threads.native"));
-    if (isNull(opt)) return false;
-    const char *policy = isString(opt) && XLENGTH(opt) == 1 ?
-        CHAR(STRING_ELT(opt, 0)) : "";
-    if (!strcmp(policy, "auto")) return false;
-    if (!strcmp(policy, "concurrent")) return true;
-    error("options(threads.native=) must be 'auto' or 'concurrent'");
-}
 
 static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, RTMap *map)
 {
@@ -1369,7 +1356,7 @@ static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, RTMap *map)
     SEXP box = PROTECT(allocVector(VECSXP, 3));
     if (map) SET_VECTOR_ELT(map->parts, map->slot, box);
     else R_SetExternalPtrProtected(future, box);
-    bool concurrent = map ? map->concurrent_native : concurrent_native();
+    SEXP policy = PROTECT(map ? map->native_policy : R_live_native_policy());
     RLiveSeed seed = map ? map->seed : R_live_reserve_rng();
     RTTask *task = calloc(1, sizeof(*task));
     if (!task) error("cannot allocate native thread task");
@@ -1379,7 +1366,7 @@ static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, RTMap *map)
         job->parent_box = parent->job.box;
     }
     job->task = task;
-    job->concurrent_native = concurrent;
+    job->native_policy = policy;
     job->seed = seed;
     job->call = call;
     job->box = box;
@@ -1420,7 +1407,7 @@ static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, RTMap *map)
     ++outstanding;
     schedule_task_locked(task);
     pthread_mutex_unlock(&pool_mutex);
-    UNPROTECT(4);
+    UNPROTECT(5);
     return future;
 }
 
@@ -1710,7 +1697,7 @@ static SEXP run_map(void *data)
     SEXP values = PROTECT(allocVector(VECSXP, 2));
     SET_VECTOR_ELT(values, 0, x);
     SET_VECTOR_ELT(values, 1, R_findVarInFrame(env, install("FUN")));
-    map->concurrent_native = concurrent_native();
+    map->native_policy = PROTECT(R_live_native_policy());
     map->seed = R_live_reserve_rng();
     for (map->slot = 0; map->slot < count; ++map->slot)
         submit_call(loop, values, NULL, map);
@@ -1749,7 +1736,7 @@ static SEXP run_map(void *data)
     }
     SEXP labels = CADDDR(map->args);
     if (labels != R_NilValue) setAttrib(result, R_NamesSymbol, labels);
-    UNPROTECT(5);
+    UNPROTECT(6);
     return result;
 }
 

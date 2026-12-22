@@ -100,7 +100,43 @@ for (hash in c(TRUE, FALSE)) {
               thread_info()$session_requests == requests)
 }
 
-options(threads.native = "invalid")
-problem <- tryCatch(background(1L), error = identity)
-stopifnot(inherits(problem, "error"), grepl("threads.native", conditionMessage(problem)))
+# Admit selected registrations from an unmodified DLL. A fresh query
+# returns different R handles for the same routines.
+selected <- getDLLRegisteredRoutines("threadpolicy")
+options(threads.native = list(selected$.Call$native_compute,
+                              selected$.Call$native_callback,
+                              selected$.External$native_nargs))
+job <- background(native_callback(function() .External(count, 1L)))
+stopifnot(identical(wait(job), 1L), thread_info(job)[["exclusive"]] == 0)
+gate <- new.env(parent = emptyenv())
+stopifnot(identical(mtlapply(1:2, compute_pair), list(c(1L, 11L), c(2L, 12L))))
+
+# A second registration of the very same C function is a different
+# contract. Changing its display name must not grant permission.
+other <- reg$.Call$native_unspecified
+other$name <- "native_callback"
+job <- background(.Call(other, function() 42L))
+stopifnot(identical(wait(job), 42L), thread_info(job)[["exclusive"]] == 1)
+host <- reg$.External$native_external_thread
+stopifnot(isTRUE(wait(background(.External(host)))))
+
+# Keep the submitted policy alive independently of the current option.
+gate <- new.env()
+options(threads.native = list(selected$.External$native_external_thread))
+job <- background({
+    while (is.null(gate$go)) {}
+    .External(host)
+})
+options(threads.native = "auto")
+rm(selected)
+invisible(gc())
+gate$go <- TRUE
+stopifnot(identical(wait(job), FALSE), thread_info(job)[["exclusive"]] == 0,
+          isTRUE(wait(background(.External(host)))))
+
+for (invalid in list("invalid", list("native_callback"), list(reg$.C$native_increment))) {
+    options(threads.native = invalid)
+    problem <- tryCatch(background(1L), error = identity)
+    stopifnot(inherits(problem, "error"), grepl("threads.native", conditionMessage(problem)))
+}
 cat("Simultaneous stock DLL calls, allocation, GC and callback errors passed\n")
