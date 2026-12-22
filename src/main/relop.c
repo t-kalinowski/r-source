@@ -139,7 +139,7 @@ static SEXP compute_language_relop(SEXP call, SEXP op, SEXP x, SEXP y)
 {
     int option;
 #ifdef R_LIVE_RUNTIME
-    if (R_live) option = asInteger(R_live_lookup(R_BaseEnv, R_NilValue, LIVE_COMPARE_LANGUAGE));
+    if (R_live_heap) option = asInteger(R_live_lookup(R_BaseEnv, R_NilValue, LIVE_COMPARE_LANGUAGE));
     else
 #endif
         option = R_language_comparison();

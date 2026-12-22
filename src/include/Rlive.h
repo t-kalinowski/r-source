@@ -20,7 +20,7 @@ typedef struct {
     struct R_bcstack *bcbase, *bctop, *bcend, *bcprotect, *bccommitted;
     struct R_bcFrame *bcframe;
     void *bcpc;
-    SEXP bcbody, vector_views, current, returned, source, handlers, restarts, warnings;
+    SEXP bcbody, vector_views, current, returned, source, handlers, restarts, warnings, vstack;
     int depth, limit, keep, bcactive, gc_enabled, in_gc, jit;
     void *latin1, *utf8, *ucsmb, *ucsutf8, *latin1_wide, *utf8_wide;
     struct R_PrintData *printing;
@@ -38,6 +38,11 @@ typedef struct {
 attribute_hidden void R_live_fail(const char *, ...) __attribute__((noreturn));
 extern attribute_hidden _Thread_local RLiveInterpreter *R_live
     __attribute__((tls_model("initial-exec")));
+/* A worker keeps its interpreter for the whole invocation. It can give
+   up its private pages to continue on the session heap with exclusive
+   access. In that case the C stack, protections and handlers stay put. */
+extern attribute_hidden _Thread_local RLiveHeap *R_live_heap
+    __attribute__((tls_model("initial-exec")));
 
 /* Select the calling interpreter's storage, including for compiled
    extensions entering through the standard libR symbols. Taking the
@@ -51,7 +56,7 @@ extern attribute_hidden _Thread_local RLiveInterpreter *R_live
 #define R_LIVE_PRIVATE(x) __atomic_load_n(&(x)->sxpinfo.worker, __ATOMIC_RELAXED)
 #define R_LIVE_FOREIGN(x) (!R_LIVE_PRIVATE(x))
 
-#define R_borrowed(x) (R_live && R_LIVE_FOREIGN(x))
+#define R_borrowed(x) (R_live_heap && R_LIVE_FOREIGN(x))
 
 attribute_hidden void R_live_error(SEXP, const char *, va_list) __attribute__((noreturn));
 attribute_hidden void R_live_warning(SEXP, const char *, va_list);

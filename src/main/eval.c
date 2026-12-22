@@ -5119,7 +5119,7 @@ static R_INLINE SEXP getPrimitive(SEXP symbol, SEXPTYPE type)
 {
     SEXP value;
 #ifdef R_LIVE_RUNTIME
-    if (R_live) value = R_live_lookup(R_BaseEnv, symbol, LIVE_FUNCTION);
+    if (R_live_heap) value = R_live_lookup(R_BaseEnv, symbol, LIVE_FUNCTION);
     else
 #endif
         value = SYMVALUE(symbol);
@@ -5938,7 +5938,7 @@ NORET static void UNBOUND_VARIABLE_ERROR(SEXP symbol, SEXP rho)
 static R_INLINE SEXP FIND_VAR_NO_CACHE(SEXP symbol, SEXP rho, SEXP cell)
 {
 #ifdef R_LIVE_RUNTIME
-    if (R_live) return R_findVar(symbol, rho);
+    if (R_live_heap) return R_findVar(symbol, rho);
 #endif
     R_varloc_t loc =  R_findVarLoc(symbol, rho);
     if (loc.cell && IS_ACTIVE_BINDING(loc.cell)) {
@@ -7081,7 +7081,7 @@ typedef struct {
 static R_INLINE SEXP SymbolValue(SEXP sym)
 {
 #ifdef R_LIVE_RUNTIME
-    if (R_live) return R_live_lookup(R_BaseEnv, sym, LIVE_FUNCTION);
+    if (R_live_heap) return R_live_lookup(R_BaseEnv, sym, LIVE_FUNCTION);
 #endif
     if (IS_ACTIVE_BINDING(sym))
 	return eval(sym, R_BaseEnv);

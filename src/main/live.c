@@ -20,6 +20,7 @@
 #include <time.h>
 
 attribute_hidden _Thread_local RLiveInterpreter *R_live;
+attribute_hidden _Thread_local RLiveHeap *R_live_heap;
 
 /* These primitives can operate on the calling interpreter's pages. */
 static const CCODE concurrent[] = {
@@ -147,6 +148,8 @@ attribute_hidden void R_live_untrack(const void *ptr)
     if (!ptr) return;
     RLiveResource **link = &R_live->resources;
     while (*link && (*link)->ptr != ptr) link = &(*link)->next;
+    /* A call may have switched to session allocation since entry. */
+    if (!*link && !R_live_heap) return;
     if (!*link) R_live_fail("unknown worker allocation");
     RLiveResource *r = *link;
     *link = r->next;
@@ -168,6 +171,9 @@ attribute_hidden void R_live_vfail(const char *fmt, va_list ap)
 {
     RLiveJob *job = R_live->job;
     vsnprintf(job->message, job->capacity, fmt, ap);
+    /* A hard escape skips the ordinary context unwind. After promotion
+       even a newly forced promise may be visible to the caller. */
+    if (job->exclusive) R_unwindPromises(NULL);
     R_live_unwind(NULL);
     longjmp(R_live->escape, 1);
 }
@@ -206,6 +212,14 @@ static SEXP unsupported(SEXP call, SEXP op, SEXP args, SEXP rho)
     R_live_fail("'%s' is not supported in a shared-heap worker", PRIMNAME(op));
 }
 
+/* Keep the original arguments, evaluation context and C stack. Once a
+   primitive needs the session heap, subsequent calls can use it directly. */
+static SEXP exclusive(SEXP call, SEXP op, SEXP args, SEXP rho)
+{
+    R_live_exclusive();
+    return R_FunTab[PRIMOFFSET(op)].cfun(call, op, args, rho);
+}
+
 static SEXP live_wait(SEXP, SEXP, SEXP, SEXP);
 static SEXP live_wait_any(SEXP, SEXP, SEXP, SEXP);
 static SEXP live_status(SEXP, SEXP, SEXP, SEXP);
@@ -216,6 +230,7 @@ static SEXP live_events(SEXP, SEXP, SEXP, SEXP);
 static CCODE worker_entry(const FUNTAB *op)
 {
     CCODE f = op->cfun;
+    if (f == do_lazyLoadDBfetch) return exclusive;
     for (size_t i = 0; i < sizeof(concurrent) / sizeof(*concurrent); i++) {
         if (f != concurrent[i]) continue;
         if (f == do_syssleep) return live_sleep;
@@ -372,7 +387,7 @@ static void run_call(RLiveJob *job, RLiveStacks *stacks)
     c->bcbase = stacks->bytecode;
     c->bctop = c->bcprotect = c->bccommitted = c->bcbase;
     c->bcend = c->bcbase + R_BCNODESTACKSIZE;
-    c->heap = job->heap = R_live_create_heap();
+    R_live_heap = c->heap = job->heap = R_live_create_heap();
 
     /* Ordinary errors unwind R contexts, including intermediate on.exit
        actions. The outer C escape remains for cancellation and runtime
@@ -401,7 +416,7 @@ static void run_call(RLiveJob *job, RLiveStacks *stacks)
         job->has_warnings = TRUE;
         UNPROTECT(1);
     }
-    R_live_finish_heap(value);
+    if (R_live_heap) R_live_finish_heap(value);
     job->result = value;
     UNPROTECT(1);
 }
@@ -467,7 +482,9 @@ attribute_hidden int R_live_execute(RLiveJob *job, RLiveStacks *stacks)
     free(interpreter.rng_storage);
     R_FreeStringBuffer(&buffers.string);
     invalidate_cached_recodings();
+    R_thread_native_parent = NULL;
     job->interpreter = NULL;
+    R_live_heap = NULL;
     R_live = NULL;
     return job->result != NULL && !job->failed;
 }

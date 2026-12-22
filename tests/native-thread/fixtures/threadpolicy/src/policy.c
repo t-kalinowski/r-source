@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include <poll.h>
+#include <pthread.h>
 
 #if R_CONNECTIONS_VERSION != 1
 # error "This fixture requires R connection ABI version 1"
@@ -152,6 +153,24 @@ static SEXP native_callback(SEXP f) {
     return out;
 }
 
+/* This DLL has ordinary R registration only. Exercise the public API on
+   the original caller's stack, including a collection inside a callback. */
+static pthread_t initializing_thread;
+static SEXP native_roundtrip(SEXP caller, SEXP f, SEXP value) {
+    if (R_GetCurrentEnv() != caller)
+        Rf_error("lost the calling frame");
+    SEXP call = PROTECT(Rf_lang2(f, value));
+    SEXP result = PROTECT(Rf_allocVector(VECSXP, 2));
+    SET_VECTOR_ELT(result, 0, Rf_ScalarLogical(
+        pthread_equal(initializing_thread, pthread_self())));
+    SET_VECTOR_ELT(result, 1, Rf_eval(call, caller));
+    R_PreserveObject(result);
+    UNPROTECT(2);
+    R_gc();
+    R_ReleaseObject(result);
+    return result;
+}
+
 /* A front end can run R code when a blocking wait processes events.
    Restore the previous hook before the callback can process more events. */
 static void (*previous_poll)(void);
@@ -273,12 +292,14 @@ static const R_CallMethodDef methods[] = {
     {"native_clear_first", (DL_FUNC) &native_clear_first, 1},
     {"native_materialized", (DL_FUNC) &native_materialized, 1},
     {"native_callback", (DL_FUNC) &native_callback, 1},
+    {"native_roundtrip", (DL_FUNC) &native_roundtrip, 3},
     {"native_custom_vector", (DL_FUNC) &native_custom_vector, 2},
     {"native_custom_connection", (DL_FUNC) &native_custom_connection, 0},
     {"native_custom_stats", (DL_FUNC) &native_custom_stats, 0},
     {NULL, NULL, 0}
 };
 void attribute_visible R_init_threadpolicy(DllInfo *dll) {
+    initializing_thread = pthread_self();
     lazy_list = R_make_altlist_class("lazy_list", "threadpolicy", dll);
     R_set_altrep_Length_method(lazy_list, lazy_length);
     R_set_altlist_Elt_method(lazy_list, lazy_element);

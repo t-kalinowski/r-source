@@ -125,7 +125,7 @@
 #ifdef R_LIVE_RUNTIME
 static R_INLINE SEXP deparse_symbol(SEXP op)
 {
-    if (R_live) return R_live_lookup(R_BaseEnv, op, LIVE_DEPARSE_OP);
+    if (R_live_heap) return R_live_lookup(R_BaseEnv, op, LIVE_DEPARSE_OP);
     return SYMVALUE(op);
 }
 #undef SYMVALUE
@@ -904,7 +904,7 @@ static void deparse2buff(SEXP s, LocalParseData *d)
 
     if (IS_S4_OBJECT(s)) {
 #ifdef R_LIVE_RUNTIME
-        if (R_live) R_live_fail("cannot deparse S4 objects in a shared-heap worker");
+        if (R_live_heap) R_live_fail("cannot deparse S4 objects in a shared-heap worker");
 #endif
 	d->isS4 = true;
 	/* const void *vmax = vmaxget(); */
@@ -1509,7 +1509,7 @@ static void deparse2buff(SEXP s, LocalParseData *d)
     case EXTPTRSXP:
     {
 #ifdef R_LIVE_RUNTIME
-        if (R_live) R_live_fail("cannot deparse external pointers in a shared-heap worker");
+        if (R_live_heap) R_live_fail("cannot deparse external pointers in a shared-heap worker");
 #endif
 	char tpb[32]; /* need 12+2+2*sizeof(void*) */
 	d->sourceable = false;

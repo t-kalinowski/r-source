@@ -265,8 +265,10 @@ typedef union { VECTOR_SEXPREC s; double align; } SEXPREC_ALIGN;
 # define R_LIVE_RUNTIME 1
 # include <Rlive.h>
 # define R_running_worker() (R_live != NULL)
+# define R_private_heap() (R_live_heap != NULL)
 #else
 # define R_running_worker() false
+# define R_private_heap() false
 #endif
 
 #if defined(COMPUTE_REFCNT_VALUES)
@@ -1480,6 +1482,7 @@ typedef struct RPRSTACK {
     SEXP promise;
     struct RPRSTACK *next;
 } RPRSTACK;
+void R_unwindPromises(RPRSTACK *);
 
 /* Evaluation Context Structure */
 typedef struct RCNTXT {

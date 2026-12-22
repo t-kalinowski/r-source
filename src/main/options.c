@@ -143,7 +143,7 @@ static SEXP makeErrorCall(SEXP fun)
 SEXP GetOption1(SEXP tag)
 {
 #ifdef R_LIVE_RUNTIME
-    if (R_live) return R_live_lookup(R_BaseEnv, tag, LIVE_OPTION);
+    if (R_live_heap) return R_live_lookup(R_BaseEnv, tag, LIVE_OPTION);
 #endif
     SEXP opt = SYMVALUE(Options());
     if (!isList(opt)) error(_("corrupted options list"));
@@ -500,7 +500,7 @@ attribute_hidden SEXP do_getOption(SEXP call, SEXP op, SEXP args, SEXP rho)
 	error(_("'%s' must be a character string"), "x");
     SEXP value = GetOption1(installTrChar(STRING_ELT(x, 0)));
 #ifdef R_LIVE_RUNTIME
-    if (R_live) return value; /* borrowed and already immutable */
+    if (R_live_heap) return value; /* borrowed and already immutable */
 #endif
     return duplicate(value);
 }
@@ -532,7 +532,7 @@ static int warning_level(SEXP value)
 attribute_hidden SEXP do_options(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
 #ifdef R_LIVE_RUNTIME
-    if (R_live) {
+    if (R_live_heap) {
         /* The arguments have already been evaluated. Keep the option list
            and the interpreter settings it controls under one owner. */
         RLiveJob *job = R_live->job;

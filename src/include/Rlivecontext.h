@@ -42,7 +42,7 @@ typedef enum {
     LIVE_OPTION, LIVE_ATTRIBUTE_CELLS, LIVE_SAME_POINTER, LIVE_COLLATION,
     LIVE_COMPARE_LANGUAGE, LIVE_DEPARSE_OP, LIVE_CHECK_COLON, LIVE_LAPACK,
     LIVE_EXTERNAL, LIVE_EXTERNAL2, LIVE_DEFINE, LIVE_SET,
-    LIVE_REMOVE, LIVE_PROMISE_RESULT, LIVE_OPTIONS
+    LIVE_REMOVE, LIVE_PROMISE_RESULT, LIVE_OPTIONS, LIVE_EXCLUSIVE
 } RLiveLookup;
 
 /* One binding location per slot. Only the session traces the cache. */
@@ -100,6 +100,8 @@ struct RLiveJob {
     Rboolean visible, failed, has_warnings;
     RLiveHeap *heap;
     RLiveInterpreter *interpreter; /* inspect only while parked */
+    RLiveInterpreter *suspended; /* session roots during exclusive execution */
+    bool exclusive, needs_exclusive;
     SEXP *borrowed;
     SEXP pending_nodes; /* awaiting the session's generation lists */
     RLiveJob *unmarked_next;
@@ -250,6 +252,8 @@ attribute_hidden SEXP R_live_radixsort(SEXP, SEXP, SEXP, SEXP);
 
 attribute_hidden RLiveHeap *R_live_create_heap(void);
 attribute_hidden void R_live_adopt(RLiveJob *, SEXP);
+attribute_hidden void R_live_promote(RLiveJob *, RLiveInterpreter *);
+attribute_hidden void R_live_exclusive(void);
 attribute_hidden void R_live_mark_job(RLiveJob *, SEXP *, int);
 attribute_hidden int R_live_prepare_gc(int);
 attribute_hidden void R_live_visit_roots(SEXP *);

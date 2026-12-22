@@ -133,8 +133,8 @@ attribute_hidden void R_live_finish_write(void)
 attribute_hidden void R_thread_enter_native(R_thread_native_scope *scope)
 {
 #ifdef R_LIVE_RUNTIME
-    if (R_live) R_live_fail("native callbacks are unsupported in a shared-heap worker");
-    if (!R_thread_native_parent) R_live_pause(LIVE_PAUSE_NATIVE);
+    if (R_live_heap) R_live_fail("native callbacks are unsupported in a shared-heap worker");
+    if (!R_live && !R_thread_native_parent) R_live_pause(LIVE_PAUSE_NATIVE);
 #endif
     scope->context = R_GlobalContext;
     scope->previous = R_thread_native_parent;
@@ -146,7 +146,7 @@ attribute_hidden void R_thread_leave_native(R_thread_native_scope *scope)
     if (R_thread_native_parent != scope) return;
     R_thread_native_parent = scope->previous;
 #ifdef R_LIVE_RUNTIME
-    if (!R_thread_native_parent) R_live_resume();
+    if (!R_live && !R_thread_native_parent) R_live_resume();
 #endif
 }
 
@@ -202,6 +202,21 @@ attribute_hidden void R_run_onexits(RCNTXT *cptr)
 }
 
 
+attribute_hidden void R_unwindPromises(RPRSTACK *target)
+{
+    while (R_PendingPromises != target) {
+	/* The value 2 installed in PRSEEN 2 allows forcePromise in
+	   eval.c to signal a warning when asked to evaluate a promise
+	   whose evaluation has been interrupted by a jump. */
+#ifdef R_LIVE_RUNTIME
+        /* The session unwinds promises in published frames. */
+        if (!R_borrowed(R_PendingPromises->promise))
+#endif
+	    SET_PRSEEN(R_PendingPromises->promise, 2);
+	R_PendingPromises = R_PendingPromises->next;
+    }
+}
+
 /* R_restore_globals - restore global variables from a target context
    before a LONGJMP.  The target context itself is not restored here
    since this is done in R_jumpctxt below. */
@@ -219,17 +234,7 @@ static void R_restore_globals(RCNTXT *cptr)
     R_interrupts_suspended = (Rboolean) cptr->intsusp;
     R_HandlerStack = cptr->handlerstack;
     R_RestartStack = cptr->restartstack;
-    while (R_PendingPromises != cptr->prstack) {
-	/* The value 2 installed in PRSEEN 2 allows forcePromise in
-	   eval.c to signal a warning when asked to evaluate a promise
-	   whose evaluation has been interrupted by a jump. */
-#ifdef R_LIVE_RUNTIME
-        /* The session unwinds promises in published frames. */
-        if (!R_borrowed(R_PendingPromises->promise))
-#endif
-	    SET_PRSEEN(R_PendingPromises->promise, 2);
-	R_PendingPromises = R_PendingPromises->next;
-    }
+    R_unwindPromises(cptr->prstack);
     /* Need to reset R_Expressions in case we are jumping after
        handling a stack overflow. */
     R_Expressions = R_Expressions_keep;

@@ -110,7 +110,7 @@ R_compute_identical(SEXP x, SEXP y, int flags)
     if(x == y) /* same pointer */
 	return TRUE;
 #ifdef R_LIVE_RUNTIME
-    if (R_live) {
+    if (R_live_heap) {
         /* No attribute traversal is needed for distinct reference identities. */
         if (TYPEOF(x) == ENVSXP || TYPEOF(x) == SYMSXP || TYPEOF(x) == WEAKREFSXP)
             return FALSE;

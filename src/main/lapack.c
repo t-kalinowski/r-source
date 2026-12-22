@@ -75,7 +75,7 @@ do_lapack(SEXP call, SEXP op, SEXP args, SEXP env)
     CCODE routine;
     bool concurrent = false;
 #ifdef R_LIVE_RUNTIME
-    if (R_live) {
+    if (R_live_heap) {
         RLiveJob *job = R_live->job;
         if (!job->lapack) {
             job->mode = LIVE_LAPACK;

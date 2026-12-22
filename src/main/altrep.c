@@ -385,7 +385,7 @@ static const RLiveMethods *live_methods(SEXP);
     m->type.fun(__VA_ARGS__);                                       \
 })
 #define DO_DISPATCH(type, fun, ...) \
-    (R_live ? LIVE_DISPATCH(type, fun, __VA_ARGS__) \
+    (R_live_heap ? LIVE_DISPATCH(type, fun, __VA_ARGS__) \
             : SESSION_DISPATCH(type, fun, __VA_ARGS__))
 #else
 #define DO_DISPATCH SESSION_DISPATCH

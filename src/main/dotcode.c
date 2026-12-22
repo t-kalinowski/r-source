@@ -189,10 +189,13 @@ static DL_FUNC live_native_fn(SEXP op, int nargs, RLiveLookup mode, const char *
     job->length = nargs;
     job->failure = NULL;
     job->routine = NULL;
-    R_live_request(job);
+    job->needs_exclusive = false;
+    if (job->exclusive) R_live_authorize_call(job);
+    else R_live_request(job);
     job->env = NULL;
     if (job->failure || !job->routine)
         R_live_fail("'%s' requires a registered shared routine with matching arity", entry);
+    if (job->needs_exclusive) R_live_exclusive();
     return job->routine;
 }
 #endif
@@ -817,7 +820,7 @@ static DL_FUNC thread_method(const R_CallMethodDef *calls,
     return NULL;
 }
 
-enum { SHARED_CALL = 1, SHARED_EXTERNAL = 2, SHARED_EXTERNAL2 = 4 };
+enum { SHARED_CALL = 1, SHARED_EXTERNAL = 2, SHARED_EXTERNAL2 = 4, DECLARED = 8 };
 
 /* Match the package's opt-in table when R registers its routines.
    Workers can then check the record without calling the loader. */
@@ -827,9 +830,11 @@ static void register_shared(DllInfo *dll, const char *table, unsigned mode,
     if (!n) return;
     const R_CallMethodDef *methods = thread_methods(dll->handle, table);
     if (!methods) return;
-    for (int i = 0; i < n; i++)
+    for (int i = 0; i < n; i++) {
+        calls[i].thread_modes |= DECLARED;
         if (thread_method(methods, calls[i].name, calls[i].numArgs) == calls[i].fun)
             calls[i].thread_modes |= mode;
+    }
 }
 
 attribute_hidden void R_live_register_methods(DllInfo *dll)
@@ -861,7 +866,12 @@ attribute_hidden void R_live_authorize_call(RLiveJob *job)
        The opt-in table must explicitly name the calling convention. */
     unsigned mode = job->mode == LIVE_EXTERNAL2 ? SHARED_EXTERNAL2 :
         external ? SHARED_EXTERNAL : SHARED_CALL;
-    if (!(call->thread_modes & mode)) return;
+    /* An explicit method table is a contract, including its omissions.
+       A DLL with ordinary registration alone needs exclusive access. */
+    if (call->thread_modes & DECLARED) {
+        if (!(call->thread_modes & mode)) return;
+    }
+    else job->needs_exclusive = true;
 
     R_live_retain_dll(job, dll);
     job->routine = call->fun;

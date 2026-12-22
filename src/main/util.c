@@ -2712,7 +2712,7 @@ int Scollate(SEXP a, SEXP b)
     const UCollator *current;
     int mode;
 #ifdef R_LIVE_RUNTIME
-    if (R_live) {
+    if (R_live_heap) {
         if (!R_live->job->collation) {
             int saved = errno;
             R_live_lookup(R_BaseEnv, R_NilValue, LIVE_COLLATION);

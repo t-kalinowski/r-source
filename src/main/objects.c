@@ -382,7 +382,7 @@ SEXP dispatchMethod(SEXP op, SEXP sxp, SEXP dotClass, RCNTXT *cptr, SEXP method,
 		}
 	    if (!matched) {
 #ifdef R_LIVE_RUNTIME
-                if (R_live) continue;
+                if (R_live_heap) continue;
 #endif
 #ifdef USEMETHOD_FORWARD_LOCALS
 		UNPROTECT(1); /* newvars */
@@ -675,7 +675,7 @@ static R_INLINE SEXP getPrimitive(SEXP symbol)
 {
     SEXP value;
 #ifdef R_LIVE_RUNTIME
-    if (R_live) value = R_live_lookup(R_BaseEnv, symbol, LIVE_FRAME);
+    if (R_live_heap) value = R_live_lookup(R_BaseEnv, symbol, LIVE_FRAME);
     else
 #endif
         value = SYMVALUE(symbol);
@@ -1085,7 +1085,7 @@ attribute_hidden SEXP do_inherits(SEXP call, SEXP op, SEXP args, SEXP env)
     SEXP which = CADDR(args);
 
 #ifdef R_LIVE_RUNTIME
-    if (R_live) {
+    if (R_live_heap) {
         if (IS_S4_OBJECT(x) || (OBJECT(what) && TYPEOF(what) != STRSXP))
             R_live_fail("cannot use class definitions in a shared-heap worker");
     }

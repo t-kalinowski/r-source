@@ -5545,7 +5545,7 @@ static void reportInvalidString(SEXP cval, int actionWhenInvalid)
 SEXP mkCharLenCE(const char *name, int len, cetype_t enc)
 {
 #ifdef R_LIVE_RUNTIME
-    if (R_live) return R_live_intern(name, len, enc);
+    if (R_live_heap) return R_live_intern(name, len, enc);
 #endif
     return internChar(name, len, enc, true);
 }

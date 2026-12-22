@@ -154,7 +154,7 @@ attribute_hidden SEXP do_colon(SEXP call, SEXP op, SEXP args, SEXP rho)
 	    errorcall(call, _("argument of length 0"));
 	bool strict;
 #ifdef R_LIVE_RUNTIME
-	if (R_live)
+	if (R_live_heap)
 	    strict = R_live_lookup(R_BaseEnv, R_NilValue, LIVE_CHECK_COLON) == R_TrueValue;
 	else
 #endif
@@ -1165,7 +1165,7 @@ attribute_hidden SEXP do_sequence(SEXP call, SEXP op, SEXP args, SEXP rho)
 	static bool issued;
 	bool *warned = &issued;
 #ifdef R_LIVE_RUNTIME
-	if (R_live) warned = &R_live->warned_sequence;
+	if (R_live_heap) warned = &R_live->warned_sequence;
 #endif
 	if(!*warned && maybe_warn) {
 	    char msg[99];

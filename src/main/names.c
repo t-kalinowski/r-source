@@ -1334,7 +1334,7 @@ attribute_hidden SEXP R_live_find_symbol(const char *name)
 SEXP install(const char *name)
 {
 #ifdef R_LIVE_RUNTIME
-    if (R_live) return R_live_intern(name, -1, CE_NATIVE);
+    if (R_live_heap) return R_live_intern(name, -1, CE_NATIVE);
 #endif
     SEXP sym;
     int i, hashcode;
@@ -1363,7 +1363,7 @@ attribute_hidden
 SEXP installNoTrChar(SEXP charSXP)
 {
 #ifdef R_LIVE_RUNTIME
-    if (R_live) return R_live_intern(CHAR(charSXP), -1, CE_NATIVE);
+    if (R_live_heap) return R_live_intern(CHAR(charSXP), -1, CE_NATIVE);
 #endif
     SEXP sym;
     int i, hashcode;
