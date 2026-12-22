@@ -30,7 +30,6 @@ attribute_hidden void R_live_check_native_rng(void);
    The cursor can outlive the call until cancellation reaches its workers. */
 typedef struct RLiveMap {
     _Atomic R_xlen_t next;
-    R_xlen_t capacity; /* initial size of each worker's result vectors */
     int refs;
 } RLiveMap;
 
@@ -145,6 +144,7 @@ struct RLiveJob {
     size_t capacity;
     int expressions;
     RLiveMap *map;
+    R_xlen_t map_capacity;
     Rboolean partial_args, partial_dollar, partial_attr;
     MATPROD_TYPE matprod;
     int pcre_limit;

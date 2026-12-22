@@ -87,6 +87,17 @@ on_host <- function() {
          .External("native_external_thread", PACKAGE = "threadpolicy"))
 }
 stopifnot(identical(wait(background(on_host())), list(1L, 1L, TRUE, TRUE)))
+
+# Each of the first calls hands control to the host. A replacement
+# runner must be able to grow its output when the remaining calls stay
+# on workers, retaining both the answers and their original positions.
+mixed <- function(i) {
+    if (i <= 20L) .External(reg$.External$native_nargs, i)
+    i
+}
+items <- setNames(1:1024, paste0("item", 1:1024))
+stopifnot(identical(mtlapply(items, mixed), as.list(items)))
+
 interfaces <- function(i) {
     list(.Call("native_callback", function() i, PACKAGE = "threadpolicy"),
          .Call(raw_address, function() i * 2L),

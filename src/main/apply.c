@@ -71,7 +71,7 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
     R_xlen_t limit = n;
     PROTECT_INDEX aidx, indices;
     SEXP positions = R_NilValue;
-    if (map) n = map->capacity;
+    if (map) n = R_live->job->map_capacity;
     SEXP ans;
     PROTECT_WITH_INDEX(ans = allocVector(VECSXP, n), &aidx);
     if (map)

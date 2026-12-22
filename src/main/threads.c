@@ -1390,6 +1390,11 @@ static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, RTMap *map)
         /* Make the runners runnable together once the session can wait. */
         job->map = map->cursor;
         ++job->map->refs;
+        /* An exclusive call or warning may end every runner after
+           one item. Reserve a full share only on the first submission
+           per worker. The result vectors grow as more inputs arrive. */
+        job->map_capacity = map->slot == map->submitted ?
+            1 + (map->length - 1) / LENGTH(map->parts) : 1;
         task->blocked = 1;
         map->tasks[map->slot] = task;
         if (map->slot == map->submitted) ++map->submitted;
@@ -1682,7 +1687,6 @@ static SEXP run_map(void *data)
     if (!map->cursor) error("cannot allocate map cursor");
     atomic_init(&map->cursor->next, 0);
     map->cursor->refs = 1;
-    map->cursor->capacity = 1 + (n - 1) / count;
     SEXP result = PROTECT(allocVector(VECSXP, n));
     SEXP formals = PROTECT(allocList(2));
     SET_TAG(formals, install("X"));
@@ -1721,8 +1725,8 @@ static SEXP run_map(void *data)
         drop_handle_locked(task);
         map->tasks[i] = NULL;
         pthread_mutex_unlock(&pool_mutex);
-        /* A warning handed control to the caller before the end of
-           the input. Reuse this slot if any items remain unclaimed. */
+        /* A warning or exclusive call handed control to the caller.
+           Reuse this slot if any items remain unclaimed. */
         if (atomic_load_explicit(&map->cursor->next, memory_order_relaxed) < n) {
             map->slot = i;
             submit_call(loop, values, NULL, map);
