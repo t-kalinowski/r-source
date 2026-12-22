@@ -4,9 +4,16 @@ results <- read.csv("tests/native-thread/compatibility/results.csv",
                     colClasses = "character", na.strings = character())
 source("tests/native-thread/compatibility/probes.R")
 workers <- read.csv("tests/native-thread/compatibility/workers.csv")
-cpu <- read.csv("tests/native-thread/compatibility/overlap.csv")
-cpu <- subset(cpu, policy == "default" & width %in% c(2L, 5L) & package %in% results$package)
-cpu$observed <- cpu$overlap + cpu$host_handoffs_overlap
+readCPU <- function(file) {
+    x <- read.csv(file.path("tests/native-thread/compatibility", file))
+    x <- subset(x, policy == "default" & width %in% c(2L, 5L) & package %in% results$package)
+    x$observed <- x$overlap + x$host_handoffs_overlap
+    stopifnot(all(x$matched_runs == 3L), all(x$different == 0L),
+              all(x$observed + x$inconclusive == x$matched_runs))
+    x
+}
+cpu <- readCPU("overlap.csv")
+replay <- readCPU("overlap-repeat.csv")
 two_cpu <- subset(cpu, width == 2L)
 five_cpu <- subset(cpu, width == 5L)
 single <- subset(workers, width == 1L)
@@ -24,8 +31,8 @@ stopifnot(length(version) == 1L, nrow(results) == 200L, all(results$stock == "ok
           all(pair$matches[tested] == 2L), all(five$matches[tested] == 5L),
           nrow(two_cpu) == 16L, !anyDuplicated(two_cpu$package),
           identical(two_cpu$package, five_cpu$package),
-          all(cpu$matched_runs == 3L), all(cpu$different == 0L),
-          all(cpu$observed + cpu$inconclusive == cpu$matched_runs))
+          identical(cpu$package, replay$package), identical(cpu$width, replay$width),
+          identical(cpu$checked, replay$checked))
 
 escape <- function(x) {
     x <- gsub("&", "&amp;", x, fixed = TRUE)
@@ -58,6 +65,7 @@ page <- gsub("@RESUMED@", sum(single$exclusive - single$promoted), page, fixed =
 page <- gsub("@PROMOTED@", sum(single$promoted), page, fixed = TRUE)
 page <- gsub("@TWO_CPU@", sum(two_cpu$observed), page, fixed = TRUE)
 page <- gsub("@FIVE_CPU@", sum(five_cpu$observed), page, fixed = TRUE)
+page <- gsub("@REPLAY_CPU@", sum(replay$observed), page, fixed = TRUE)
 page <- gsub("@CPU_ANSWERS@", format(sum(cpu$checked), big.mark = ","), page, fixed = TRUE)
 page[page == "@PACKAGES@"] <- paste(options[order(tolower(results$package))], collapse = "\n")
 
@@ -98,13 +106,16 @@ reads <- unique(warm$requests)
 stopifnot(nrow(warm) == 15L, length(reads) == 1L, all(warm$session_requests == 0L))
 page <- gsub("@BOOT_READS@", format(reads, big.mark = ","), page, fixed = TRUE)
 coordination <- read.csv(file.path(examples, "coordination.csv"))
+work <- read.csv(file.path(examples, "instruction-current.csv"))
+builds <- c("63aab4ed51", unique(work$revision))
 variants <- c(classed = "Classed cache", plain = "Plain cache",
               generic = "mean()", direct = "mean.default()")
-stopifnot(all(with(coordination, table(case, build, workers)) == 15L))
+stopifnot(length(builds) == 2L, setequal(coordination$build, builds),
+          all(with(coordination, table(case, build, workers)) == 15L))
 drawTable <- function(field, label, display) {
     medians <- with(coordination, tapply(field, list(case, build, workers), median))
     groups <- vapply(widths[-1L], function(n) {
-        values <- medians[names(variants), c("63aab4ed51", "e94a278795"), as.character(n)]
+        values <- medians[names(variants), builds, as.character(n)]
         rows <- sprintf('<tr><th scope="row">%s</th><td>%s</td><td>%s</td></tr>',
                         variants, display(values[, 1L]), display(values[, 2L]))
         paste(c(sprintf('<tbody data-threads="%d" hidden>', n), rows, '</tbody>'),
@@ -118,7 +129,6 @@ page[page == "@SESSION_REQUESTS@"] <- drawTable(coordination$session_requests,
     "Requests sent to the session", function(x) format(x, trim = TRUE, big.mark = ","))
 page[page == "@DRAW_TIMES@"] <- drawTable(coordination$ms,
     "Elapsed time for 12 draws", function(x) sprintf("%.2f ms", x))
-work <- read.csv(file.path(examples, "instruction-current.csv"))
 executions <- c("1", "worker", as.character(2:5))
 stopifnot(setequal(work$mode, executions), all(table(work$mode) == 3L),
           length(unique(work$revision)) == 1L,
@@ -153,6 +163,22 @@ page[page == "@BOOTSTRAP@"] <- paste(panels, collapse = "\n")
 files <- file.path(examples, sprintf("stock%d.csv", 1:3))
 stock <- do.call(rbind, lapply(files, read.csv))
 stopifnot(nrow(stock) == 15L, all(stock$threads == 0L))
+comparison <- function(field, digits) {
+    stock_ms <- median(stock[[field]])
+    fork_ms <- times[[field]][widths %in% c(0L, 5L)]
+    c(sprintf("%.*f ms", digits, c(stock_ms, fork_ms)),
+      sprintf("%.2f×", stock_ms / fork_ms[2L]))
+}
+page[page == "@STOCK_COMPARISON@"] <- paste(sprintf(
+    '<tr><th scope="row">%s</th><td>%s</td><td>%s</td></tr>',
+    c("Stock lapply", "Fork lapply", "5 workers", "vs stock"),
+    comparison("pi_map", 1L), comparison("bootstrap", 2L)), collapse = "\n")
+
+cores <- read.csv(file.path(examples, "cores.csv"))
+per_core <- with(cores, tapply(ms, list(name, width), median))
+slowdown <- 100 * (per_core[, "5"] / per_core[, "1"] - 1)
+page <- gsub("@CORE_COST@", sprintf("%.1f–%.1f%%", min(slowdown), max(slowdown)),
+             page, fixed = TRUE)
 # The profile is a separate five-runner experiment on the same inputs.
 phases <- read.csv(file.path(examples, "phases.csv"))
 cases <- c(bootstrap = "200 resamples × 272 values", writes = "Same draws with shared writes",
@@ -202,6 +228,11 @@ stopifnot(nrow(jobs) == 15L, nrow(maps) == 15L, all(maps$session == 0L),
 page <- gsub("@SMALL_OVERHEAD@", outside("bootstrap"), page, fixed = TRUE)
 page <- gsub("@LARGE_OVERHEAD@", outside("larger"), page, fixed = TRUE)
 page <- gsub("@FUTURE_VISITS@", median(jobs$session), page, fixed = TRUE)
+loops <- subset(cost, name == "lookup" & mode %in% c("worker", "serial"))
+stopifnot(all(table(loops$mode) == 15L))
+elapsed <- with(loops, tapply(elapsed, mode, median))
+page <- gsub("@LOOKUP_WORKER@", sprintf("%.1f", elapsed["worker"]), page, fixed = TRUE)
+page <- gsub("@LOOKUP_SERIAL@", sprintf("%.1f", elapsed["serial"]), page, fixed = TRUE)
 
 lookup <- read.csv(file.path(examples, "long-maps", "shared-lookup.csv"))
 lookup <- subset(lookup, series == "order" & mode == "five")

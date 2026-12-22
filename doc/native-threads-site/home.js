@@ -25,7 +25,7 @@ function explainScaling(n) {
     const times = ms.split(",").map(Number);
     const width = n === 1 ? "1 thread" : n + " threads";
     const comparison = n === 1 ?
-        "At 1 thread, mtlapply() uses lapply() in the session." :
+        "At 1 thread, mtlapply() runs in the session." :
         `At ${width}, linear speedup would give ${(times[0] / n).toFixed(2)} ms. We measured ${times[n].toFixed(2)} ms.`;
     get("scale-note").textContent = comparison +
         ` Running all 200 calls on one worker took ${worker} ms, including dispatch and return.`;
@@ -45,6 +45,7 @@ choices("#workers button, .timings button", value => {
     const selected = mapRows.find(row => row.cells[0].textContent === value);
     get("duration").textContent = selected.cells[1].textContent;
     get("gain").textContent = selected.cells[2].textContent;
+    get("gain").classList.toggle("slower", selected.cells[2].classList.contains("slower"));
     const colors = ["#087467", "#265a99", "#be592a", "#805394", "#99711c"];
     const paths = [];
     const nodes = [];
@@ -113,7 +114,7 @@ const curves = {
     "R loops": {
         a: ["Lookup", "#speedup", 2],
         b: ["Argument", "#speedup", 1],
-        note: "Why does Lookup exceed 5×? The loop already runs faster on a single worker than in the session. The chart includes that difference in the speedup. Passing the number as an argument finishes sooner at every thread count."
+        note: `Why does Lookup exceed 5×? In a separate test the entire loop took ${profile.worker} ms on one worker and ${profile.serial} ms in the session. The chart includes that difference in the speedup. Passing the number as an argument finishes sooner at every thread count.`
     }
 };
 choices("#curves button", name => {

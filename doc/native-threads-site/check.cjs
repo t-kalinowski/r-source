@@ -45,6 +45,7 @@ async function main() {
         assert.match(evidence, /36 of 48 runs with two workers/);
         assert.match(evidence, /48 of 48 with five/);
         assert.match(evidence, /70,896 answers/);
+        assert.match(evidence, /82 of 96.*magrittr/);
         await overlap.click();
         const table = name => page.getByRole("table", { name, exact: true });
         const map = table("Estimate π with mtlapply");
@@ -119,6 +120,23 @@ async function main() {
             assert.equal(values.length, 15);
             return values[7];
         };
+        const stock = (await Promise.all([1,2,3].map(i => samples("stock" + i + ".csv")))).flat();
+        assert.equal(stock.length, 15);
+        const stockMedian = field => stock.map(o => o[field]).sort((a,b) => a-b)[7];
+        const baseline = page.getByText("Compare these examples with stock R 4.6.2", {exact: true});
+        assert.equal(await baseline.count(), 1);
+        await baseline.click();
+        const comparisonTable = table("Simulation and bootstrap against stock R");
+        assert.deepEqual(await comparisonTable.getByRole("rowheader").allTextContents(),
+            ["Stock lapply", "Fork lapply", "5 workers", "vs stock"]);
+        const recorded = (key, digits) => [
+            ...[stockMedian(key), median(0, key), median(5, key)].map(ms => ms.toFixed(digits) + " ms"),
+            (stockMedian(key) / median(5, key)).toFixed(2) + "×"
+        ];
+        const pi = recorded("pi_map", 1), boot = recorded("bootstrap", 2);
+        assert.deepEqual(await comparisonTable.getByRole("cell").allTextContents(),
+            pi.flatMap((value, i) => [value, boot[i]]));
+        await baseline.click();
         const checkTimes = async (t, field, digits) => {
             for (const n of widths.map(Number)) {
                 const ms = median(n, field);
@@ -143,6 +161,7 @@ async function main() {
         assert.equal(await durationTable.getByRole("columnheader", { name: "Uneven" }).count(), 1);
         assert.deepEqual(await durationTable.getByRole("rowheader").allTextContents(),
                          ["Stock R", "lapply", ...widths]);
+        assert.deepEqual(await compare(durationTable, "Stock R"), metrics.map(key => stockMedian(key).toFixed(1)));
         assert.deepEqual(await compare(durationTable, "lapply"), metrics.map(key => median(0, key).toFixed(1)));
         for (const n of widths.map(Number))
             assert.deepEqual(await compare(durationTable, n), metrics.map(key => median(n, key).toFixed(1)));
@@ -207,7 +226,7 @@ async function main() {
         for (const n of widths.map(Number)) {
             await row(bootstrap, n).getByRole("button").click();
             const cells = (field, format) => ["classed", "plain", "generic", "direct"].flatMap(test =>
-                ["63aab4ed51", "e94a278795"].map(build => format(middle(record.filter(s =>
+                ["63aab4ed51", entries[0].revision].map(build => format(middle(record.filter(s =>
                     s.case === test && s.build === build && s.workers === n)
                     .map(s => s[field])))));
             assert.deepEqual(await requests.getByRole("cell").allTextContents(),
@@ -246,6 +265,11 @@ async function main() {
             if (name === "Bootstrap")
                 assert.ok(message.includes(outside("bootstrap")) && message.includes(outside("larger")));
             if (name === "Estimate π") assert.ok(message.includes(visits + " requests"));
+            if (name === "R loops") for (const mode of ["worker", "serial"]) {
+                const ms = middle(jobs.filter(o => o.name === "lookup" && o.mode === mode)
+                                      .map(o => o.elapsed));
+                assert.ok(message.includes(ms.toFixed(1) + " ms"));
+            }
             const chart = page.getByRole("img", { name: name + " speedup", exact: false });
             const description = await chart.getAttribute("aria-label");
             const clipped = await chart.evaluate(svg => {
@@ -415,6 +439,7 @@ async function main() {
         assert.ok(bySize.includes("One worker running lapply"));
         await page.getByText("Install with rig", { exact: true }).click();
 
+        await baseline.click();
         for (const width of [1440, 820, 390, 320]) {
             await page.setViewportSize({ width, height: 900 });
             const menu = await page.locator("header a").evaluateAll(links =>
@@ -432,6 +457,11 @@ async function main() {
                 assert.equal(await row.getByRole("button").getAttribute("aria-pressed"), "true");
                 assert.deepEqual(await figure.locator("#duration:visible, #gain:visible").allTextContents(),
                     await row.getByRole("cell").allTextContents());
+                if (median(Number(n), "pi_map") > median(0, "pi_map")) {
+                    const color = el => getComputedStyle(el).color;
+                    assert.equal(await figure.locator("#gain").evaluate(color),
+                                 await row.getByRole("cell").last().evaluate(color));
+                }
                 const labels = await figure.locator("svg title").allTextContents();
                 assert.deepEqual(labels.filter(x => x.startsWith("f(")).sort(),
                     Array.from({length: 60}, (_, i) => "f(" + (i + 1) + ")").sort());

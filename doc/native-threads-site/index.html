@@ -118,7 +118,18 @@
   <section id="examples">
     <p class="label">02 <span>/</span> Examples</p>
     <h2>How many workers help?</h2>
-    <p class="measure-note">Select a thread count to change the R code. Each row shows a measured time for the same work on a six-core CPU. Speedup compares with <code>lapply()</code> in this build. Above 1× is faster.</p>
+    <p class="measure-note">Select a thread count to change the R code. Each row shows a measured time for the same work on a six-core CPU. Speedup compares with <code>lapply()</code> in the fork. Above 1× is faster.</p>
+    <details class="measure-note">
+      <summary>Compare these examples with stock R 4.6.2</summary>
+      <p>The fork can take longer to run serial code. Here’s how five workers compare with running the same map on stock R, using 60 calls for π and 200 resamples of the original 272 waiting times.</p>
+      <table class="instructions" aria-label="Simulation and bootstrap against stock R">
+        <thead><tr><th scope="col">Run</th><th scope="col">π</th><th scope="col">Bootstrap</th></tr></thead>
+        <tbody>
+@STOCK_COMPARISON@
+        </tbody>
+      </table>
+      <p>The last row divides the stock time by the five-worker time before rounding. Compiler settings can differ between distributions. The <a href="guide.html#performance">guide</a> also compares builds with matching settings.</p>
+    </details>
     <div class="chapter" id="simulation">
       <div>
         <h3>Estimate π with 60 calls</h3>
@@ -244,7 +255,7 @@ counts() - before</code></pre>
         </details>
       </div>
     </div>
-    <p class="fine measure-note">Medians of 15 runs after warmup on Ubuntu 24.04, Intel i7-8700K, six cores and twelve hardware threads. Timings include submitting and collecting the results. <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/@EXAMPLES@/README.md">Samples and method</a> · <a href="#timings">Time these examples yourself</a></p>
+    <p class="fine measure-note">Build <code>@MEASURED_BUILD@</code> · 22 December 2026 · Medians of 15 runs after warmup on Ubuntu 24.04, Intel i7-8700K, six cores and twelve hardware threads. Timings include submitting and collecting the results. <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/@EXAMPLES@/README.md">Samples and method</a> · <a href="#timings">Time these examples yourself</a></p>
     <div class="chapter">
       <div>
         <h3>Keep working in the session</h3>
@@ -299,10 +310,11 @@ now      2    3    4    5</pre>
       <div>
         <p class="label">03 <span>/</span> Performance</p>
         <h2>Why isn’t speedup linear?</h2>
-        <p>Five independent stock R processes doing the same work on separate cores each took 7–12% longer than one running alone. The reported clock dropped from 4.7 to 4.4 GHz.</p>
+        <p>With five independent stock R processes running on separate cores, the median time per process rose by @CORE_COST@ across three workloads. The reported clock dropped from 4.7 to 4.4 GHz.</p>
         <p>The session wakes the workers, then waits. Each free worker claims the next input by incrementing one shared counter. The last worker to finish determines when the session can return the answers in order.</p>
         <p id="finding" role="status" aria-label="Scaling interpretation"
-           data-small="@SMALL_OVERHEAD@" data-large="@LARGE_OVERHEAD@" data-visits="@FUTURE_VISITS@"></p>
+           data-small="@SMALL_OVERHEAD@" data-large="@LARGE_OVERHEAD@" data-visits="@FUTURE_VISITS@"
+           data-worker="@LOOKUP_WORKER@" data-serial="@LOOKUP_SERIAL@"></p>
         <a class="secondary" href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/@EXAMPLES@/README.md#why-isnt-speedup-linear">Read the profile</a>
       </div>
       <div>
@@ -374,7 +386,7 @@ now      2    3    4    5</pre>
       <p class="label">04 <span>/</span> Packages</p>
       <h2>Can I reuse my packages?</h2>
       <p>On Ubuntu, check <code>.libPaths()</code> in the new session. The fork can use your existing R 4.6 user library. The Docker image has its own library.</p>
-      <p>We tried one operation per package in stock R 4.6.2 and the fork on Ubuntu 24.04 x86-64. Both used the same packages built for R 4.6.0. All 102 shared libraries from 101 packages loaded without recompilation.</p>
+      <p>We tried one operation per package in stock R 4.6.2 and build <code>@MEASURED_BUILD@</code> on Ubuntu 24.04 x86-64. Both used the same packages built for R 4.6.0. All 102 shared libraries from 101 packages loaded without recompilation.</p>
       <p class="fine">We selected the top 200 packages by <a href="https://cranlogs.r-pkg.org/">downloads from the RStudio CRAN mirror</a> from November 17 through December 16, 2026. Counts include automated installs and dependencies.</p>
       <div class="links">
         <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/tests/native-thread/compatibility/README.md">Test method</a>
@@ -417,6 +429,7 @@ now      2    3    4    5</pre>
       <details>
         <summary>Did the workers run at the same time?</summary>
         <p>We timed 16 expressions that could finish without holding exclusive access. We saw workers using CPU simultaneously in @TWO_CPU@ of 48 runs with two workers and @FIVE_CPU@ of 48 with five. All @CPU_ANSWERS@ answers matched stock R.</p>
+        <p>When we repeated the study, all answers matched again. We observed overlap in @REPLAY_CPU@ of 96 runs. Two more runs of the short magrittr expression were inconclusive. The package selector shows the first study.</p>
         <p>We compared the workers’ combined CPU time with elapsed time, allowing for the cost of the timers. Short calls were sometimes inconclusive. Even when the R code overlapped, individual native calls could still run one at a time on the session thread.</p>
       </details>
       <details>

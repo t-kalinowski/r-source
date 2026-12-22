@@ -1,7 +1,8 @@
 # Timing the homepage examples
 
 The homepage, single-worker controls and bootstrap timings use
-`e94a278795` on Ubuntu 24.04 x86-64. The Intel Core i7-8700K has six physical
+`c6c8fefdf3` on Ubuntu 24.04 x86-64, measured on 22 December 2026 UTC.
+The Intel Core i7-8700K has six physical
 cores and two hardware threads per core. The OS could schedule the
 session and workers on CPUs 0 through 5, one per physical core. No
 individual worker was pinned.
@@ -15,29 +16,53 @@ At one thread `mtlapply()` uses the caller and futures use one worker.
 
 | Fixed input | `lapply()` ms | 1 | 2 | 3 | 4 | 5 | 5 threads ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Estimate π, 60 calls | 145.13 | 1.01× | 2.14× | 3.05× | 3.89× | 4.62× | 31.41 |
-| Same work, 60 futures | 145.13 | 1.07× | 1.86× | 2.64× | 3.22× | 3.69× | 39.30 |
-| Bootstrap 200 means | 3.98 | 0.99× | 1.70× | 2.39× | 3.03× | 3.56× | 1.12 |
-| Add an argument | 52.66 | 0.98× | 1.94× | 2.83× | 3.71× | 4.57× | 11.51 |
-| Look up a free variable | 193.99 | 1.00× | 2.69× | 3.94× | 5.22× | 6.41× | 30.27 |
-| Long calls first | 55.22 | 1.00× | 1.93× | 2.82× | 3.70× | 4.56× | 12.10 |
-| 40 maps of 200 increments | 3.35 | 0.99× | 0.96× | 1.08× | 1.18× | 1.12× | 2.99 |
+| Estimate π, 60 calls | 142.94 | 0.93× | 2.05× | 2.94× | 3.73× | 4.46× | 32.02 |
+| Same work, 60 futures | 142.94 | 1.04× | 1.81× | 2.57× | 3.14× | 3.60× | 39.72 |
+| Bootstrap 200 means | 5.11 | 0.96× | 1.83× | 2.59× | 3.24× | 3.87× | 1.32 |
+| Add an argument | 73.33 | 1.00× | 2.13× | 3.10× | 4.07× | 5.02× | 14.61 |
+| Look up a free variable | 245.77 | 1.00× | 2.67× | 3.93× | 5.18× | 6.38× | 38.53 |
+| Long calls first | 77.57 | 1.00× | 2.14× | 3.12× | 4.11× | 5.04× | 15.39 |
+| 40 maps of 200 increments | 4.74 | 1.00× | 1.14× | 1.31× | 1.44× | 1.38× | 3.43 |
 
-Speedup is the serial median divided by the elapsed median. The
-`stock*.csv` files contain a separate stock R 4.6.2 baseline using
-the same inputs. Compiler settings can differ across packages.
-For an independent comparison with the same compiler and configuration,
-see the [longer loops in the guide](../2026-12-22-e94a278795/README.md).
+Speedup is the serial median divided by the elapsed median, calculated
+before rounding. The examples use `set.seed(i)` inside the function
+to make the draws identical to serial R for each input. The fork also
+assigns separate random streams by input when you seed once before
+the map.
 
-The earlier [shared lookup study](long-maps/shared-lookup.md) compares
-`1564cc5917` with `bd8c3c0f12`. The instruction counts and wakeup
-experiments below also predate this preview.
+### What if I start with stock R?
+
+The `stock*.csv` files contain a separate stock R 4.6.2 baseline from
+Posit's distribution using the same inputs. The following times are
+in milliseconds. The final column compares the five-worker map with
+stock `lapply()`.
+
+| Fixed input | Stock | Fork serial | Five workers | vs stock |
+| --- | ---: | ---: | ---: | ---: |
+| Estimate π, 60 calls | 136.42 | 142.94 | 32.02 | 4.26× |
+| Bootstrap 200 means | 3.77 | 5.11 | 1.32 | 2.85× |
+| Add an argument | 66.04 | 73.33 | 14.61 | 4.52× |
+| Look up a free variable | 245.69 | 245.77 | 38.53 | 6.38× |
+| Long calls first | 68.92 | 77.57 | 15.39 | 4.48× |
+| 40 maps of 200 increments | 3.10 | 4.74 | 3.43 | 0.91× |
+
+The small bootstrap in serial R took 35% longer in the fork. The
+difference explains why the same five-worker run gives 3.87× relative
+to the fork and 2.85× relative to stock. For tiny maps, stock R was
+faster than five workers. Compiler settings can differ between
+distributions. The [longer loops in the guide](../2026-12-22-c6c8fefdf3/README.md)
+compare stock and fork builds with matching settings, including the
+cost of running serial R with four idle workers.
+
+The [shared lookup study](long-maps/shared-lookup.md) compares
+`1564cc5917` with `bd8c3c0f12`. The wakeup and scheduler experiments
+below also predate this preview.
 
 ## Why isn't speedup linear?
 
-On the longer maps, five workers used 4.86–4.96 cores on average.
-For the small bootstrap they used 4.32. With a cache write and an
-option change on every draw they used 1.99. In this [CPU profile](worker-cpu.csv)
+On the longer maps, five workers used 4.87–4.96 cores on average.
+For the small bootstrap they used 4.36. With a cache write and an
+option change on every draw they used 1.74. In this [CPU profile](worker-cpu.csv)
 we subtracted the caller's CPU time from the whole process and divided
 by elapsed time. These are medians across 15 warmed calls, measured
 without changing the interpreter. An [earlier experiment](long-maps/README.md)
@@ -52,9 +77,9 @@ over 11 rounds, excluding startup and transfers.
 
 | Work per process | Alone | Per process with five active | Aggregate rate relative to one |
 | --- | ---: | ---: | ---: |
-| 60 compiled loops | 65.79 ms | 70.85 ms | 4.64× |
-| 2,000 small resamples | 39.52 ms | 42.37 ms | 4.66× |
-| 60 calls estimating π | 118.53 ms | 132.57 ms | 4.47× |
+| 60 compiled loops | 65.72 ms | 70.96 ms | 4.63× |
+| 2,000 small resamples | 39.22 ms | 42.18 ms | 4.65× |
+| 60 calls estimating π | 118.49 ms | 130.75 ms | 4.53× |
 
 The last column is five times the first timing divided by the second.
 Linux reported about 4.7 GHz after the solo runs and 4.4 GHz after
@@ -65,27 +90,29 @@ Clock speed alone may not explain it, and 4.5× is no hard ceiling.
 **Worker code does a different amount of work.** In a separate
 [control](cost.R) a single input contains the entire loop, so one real
 worker evaluates `lapply()`. It still pays for one dispatch and return.
-The compiled argument loop took [53.00 ms in the session and 53.63 ms
-on that worker](cost.csv). Multiplying the 1.01× worker cost by the
-1.08× per-core slowdown gives a rough expectation of 5 / (1.01 × 1.08)
-or 4.6× before the remaining scheduling costs.
+The compiled argument loop took [73.51 ms in the session and 66.61 ms
+on that worker](cost.csv). Combining that ratio with the 1.08× increase
+in per-core time gives a rough expectation of 5 / (0.91 × 1.08), or
+5.1× before the remaining scheduling costs.
 
-**Why can five workers show 6.41×?** Looking up a free variable on every
-addition took 194.14 ms in the session and 139.05 ms on a single worker.
-The ratio against `lapply()` combines the difference between interpreters
-with the effect of adding cores. Passing the number as an argument
-finished sooner at every width, including five (11.51 ms vs 30.27 ms).
-The [list loop](long-maps/shared-lookup.md) shows how the picture changes
-when the name would otherwise be found at the end of the search path.
+**Why can five workers show 6.38×?** Looking up a free variable on every
+addition took 245.01 ms in the session and 177.17 ms on a single worker.
+Both use the same evaluator, but its paths through the runtime differ.
+The 6.38× ratio includes that single-worker advantage. Passing the
+number as an argument finished sooner at every width, including five
+(14.61 ms vs 38.53 ms). An [earlier list loop](long-maps/shared-lookup.md)
+shows how the picture changes when the name would otherwise be found
+at the end of the search path.
 
-**Every map has some work outside the loop.** Wake the runners, establish
-their private state, return the results and put them in input order.
-A single map of 200 increments took 0.10 ms in the session in the
-control. The homepage times 40 consecutive maps so the pool stays warm.
+**Every map has some work outside the loop.** The session wakes the
+workers, prepares their private state and collects the results in
+input order. One map of 200 increments took 0.14 ms in the session
+and 0.25 ms on five workers in the control. The homepage times 40
+consecutive maps so the pool stays warm.
 
 ### Where the time goes
 
-I timed the stages of one map in a separate build of `e94a278795` with
+I timed the stages of one map in a separate build of `c6c8fefdf3` with
 the same configuration. These [measurements](phases.csv) use monotonic
 timestamps around the map and each worker's input loop. Additional
 timers cover requests sent to the session and waits while a writer
@@ -95,15 +122,15 @@ over 15 runs after warmup.
 
 | Map | Start | Loop | Spread | Finish | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| π | 0.104 | 30.648 | 0.509 | 0.078 | 31.331 |
-| 200 × 272 | 0.112 | 0.975 | 0.010 | 0.073 | 1.175 |
-| Same draws with cache and progress writes | 0.097 | 10.559 | 0.054 | 0.015 | 10.740 |
-| 2,000 × 272 | 0.126 | 9.383 | 0.025 | 0.294 | 9.813 |
-| 200 × 17,408 | 0.104 | 28.140 | 0.102 | 0.087 | 28.484 |
-| Add an argument | 0.092 | 11.358 | 0.121 | 0.050 | 11.596 |
-| Look up a free variable | 0.098 | 31.796 | 0.153 | 0.056 | 32.124 |
-| Long calls first | 0.100 | 11.964 | 0.005 | 0.098 | 12.165 |
-| One map of 200 increments | 0.095 | 0.028 | 0.005 | 0.076 | 0.214 |
+| π | 0.099 | 31.222 | 0.396 | 0.079 | 31.835 |
+| 200 × 272 | 0.116 | 1.132 | 0.013 | 0.073 | 1.338 |
+| Same draws with cache and progress writes | 0.097 | 13.838 | 0.066 | 0.016 | 14.035 |
+| 2,000 × 272 | 0.134 | 10.995 | 0.027 | 0.310 | 11.476 |
+| 200 × 17,408 | 0.095 | 31.659 | 0.098 | 0.087 | 31.958 |
+| Add an argument | 0.097 | 14.263 | 0.073 | 0.067 | 14.494 |
+| Look up a free variable | 0.099 | 38.355 | 0.116 | 0.046 | 38.644 |
+| Long calls first | 0.096 | 15.045 | 0.011 | 0.103 | 15.255 |
+| One map of 200 increments | 0.099 | 0.031 | 0.006 | 0.076 | 0.213 |
 
 * **Start** measures time from entering the map in C to the first
   worker entering its input loop.
@@ -118,31 +145,32 @@ over 15 runs after warmup.
   runners can start cleanup while other workers are still in the loop.
 
 These parts sum to the total for each observation. Medians need not
-add up. Start and finish together cost a median of 0.186 ms, or 15.9%
-of the small bootstrap. The fraction falls to 0.6% for 17,408 values.
-With 200 trivial increments it rises to 84%. The uneven workload
-distributed different numbers of inputs to different workers and
-lost only about 0.005 ms to the spread in loop times.
+add up. The interactive page instead shows the parts from the run
+with the middle total time. Start and finish together cost a median
+of 0.192 ms, or 14.3% of the small bootstrap. The fraction falls to
+0.6% for 17,408 values. With 200 trivial increments it rises to 79%.
+The uneven workload lost about 0.011 ms to the spread in loop times.
 
 **What happens inside the loop?** On the larger bootstrap each worker
-spent 28.139 ms on CPU out of 28.140 ms. There were no session
+spent 31.654 ms on CPU out of 31.659 ms. There were no session
 requests, pauses for writers or collections. The last worker took
-0.013 ms to finish cleanup after the last loop exit. The remaining
-handoff and publication took 0.074 ms. In the π simulation, workers
-collected their private heaps ten times in total, costing 0.012 ms
-per worker. Zero queued requests still leaves the cost of the lookup
-itself, the shared index and checks for pending writes or cancellation.
+0.014 ms to finish cleanup after the last loop exit. The remaining
+handoff and publication took 0.073 ms. In the π simulation, workers
+collected their private heaps ten times in total, costing 0.011 ms
+per worker. Even with zero queued requests the workers still spend
+time on lookups, the shared index and checks for pending writes or
+cancellation.
 
 **What changes when workers write?** We added two operations per
 draw to the 200 × 272 example, saving each mean in a shared environment
-and setting a progress option. The 400 requests took 7.380 ms per
+and setting a progress option. The 400 requests took 9.759 ms per
 worker on average, including waiting for replies. Waiting to read
-tables while a writer updated them took another 1.465 ms. Those
-intervals include CPU time. The loop itself spent 4.197 ms on CPU
-and 6.424 ms off CPU per worker. No collection ran during the map.
+tables while a writer updated them took another 1.603 ms. Those
+intervals include CPU time. The loop itself spent 4.802 ms on CPU
+and 9.036 ms off CPU per worker. No collection ran during the map.
 
-Without the timers, this workload took 10.35 ms on five workers and
-5.46 ms serially. The caller used 8.87 ms of CPU to support the map.
+Without the timers, this workload took 13.39 ms on five workers and
+7.40 ms serially. The caller used 11.61 ms of CPU to support the map.
 If the results only need to be visible at the end, return each score
 and update the environment in the caller after `mtlapply()` returns.
 
@@ -163,8 +191,8 @@ options(boot.last = keys[length(keys)])
 
 | When the cache changes | Width 1 | 2 | 3 | 4 | 5 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| On every draw | 5.24 | 10.88 | 9.61 | 10.13 | 10.83 |
-| After the map | 4.08 | 2.57 | 1.84 | 1.48 | 1.28 |
+| On every draw | 7.18 | 13.71 | 12.47 | 12.16 | 13.92 |
+| After the map | 5.25 | 2.95 | 2.09 | 1.66 | 1.44 |
 
 The [times](publish.csv) are medians in milliseconds over 15 warmed
 pairs per width, including the final update. The session handled 400
@@ -181,11 +209,11 @@ saves the observations as CSV.
 ### Starting and finishing small maps
 
 **How much does the pause between maps matter?** The homepage calls
-`gc()` before timing, which gives workers time to sleep. In an earlier
+`gc()` before timing, which gives workers time to sleep. In a separate
 [experiment](continuous.R) on the packaged fork, the
 [median time](continuous.csv) for one small bootstrap with five workers
-was 1.12 ms. Twenty separate calls in a row averaged 1.02 ms per map.
-The corresponding speedups were 3.64× and 3.94× using the matching
+was 1.33 ms. Twenty separate calls in a row averaged 1.22 ms per map.
+The corresponding speedups were 3.83× and 4.15× using the matching
 serial controls. The amount of work in each map stayed the same.
 
 ### What do the workers have to coordinate?
@@ -217,8 +245,9 @@ session to act during the map. Session GC can pause workers. These
 paths are separate from taking the next input. A worker can collect
 its own private heap independently.
 
-**Where does the start and finish time go?** A second diagnostic
-build split those intervals at the pool signals and the caller's
+**Where does the start and finish time go?** The following handoff,
+wakeup, index and scheduling experiments used earlier builds. An
+instrumented build split those intervals at the pool signals and the caller's
 return from its wait. Here are [median microseconds](handoff.csv)
 for a small bootstrap on five workers, after a GC, over 303 calls in
 three sessions. Each interval has its own median.
@@ -308,11 +337,11 @@ Even runs reverse the order of widths.
 
 | Resamples × values | `lapply()` | One real worker | Five workers | Speedup |
 | --- | ---: | ---: | ---: | ---: |
-| 200 × 272 | 4.07 ms | 4.58 ms | 1.18 ms | 3.45× |
-| 2,000 × 272 | 39.73 ms | 40.55 ms | 9.74 ms | 4.08× |
-| 200 × 1,088 | 9.98 ms | 10.36 ms | 2.47 ms | 4.04× |
-| 200 × 4,352 | 33.77 ms | 34.08 ms | 7.65 ms | 4.42× |
-| 200 × 17,408 | 140.66 ms | 129.24 ms | 28.43 ms | 4.95× |
+| 200 × 272 | 5.12 ms | 5.39 ms | 1.38 ms | 3.71× |
+| 2,000 × 272 | 50.13 ms | 49.38 ms | 11.48 ms | 4.37× |
+| 200 × 1,088 | 11.18 ms | 11.93 ms | 2.79 ms | 4.00× |
+| 200 × 4,352 | 35.58 ms | 38.61 ms | 8.61 ms | 4.13× |
+| 200 × 17,408 | 145.64 ms | 145.41 ms | 31.85 ms | 4.57× |
 
 At five workers all 15 small bootstrap runs recorded 11,805 shared
 operations, zero requests to the session and zero time paused for a
@@ -514,9 +543,9 @@ A map shares that setup across calls on each runner. The session also
 executes R code to submit and collect the futures. The [control](cost.csv)
 recorded zero session requests for both in all 15 runs. On `1564cc5917`
 the same control needed a median of 210 session requests for the futures.
-In a separate [CPU profile](worker-cpu.csv) the caller used 1.59 ms of
-CPU for the futures and 0.09 ms for the map. The workers used an average
-of 3.57 cores for the futures and 4.88 for the map.
+In a separate [CPU profile](worker-cpu.csv) the caller used 1.94 ms of
+CPU for the futures and 0.08 ms for the map. The workers used an average
+of 3.60 cores for the futures and 4.90 for the map.
 
 In the current build, workers read ordinary bindings directly while the
 session executes R. `wait()` lets the caller sleep until a result is ready.
@@ -529,10 +558,10 @@ Run [coordination.R](coordination.R) with the fork's `Rscript --vanilla`
 in a fresh session. It computes the same 12 scores four ways and checks
 that they agree. Draw 7 triggers a warning. The paths are keys in an
 environment. The script never opens a file. The table compares the
-original `63aab4ed51` build with `e94a278795`. Both used the Ubuntu
+original `63aab4ed51` build with `c6c8fefdf3`. Both used the Ubuntu
 24.04 x86-64 package configuration on the same six physical cores.
 Each value is the median of 15 warmed runs with four workers on
-December 21, 2026. The [600 observations](coordination.csv) cover
+December 22, 2026. The [600 observations](coordination.csv) cover
 one through five threads. The newer build ran first at even widths.
 
 To time other worker counts, pass the width and a CSV path. For example,
@@ -542,14 +571,14 @@ At width one the caller does all the work.
 
 | 12 draws | Earlier session requests | Now | Earlier ms | Now ms |
 | --- | ---: | ---: | ---: | ---: |
-| Classed cache, progress option and warning | 1,105 | 24 | 21.00 | 15.86 |
-| Plain environment, progress option and warning | 449 | 24 | 17.71 | 14.86 |
-| Scores with `mean()` | 156 | 0 | 0.88 | 0.26 |
-| Scores with `mean.default()` | 0 | 0 | 0.18 | 0.26 |
+| Classed cache, progress option and warning | 1,113 | 24 | 20.88 | 16.44 |
+| Plain environment, progress option and warning | 454 | 24 | 16.60 | 15.49 |
+| Scores with `mean()` | 150 | 0 | 0.89 | 0.32 |
+| Scores with `mean.default()` | 0 | 0 | 0.24 | 0.32 |
 
 Here `requests` counts shared operations and `session_requests` counts
 the subset that queued for the session. For example, the classed cache
-still had 2,923 shared operations at four workers. Only its 12 cache
+still had 3,066 shared operations at four workers. Only its 12 cache
 assignments and 12 option changes required a reply. Every run with two
 through five workers sent exactly those 24 requests for either cache
 and zero for scoring alone. Counts on the earlier build varied with
@@ -558,12 +587,12 @@ run on workers.
 
 The explicit `gc()` explains much of the time in the first two rows.
 On the earlier build a worker first forced the reference statistic
-during the map. The median pause for that collection was 15.02 ms
+during the map. The median pause for that collection was 14.99 ms
 with the classed cache. Now the caller evaluates the cache and reference
 statistic before dispatch. There were no joint collections in these
 runs, but the caller still pays for `gc()`. The whole classed example
-took 13.64 ms at width one. For just 12 scores, even the read-only
-version with `mean()` was close to its serial time of 0.27 ms.
+took 14.03 ms at width one. For just 12 scores, even the read-only
+version with `mean()` was close to its serial time of 0.37 ms.
 
 The last comparison reads one unchanged variable 2,000 times in a
 future. In the original build, an immediate `wait()` sent zero of 2,002
@@ -573,8 +602,9 @@ Neither run assigned to the variable.
 
 ### Which change removed the requests?
 
-We rebuilt each intermediate interpreter and reran the same script with
-four workers. The [request counts](coordination-stages.csv) cover 15
+In an earlier experiment we rebuilt each intermediate interpreter and
+reran the same script with four workers. The counts on the original
+build can vary with scheduling. The [request counts](coordination-stages.csv) cover 15
 runs per variant per build. The table shows medians for the classed
 cache, a plain environment and the read-only score. Calling
 `mean.default()` directly for the score needed zero session requests
@@ -597,9 +627,9 @@ Reading metadata on the worker made the largest difference for the
 classed cache. Polling the read-only future stopped sending lookups
 to the session at `7a5630af36`. The six intervening builds up to
 `36d92c5a72` all recorded 36 requests for either cache. The final
-rebuild matched the executable section of the packaged `libR.so`
-byte for byte. Scheduling affects the early counts, so small changes
-between adjacent builds may be noise.
+rebuild matched the executable section of the then-current `libR.so` at
+`e94a278795` byte for byte. Small differences between adjacent builds
+may be noise.
 
 ## Reproduce
 
@@ -608,7 +638,7 @@ Rscript executables. For the CPU control `pristine` is the Rscript
 from the minimal stock build. Adjust CPU numbers for the host topology.
 
 ```sh
-export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+export TZ=UTC OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
 script=doc/native-threads-site/compare.R
 for i in 1 2 3
 do
@@ -618,6 +648,7 @@ do
 done
 e=tests/native-thread/evidence/examples
 taskset -c 0-5 "$candidate" --vanilla "$e/cost.R" cost.csv
+taskset -c 0-5 "$candidate" --vanilla "$e/publish.R" publish.csv
 taskset -c 0-5 "$candidate" --vanilla "$e/continuous.R"
 taskset -c 0-5 "$pristine" --vanilla "$e/cores.R" cores.csv
 ```

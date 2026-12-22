@@ -73,6 +73,7 @@ figcaption { color: var(--muted); font-size: 14px; line-height: 1.45 }
 .result strong { display: flex; align-items: center; gap: 12px; font-variant-numeric: tabular-nums; white-space: nowrap }
 #duration { color: var(--ink); font-size: 22px; font-weight: 620; letter-spacing: -.035em }
 #gain { padding: 3px 8px; background: #dceee6; color: var(--teal); border-radius: 5px; font-size: 16px }
+#gain.slower { background: #fceade; color: #9b431b }
 #explanation { display: block }
 .context { margin-top: 10px; gap: 5px 12px }
 .context code { font-size: 13px }
