@@ -45,7 +45,14 @@
  */
 
 #define COMPACT_SEQ_INFO(x) R_altrep_data1(x)
-#define COMPACT_SEQ_EXPANDED(x) R_altrep_data2(x)
+/* Borrowers read the immutable sequence description. The originating
+   interpreter can populate data2 concurrently, so never inspect its
+   expansion, including when testing DATAPTR_OR_NULL. */
+#ifdef R_LIVE_RUNTIME
+# define COMPACT_SEQ_EXPANDED(x) (R_borrowed(x) ? R_NilValue : R_altrep_data2(x))
+#else
+# define COMPACT_SEQ_EXPANDED(x) R_altrep_data2(x)
+#endif
 #define SET_COMPACT_SEQ_EXPANDED(x, v) R_set_altrep_data2(x, v)
 
 /* needed for now for objects serialized with INTSXP state */
@@ -155,8 +162,19 @@ static R_INLINE R_xlen_t compact_intseq_Length(SEXP x)
     return COMPACT_INTSEQ_INFO_LENGTH(info);
 }
 
+#ifdef R_LIVE_RUNTIME
+static SEXP compact_intseq_view(SEXP x)
+{
+    return compact_intseq_Duplicate(x, FALSE);
+}
+#endif
+
 static void *compact_intseq_Dataptr(SEXP x, Rboolean writeable)
 {
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(x))
+        return STDVEC_DATAPTR(R_live_vector_view(x, compact_intseq_view));
+#endif
     if (COMPACT_SEQ_EXPANDED(x) == R_NilValue) {
 	/* no need to re-run if expanded data exists */
 	PROTECT(x);
@@ -405,8 +423,19 @@ static R_INLINE R_xlen_t compact_realseq_Length(SEXP x)
     return (R_xlen_t) REAL0(COMPACT_SEQ_INFO(x))[0];
 }
 
+#ifdef R_LIVE_RUNTIME
+static SEXP compact_realseq_view(SEXP x)
+{
+    return compact_realseq_Duplicate(x, FALSE);
+}
+#endif
+
 static void *compact_realseq_Dataptr(SEXP x, Rboolean writeable)
 {
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(x))
+        return STDVEC_DATAPTR(R_live_vector_view(x, compact_realseq_view));
+#endif
     if (COMPACT_SEQ_EXPANDED(x) == R_NilValue) {
 	PROTECT(x);
 	SEXP info = COMPACT_SEQ_INFO(x);

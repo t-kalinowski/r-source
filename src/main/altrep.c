@@ -365,8 +365,15 @@ THREAD_DISPATCH_VOID(ALTLIST, altlist, Set_elt,
         type##_METHODS_TABLE(DISPATCH_TARGET(__VA_ARGS__))->fun, __VA_ARGS__)
 
 #ifdef R_LIVE_RUNTIME
-/* The interpreter must never call a session method, even for Length.
-   Inspect only the common initial sequence of these method tables. */
+/* Compact sequences implement worker-aware materialization themselves.
+   Other supported classes use the read-only views below. */
+extern R_altrep_class_t R_compact_intseq_class, R_compact_realseq_class;
+static R_INLINE bool compact_sequence(SEXP x)
+{
+    return R_altrep_inherits(x, R_compact_intseq_class) ||
+        R_altrep_inherits(x, R_compact_realseq_class);
+}
+
 typedef union {
     altrep_methods_t ALTREP;
     altvec_methods_t ALTVEC;
@@ -385,7 +392,8 @@ static const RLiveMethods *live_methods(SEXP);
     m->type.fun(__VA_ARGS__);                                       \
 })
 #define DO_DISPATCH(type, fun, ...) \
-    (R_live_heap ? LIVE_DISPATCH(type, fun, __VA_ARGS__) \
+    (R_live_heap && !compact_sequence(DISPATCH_TARGET(__VA_ARGS__)) \
+            ? LIVE_DISPATCH(type, fun, __VA_ARGS__) \
             : SESSION_DISPATCH(type, fun, __VA_ARGS__))
 #else
 #define DO_DISPATCH SESSION_DISPATCH
@@ -1038,85 +1046,7 @@ static const void *altlist_Dataptr_or_null_default(SEXP x)
 }
 
 #ifdef R_LIVE_RUNTIME
-/* Both base sequence classes store (length, first, increment) as three
-   immutable doubles in data1. The session may populate data2 at any
-   time. Never read it, even to check whether it has been expanded. */
-extern R_altrep_class_t R_compact_intseq_class, R_compact_realseq_class;
 extern attribute_hidden R_altrep_class_t R_deferred_string_class;
-
-static R_xlen_t range_length(SEXP x)
-{
-    return (R_xlen_t)REAL0(R_altrep_data1(x))[0];
-}
-
-static double range_real(SEXP x, R_xlen_t i)
-{
-    const double *info = REAL0(R_altrep_data1(x));
-    return info[1] + i * info[2];
-}
-
-static int range_integer(SEXP x, R_xlen_t i)
-{
-    return (int)range_real(x, i);
-}
-
-static SEXP range_sum(SEXP x, Rboolean narm)
-{
-    const double *info = REAL0(R_altrep_data1(x));
-    double sum = (info[0] / 2) * (2 * info[1] + info[2] * (info[0] - 1));
-    if (TYPEOF(x) == INTSXP && sum > INT_MIN && sum <= INT_MAX)
-        return ScalarInteger((int)sum);
-    return ScalarReal(sum);
-}
-
-static SEXP expand_range(SEXP x)
-{
-    R_xlen_t n = range_length(x);
-    SEXP copy = PROTECT(allocVector(TYPEOF(x), n));
-    if (TYPEOF(x) == INTSXP) {
-        int *out = INTEGER0(copy);
-        for (R_xlen_t i = 0; i < n; i++) out[i] = range_integer(x, i);
-    }
-    else {
-        double *out = REAL0(copy);
-        for (R_xlen_t i = 0; i < n; i++) out[i] = range_real(x, i);
-    }
-    UNPROTECT(1);
-    return copy;
-}
-
-static SEXP range_duplicate(SEXP x, Rboolean deep)
-{
-    return expand_range(x);
-}
-
-static void *range_dataptr(SEXP x, Rboolean writable)
-{
-    if (writable) R_live_fail("cannot write to a compact sequence");
-    SEXP data;
-    if (R_LIVE_FOREIGN(x)) data = R_live_vector_view(x, expand_range);
-    else {
-        data = R_altrep_data2(x);
-        if (data == R_NilValue) {
-            PROTECT(x);
-            data = expand_range(x);
-            R_set_altrep_data2(x, data);
-            UNPROTECT(1);
-        }
-    }
-    return STDVEC_DATAPTR(data);
-}
-
-#define RANGE_METHODS(prefix, elt)                                 \
-    .Length = range_length, .Elt = elt, .Sum = range_sum,           \
-    .Dataptr = range_dataptr,                                      \
-    .DuplicateEX = altrep_DuplicateEX_default,                      \
-    .Duplicate = range_duplicate, .Coerce = altrep_Coerce_default,  \
-    .Dataptr_or_null = altvec_Dataptr_or_null_default,             \
-    .Extract_subset = altvec_Extract_subset_default,                \
-    .Get_region = prefix##_Get_region_default,                      \
-    .Is_sorted = prefix##_Is_sorted_default, .No_NA = prefix##_No_NA_default, \
-    .Min = prefix##_Min_default, .Max = prefix##_Max_default
 
 /* Base attribute wrappers can replace their backing vector even on a
    read-only pointer request. Get the vector from its owner and use only
@@ -1221,14 +1151,6 @@ WRAPPED_ELT(SEXP, VECTOR)
 
 static const RLiveMethods *live_methods(SEXP x)
 {
-    static const RLiveMethods integers = {
-        .ALTINTEGER = { RANGE_METHODS(altinteger, range_integer) }
-    };
-    static const RLiveMethods reals = {
-        .ALTREAL = { RANGE_METHODS(altreal, range_real) }
-    };
-    if (R_altrep_inherits(x, R_compact_intseq_class)) return &integers;
-    if (R_altrep_inherits(x, R_compact_realseq_class)) return &reals;
     static const RLiveMethods wrapped[] = {
         [INTSXP].ALTINTEGER = { WRAPPED_NUMERIC(INTEGER, altinteger) },
         [REALSXP].ALTREAL = { WRAPPED_NUMERIC(REAL, altreal) },
@@ -1251,7 +1173,6 @@ static const RLiveMethods *live_methods(SEXP x)
 #undef WRAPPED_NUMERIC
 #undef WRAPPED_ORDER
 #undef WRAPPED_METHODS
-#undef RANGE_METHODS
 #endif
 
 /**
