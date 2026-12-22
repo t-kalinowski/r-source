@@ -198,6 +198,15 @@ attribute_hidden void *R_live_track(void *, void (*)(void *));
 attribute_hidden void R_live_untrack(const void *);
 attribute_hidden void R_live_unwind(struct RCNTXT *);
 
+/* Track temporary allocations made by R itself during a nonlocal exit.
+   Extensions own their R_Calloc storage until they call R_Free. */
+attribute_hidden void *R_live_calloc(size_t, size_t);
+attribute_hidden void *R_live_realloc(void *, size_t);
+attribute_hidden void R_live_free(void *);
+#define R_chk_calloc R_live_calloc
+#define R_chk_realloc R_live_realloc
+#define R_chk_free R_live_free
+
 #define R_PPStackSize R_EXEC_STATE(R_PPStackSize, stack_size)
 #define R_PPStackTop R_EXEC_STATE(R_PPStackTop, stack_top)
 #define R_PPStack R_EXEC_STATE(R_PPStack, stack)

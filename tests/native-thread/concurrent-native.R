@@ -58,6 +58,14 @@ rm(token)
 invisible(gc())
 stopifnot(isTRUE(released$done))
 
+store <- reg$.Call$native_store
+stored <- reg$.Call$native_stored
+token <- wait(background(.Call(store, NULL)))
+invisible(gc())
+stopifnot(is.null(wait(background(.Call(store, token)))))
+invisible(gc())
+stopifnot(identical(.Call(stored, token), 43L))
+
 options(threads.native = "invalid")
 problem <- tryCatch(background(1L), error = identity)
 stopifnot(inherits(problem, "error"), grepl("threads.native", conditionMessage(problem)))

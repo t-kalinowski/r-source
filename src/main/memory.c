@@ -4302,6 +4302,12 @@ void initStack(void)
 /* S-like wrappers for calloc, realloc and free that check for error
    conditions */
 
+#ifdef R_LIVE_RUNTIME
+# undef R_chk_calloc
+# undef R_chk_realloc
+# undef R_chk_free
+#endif
+
 void *R_chk_calloc(size_t nelem, size_t elsize)
 {
     void *p;
@@ -4313,22 +4319,19 @@ void *R_chk_calloc(size_t nelem, size_t elsize)
     if(!p)
 	error(_("'R_Calloc' could not allocate memory (%llu of %llu bytes)"),
 	      (unsigned long long)nelem, (unsigned long long)elsize);
-#ifdef R_LIVE_RUNTIME
-    if (R_live_heap) R_live_track(p, free);
-#endif
     return(p);
 }
 
-void *R_chk_realloc(void *ptr, size_t size)
+static void *checked_realloc(void *ptr, size_t size, bool temporary)
 {
     void *p;
     /* Protect against broken realloc */
 #ifdef R_LIVE_RUNTIME
-    if (R_live) R_live_untrack(ptr);
+    if (temporary && R_live) R_live_untrack(ptr);
 #endif
     if(ptr) p = realloc(ptr, size); else p = malloc(size);
 #ifdef R_LIVE_RUNTIME
-    if (R_live_heap) {
+    if (temporary && R_live_heap) {
         if (p) R_live_track(p, free);
         else if (size) free(ptr);
     }
@@ -4339,16 +4342,37 @@ void *R_chk_realloc(void *ptr, size_t size)
     return(p);
 }
 
+void *R_chk_realloc(void *ptr, size_t size)
+{
+    return checked_realloc(ptr, size, false);
+}
+
 void R_chk_free(void *ptr)
 {
-#ifdef R_LIVE_RUNTIME
-    if (R_live) R_live_untrack(ptr);
-#endif
     /* S-PLUS warns here, but there seems no reason to do so */
     /* if(!ptr) warning("attempt to free NULL pointer by Free"); */
     if(ptr) free(ptr); /* ANSI C says free has no effect on NULL, but
 			  better to be safe here */
 }
+
+#ifdef R_LIVE_RUNTIME
+attribute_hidden void *R_live_calloc(size_t n, size_t size)
+{
+    void *p = R_chk_calloc(n, size);
+    return R_live_heap ? R_live_track(p, free) : p;
+}
+
+attribute_hidden void *R_live_realloc(void *ptr, size_t size)
+{
+    return checked_realloc(ptr, size, true);
+}
+
+attribute_hidden void R_live_free(void *ptr)
+{
+    if (R_live) R_live_untrack(ptr);
+    R_chk_free(ptr);
+}
+#endif
 
 void *R_chk_memcpy(void *dest, const void *src, size_t n)
 {
@@ -4593,6 +4617,23 @@ attribute_hidden void R_ReleaseMSet(SEXP mset, int keepSize)
     *n = 0;
 }
 
+#ifdef R_LIVE_RUNTIME
+/* A non-allocating setter can receive a freshly allocated, unprotected
+   value. Include both operands in the graph moved to the session before
+   changing any reference counts or making the new edge visible. */
+static R_INLINE void prepare_store(SEXP dest, SEXP value)
+{
+    if (R_borrowed(dest)) {
+        PROTECT(dest);
+        PROTECT(value);
+        R_live_exclusive();
+        UNPROTECT(2);
+    }
+}
+#else
+# define prepare_store(dest, value) ((void)0)
+#endif
+
 /* External Pointer Objects */
 SEXP R_MakeExternalPtr(void *p, SEXP tag, SEXP prot)
 {
@@ -4629,18 +4670,21 @@ SEXP R_ExternalPtrProtected(SEXP s)
 void R_ClearExternalPtr(SEXP s)
 {
     CHKEXTPTRSXP(s);
+    prepare_store(s, R_NilValue);
     EXTPTR_PTR(s) = NULL;
 }
 
 void R_SetExternalPtrAddr(SEXP s, void *p)
 {
     CHKEXTPTRSXP(s);
+    prepare_store(s, R_NilValue);
     EXTPTR_PTR(s) = p;
 }
 
 void R_SetExternalPtrTag(SEXP s, SEXP tag)
 {
     CHKEXTPTRSXP(s);
+    prepare_store(s, tag);
     FIX_REFCNT(s, EXTPTR_TAG(s), tag);
     CHECK_OLD_TO_NEW(s, tag);
     EXTPTR_TAG(s) = tag;
@@ -4649,6 +4693,7 @@ void R_SetExternalPtrTag(SEXP s, SEXP tag)
 void R_SetExternalPtrProtected(SEXP s, SEXP p)
 {
     CHKEXTPTRSXP(s);
+    prepare_store(s, p);
     FIX_REFCNT(s, EXTPTR_PROT(s), p);
     CHECK_OLD_TO_NEW(s, p);
     EXTPTR_PROT(s) = p;

@@ -191,6 +191,29 @@ static SEXP native_with_finalizer(SEXP env) {
     return token;
 }
 
+/* Public R_Calloc storage belongs to the DLL until R_Free, even when
+   the two calls run on different interpreters. */
+static SEXP native_store(SEXP token) {
+    if (token == R_NilValue) {
+        int *p = R_Calloc(1, int);
+        *p = 42;
+        return R_MakeExternalPtr(p, R_NilValue, R_NilValue);
+    }
+    int *p = R_Realloc(R_ExternalPtrAddr(token), 2, int);
+    p[1] = p[0] + 1;
+    SEXP result = PROTECT(Rf_ScalarInteger(p[1]));
+    R_Free(p);
+    R_ClearExternalPtr(token);
+    R_SetExternalPtrProtected(token, result);
+    UNPROTECT(1);
+    return R_NilValue;
+}
+
+static SEXP native_stored(SEXP token) {
+    if (R_ExternalPtrAddr(token)) Rf_error("storage still live");
+    return R_ExternalPtrProtected(token);
+}
+
 static SEXP native_roundtrip(SEXP caller, SEXP f, SEXP value) {
     if (R_GetCurrentEnv() != caller)
         Rf_error("lost the calling frame");
@@ -361,6 +384,8 @@ static const R_CallMethodDef methods[] = {
     {"native_callback", (DL_FUNC) &native_callback, 1},
     {"native_compute", (DL_FUNC) &native_compute, 3},
     {"native_with_finalizer", (DL_FUNC) &native_with_finalizer, 1},
+    {"native_store", (DL_FUNC) &native_store, 1},
+    {"native_stored", (DL_FUNC) &native_stored, 1},
     {"native_roundtrip", (DL_FUNC) &native_roundtrip, 3},
     {"native_custom_vector", (DL_FUNC) &native_custom_vector, 2},
     {"native_custom_connection", (DL_FUNC) &native_custom_connection, 0},
