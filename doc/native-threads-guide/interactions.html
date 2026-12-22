@@ -280,10 +280,10 @@ function performanceChart() {
             " µs to park readers and held them for " + fmt(four.gc_pause_ms) +
             " ms during GC. Ordinary worker collections run independently.";
     } else if (jobs) {
-        $("finding").textContent = "At four workers the 60 jobs made " + fmt(four.requests) +
-            " requests for shared state. " + fmt(four.session_requests) + " went to the session. " +
-            "Workers read ordinary bindings while the session runs R. " +
-            "Across jobs, those requests took " + fmt(four.request_ms) +
+        $("finding").textContent = "At four workers the 60 jobs performed " + fmt(four.requests) +
+            " operations on shared state. " + fmt(four.session_requests) + " went to the session. " +
+            "While the session runs R, workers can read ordinary bindings directly. " +
+            "Across jobs, these operations took " + fmt(four.request_ms) +
             " ms and " + fmt(four.collections) + " private collections took " + fmt(four.collection_ms) +
             " ms. These times can overlap.";
     } else if (best > 1) {

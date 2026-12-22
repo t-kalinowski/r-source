@@ -102,7 +102,7 @@ async function main() {
             await visible(/free variable/);
             await click("60 futures");
             await visible(/the 60 jobs/);
-            await visible(/workers can read bindings directly/);
+            await visible(/While the session runs R, workers can read ordinary bindings directly/);
             await screenshot("lookup-" + width);
             await click("Allocation");
             await page.getByText("CPU time and sample ranges", {exact: true}).click();
