@@ -5039,12 +5039,24 @@ static R_INLINE const void *readonly_data(SEXP x)
     return DATAPTR_RO(x);
 }
 
+/* .Call and .External inputs are read-only. Older extensions use
+   REAL(x) etc. for reads as well as for initializing private output.
+   Preserve the ABI but request read-only storage for borrowed inputs,
+   including when obtaining a pointer materializes an ALTREP vector. */
+static R_INLINE void *atomic_data(SEXP x)
+{
+#ifdef R_LIVE_OWNER
+    if (R_live && R_LIVE_FOREIGN(x)) return (void *) readonly_data(x);
+#endif
+    return writable_data(x);
+}
+
 int *(LOGICAL)(SEXP x) {
     if(TYPEOF(x) != LGLSXP)
 	error("%s() can only be applied to a '%s', not a '%s'",
 	      "LOGICAL",  "logical", R_typeToChar(x));
     CHKZLN(x);
-    return writable_data(x);
+    return atomic_data(x);
 }
 
 const int *(LOGICAL_RO)(SEXP x) {
@@ -5061,7 +5073,7 @@ int *(INTEGER)(SEXP x) {
 	error("%s() can only be applied to a '%s', not a '%s'",
 	      "INTEGER", "integer", R_typeToChar(x));
     CHKZLN(x);
-    return writable_data(x);
+    return atomic_data(x);
 }
 
 const int *(INTEGER_RO)(SEXP x) {
@@ -5077,7 +5089,7 @@ Rbyte *(RAW)(SEXP x) {
 	error("%s() can only be applied to a '%s', not a '%s'",
 	      "RAW", "raw", R_typeToChar(x));
     CHKZLN(x);
-    return writable_data(x);
+    return atomic_data(x);
 }
 
 const Rbyte *(RAW_RO)(SEXP x) {
@@ -5093,7 +5105,7 @@ double *(REAL)(SEXP x) {
 	error("%s() can only be applied to a '%s', not a '%s'",
 	      "REAL", "numeric", R_typeToChar(x));
     CHKZLN(x);
-    return writable_data(x);
+    return atomic_data(x);
 }
 
 const double *(REAL_RO)(SEXP x) {
@@ -5109,7 +5121,7 @@ Rcomplex *(COMPLEX)(SEXP x) {
 	error("%s() can only be applied to a '%s', not a '%s'",
 	      "COMPLEX", "complex", R_typeToChar(x));
     CHKZLN(x);
-    return writable_data(x);
+    return atomic_data(x);
 }
 
 const Rcomplex *(COMPLEX_RO)(SEXP x) {

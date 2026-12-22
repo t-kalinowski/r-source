@@ -162,22 +162,29 @@ stopifnot(inherits(failure, "simpleError"), inherits(failure, "thread_error"),
           identical(conditionMessage(failure), "native expected condition"),
           identical(wait(background(tryCatch(native_error(), error = function(e) 42L))), 42L))
 
-# Native writes to a session object must fail before returning a pointer
-# or storing an element. Native code can write its own fresh vectors.
+# Stock extensions often read through REAL() and INTEGER(). The argument
+# is still read-only, even though the returned pointer is not const.
 writable <- calls$native_writable
+read_first <- function(x) .Call(writable, x)
+stopifnot(identical(wait(background(read_first, x)), 2.5),
+          identical(mtlapply(rep(list(x), 8L), read_first), rep(list(2.5), 8L)))
+
+# Explicit writes to borrowed storage must still fail.
 replace <- calls$native_replace
 input <- list(e)
-for (job in list(background(.Call(writable, x)), background(.Call(replace, input)))) {
-    err <- tryCatch(wait(job), error = identity)
-    stopifnot(inherits(err, "thread_error"), grepl("shared", conditionMessage(err)))
-}
+err <- tryCatch(wait(background(.Call(replace, input))), error = identity)
+stopifnot(inherits(err, "thread_error"), grepl("shared", conditionMessage(err)))
 stopifnot(identical(x, rep(2.5, 32768L)), identical(input, list(e)))
 modify <- calls$native_modify
 inputs <- function() list(42L, TRUE, c(a = 1L), c(b = 2L), 3.5, c("a", "b"),
                           1i, as.raw(1), c(1L, 2L), c(TRUE, FALSE), c(1, 2),
                           c(1i, 2i), as.raw(1:2))
 xs <- inputs()
-for (i in seq_along(xs)) {
+readers <- c(1L, 2L, 7L, 8L)
+for (i in readers)
+    stopifnot(identical(wait(background(.Call(modify, xs[[i]], i))),
+                        .Call(modify, xs[[i]], i)))
+for (i in setdiff(seq_along(xs), readers)) {
     err <- tryCatch(wait(background(.Call(modify, xs[[i]], i))), error = identity)
     stopifnot(inherits(err, "thread_error"), grepl("shared", conditionMessage(err)))
 }

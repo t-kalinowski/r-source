@@ -226,7 +226,11 @@ The supported R API is deliberately small.
   read-only vector pointers such as `REAL_RO` for reads. The matrix
   code uses `Rf_isFactor`, `Rf_isNull`, `Rf_isMatrix`, `Rf_nrows`
   and `Rf_ncols`. Use `REAL`, `INTEGER`, `LOGICAL`, `COMPLEX`, `RAW`,
-  `Rf_setAttrib` and the `SET_*_ELT` setters only on private output vectors.
+  `Rf_setAttrib` and the `SET_*_ELT` setters only to write private output
+  vectors. Stock extensions can also read through the typed pointers,
+  for example `const double *p = REAL(x)`. A pointer to a shared argument
+  is read-only even if the C type lacks `const`. R cannot intercept
+  writes through an existing C pointer.
 * Use `R_getVar`, `R_getVarEx` and `R_existsVarInFrame` for lookups.
   Use `Rf_defineVar`, `Rf_setVar` and `R_removeVarFromFrame` to change
   bindings. A shared assignment publishes the whole value, including
