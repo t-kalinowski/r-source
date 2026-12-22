@@ -52,3 +52,22 @@ for (metric in c("atomic_vs_original_pct", "auto_vs_original_pct", "on_vs_off_pc
     print(round(tapply(result[[metric]], list(factor(result$name, cases),
                                               factor(result$lane, lanes)), identity), 1))
 }
+
+# The supplementary study splits each serial workload into 60 calls.
+extra <- read.csv("split.csv")
+stopifnot(nrow(extra) == 480L, all(table(extra$name, extra$mode, extra$width) == 4L))
+values <- as.vector(as.matrix(extra[paste0("ms.", 1:5)]))
+medians <- tapply(values, lapply(extra[c("name", "width", "mode")], rep, times = 5L), median)
+cat("\nSplit workloads, always atomic vs original (%)\n")
+print(round(100 * (medians[, , "atomic"] / medians[, , "original"] - 1), 1))
+cat("\nSplit workloads, on vs off (%)\n")
+print(round(100 * (medians[, , "on"] / medians[, , "off"] - 1), 1))
+
+# Repeat only the vector case in fresh processes with five workers.
+vectors <- read.csv("vectors.csv")
+stopifnot(nrow(vectors) == 32L, all(table(vectors$n, vectors$mode) == 4L))
+times <- as.vector(as.matrix(vectors[paste0("ms.", 1:12)]))
+ms <- tapply(times, lapply(vectors[c("n", "mode")], rep, times = 12L), median)
+cat("\nFive-worker vector math in isolation (ms and % change)\n")
+print(round(cbind(ms, atomic_pct = 100 * (ms[, "atomic"] / ms[, "original"] - 1),
+                  on_pct = 100 * (ms[, "on"] / ms[, "off"] - 1)), 3))

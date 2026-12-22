@@ -156,6 +156,45 @@ locked reference updates on these serial calls, yet the remainder loop
 still slowed down. Switching off the locks leaves the mode check and
 the changed machine code in place.
 
+## The earlier workloads on one to five workers
+
+We split [shorter versions of the same loops](split.R) into 60 calls.
+Each call starts its sequence at one. The serial column runs all 60
+calls via `lapply()`. This keeps the work constant across widths within
+this table. The earlier single-call measurements use different totals.
+Each cell uses 20 timings per setting from four processes, alternating
+the order of the runs. All [2,400 samples](split.csv) matched the
+expected results.
+
+| Atomic on vs off in one binary | Serial | 1 | 2 | 3 | 4 | 5 |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Arithmetic with remainder | +1.9% | +1.2% | +2.2% | +2.5% | +2.1% | +2.0% |
+| Closures | +5.3% | +1.4% | +0.9% | +2.2% | +2.2% | +2.7% |
+| Vector allocations | +4.2% | -3.3% | -3.4% | -3.5% | -3.1% | -2.7% |
+| Vector math | -0.1% | +0.4% | +1.0% | +0.2% | +0.1% | -0.4% |
+| Environment lookup | -0.1% | -0.1% | -0.3% | -0.9% | +0.2% | -0.1% |
+
+| Always atomic vs original fork | Serial | 1 | 2 | 3 | 4 | 5 |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Arithmetic with remainder | +7.1% | +2.7% | +4.8% | +4.8% | +4.6% | +4.4% |
+| Closures | +5.8% | -3.3% | -1.5% | -1.1% | -1.4% | -0.9% |
+| Vector allocations | +6.5% | -1.8% | +0.2% | -0.6% | -0.5% | -0.7% |
+| Vector math | +2.7% | +3.0% | +4.8% | +9.4% | +11.7% | +16.7% |
+| Environment lookup | +1.1% | +1.3% | +2.8% | +2.6% | +1.9% | +2.2% |
+
+Vector math at five workers showed the largest difference between
+builds. The [counter run](split-counts.csv) recorded 2,264 updates for
+1.2 million elements, including all the calls and result collection.
+The remainder loop made 1.50 million updates and closures made 2.53 million.
+
+We [repeated vector math alone](vectors.R) on five workers with
+[48 timings per setting and size](vectors.csv). With 20,000 elements
+per call the rebuild took 12.4% longer (8.301 to 9.331 ms). Switching
+atomics on in the same executable changed 8.633 to 8.629 ms. At 80,000
+elements the differences were +3.3% and +0.1% respectively. The build
+difference is reproducible. These measurements do not establish its
+cause or show a comparable cost from executing atomic updates.
+
 ## How we measured
 
 We used Ubuntu 24.04.5 x86-64, GCC 13.3 at `-g -O2`, the bundled BLAS,
@@ -215,14 +254,14 @@ out=$(mktemp -d)
 bash "$study/build.sh" "$out"
 python3 "$study/run.py" "$out" --counts
 python3 "$study/run.py" "$out"
-R_REFCOUNT_STUDY=on taskset -c 0-5 "$out/counted/bin/Rscript" --vanilla "$study/loop-counts.R" "$out"
+R_REFCOUNT_STUDY=on taskset -c 0-5 "$out/counted/bin/Rscript" --vanilla "$study/loop-counts.R" "$out" "$study/split.R"
 python3 "$study/serial.py" "$out"
+python3 "$study/split.py" "$out"
 "$out/original/bin/Rscript" --vanilla "$study/summarize.R" "$out"
 ```
 
 The [build script](build.sh) exports the pinned revision into separate
 source directories, leaving the checkout untouched. The
 [summary script](summarize.R) writes the compact records to `$out/report`.
-The [serial driver](serial.py) and [loop probe](loop-counts.R) write
-`serial.csv`, `loop-counts.csv` and `baseline-counts.csv` directly in
-`$out`.
+The [serial driver](serial.py), [supplementary driver](split.py) and
+[loop probe](loop-counts.R) write their CSV files directly in `$out`.

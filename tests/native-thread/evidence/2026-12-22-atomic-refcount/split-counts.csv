@@ -1,0 +1,16 @@
+name,sample,main,worker,retries
+arithmetic_loop,1,154,1501690,0
+arithmetic_loop,2,154,1501690,0
+arithmetic_loop,3,154,1501690,0
+closures,1,154,2526370,0
+closures,2,154,2526370,0
+closures,3,154,2526370,0
+allocations,1,154,1685890,0
+allocations,2,154,1685890,0
+allocations,3,154,1685890,0
+vector_arithmetic,1,154,2110,0
+vector_arithmetic,2,154,2110,0
+vector_arithmetic,3,154,2110,0
+environment_lookup,1,154,3310,0
+environment_lookup,2,154,3310,0
+environment_lookup,3,154,3310,0

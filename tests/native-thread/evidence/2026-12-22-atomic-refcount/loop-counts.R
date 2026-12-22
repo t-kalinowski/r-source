@@ -1,6 +1,7 @@
 # Keep 60 calls and change only the number of additions in each.
 args <- commandArgs(TRUE)
-stopifnot(length(args) == 1L, Sys.getenv("R_REFCOUNT_STUDY") == "on")
+stopifnot(length(args) == 2L, Sys.getenv("R_REFCOUNT_STUDY") == "on")
+split_script <- normalizePath(args[[2L]])
 setwd(args[[1L]])
 options(threads = 5L, warn = 2L)
 lib <- dyn.load(normalizePath("read-counts.so"))
@@ -62,3 +63,28 @@ for (name in names(cases)) {
     }
 }
 write.csv(do.call(rbind, out), "baseline-counts.csv", row.names = FALSE, quote = FALSE)
+
+# Count the same kernels split into 60 calls on five workers.
+for (e in parse(split_script, keep.source = FALSE)) {
+    if (is.call(e) && identical(e[[1L]], as.name("<-")) &&
+        is.symbol(e[[2L]]) && as.character(e[[2L]]) %in% c("cases", "sizes"))
+        eval(e, .GlobalEnv)
+}
+measure <- function(name) {
+    fun <- compiler::cmpfun(cases[[name]])
+    x <- rep(sizes[[name]], 60L)
+    expected <- lapply(x, fun)
+    rows <- list()
+    for (i in 0:3) {
+        invisible(gc())
+        .Call(begin)
+        answer <- mtlapply(x, fun)
+        z <- .Call(end)
+        stopifnot(identical(expected, answer))
+        if (i) rows[[i]] <- data.frame(name, sample = i, main = z[2L] + z[3L] - z[4L],
+                                      worker = z[6L] + z[7L] - z[8L], retries = z[4L] + z[8L])
+    }
+    do.call(rbind, rows)
+}
+split_counts <- do.call(rbind, lapply(names(cases), measure))
+write.csv(split_counts, "split-counts.csv", row.names = FALSE, quote = FALSE)
