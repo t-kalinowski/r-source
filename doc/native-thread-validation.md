@@ -54,23 +54,29 @@ private layouts or primitive offsets can break.
 
 The [homepage examples](../tests/native-thread/evidence/examples/README.md)
 run fixed inputs on a six-core i7-8700K. The table compares with `lapply()`
-in the `1564cc5917` preview. Each entry uses 15 measurements after warmup,
+in the `e94a278795` preview. Each entry uses 15 measurements after warmup,
 including submission and collection.
 
 | Workload | 2 | 3 | 4 | 5 |
 | --- | ---: | ---: | ---: | ---: |
-| 3 million points, one map | 2.08× | 2.96× | 3.78× | 4.50× |
-| Same points, 60 futures | 1.75× | 2.40× | 3.01× | 3.31× |
-| 200 resamples of 272 values | 1.73× | 2.43× | 3.09× | 3.58× |
-| 200 resamples of 17,408 values | 2.06× | 3.01× | 3.98× | 4.85× |
-| 60 compiled loops | 1.91× | 2.76× | 3.56× | 4.39× |
-| 60 long calls then 1,140 short calls | 1.90× | 2.78× | 3.61× | 4.43× |
-| 40 maps of 200 increments | 1.00× | 1.14× | 1.21× | 1.12× |
+| 3 million points, one map | 2.14× | 3.05× | 3.89× | 4.62× |
+| Same points, 60 futures | 1.86× | 2.64× | 3.22× | 3.69× |
+| 200 resamples of 272 values | 1.70× | 2.39× | 3.03× | 3.56× |
+| 200 resamples of 17,408 values | 2.10× | 3.06× | 4.04× | 4.95× |
+| 60 compiled loops | 1.94× | 2.83× | 3.71× | 4.57× |
+| 60 long calls then 1,140 short calls | 1.93× | 2.82× | 3.70× | 4.56× |
+| 40 maps of 200 increments | 0.96× | 1.08× | 1.18× | 1.12× |
 
 At width one the map runs in the caller. In 15 warm five-worker runs
 of the small bootstrap the workers handled all 11,805 operations on
 session data themselves. The session did no work on their behalf
 inside the loop. It still had to submit the jobs and collect the answers.
+In a [timing build](../tests/native-thread/evidence/examples/README.md#where-the-time-goes),
+starting and finishing the map took 15.9% of the elapsed time for
+the small bootstrap and 0.6% for the larger one. Adding a cache write
+and a progress option update to each small draw sent 400 requests
+to the session. Without instrumentation, the map with writes took
+10.35 ms on five workers and 5.46 ms in the caller.
 
 The [shared lookup comparison](../tests/native-thread/evidence/examples/long-maps/shared-lookup.md)
 varies which interpreter resolves `list` first. In a run with one worker,
@@ -82,10 +88,7 @@ the order.
 An earlier [instruction profile](../tests/native-thread/evidence/examples/README.md#instruction-counts)
 compared `bd8c3c0f12` with `bfc25110c7`. On the small bootstrap the
 extra instructions across the process fell from 16.24% to 0.29% at
-two workers and from 18.67% to 1.25% at five. In a separate timing
-build, [starting and finishing the map](../tests/native-thread/evidence/examples/README.md#where-the-time-goes)
-took 14.7% of the elapsed time on five workers for the small bootstrap
-and 0.7% for the larger one.
+two workers and from 18.67% to 1.25% at five.
 
 A [CPU control](../tests/native-thread/evidence/examples/README.md#why-isnt-speedup-linear)
 ran five independent stock R processes on separate physical cores.
