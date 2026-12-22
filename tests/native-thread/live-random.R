@@ -51,14 +51,40 @@ unseeded(then(first, function(x) sample(x)))
 unseeded(background(set.seed(NULL)))
 unseeded(background(set.seed(10L, "user-supplied")))
 unseeded(background(RNGkind("user-supplied")))
-unseeded(background(.Random.seed))
-unseeded(background({ set.seed(2L); get(".Random.seed", globalenv()) }))
+# An explicit lookup sees the ordinary global binding. set.seed() and
+# draws in a worker use that invocation's stream without changing it.
+stopifnot(identical(wait(background(.Random.seed)), before),
+          identical(wait(background({
+              set.seed(2L)
+              runif(12L)
+              get(".Random.seed", globalenv())
+          })), before))
 local_seed <- local({ .Random.seed <- 91L; function() .Random.seed })
 stopifnot(identical(wait(background(local_seed)), 91L))
 failed <- background({ set.seed(2L); stop("discard") })
 stopifnot(inherits(tryCatch(wait(failed), error = identity), "thread_error"))
 unseeded(background(sample.int(10L)))
 stopifnot(identical(before, .Random.seed))
+
+# Holding a reference to the old state must not see the caller overwrite
+# it in place. The next lookup must see the newly published state.
+gate <- new.env()
+set.seed(11L)
+expected_seed <- .Random.seed
+set.seed(11L)
+reader <- background({
+    old <- .Random.seed
+    gate$ready <- TRUE
+    while (is.null(gate$done)) {}
+    list(old, .Random.seed)
+})
+while (is.null(gate$ready) && !resolved(reader)) thread_poll()
+stopifnot(isTRUE(gate$ready))
+invisible(runif(5L))
+gate$done <- TRUE
+stopifnot(identical(wait(reader), list(expected_seed, .Random.seed)))
+invisible(wait(background(assign(".Random.seed", before, globalenv()))))
+stopifnot(identical(.Random.seed, before))
 
 # The loaded stats DLL must use the same stream as base sampling. Change
 # the session's normal generator and leave a Box-Muller value cached.

@@ -612,7 +612,13 @@ void PutRNGstate(void)
     SEXP seeds = R_findVarInFrame(R_GlobalEnv, R_SeedsSymbol);
     /* ALTREP length and data methods can lend the old seed to a
        callback after the sharing check. Only reuse plain vectors. */
-    if (TYPEOF(seeds) == INTSXP && !ALTREP(seeds) && NOT_SHARED(seeds) &&
+    if (
+#ifdef R_LIVE_RUNTIME
+        /* A concurrent lookup can borrow a seed between NOT_SHARED
+           and the last store. Publish a new vector in that case. */
+        !R_live_jobs &&
+#endif
+        TYPEOF(seeds) == INTSXP && !ALTREP(seeds) && NOT_SHARED(seeds) &&
 	ATTRIB(seeds) == R_NilValue && XLENGTH(seeds) == len_seed + 1) {
 	INTEGER(seeds)[0] = kinds;
 	copy_seeds_out(seeds, RNG_Table[RNG_kind].i_seed, len_seed);

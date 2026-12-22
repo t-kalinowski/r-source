@@ -3,15 +3,13 @@ library(nativecompat)
 calls <- getDLLRegisteredRoutines("nativecompat")$.Call
 
 # The stock-built DLL uses the same binding entry points in both
-# interpreters. A native lookup must respect the worker's RNG boundary.
+# interpreters. Native lookups also see the global binding after submission.
 read_binding <- calls$native_read
 bind <- calls$native_bind
 remove_binding <- calls$native_remove
 set.seed(42L)
 seed <- background(.Call(read_binding, globalenv(), quote(.Random.seed), NULL))
-problem <- tryCatch(wait(seed), error = identity)
-stopifnot(inherits(problem, "thread_error"),
-          grepl(".Random.seed", conditionMessage(problem), fixed = TRUE))
+stopifnot(identical(wait(seed), .Random.seed))
 
 bindings <- function(parent, ref) {
     key <- quote(answer)

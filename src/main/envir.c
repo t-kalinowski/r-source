@@ -976,9 +976,7 @@ static SEXP lookup_frame_location(SEXP, SEXP, Rboolean *);
 
 static SEXP live_binding(RLiveJob *job, SEXP env, SEXP symbol)
 {
-    if (env == R_GlobalEnv && symbol == R_SeedsSymbol)
-        job->failure = "use set.seed() in the job instead of reading the session's";
-    else if (IS_USER_DATABASE(env))
+    if (IS_USER_DATABASE(env))
         job->failure = "cannot access user database binding";
     else {
         R_BindingType_t kind = R_GetBindingType(symbol, env);
@@ -1013,8 +1011,7 @@ static SEXP read_immediate(SEXP cell)
    is an ordinary read and returns R_UnboundValue. */
 static R_INLINE SEXP read_binding(SEXP env, SEXP symbol, bool inherit)
 {
-    if (database_frame(env) || (env == R_GlobalEnv && symbol == R_SeedsSymbol))
-        return NULL;
+    if (database_frame(env)) return NULL;
     SEXP cell = env == R_GlobalEnv && inherit ? findGlobalVarLoc(symbol, true)
                                             : lookup_frame_location(env, symbol, NULL);
     if (!cell) return NULL;
@@ -1416,8 +1413,6 @@ static void live_assign(RLiveJob *job)
         }
         if (env == R_EmptyEnv)
             job->failure = "cannot assign in the empty environment";
-        else if (env == R_GlobalEnv && symbol == R_SeedsSymbol)
-            job->failure = "cannot assign the session's random seed";
         else if (job->mode == LIVE_REMOVE) {
             if (FRAME_IS_LOCKED(env) || env == R_BaseEnv || env == R_BaseNamespace)
                 job->failure = "cannot remove a binding from a locked environment";
