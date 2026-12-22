@@ -1519,11 +1519,6 @@ attribute_hidden void R_live_mark_job(RLiveJob *job, SEXP *list, int joint)
     }
 }
 
-static void live_publish_edge(SEXP x, void *unused)
-{
-    if (x && R_LIVE_FOREIGN(x)) INCREMENT_REFCNT(x);
-}
-
 /* Move an object out of its private heap. Only the session may link it
    into a generation. A worker can do the first half for an immutable
    string or a group of borrowed values while holding a read slot. */
@@ -1594,16 +1589,11 @@ attribute_hidden void R_live_adopt_pending(RLiveJob *job)
 static void publish_preserved(SEXP);
 
 /* The worker is parked and the mark stack is sized for all its nodes.
-   Count edges into the session while the ownership bytes still describe
-   the original graph. No allocation or collection can interrupt this. */
+   No allocation or collection can interrupt this. */
 static void transfer_marked(RLiveJob *job)
 {
     RLiveHeap *h = job->heap;
     live_trace(h);
-    for (size_t k = 0; k < h->used; ++k) {
-        SEXP x = h->work[k];
-        if (TRACKREFS(x)) DO_CHILDREN(x, live_publish_edge, NULL);
-    }
     for (size_t k = 0; k < h->used; ++k) {
         SEXP x = h->work[k];
         UNMARK_NODE(x);
@@ -1690,15 +1680,8 @@ attribute_hidden void R_live_adopt(RLiveJob *job, SEXP result)
        invocation. Preserve it independently of the return value. */
     if (h->preserved != R_NilValue) transfer_marked(job);
     if (result && R_LIVE_FOREIGN(result)) result = NULL;
-    /* Count edges into the session before changing any ownership bytes.
-       References within the result were already counted by the worker. */
-    if (result) {
-        for (int i = 0; i < NUM_NODE_CLASSES; i++) {
-            RHeapClass *from = &h->classes[i];
-            for (SEXP p = NEXT_NODE(from->New); p != from->Free; p = NEXT_NODE(p))
-                if (TRACKREFS(p)) DO_CHILDREN(p, live_publish_edge, NULL);
-        }
-    }
+    /* The worker counted local references and saturated borrowed ones
+       as it stored them. Only the nodes change owner. */
     for (int i = 0; i < NUM_NODE_CLASSES; i++) {
         RHeapClass *from = &h->classes[i], *to = &R_GenHeap[i];
         SEXP x = NEXT_NODE(from->New);
