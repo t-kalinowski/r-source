@@ -223,18 +223,13 @@ choices("#platform button", platform => {
 processor.onchange = installer;
 
 const packages = get("package");
-const session = {
-    match: "Matched stock R in all four scenarios.",
-    locale_load: "Load the package before starting a job. Loading it during a job tried to change the locale.",
-    locale_call: "During a job, the call tried to change the locale and failed even when loaded first."
-};
 packages.onchange = () => {
-    const {call, active, error} = packages.selectedOptions[0].dataset;
+    const {call, path, repeat} = packages.selectedOptions[0].dataset;
     get("operation").textContent = call;
-    get("in-session").textContent = session[active];
-    get("in-worker").textContent = error || "Matched stock R.";
+    get("in-worker").textContent = "Matched stock R. " + path;
+    get("repeated").textContent = repeat;
 };
-packages.value = "withr";
+packages.value = "vctrs";
 packages.onchange();
 
 for (const button of document.querySelectorAll(".snippet button")) {

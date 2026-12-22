@@ -379,6 +379,7 @@ now      2    3    4    5</pre>
       <div class="links">
         <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/tests/native-thread/compatibility/README.md">Test method</a>
         <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/tests/native-thread/compatibility/results.csv">Results by package</a>
+        <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/tests/native-thread/compatibility/workers.csv">Worker counts</a>
       </div>
       <div class="lookup">
         <div class="row">
@@ -389,8 +390,9 @@ now      2    3    4    5</pre>
         </div>
         <div role="region" aria-label="Tested operation" aria-live="polite" aria-atomic="true">
           <pre><code id="operation"></code></pre>
-          <p><strong>Session</strong> <span id="in-session"></span></p>
+          <p><strong>Session</strong> Matched stock R in all four scenarios.</p>
           <p><strong>Worker</strong> <span id="in-worker"></span></p>
+          <p><strong>Repeated</strong> <span id="repeated"></span></p>
         </div>
         <p class="fine">Each result covers this expression with the test setup described in the report.</p>
       </div>
@@ -402,20 +404,22 @@ now      2    3    4    5</pre>
         <tbody>
           <tr><th scope="row">In the session, no job running</th><td>200 / 200</td></tr>
           <tr><th scope="row">In the session, after <code>wait()</code> returned</th><td>200 / 200</td></tr>
-          <tr><th scope="row">During a job, package already loaded</th><td>199 / 200</td></tr>
-          <tr><th scope="row">During a job, first loading the package</th><td>198 / 200</td></tr>
-          <tr><th scope="row">Inside a worker, package already loaded</th><td>31 / 200</td></tr>
+          <tr><th scope="row">During a job, package already loaded</th><td>200 / 200</td></tr>
+          <tr><th scope="row">During a job, first loading the package</th><td>200 / 200</td></tr>
+          <tr><th scope="row">Inside a worker, package already loaded</th><td>200 / 200</td></tr>
+          <tr><th scope="row">Repeated on two and five workers</th><td>@REPEATED@ / @REPEATED@</td></tr>
         </tbody>
       </table>
-      <p class="fine">The other 169 worker calls raised a <code>thread_error</code>. Of those, 81 reached a native routine without a matching worker registration. Each match covers only the operation tested.</p>
+      <p>Of 200 individual worker calls, @NO_PAUSE@ needed no exclusive access. Another @RESUMED@ resumed after short calls on the session thread. The remaining @PROMOTED@ switched to the session heap and held exclusive access through completion.</p>
+      <p class="fine">Each match covers one operation. We omitted calls that could interfere with each other from the repeated tests. A match alone tells us nothing about speedup.</p>
       <details>
         <summary>Which calls need extra care?</summary>
-        <p>Load <code>renv</code> before starting jobs. That let us run <code>renv::dependencies()</code> while a job ran. Loading the package during a job failed because it tried to change the locale.</p>
-        <p><code>lubridate::ymd()</code> tried to change the locale even when we loaded the package first. Parse dates before submitting work or after collecting it.</p>
+        <p>Keep the default <code>threads.native = "auto"</code> for existing packages. Some DLLs use shared buffers or need the thread that loaded them. Allowing every registered routine to run concurrently produced incorrect results in an integer formatting test.</p>
+        <p>Workers share the session’s files, directory and options. For example, two calls can try to create the same temporary directory.</p>
         <p>If you attach <code>future</code> or <code>promises</code>, use <code>base::cancel()</code>, <code>base::resolved()</code> and <code>base::then()</code> with this fork’s futures to avoid name conflicts.</p>
       </details>
       <h3>Can I adapt my package?</h3>
-      <p>Package authors can opt in individual native routines. We tried two local patches built with stock R. Six <code>rlang</code> predicates needed only a registration table. Row and column medians from <code>matrixStats</code> also needed changes to how they read shared data.</p>
+      <p>If you’ve reviewed a registered routine and its dependencies for concurrent use, you can select it in <code>options(threads.native = list(...))</code> without rebuilding the package. Authors can also declare routines in their DLL.</p>
       <div class="links">
         <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/tests/native-thread/integration/packages/README.md">Native package examples</a>
       </div>

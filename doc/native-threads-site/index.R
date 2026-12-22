@@ -3,8 +3,19 @@ version <- commandArgs(trailingOnly = TRUE)
 results <- read.csv("tests/native-thread/compatibility/results.csv",
                     colClasses = "character", na.strings = character())
 source("tests/native-thread/compatibility/probes.R")
+workers <- read.csv("tests/native-thread/compatibility/workers.csv")
+single <- subset(workers, width == 1L)
+pair <- subset(workers, width == 2L)
+five <- subset(workers, width == 5L)
+tested <- pair$status == "match"
 stopifnot(length(version) == 1L, identical(results$package, names(probes)),
-          all(results$serial == "match"), all(results$postjoin == "match"))
+          all(results[c("serial", "postjoin", "preload", "active", "worker")] == "match"),
+          identical(results$package, single$package),
+          identical(results$package, pair$package),
+          identical(results$package, five$package),
+          all(single$status == "match"), identical(pair$status, five$status),
+          all(pair$status[!tested] == "excluded"), all(nzchar(pair$reason[!tested])),
+          all(pair$matches[tested] == 2L), all(five$matches[tested] == 5L))
 
 escape <- function(x) {
     x <- gsub("&", "&amp;", x, fixed = TRUE)
@@ -13,11 +24,22 @@ escape <- function(x) {
 }
 
 calls <- vapply(probes, deparse1, "", collapse = "\n", width.cutoff = 64L)
+path <- with(single, ifelse(promoted == 1L,
+    "The job took exclusive access through completion.",
+    ifelse(exclusive == 0L, "The job needed no exclusive access.",
+           sprintf("The job resumed after %d host call%s.", host_calls,
+                   ifelse(host_calls == 1L, "", "s")))))
+repeated <- ifelse(tested, "Matched at 2 and 5 workers.",
+                   paste("Skipped.", pair$reason))
 options <- with(results, sprintf(
-    '<option value="%s" data-call="%s" data-active="%s" data-error="%s">%s %s</option>',
-    package, escape(calls), active, escape(worker_message), package, version))
+    '<option value="%s" data-call="%s" data-path="%s" data-repeat="%s">%s %s</option>',
+    package, escape(calls), escape(path), escape(repeated), package, version))
 page <- readLines("doc/native-threads-site/index.html")
 page <- gsub("@VERSION@", version, page, fixed = TRUE)
+page <- gsub("@REPEATED@", sum(tested), page, fixed = TRUE)
+page <- gsub("@NO_PAUSE@", sum(single$exclusive == 0L), page, fixed = TRUE)
+page <- gsub("@RESUMED@", sum(single$exclusive - single$promoted), page, fixed = TRUE)
+page <- gsub("@PROMOTED@", sum(single$promoted), page, fixed = TRUE)
 page[page == "@PACKAGES@"] <- paste(options[order(tolower(results$package))], collapse = "\n")
 
 # The examples compare with lapply in the same image.
