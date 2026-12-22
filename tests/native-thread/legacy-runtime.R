@@ -44,4 +44,10 @@ use_slots <- function(i) {
 }
 stopifnot(identical(mtlapply(1:8, use_slots), lapply(1:8, use_slots)),
           identical(input@x, 1L))
+setMethod("cbind2", c("ThreadValue", "ThreadValue"),
+          function(x, y) cbind(x@x, y@x))
+setMethod("rbind2", c("ThreadValue", "ThreadValue"),
+          function(x, y) rbind(x@x, y@x))
+combine <- function(x) list(cbind(x, x), rbind(x, x))
+stopifnot(identical(wait(background(combine, input)), combine(input)))
 cat("Session heap handoff, files, S4 methods and slots passed\n")

@@ -1119,7 +1119,7 @@ attribute_hidden SEXP do_bind(SEXP call, SEXP op, SEXP args, SEXP env)
     tryS4 = anyS4 && (method == R_NilValue);
     if (tryS4) {
 #ifdef R_LIVE_RUNTIME
-        if (R_live) R_live_fail("cannot dispatch S4 binding in a shared-heap worker");
+        if (R_live_heap) R_live_exclusive();
 #endif
 	/* use methods:::cbind / rbind */
 	method = findFun(install(generic), R_MethodsNamespace);
