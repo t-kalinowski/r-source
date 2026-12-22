@@ -118,7 +118,7 @@ static SEXP FindTaggedItem(SEXP lst, SEXP tag)
     return cell;
 }
 
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
 /* The session initializes Options() before starting any workers.
    Leave diagnostics for a corrupted option list to the session. */
 attribute_hidden SEXP R_live_option(SEXP tag)
@@ -142,17 +142,13 @@ static SEXP makeErrorCall(SEXP fun)
 
 SEXP GetOption1(SEXP tag)
 {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.get_option(tag);
+#ifdef R_LIVE_RUNTIME
+    if (R_live) return R_live_lookup(R_BaseEnv, tag, LIVE_OPTION);
 #endif
-#ifdef R_LIVE_HEAP
-    return R_live_lookup(R_BaseEnv, tag, LIVE_OPTION);
-#else
     SEXP opt = SYMVALUE(Options());
     if (!isList(opt)) error(_("corrupted options list"));
     opt = FindTaggedItem(opt, tag);
     return CAR(opt);
-#endif
 }
 
 attribute_hidden int FixupWidth(SEXP width, warn_type warn)
@@ -281,7 +277,7 @@ static SEXP SetOption(SEXP tag, SEXP value)
     SEXP options = SYMVALUE(Options());
     if (!isList(options)) error(_("corrupted options list"));
     PROTECT(value);
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
     /* Readers of .Options can keep the old list. Publish only after
        every link and value in the replacement is complete. */
     if (R_live_jobs) {
@@ -503,11 +499,10 @@ attribute_hidden SEXP do_getOption(SEXP call, SEXP op, SEXP args, SEXP rho)
     if (!isString(x) || LENGTH(x) != 1)
 	error(_("'%s' must be a character string"), "x");
     SEXP value = GetOption1(installTrChar(STRING_ELT(x, 0)));
-#ifdef R_LIVE_HEAP
-    return value; /* borrowed and already immutable */
-#else
-    return duplicate(value);
+#ifdef R_LIVE_RUNTIME
+    if (R_live) return value; /* borrowed and already immutable */
 #endif
+    return duplicate(value);
 }
 
 
@@ -536,17 +531,19 @@ static int warning_level(SEXP value)
 /* This needs to manage R_Visible */
 attribute_hidden SEXP do_options(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
-#ifdef R_LIVE_HEAP
-    /* The arguments have already been evaluated. Keep the option list
-       and the interpreter settings it controls under one owner. */
-    RLiveJob *job = R_live->job;
-    job->value = args;
-    SEXP answer = PROTECT(R_live_lookup(R_BaseEnv, op, LIVE_OPTIONS));
-    if (inherits(answer, "error")) R_signalErrorCondition(answer, call);
-    R_Visible = job->visible;
-    UNPROTECT(1);
-    return answer;
-#else
+#ifdef R_LIVE_RUNTIME
+    if (R_live) {
+        /* The arguments have already been evaluated. Keep the option list
+           and the interpreter settings it controls under one owner. */
+        RLiveJob *job = R_live->job;
+        job->value = args;
+        SEXP answer = PROTECT(R_live_lookup(R_BaseEnv, op, LIVE_OPTIONS));
+        if (inherits(answer, "error")) R_signalErrorCondition(answer, call);
+        R_Visible = job->visible;
+        UNPROTECT(1);
+        return answer;
+    }
+#endif
     SEXP names, value, options;
 
     /* Locate the options values in the symbol table.
@@ -989,5 +986,4 @@ attribute_hidden SEXP do_options(SEXP call, SEXP op, SEXP args, SEXP rho)
     UNPROTECT(3); /* value, names, argnames */
     R_Visible = visible;
     return value;
-#endif
 }

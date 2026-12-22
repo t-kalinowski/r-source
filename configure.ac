@@ -2051,7 +2051,7 @@ AC_SUBST(R_OPENMP_FFLAGS)
 
 R_PTHREAD
 
-## The evaluator, object layout and partial link must agree on the backend.
+## The evaluator and object layout must agree on the backend.
 R_NATIVE_THREADS=no
 case "${host_os}:${r_cv_header_glibc2}:${have_pthread}" in
   linux*:yes:1)

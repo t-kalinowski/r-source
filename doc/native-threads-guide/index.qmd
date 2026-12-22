@@ -83,7 +83,7 @@ description: An interactive guide to the experimental Linux native-thread implem
 <details>
 <summary>Build and run the examples</summary>
 
-Use Linux with glibc, GNU make, binutils (including `objcopy`) and R's build dependencies. Start in the source root of `native-threads-r-4.6.2`. This builds a separate R executable and leaves the system installation alone.
+Use Linux with glibc, GNU make and R's build dependencies. Start in the source root of `native-threads-r-4.6.2`. This builds a separate R executable and leaves the system installation alone.
 
 ```sh
 mkdir ../r-thread-build

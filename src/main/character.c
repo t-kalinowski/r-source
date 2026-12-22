@@ -91,10 +91,9 @@ abbreviate chartr make.names strtrim tolower toupper give error.
 
 /* Reuse the small buffer within an interpreter. */
 #include "RBufferUtils.h"
-#ifdef R_LIVE_HEAP
-# define cbuff (R_live->buffers->character)
-#else
 static R_StringBuffer cbuff = {NULL, 0, MAXELTSIZE};
+#ifdef R_LIVE_RUNTIME
+# define cbuff R_EXEC_STATE(cbuff, buffers->character)
 #endif
 
 /* Functions to perform analogues of the standard C string library. */

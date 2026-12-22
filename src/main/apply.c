@@ -51,8 +51,8 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
     FUN = checkArgIsSymbol(CADR(args));
     bool realIndx = n > INT_MAX;
 
-#ifdef R_LIVE_HEAP
-    RLiveMap *map = PRIMVAL(op) ? R_live->job->map : NULL;
+#ifdef R_LIVE_RUNTIME
+    RLiveMap *map = R_live && PRIMVAL(op) ? R_live->job->map : NULL;
     R_xlen_t limit = n;
     PROTECT_INDEX aidx, indices;
     SEXP positions = R_NilValue;
@@ -88,7 +88,7 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
     R_xlen_t i = 0;
     for(;; i++) {
 	R_xlen_t at = i;
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
 	if (map) {
 	    /* Finish an item before claiming another. Return warnings
 	       promptly so a handler can resume or cancel the map. */
@@ -108,7 +108,7 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 	if (realIndx) REAL(ind)[0] = (double)(at + 1);
 	else INTEGER(ind)[0] = (int)(at + 1);
 	tmp = R_forceAndCall(R_fcall, 1, rho);
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
 	/* An ordinary lapply inside FUN keeps drawing from the same stream. */
 	if (map) R_live->rng = NULL;
 #endif
@@ -124,7 +124,7 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 	}
     }
 
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
     if (map) {
 	/* The collector in the receiving heap needs the full allocation
 	   even if this worker claimed fewer inputs than expected. */

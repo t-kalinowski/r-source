@@ -428,7 +428,7 @@ R_registerRoutines(DllInfo *info, const R_CMethodDef * const croutines,
 				 info->ExternalSymbols + i);
     }
 
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
     if (info->handle && (callRoutines || externalRoutines))
 	R_live_register_methods(info);
 #endif
@@ -728,7 +728,7 @@ static int DeleteDLL_raw(const char *path)
     }
     return 0;
 found:
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
     if (R_live_jobs && R_live_dll_busy(LoadedDLL[loc]))
         error("cannot unload '%s' while it is in use by a worker", path);
 #endif

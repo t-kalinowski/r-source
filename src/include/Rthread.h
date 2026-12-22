@@ -14,6 +14,9 @@ extern attribute_hidden void (*R_thread_completion_handler)(void *);
 extern attribute_hidden void (*R_thread_prepare_exit)(void);
 
 attribute_hidden int R_thread_width(void);
+#ifdef R_NATIVE_THREADS
+attribute_hidden bool R_thread_is_worker(void);
+#endif
 attribute_hidden void R_thread_select_wait(int);
 attribute_hidden void R_thread_trust_finalizer(R_CFinalizer_t);
 attribute_hidden void R_thread_trust_altrep_class(SEXP);

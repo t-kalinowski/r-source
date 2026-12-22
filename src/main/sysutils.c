@@ -458,7 +458,7 @@ static int Rputenv(const char *nm, const char *val)
 #endif
 
 
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
 /* Changing even an unrelated variable may replace the entire environ
    array underneath getenv(). Stop readers only for the libc mutation. */
 attribute_hidden int R_setenv(const char *key, const char *value, int overwrite)
@@ -1701,15 +1701,14 @@ static R_INLINE nttype_t needsTranslation(SEXP x)
     return NT_NONE;
 }
 
-#ifdef R_LIVE_HEAP
-/* An iconv descriptor carries mutable conversion state. */
-# define latin1_obj (R_live->latin1)
-# define utf8_obj (R_live->utf8)
-# define ucsmb_obj (R_live->ucsmb)
-# define ucsutf8_obj (R_live->ucsutf8)
-#else
 static void *latin1_obj = NULL, *utf8_obj=NULL, *ucsmb_obj=NULL,
     *ucsutf8_obj=NULL;
+#ifdef R_LIVE_RUNTIME
+/* An iconv descriptor carries mutable conversion state. */
+# define latin1_obj R_EXEC_STATE(latin1_obj, latin1)
+# define utf8_obj R_EXEC_STATE(utf8_obj, utf8)
+# define ucsmb_obj R_EXEC_STATE(ucsmb_obj, ucsmb)
+# define ucsutf8_obj R_EXEC_STATE(ucsutf8_obj, ucsutf8)
 #endif
 
 /* Translates string in "ans" to native encoding returning it in string
@@ -1852,9 +1851,6 @@ static const char *copyAndFreeStringBuffer(R_StringBuffer *cbuff)
    R_alloc stack */
 const char *translateChar(SEXP x)
 {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.native_string(x);
-#endif
     CHECK_CHARSXP(x);
     nttype_t t = needsTranslation(x);
     const char *ans = CHAR(x);
@@ -1897,7 +1893,7 @@ const char *translateCharFP2(SEXP x)
 	return copyAndFreeStringBuffer(&cbuff);
 }
 
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
 /* The read-only counterpart of installTrChar. Translation and symbol
    creation can allocate, so leave both to the session. */
 attribute_hidden SEXP R_live_find_tr_symbol(SEXP x)
@@ -1909,9 +1905,6 @@ attribute_hidden SEXP R_live_find_tr_symbol(SEXP x)
 
 SEXP installTrChar(SEXP x)
 {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.intern_string(x);
-#endif
     CHECK_CHARSXP(x);
     nttype_t t = needsTranslation(x);
     if (t == NT_NONE) return installNoTrChar(x);
@@ -2046,9 +2039,6 @@ next_char:
    R_alloc stack */
 const char *translateCharUTF8(SEXP x)
 {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.utf8_string(x);
-#endif
     CHECK_CHARSXP(x);
     nttype_t t = needsTranslationUTF8(x);
     const char *ans = CHAR(x);
@@ -2129,11 +2119,10 @@ static const char TO_WCHAR[] = "UCS-4LE";
 # endif
 #endif
 
-#ifdef R_LIVE_HEAP
-# define latin1_wobj (R_live->latin1_wide)
-# define utf8_wobj (R_live->utf8_wide)
-#else
 static void *latin1_wobj = NULL, *utf8_wobj=NULL;
+#ifdef R_LIVE_RUNTIME
+# define latin1_wobj R_EXEC_STATE(latin1_wobj, latin1_wide)
+# define utf8_wobj R_EXEC_STATE(utf8_wobj, utf8_wide)
 #endif
 
 /* Translate from current encoding to wchar_t = UTF-16LE/UCS-4
@@ -2461,13 +2450,11 @@ invalidate_cached_recodings(void)
 	Riconv_close(ucsmb_obj);
 	ucsmb_obj = NULL;
     }
-#ifdef R_LIVE_HEAP
     if (ucsutf8_obj) {
         Riconv_close(ucsutf8_obj);
         ucsutf8_obj = NULL;
     }
-#endif
-#if defined(Win32) || defined(R_LIVE_HEAP)
+#if defined(Win32) || defined(R_LIVE_RUNTIME)
     if (latin1_wobj) {
 	Riconv_close(latin1_wobj);
 	latin1_wobj = NULL;

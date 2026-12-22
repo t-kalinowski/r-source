@@ -833,9 +833,9 @@ attribute_hidden SEXP do_psort(SEXP call, SEXP op, SEXP args, SEXP rho)
 
 /* Index sorting checks for interrupts. Worker cancellation can bypass
    the explicit free, so keep scratch space on its transient stack. */
-#ifdef R_LIVE_HEAP
-# define alloc_isna(n) ((int *) R_alloc(n, sizeof(int)))
-# define free_isna(p) ((void) 0)
+#ifdef R_LIVE_RUNTIME
+# define alloc_isna(n) (R_live ? (int *) R_alloc(n, sizeof(int)) : R_Calloc(n, int))
+# define free_isna(p) do { if (!R_live) R_Free(p); } while (0)
 #else
 # define alloc_isna(n) R_Calloc(n, int)
 # define free_isna(p) R_Free(p)

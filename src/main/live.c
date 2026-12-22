@@ -10,24 +10,20 @@
 #include <Internal.h>
 #include <R_ext/Random.h>
 
-#if defined(R_LIVE_OWNER) || defined(R_LIVE_HEAP)
+#ifdef R_LIVE_RUNTIME
 #include "arithmetic.h"
 
-/* One list with two sets of addresses. The session owns R_FunTab. The
-   worker calls only the local implementations paired with its entries. */
-#ifdef R_LIVE_OWNER
-attribute_hidden const CCODE R_live_primitives[] =
-#else
-extern attribute_hidden const CCODE R_live_primitives[];
-static SEXP live_sleep(SEXP, SEXP, SEXP, SEXP);
-static const CCODE worker_primitives[] =
-#endif
-{
-#ifdef R_LIVE_OWNER
+#include "RBufferUtils.h"
+#include <pthread.h>
+#include <math.h>
+#include <errno.h>
+#include <time.h>
+
+attribute_hidden _Thread_local RLiveInterpreter *R_live;
+
+/* These primitives can operate on the calling interpreter's pages. */
+static const CCODE concurrent[] = {
     do_syssleep,
-#else
-    live_sleep,
-#endif
     do_if, do_begin, do_paren, do_set, do_while, do_for, do_repeat, do_break,
     do_function, do_return, do_invisible, do_internal, do_quote, do_arith,
     do_relop, do_logic, do_logic2, do_colon, do_seq_len, do_seq_along,
@@ -75,96 +71,21 @@ static const CCODE worker_primitives[] =
     do_systime, do_proctime, do_sysgetpid,
     do_setseed, do_RNGkind, do_sample, do_sample2
 };
-#endif
-
-#ifdef R_LIVE_HEAP
-#include "RBufferUtils.h"
-#include <pthread.h>
-#include <math.h>
-#include <errno.h>
-#include <time.h>
-
-attribute_hidden _Thread_local RLiveInterpreter *R_live;
-
-static SEXP set_private_attribute(SEXP x, SEXP name, SEXP value)
-{
-    if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify a shared object");
-    return setAttrib(x, name, value);
-}
-
-static void *private_data(SEXP x)
-{
-    if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify a shared object");
-    return DATAPTR(x);
-}
-
-/* The partial link binds each entry to the worker copy. ScalarLogical
-   only selects one of the session's immutable constants. */
-attribute_hidden const RLiveAPI R_live_api = {
-    .allocate = Rf_allocVector,
-    .evaluate = Rf_eval, .references = REFCNT, .copy_no_ts = Rf_copyMostAttribNoTs,
-    .get_var = R_getVar, .get_var_ex = R_getVarEx,
-    .exists_in_frame = R_existsVarInFrame, .remove_var = R_removeVarFromFrame,
-    .define_var = Rf_defineVar, .set_var = Rf_setVar,
-    .scratch = R_alloc, .named = Rf_mkNamed, .integer_scalar = Rf_ScalarInteger,
-    .scratch_top = vmaxget, .scratch_reset = vmaxset,
-    .intern_string = Rf_installTrChar, .native_string = Rf_translateChar,
-    .utf8_string = Rf_translateCharUTF8, .one_line = Rf_deparse1line,
-    .string_scalar = Rf_ScalarString, .string = Rf_mkString, .intern = R_live_intern,
-    .as_logical = Rf_asLogical, .as_char = Rf_asChar,
-    .as_real = Rf_asReal,
-    .matrix = Rf_allocMatrix, .real_scalar = Rf_ScalarReal,
-    .as_integer = Rf_asInteger, .as_bool = Rf_asBool,
-    .is_numeric = Rf_isNumeric, .is_factor = Rf_isFactor, .is_matrix = Rf_isMatrix,
-    .coerce = Rf_coerceVector, .copy_object = Rf_duplicate,
-    .copy_shallow = Rf_shallow_duplicate,
-    .read_data = DATAPTR_RO, .maybe_data = DATAPTR_OR_NULL, .write_data = private_data,
-    .get_logical = LOGICAL_ELT, .get_integer = INTEGER_ELT, .get_real = REAL_ELT,
-    .get_complex = COMPLEX_ELT, .get_raw = RAW_ELT,
-    .put_logical = SET_LOGICAL_ELT, .put_integer = SET_INTEGER_ELT, .put_real = SET_REAL_ELT,
-    .put_complex = SET_COMPLEX_ELT, .put_raw = SET_RAW_ELT,
-    .read_string = STRING_ELT, .write_string = SET_STRING_ELT,
-    .copy_attributes = SHALLOW_DUPLICATE_ATTRIB, .get_attribute = Rf_getAttrib,
-    .get_option = Rf_GetOption1,
-    .set_attribute = set_private_attribute, .rows = Rf_nrows, .cols = Rf_ncols,
-    .set_attributes = SET_ATTRIB, .set_object_bit = SET_OBJECT,
-    .object_length = Rf_length, .vector_length = LENGTH, .size = XLENGTH,
-    .element = VECTOR_ELT, .set_element = SET_VECTOR_ELT,
-    .pair = Rf_cons, .set_car = SETCAR, .set_cdr = SETCDR, .set_tag = SET_TAG,
-    .pair_to_vector = Rf_PairToVectorList, .duplicates = Rf_duplicated,
-    .raise_error = R_live_error, .raise_warning = R_live_warning,
-    .fail = R_live_fail, .interrupt = R_CheckUserInterrupt,
-    .check_stack = R_CheckStack2
-};
-
-/* The parser's constructors allocate on the session heap. The worker
-   evaluator only needs logical values and can use the shared constants. */
-SEXP mkTrue(void) { return R_TrueValue; }
-SEXP mkFalse(void) { return R_FalseValue; }
-
-/* Readline and the session's return buffer belong to the caller.
-   Use the Unix expansion rules and one scratch buffer per thread. */
-const char *R_ExpandFileName(const char *path)
-{
-    static _Thread_local char expanded[R_PATH_MAX];
-    return R_ExpandFileName_unix(path, expanded);
-}
 
 /* Sortedness and absence of NAs are optional hints. Leave a worker's
    result as an ordinary vector instead of constructing a mutable ALTREP
    wrapper belonging to the session. */
-attribute_hidden SEXP do_wrap_meta(SEXP call, SEXP op, SEXP args, SEXP env)
+static SEXP live_wrap_meta(SEXP call, SEXP op, SEXP args, SEXP env)
 {
     checkArity(op, args);
     return CAR(args);
 }
 
-/* Keep bytecode translations and storage behind borrowed data pointers
-   reachable for the entire invocation. The two halves of the vector hold
-   keys and values. A rejected bytecode body has a real key and a nil value. */
-static void add_translation(RLiveInterpreter *c, SEXP key, SEXP value)
+/* Keep the storage behind borrowed data pointers reachable until the
+   invocation returns. The two halves of the vector hold keys and values. */
+static void add_vector_view(RLiveInterpreter *c, SEXP key, SEXP value)
 {
-    SEXP table = c->translations;
+    SEXP table = c->vector_views;
     size_t n = table == R_NilValue ? 0 : STDVEC_LENGTH(table) / 2;
     size_t used = n ? STDVEC_TRUELENGTH(table) : 0;
     if (used == n / 2) {
@@ -177,7 +98,7 @@ static void add_translation(RLiveInterpreter *c, SEXP key, SEXP value)
             SET_VECTOR_ELT(next, j, x);
             SET_VECTOR_ELT(next, size + j, VECTOR_ELT(table, n + i));
         }
-        c->translations = table = next;
+        c->vector_views = table = next;
         n = size;
         UNPROTECT(1);
     }
@@ -187,11 +108,11 @@ static void add_translation(RLiveInterpreter *c, SEXP key, SEXP value)
     SET_TRUELENGTH(table, used + 1);
 }
 
-attribute_hidden SEXP R_live_new_translation(SEXP key, SEXP (*translate)(SEXP))
+attribute_hidden SEXP R_live_new_view(SEXP key, SEXP (*materialize)(SEXP))
 {
     PROTECT(key);
-    SEXP value = PROTECT(translate(key));
-    add_translation(R_live, key, value);
+    SEXP value = PROTECT(materialize(key));
+    add_vector_view(R_live, key, value);
     UNPROTECT(2);
     return value;
 }
@@ -285,17 +206,26 @@ static SEXP unsupported(SEXP call, SEXP op, SEXP args, SEXP rho)
     R_live_fail("'%s' is not supported in a shared-heap worker", PRIMNAME(op));
 }
 
-/* Resolve the primitive policy once. A function supplied as an argument
-   and a compiled .Internal call use the same entry as a named call. */
+static SEXP live_wait(SEXP, SEXP, SEXP, SEXP);
+static SEXP live_wait_any(SEXP, SEXP, SEXP, SEXP);
+static SEXP live_status(SEXP, SEXP, SEXP, SEXP);
+static SEXP live_events(SEXP, SEXP, SEXP, SEXP);
+
+/* The instruction stream and implementation addresses are shared.
+   Select variants only where the worker needs a different service. */
 static CCODE worker_entry(const FUNTAB *op)
 {
-    size_t n = sizeof(worker_primitives) / sizeof(*worker_primitives);
-    for (size_t i = 0; i < n; i++) {
-        if (op->cfun != R_live_primitives[i]) continue;
-        CCODE f = worker_primitives[i];
-        if (f == op->cfun) return unsupported; /* no worker implementation */
+    CCODE f = op->cfun;
+    for (size_t i = 0; i < sizeof(concurrent) / sizeof(*concurrent); i++) {
+        if (f != concurrent[i]) continue;
+        if (f == do_syssleep) return live_sleep;
+        if (f == do_wrap_meta) return live_wrap_meta;
+        if (f == do_radixsort) return R_live_radixsort;
+        if (f == do_thread_wait) return live_wait;
+        if (f == do_thread_wait_any) return live_wait_any;
+        if (f == do_thread_status) return live_status;
+        if (f == do_thread_events) return op->code == 3 ? live_events : unsupported;
         if (f == do_attrgets && op->code != 0) return unsupported; /* @<- */
-        if (f == do_thread_events && op->code != 3) return unsupported; /* pending only */
         if (f == R_do_data_class && op->code == 1) return unsupported; /* .cache_class */
         /* Rank distributions keep process-wide work tables. Only the
            Bessel functions need the three-argument entry point here. */
@@ -346,13 +276,13 @@ static SEXP inspect_future(SEXP future, RLiveLookup mode)
     return value;
 }
 
-attribute_hidden SEXP do_thread_wait(SEXP call, SEXP op, SEXP args, SEXP rho)
+static SEXP live_wait(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
     return inspect_future(CAR(args), LIVE_WAIT);
 }
 
-attribute_hidden SEXP do_thread_wait_any(SEXP call, SEXP op, SEXP args, SEXP rho)
+static SEXP live_wait_any(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
     SEXP futures = CAR(args);
@@ -377,13 +307,13 @@ attribute_hidden SEXP do_thread_wait_any(SEXP call, SEXP op, SEXP args, SEXP rho
     return ScalarReal((double) first + 1);
 }
 
-attribute_hidden SEXP do_thread_status(SEXP call, SEXP op, SEXP args, SEXP rho)
+static SEXP live_status(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
     return inspect_future(CAR(args), PRIMVAL(op) ? LIVE_STATUS : LIVE_RESOLVED);
 }
 
-attribute_hidden SEXP do_thread_events(SEXP call, SEXP op, SEXP args, SEXP rho)
+static SEXP live_events(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
     SEXP handle = CAR(args);
@@ -419,7 +349,7 @@ static void run_call(RLiveJob *job, RLiveStacks *stacks)
     top.call = top.callfun = top.conexit = top.promargs = R_NilValue;
     c->global = c->toplevel = c->session = &top;
     c->handlers = c->restarts = c->source = c->warnings = R_NilValue;
-    c->returned = c->current = c->bcbody = c->translations = R_NilValue;
+    c->returned = c->current = c->bcbody = c->vector_views = R_NilValue;
     c->limit = c->keep = job->expressions;
     c->gc_enabled = 1;
     c->visible = TRUE;
@@ -521,7 +451,7 @@ attribute_hidden int R_live_execute(RLiveJob *job, RLiveStacks *stacks)
     R_PrintData printing = {0};
     struct RLiveBuffers buffers = {
         .bind.defaultSize = MAXELTSIZE, .paste.defaultSize = MAXELTSIZE,
-        .character.defaultSize = MAXELTSIZE
+        .character.defaultSize = MAXELTSIZE, .string.defaultSize = MAXELTSIZE
     };
     RLiveInterpreter interpreter = {
         .job = job, .reserve = &stacks->reserve, .printing = &printing,
@@ -535,7 +465,7 @@ attribute_hidden int R_live_execute(RLiveJob *job, RLiveStacks *stacks)
     R_FreeStringBuffer(&buffers.paste);
     R_FreeStringBuffer(&buffers.character);
     free(interpreter.rng_storage);
-    R_live_free_encoder();
+    R_FreeStringBuffer(&buffers.string);
     invalidate_cached_recodings();
     job->interpreter = NULL;
     R_live = NULL;

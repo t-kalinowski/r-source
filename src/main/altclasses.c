@@ -631,7 +631,7 @@ static SEXP deferred_string_fixup(SEXP x)
     return state;
 }
     
-static SEXP R_OutDecSym = NULL;
+static R_THREAD_LOCAL SEXP R_OutDecSym = NULL;
 
 static R_INLINE const char *DEFERRED_STRING_OUTDEC(SEXP x)
 {
@@ -849,7 +849,7 @@ static SEXP deferred_string_Extract_subset(SEXP x, SEXP indx, SEXP call)
 
 attribute_hidden R_altrep_class_t R_deferred_string_class;
 
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
 /* Only the owner inspects the mutable state/expansion links. Ignore
    partially filled string caches while the source is available. */
 attribute_hidden SEXP R_live_string_state(SEXP x)

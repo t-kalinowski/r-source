@@ -114,7 +114,7 @@
 /* Only the outermost call needs a main-heap barrier. Keep the enclosing
    R context of each native activation for nonlocal exits on either heap. */
 attribute_hidden R_THREAD_LOCAL R_thread_native_scope *R_thread_native_parent;
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
 attribute_hidden RCNTXT *R_live_writer;
 
 attribute_hidden void R_live_start_write(void)
@@ -132,10 +132,8 @@ attribute_hidden void R_live_finish_write(void)
 
 attribute_hidden void R_thread_enter_native(R_thread_native_scope *scope)
 {
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
     if (R_live) R_live_fail("native callbacks are unsupported in a shared-heap worker");
-#endif
-#ifdef R_LIVE_OWNER
     if (!R_thread_native_parent) R_live_pause(LIVE_PAUSE_NATIVE);
 #endif
     scope->context = R_GlobalContext;
@@ -147,7 +145,7 @@ attribute_hidden void R_thread_leave_native(R_thread_native_scope *scope)
 {
     if (R_thread_native_parent != scope) return;
     R_thread_native_parent = scope->previous;
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
     if (!R_thread_native_parent) R_live_resume();
 #endif
 }
@@ -225,9 +223,9 @@ static void R_restore_globals(RCNTXT *cptr)
 	/* The value 2 installed in PRSEEN 2 allows forcePromise in
 	   eval.c to signal a warning when asked to evaluate a promise
 	   whose evaluation has been interrupted by a jump. */
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
         /* The session unwinds promises in published frames. */
-        if (R_LIVE_PRIVATE(R_PendingPromises->promise))
+        if (!R_borrowed(R_PendingPromises->promise))
 #endif
 	    SET_PRSEEN(R_PendingPromises->promise, 2);
 	R_PendingPromises = R_PendingPromises->next;
@@ -273,17 +271,14 @@ NORET attribute_hidden void R_jumpctxt(RCNTXT * targetcptr, int mask, SEXP val)
     R_Visible = savevis;
 
     if (R_thread_native_parent
-#ifdef R_LIVE_OWNER
-        || R_live_writer
-#elif defined(R_LIVE_HEAP)
-        || R_live->resources
+#ifdef R_LIVE_RUNTIME
+        || (R_live ? R_live->resources != NULL : R_live_writer != NULL)
 #endif
         ) {
         for (RCNTXT *c = R_GlobalContext; c; c = c->nextcontext) {
-#ifdef R_LIVE_OWNER
-            if (c == R_live_writer) R_live_finish_write();
-#elif defined(R_LIVE_HEAP)
-            R_live_unwind(c);
+#ifdef R_LIVE_RUNTIME
+            if (R_live) R_live_unwind(c);
+            else if (c == R_live_writer) R_live_finish_write();
 #endif
             while (R_thread_native_parent && c == R_thread_native_parent->context)
                 R_thread_leave_native(R_thread_native_parent);

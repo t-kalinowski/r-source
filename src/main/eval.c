@@ -976,8 +976,8 @@ static void forcePromise(SEXP e)
 	PUSH_PENDING_PROMISE(e, &prstack);
 
 	SEXP val = eval(PRCODE(e), PRENV(e));
-#ifdef R_LIVE_HEAP
-        if (R_LIVE_FOREIGN(e)) {
+#ifdef R_LIVE_RUNTIME
+        if (R_borrowed(e)) {
             /* The default argument published the frame containing it. */
             R_live->job->value = val;
             R_live_lookup(e, R_DotsSymbol, LIVE_PROMISE_RESULT);
@@ -1005,8 +1005,8 @@ static void forcePromise(SEXP e)
    may inspect a foreign promise's mutable state or box its value. */
 static R_INLINE SEXP promiseValue(SEXP e)
 {
-#ifdef R_LIVE_HEAP
-    if (R_LIVE_FOREIGN(e)) return R_live_lookup(e, R_DotsSymbol, LIVE_PROMISE);
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(e)) return R_live_lookup(e, R_DotsSymbol, LIVE_PROMISE);
 #endif
     ENSURE_PROMISE_IS_EVALUATED(e);
     return PRVALUE(e);
@@ -1027,8 +1027,8 @@ static R_INLINE SEXP promiseValue(SEXP e)
  */
 
 static R_bcstack_t *R_BCProtCommitted;
-#ifdef R_LIVE_HEAP
-# define R_BCProtCommitted (R_live->bccommitted)
+#ifdef R_LIVE_RUNTIME
+# define R_BCProtCommitted R_EXEC_STATE(R_BCProtCommitted, bccommitted)
 #endif
 
 static R_INLINE void INCLNK_stack(R_bcstack_t *top)
@@ -1108,16 +1108,8 @@ static void handle_eval_depth_overflow(void)
 /* some places, e.g. deparse2buff, call this with a promise and rho = NULL */
 SEXP eval(SEXP e, SEXP rho)
 {
-#ifdef R_LIVE_OWNER
-    /* A registered native routine can call back into its own worker. */
-    if (R_live) return R_live_api.evaluate(e, rho);
-#endif
     SEXP op, tmp;
-#ifdef R_LIVE_HEAP
-# define evalcount R_live->evalcount
-#else
-    static int evalcount = 0;
-#endif
+    static R_THREAD_LOCAL int evalcount = 0;
 
     R_Visible = TRUE;
 
@@ -1125,16 +1117,13 @@ SEXP eval(SEXP e, SEXP rho)
        'while (TRUE) NULL' will not be interruptable */
     if (++evalcount > 1000) { /* was 100 before 2.8.0 */
 	R_CheckUserInterrupt();
-#if !defined(IMMEDIATE_FINALIZERS) && !defined(R_LIVE_HEAP)
+#ifndef IMMEDIATE_FINALIZERS
 	/* finalizers are run here since this should only be called at
 	   points where running arbitrary code should be safe */
-	R_RunPendingFinalizers();
+	if (!R_running_worker()) R_RunPendingFinalizers();
 #endif
 	evalcount = 0 ;
     }
-#ifdef R_LIVE_HEAP
-# undef evalcount
-#endif
 
     /* handle self-evaluating objects with minimal overhead */
     switch (TYPEOF(e)) {
@@ -1603,7 +1592,7 @@ static int jit_strategy = -1;
 
 static R_INLINE Rboolean R_CheckJIT(SEXP fun)
 {
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
     if (R_live) return FALSE;
 #endif
     /* to help with testing */
@@ -1629,7 +1618,7 @@ static R_INLINE Rboolean R_CheckJIT(SEXP fun)
     if (R_jit_enabled > 0 && TYPEOF(body) != BCODESXP &&
 	! R_disable_bytecode && ! NOJIT(fun)) {
 
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
         /* Both the JIT flags and BODY belong to the original closure.
            A worker can reach it through another closure or a list. */
         if (R_live_jobs) return FALSE;
@@ -1939,9 +1928,9 @@ static void R_cmpfun(SEXP fun)
 
     SEXP val = R_cmpfun1(fun);
 
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
     /* Compilation evaluates R and can itself submit work. */
-    if (R_live_jobs) return;
+    if (R_live || R_live_jobs) return;
 #endif
     if (TYPEOF(BODY(val)) != BCODESXP)
 	SET_NOJIT(fun);
@@ -2207,8 +2196,8 @@ static R_INLINE void cleanupEnvVector(SEXP v)
 
 static R_INLINE void R_CleanupEnvir(SEXP rho, SEXP val)
 {
-#ifdef R_LIVE_HEAP
-    if (R_LIVE_FOREIGN(rho)) return;
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(rho)) return;
 #endif
     if (val != rho) {
 	/* release the bindings and promises in rho if rho is no
@@ -2649,8 +2638,8 @@ SEXP R_execMethod(SEXP op, SEXP rho)
    sequence need only read the retained elements. */
 static R_INLINE SEXP assignment_copy(SEXP x, bool attributes)
 {
-#ifdef R_LIVE_HEAP
-    if (R_LIVE_FOREIGN(x)) return x;
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(x)) return x;
 #endif
     return attributes ? R_shallow_duplicate_attr(x) : shallow_duplicate(x);
 }
@@ -2667,8 +2656,8 @@ static R_INLINE int begin_assignment(SEXP cell)
 
 static R_INLINE void end_assignment(SEXP cell)
 {
-#ifdef R_LIVE_HEAP
-    if (cell && R_LIVE_FOREIGN(cell)) return;
+#ifdef R_LIVE_RUNTIME
+    if (cell && R_borrowed(cell)) return;
 #endif
     if (cell && cell != R_NilValue) SET_ASSIGNMENT_PENDING(cell, FALSE);
 }
@@ -2676,8 +2665,8 @@ static R_INLINE void end_assignment(SEXP cell)
 static SEXP EnsureLocal(SEXP symbol, SEXP rho, R_varloc_t *ploc)
 {
     SEXP vl;
-#ifdef R_LIVE_HEAP
-    if (R_LIVE_FOREIGN(rho)) {
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(rho)) {
         /* The replacement will copy the value and bind the result.
            Never take a writable location in a shared frame. */
         ploc->cell = NULL;
@@ -2722,11 +2711,7 @@ static SEXP EnsureLocal(SEXP symbol, SEXP rho, R_varloc_t *ploc)
 /* e <- quote(f(x=1,y=2); names(e) <- c("","a","b") */
 
 /* Both evaluators use the symbols interned by the session during startup. */
-#ifdef R_LIVE_HEAP
-# define EVAL_SYMBOL extern attribute_hidden SEXP
-#else
 # define EVAL_SYMBOL attribute_hidden SEXP
-#endif
 EVAL_SYMBOL R_valueSym;
 
 static SEXP replaceCall(SEXP fun, SEXP val, SEXP args, SEXP rhs)
@@ -2846,16 +2831,16 @@ attribute_hidden SEXP do_if(SEXP call, SEXP op, SEXP args, SEXP rho)
    Its next use must then go through ordinary shared lookup. */
 static R_INLINE SEXP private_binding(SEXP cell)
 {
-#ifdef R_LIVE_HEAP
-    if (R_LIVE_FOREIGN(cell)) return R_NilValue;
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(cell)) return R_NilValue;
 #endif
     return cell;
 }
 
 static R_INLINE SEXP GET_BINDING_CELL(SEXP symbol, SEXP rho)
 {
-#ifdef R_LIVE_HEAP
-    if (R_LIVE_FOREIGN(rho)) return R_NilValue;
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(rho)) return R_NilValue;
 #endif
     if (rho == R_BaseEnv || rho == R_BaseNamespace || IS_USER_DATABASE(rho))
 	return R_NilValue;
@@ -3317,13 +3302,14 @@ attribute_hidden SEXP do_function(SEXP call, SEXP op, SEXP args, SEXP rho)
 
 static R_INLINE SEXP replacement_target(R_varloc_t loc)
 {
-#ifdef R_LIVE_HEAP
-    /* Like a bytecode getter or setter, pass the evaluated argument
-       directly. The enclosing frame can be shared during the call. */
-    return R_mkEVPROMISE_NR(R_TmpvalSymbol, CAR(loc.cell));
-#else
-    return R_GetVarLocSymbol(loc);
+#ifdef R_LIVE_RUNTIME
+    if (R_live) {
+        /* Like a bytecode getter or setter, pass the evaluated argument
+           directly. The enclosing frame can be shared during the call. */
+        return R_mkEVPROMISE_NR(R_TmpvalSymbol, CAR(loc.cell));
+    }
 #endif
+    return R_GetVarLocSymbol(loc);
 }
 
 static SEXP evalseq(SEXP expr, SEXP rho, int forcelocal,  R_varloc_t tmploc,
@@ -3420,12 +3406,10 @@ static void enterAssignFcnSymbol(SEXP fun, SEXP val)
     defineVar(fun, val, R_ReplaceFunsTable);
 }
 
-#ifndef R_LIVE_HEAP
 static void tmp_cleanup(void *data)
 {
     unbindVar(R_TmpvalSymbol, (SEXP) data);
 }
-#endif
 
 /* This macro stores the current assignment target in the saved
    binding location. It duplicates if necessary to make sure
@@ -3465,9 +3449,7 @@ static SEXP installAssignFcnSymbol(SEXP fun)
     snprintf(buf, ASSIGNBUFSIZ, "%s<-", CHAR(PRINTNAME(fun)));
     SEXP val = install(buf);
 
-#ifndef R_LIVE_HEAP
-    enterAssignFcnSymbol(fun, val);
-#endif
+    if (!R_running_worker()) enterAssignFcnSymbol(fun, val);
     return val;
 }
 
@@ -3482,11 +3464,11 @@ static R_INLINE SEXP getAssignFcnSymbol(SEXP fun)
 	return R_DollarGetsSymbol;
 
     /* look up in the replacement functions table */
-#ifndef R_LIVE_HEAP
-    SEXP val = lookupAssignFcnSymbol(fun);
-    if (val != R_UnboundValue)
-	return val;
-#endif
+    if (!R_running_worker()) {
+        SEXP val = lookupAssignFcnSymbol(fun);
+        if (val != R_UnboundValue)
+            return val;
+    }
 
     /* instal symbol, entern in table,  and return */
     return installAssignFcnSymbol(fun);
@@ -3597,25 +3579,27 @@ static SEXP applydefine(SEXP call, SEXP op, SEXP args, SEXP rho)
 	errorcall(call, _("cannot do complex assignments in base environment"));
 
     SEXP oldTmpval = NULL;
-#ifdef R_LIVE_HEAP
-    tmploc.cell = CONS_NR(R_NilValue, R_NilValue);
-#else
-    tmploc = R_findVarLocInFrame(rho, R_TmpvalSymbol);
-    if (tmploc.cell == NULL) {
-	defineVar(R_TmpvalSymbol, R_NilValue, rho);
-	tmploc = R_findVarLocInFrame(rho, R_TmpvalSymbol);
-	DISABLE_REFCNT(tmploc.cell);
-	DECREMENT_REFCNT(CDR(tmploc.cell));
+    bool private_tmp = R_running_worker();
+    if (private_tmp) {
+        tmploc.cell = CONS_NR(R_NilValue, R_NilValue);
     }
     else {
-	oldTmpval = R_GetVarLocValue(tmploc);
-	if (BINDING_IS_LOCKED(tmploc.cell))
-	    error(_("existing `*tmp*` binding is locked"));
-	if (IS_ACTIVE_BINDING(tmploc.cell))
-	    error(_("existing `*tmp*` binding is an active binding"));
-	PROTECT(oldTmpval);
+        tmploc = R_findVarLocInFrame(rho, R_TmpvalSymbol);
+        if (tmploc.cell == NULL) {
+            defineVar(R_TmpvalSymbol, R_NilValue, rho);
+            tmploc = R_findVarLocInFrame(rho, R_TmpvalSymbol);
+            DISABLE_REFCNT(tmploc.cell);
+            DECREMENT_REFCNT(CDR(tmploc.cell));
+        }
+        else {
+            oldTmpval = R_GetVarLocValue(tmploc);
+            if (BINDING_IS_LOCKED(tmploc.cell))
+                error(_("existing `*tmp*` binding is locked"));
+            if (IS_ACTIVE_BINDING(tmploc.cell))
+                error(_("existing `*tmp*` binding is an active binding"));
+            PROTECT(oldTmpval);
+        }
     }
-#endif
     PROTECT(tmploc.cell);
 
     /* Now set up a context to remove it when we are done, even in the
@@ -3623,10 +3607,10 @@ static SEXP applydefine(SEXP call, SEXP op, SEXP args, SEXP rho)
      */
     begincontext(&cntxt, CTXT_CCODE, call, R_BaseEnv, R_BaseEnv,
 		 R_NilValue, R_NilValue);
-#ifndef R_LIVE_HEAP
-    cntxt.cend = &tmp_cleanup;
-    cntxt.cenddata = rho;
-#endif
+    if (!private_tmp) {
+        cntxt.cend = &tmp_cleanup;
+        cntxt.cenddata = rho;
+    }
 
     /*  Do a partial evaluation down through the LHS. */
     R_varloc_t lhsloc;
@@ -3708,12 +3692,12 @@ static SEXP applydefine(SEXP call, SEXP op, SEXP args, SEXP rho)
     R_Visible = FALSE;
 
     endcontext(&cntxt); /* which does not run the remove */
-#ifndef R_LIVE_HEAP
-    if (oldTmpval == NULL)
-	unbindVar(R_TmpvalSymbol, rho);
-    else
-	R_SetVarLocValue(tmploc, oldTmpval);
-#endif
+    if (!private_tmp) {
+        if (oldTmpval == NULL)
+            unbindVar(R_TmpvalSymbol, rho);
+        else
+            R_SetVarLocValue(tmploc, oldTmpval);
+    }
     UNPROTECT(nprot);
 #ifdef OLD_RHS_NAMED
     /* we do not duplicate the value, so to be conservative mark the
@@ -5133,12 +5117,12 @@ static R_INLINE R_bcstack_t *bcStackScalarReal(R_bcstack_t *s, R_bcstack_t *v)
 
 static R_INLINE SEXP getPrimitive(SEXP symbol, SEXPTYPE type)
 {
-#ifdef R_LIVE_HEAP
-    SEXP value = R_live_lookup(R_BaseEnv, symbol, LIVE_FUNCTION);
-    if (TYPEOF(value) != type)
-        R_live_fail("unexpected base primitive '%s'", CHAR(PRINTNAME(symbol)));
-#else
-    SEXP value = SYMVALUE(symbol);
+    SEXP value;
+#ifdef R_LIVE_RUNTIME
+    if (R_live) value = R_live_lookup(R_BaseEnv, symbol, LIVE_FUNCTION);
+    else
+#endif
+        value = SYMVALUE(symbol);
     if (TYPEOF(value) == PROMSXP) {
 	ENSURE_PROMISE_IS_EVALUATED(value);
 	value = PRVALUE(value);
@@ -5154,7 +5138,6 @@ static R_INLINE SEXP getPrimitive(SEXP symbol, SEXPTYPE type)
 		  CHAR(PRINTNAME(symbol)),
 		  type == BUILTINSXP ? "BUILTIN" : "SPECIAL");
     }
-#endif
     return value;
 }
 
@@ -5954,16 +5937,15 @@ NORET static void UNBOUND_VARIABLE_ERROR(SEXP symbol, SEXP rho)
 
 static R_INLINE SEXP FIND_VAR_NO_CACHE(SEXP symbol, SEXP rho, SEXP cell)
 {
-#ifdef R_LIVE_HEAP
-    return R_findVar(symbol, rho);
-#else
+#ifdef R_LIVE_RUNTIME
+    if (R_live) return R_findVar(symbol, rho);
+#endif
     R_varloc_t loc =  R_findVarLoc(symbol, rho);
     if (loc.cell && IS_ACTIVE_BINDING(loc.cell)) {
 	SEXP value = R_GetVarLocValue(loc);
 	return value;
     }
     else return R_GetVarLocValue(loc);
-#endif
 }
 
 /* findVar variant that handles dd vars and cached bindings */
@@ -6006,8 +5988,8 @@ static R_INLINE SEXP getvar(SEXP symbol, SEXP rho,
 	return R_MissingArg;
     }
     else if (TYPEOF(value) == PROMSXP) {
-#ifdef R_LIVE_HEAP
-        if (R_LIVE_FOREIGN(value)) return promiseValue(value);
+#ifdef R_LIVE_RUNTIME
+        if (R_borrowed(value)) return promiseValue(value);
 #endif
 	if (PROMISE_IS_EVALUATED(value))
 	    return PRVALUE(value);
@@ -6053,11 +6035,7 @@ static R_INLINE void set_promise_value_from_stack(SEXP prom, R_bcstack_t x)
 
 /* Workers must not perform a second dynamic read just to decide whether
    to inline a promise. Only consider one already in a private cell. */
-#ifdef R_LIVE_HEAP
-# define LOOKUP_INLINE_PROMISE 0
-#else
-# define LOOKUP_INLINE_PROMISE 1
-#endif
+#define LOOKUP_INLINE_PROMISE (!R_running_worker())
 #define INLINE_GETVAR
 #ifdef INLINE_GETVAR
 /* Try to handle the most common case as efficiently as possible.  If
@@ -6247,12 +6225,7 @@ static int tryDispatch(char *generic, SEXP call, SEXP x, SEXP rho, SEXP *pv)
   RCNTXT cntxt;
   SEXP pargs, rho1;
   int dispatched = FALSE;
-#ifdef R_LIVE_HEAP
-  /* Dispatch uses the permanent primitive. Its base binding can change. */
-  SEXP op = R_Primitive(generic);
-#else
-  SEXP op = SYMVALUE(install(generic)); /**** avoid this */
-#endif
+    SEXP op = R_running_worker() ? R_Primitive(generic) : SYMVALUE(install(generic));
 
   PROTECT(pargs = promiseArgs(CDR(call), rho));
   IF_PROMSXP_SET_PRVALUE(CAR(pargs), x);
@@ -6336,12 +6309,10 @@ static int tryAssignDispatch(char *generic, SEXP call, SEXP lhs, SEXP rhs,
    neither evaluator may set it. Fresh AST calls are still private. */
 static R_INLINE void mark_compiled_assignment(SEXP call)
 {
-#ifndef R_LIVE_HEAP
-# ifdef R_LIVE_OWNER
-    if (R_live_jobs) return;
+# ifdef R_LIVE_RUNTIME
+    if (R_live || R_live_jobs) return;
 # endif
     if (call != R_NilValue) MARK_ASSIGNMENT_CALL(call);
-#endif
 }
 
 #define DO_START_ASSIGN_DISPATCH(generic) do { \
@@ -6447,10 +6418,10 @@ static int opcode_counts[OPCOUNT];
 static void bc_check_sigint(void)
 {
     R_CheckUserInterrupt();
-#if !defined(IMMEDIATE_FINALIZERS) && !defined(R_LIVE_HEAP)
+#ifndef IMMEDIATE_FINALIZERS
     /* finalizers are run here since this should only be called at
        points where running arbitrary code should be safe */
-    R_RunPendingFinalizers();
+    if (!R_running_worker()) R_RunPendingFinalizers();
 #endif
 }
 
@@ -6548,10 +6519,10 @@ static R_INLINE SEXP mkVector1(SEXP s)
 
 static R_INLINE int FAST_VECELT_OK(SEXP vec)
 {
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
     /* The slow path handles environments. A shared reference's attribute
        list can change concurrently, even if the object is rooted. */
-    if (live_reference(vec)) return FALSE;
+    if (R_live && live_reference(vec)) return FALSE;
 #endif
     return ATTRIB(vec) == R_NilValue ||
         (TAG(ATTRIB(vec)) == R_DimSymbol && CDR(ATTRIB(vec)) == R_NilValue);
@@ -6615,8 +6586,8 @@ static R_INLINE void VECSUBSET_PTR(SEXP vec, R_bcstack_t *si,
 
 static R_INLINE SEXP getMatrixDim(SEXP mat)
 {
-#ifdef R_LIVE_HEAP
-    if (live_reference(mat)) return R_NilValue;
+#ifdef R_LIVE_RUNTIME
+    if (R_live && live_reference(mat)) return R_NilValue;
 #endif
     SEXP attr = ATTRIB(mat);
     /* look for the common case of 'dim' as the only attribute first */
@@ -6629,8 +6600,8 @@ static R_INLINE SEXP getMatrixDim(SEXP mat)
 
 static R_INLINE SEXP getArrayDim(SEXP mat)
 {
-#ifdef R_LIVE_HEAP
-    if (live_reference(mat)) return R_NilValue;
+#ifdef R_LIVE_RUNTIME
+    if (R_live && live_reference(mat)) return R_NilValue;
 #endif
     SEXP attr = ATTRIB(mat);
     /* look for the common case of 'dim' as the only attribute first */
@@ -7109,9 +7080,9 @@ typedef struct {
 /***** need a faster guard check */
 static R_INLINE SEXP SymbolValue(SEXP sym)
 {
-#ifdef R_LIVE_HEAP
-    return R_live_lookup(R_BaseEnv, sym, LIVE_FUNCTION);
-#else
+#ifdef R_LIVE_RUNTIME
+    if (R_live) return R_live_lookup(R_BaseEnv, sym, LIVE_FUNCTION);
+#endif
     if (IS_ACTIVE_BINDING(sym))
 	return eval(sym, R_BaseEnv);
     else {
@@ -7124,7 +7095,6 @@ static R_INLINE SEXP SymbolValue(SEXP sym)
 	}
 	return value;
     }
-#endif
 }
 
 #define DO_BASEGUARD() do {				\
@@ -7405,107 +7375,22 @@ attribute_hidden Rboolean R_BCVersionOK(SEXP s)
     return (version >= R_bcMinVersion && version <= R_bcVersion);
 }
 
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
 /* Called by the session exactly once, before the first pthread starts. */
 attribute_hidden void R_live_init_bytecode(void)
 {
-    bcEval_init();
     /* getMath1Fun normally installs its symbols on first use. Fill
-       the worker table while only the session has access to it. */
+       the table while only the session has access to it. */
     for (size_t i = 0; i < sizeof(math1funs) / sizeof(math1funs[0]); ++i)
         math1funs[i].sym = install(math1funs[i].name);
 }
 #endif
 
-#if defined(R_LIVE_HEAP) && defined(THREADED_CODE)
-/* Admit a complete instruction stream before executing any of it. Other
-   bodies use their expression through the regular worker evaluator. */
-static Rboolean live_instruction(int op)
-{
-    switch (op) {
-    case RETURN_OP: case GOTO_OP: case BRIFNOT_OP: case POP_OP: case DUP_OP:
-    case VISIBLE_OP: case INVISIBLE_OP: case LDCONST_OP: case LDNULL_OP:
-    case LDTRUE_OP: case LDFALSE_OP: case GETVAR_OP: case SETVAR_OP:
-    case SETVAR2_OP: case BASEGUARD_OP: case COLON_OP: case SEQLEN_OP:
-    case SEQALONG_OP: case STARTFOR_OP: case STEPFOR_OP: case ENDFOR_OP:
-    case UMINUS_OP: case UPLUS_OP: case ADD_OP: case SUB_OP: case MUL_OP:
-    case DIV_OP: case EXPT_OP: case SQRT_OP: case EXP_OP: case MATH1_OP: case EQ_OP:
-    case NE_OP: case LT_OP: case LE_OP: case GE_OP: case GT_OP:
-    case AND_OP: case OR_OP: case NOT_OP:
-    case AND1ST_OP: case AND2ND_OP: case OR1ST_OP: case OR2ND_OP:
-    case ISNULL_OP: case ISLOGICAL_OP: case ISINTEGER_OP: case ISDOUBLE_OP:
-    case ISCOMPLEX_OP: case ISCHARACTER_OP: case ISSYMBOL_OP:
-    case ISOBJECT_OP: case ISNUMERIC_OP: case SWITCH_OP:
-    /* CALL and CALLBUILTIN use PRIMFUN, which checks the actual target.
-       Each nested closure body must also pass this instruction check. */
-    case GETFUN_OP: case GETGLOBFUN_OP: case GETBUILTIN_OP:
-    case GETINTLBUILTIN_OP: case CHECKFUN_OP: case MAKECLOSURE_OP:
-    case MAKEPROM_OP: case DOMISSING_OP: case SETTAG_OP: case DODOTS_OP:
-    case DDVAL_OP: case PUSHARG_OP: case PUSHCONSTARG_OP: case PUSHNULLARG_OP:
-    case PUSHTRUEARG_OP: case PUSHFALSEARG_OP: case CALL_OP:
-    case CALLBUILTIN_OP: case CALLSPECIAL_OP: case DOTCALL_OP:
-    case STARTSUBSET_OP: case DFLTSUBSET_OP: case STARTSUBSET_N_OP:
-    case STARTSUBSET2_OP: case DFLTSUBSET2_OP: case STARTSUBSET2_N_OP:
-    case GETVAR_MISSOK_OP: case DDVAL_MISSOK_OP:
-    case VECSUBSET_OP: case VECSUBSET2_OP: case MATSUBSET_OP: case MATSUBSET2_OP:
-    case SUBSET_N_OP: case SUBSET2_N_OP: case DOLLAR_OP:
-    case STARTASSIGN_OP: case ENDASSIGN_OP: case SETTER_CALL_OP:
-    case STARTASSIGN2_OP: case ENDASSIGN2_OP:
-    case GETTER_CALL_OP: case DUP2ND_OP: case SWAP_OP: case DOLLARGETS_OP:
-    case STARTSUBASSIGN_OP: case STARTSUBASSIGN_N_OP: case DFLTSUBASSIGN_OP:
-    case STARTSUBASSIGN2_OP: case STARTSUBASSIGN2_N_OP: case DFLTSUBASSIGN2_OP:
-    case VECSUBASSIGN_OP: case MATSUBASSIGN_OP: case SUBASSIGN_N_OP:
-    case VECSUBASSIGN2_OP: case MATSUBASSIGN2_OP: case SUBASSIGN2_N_OP:
-        return TRUE;
-    default:
-        return FALSE;
-    }
-}
-
-/* The two copies of bcEval_loop have different label addresses. Keep
-   operands and offsets intact and share the original constant pool. */
-static SEXP translate_body(SEXP body)
-{
-    if (!R_BCVersionOK(body)) return R_NilValue;
-    SEXP source = BCODE_CODE(body);
-    int len = LENGTH(source);
-    SEXP code = PROTECT(allocVector(INTSXP, len));
-    BCODE *pc = BCODE_PTR(code);
-    memcpy(pc, BCODE_PTR(source), len * sizeof(int));
-    size_t n = len * sizeof(int) / sizeof(BCODE);
-    for (size_t i = 1; i < n;) {
-        int op = R_live_opcode(pc[i].v);
-        if (op < 0) R_live_fail("unknown session bytecode instruction");
-        if (!live_instruction(op)) {
-            UNPROTECT(1);
-            return R_NilValue;
-        }
-        pc[i].v = opinfo[op].addr;
-        i += opinfo[op].argc + 1;
-    }
-    /* Keep the actual instruction stream with the frame. Saved PCs,
-       source locations and returns can then use ordinary R offsets.
-       Never install this body in a closure or a promise. */
-    SEXP result = PROTECT(CONS(code, BCODE_CONSTS(body)));
-    SET_TAG(result, BCODE_EXPR(body));
-    SET_TYPEOF(result, BCODESXP);
-    UNPROTECT(2);
-    return result;
-}
-#endif
 
 static R_INLINE SEXP executable_body(SEXP body)
 {
     if (R_disable_bytecode) return R_NilValue;
-#ifdef R_LIVE_HEAP
-# ifdef THREADED_CODE
-    return R_live_translate(body, translate_body);
-# else
-    return R_NilValue;
-# endif
-#else
     return R_BCVersionOK(body) ? body : R_NilValue;
-#endif
 }
 
 struct bcEval_globals {
@@ -7710,8 +7595,8 @@ static R_INLINE struct vcache_info setup_vcache(SEXP body)
 static R_INLINE struct bcEval_locals
 bcode_setup_locals(SEXP body, SEXP rho, BCODE *base)
 {
-#ifdef R_LIVE_HEAP
-    ++R_live->job->bytecode;
+#ifdef R_LIVE_RUNTIME
+    if (R_live) ++R_live->job->bytecode;
 #endif
     struct bcEval_locals loc;
     loc.body = body;
@@ -7794,16 +7679,12 @@ static R_INLINE void finish_inline_closure_call(void)
 static R_INLINE SEXP inline_promise_body(SEXP prom)
 {
     if (TYPEOF(prom) != PROMSXP) return R_NilValue;
-#ifdef R_LIVE_HEAP
-    if (R_LIVE_FOREIGN(prom) || R_LIVE_FOREIGN(PRENV(prom))) return R_NilValue;
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(prom) || R_borrowed(PRENV(prom))) return R_NilValue;
 #endif
     if (PRSEEN(prom) || PROMISE_IS_EVALUATED(prom) || TYPEOF(PRCODE(prom)) != BCODESXP)
         return R_NilValue;
-#ifdef R_LIVE_HEAP
-    return executable_body(PRCODE(prom));
-#else
     return PRCODE(prom);
-#endif
 }
 
 static R_INLINE struct bcEval_locals setup_bcframe_prom(SEXP prom, SEXP body)
@@ -7831,8 +7712,8 @@ static R_INLINE void finish_force_promise(void)
     SEXP prom = BCFRAME_PROMISE();
     R_bcstack_t ubval = POP_BCFRAME(FALSE);
     BCNPUSH_STACKVAL(ubval); /* push early to protect */
-#ifdef R_LIVE_HEAP
-    if (R_LIVE_FOREIGN(prom)) {
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(prom)) {
         /* The default published its own frame while it was running. */
         R_live->job->value = STACKVAL_TO_SEXP(ubval);
         R_live_lookup(prom, R_DotsSymbol, LIVE_PROMISE_RESULT);
@@ -7865,8 +7746,8 @@ static SEXP bcEval_loop(struct bcEval_locals *);
 
 static SEXP bcEval(SEXP body, SEXP rho)
 {
-#ifdef R_LIVE_HEAP
-  if (R_LIVE_FOREIGN(rho))
+#ifdef R_LIVE_RUNTIME
+  if (R_borrowed(rho))
       return eval(bytecodeExpr(body), rho);
 #endif
   SEXP code = executable_body(body);
@@ -7893,12 +7774,6 @@ static SEXP bcEval_loop(struct bcEval_locals *ploc)
 {
   INITIALIZE_MACHINE();
 
-#ifdef R_LIVE_HEAP
-  /* Even across calls into R, the interpreter belongs to this job
-     until its outermost evaluation returns. */
-  RLiveInterpreter *const worker = R_live;
-# define R_live worker
-#endif
 
   struct bcEval_locals locals = *ploc;
 
@@ -7916,11 +7791,7 @@ static SEXP bcEval_loop(struct bcEval_locals *ploc)
   void *oldbcpc = R_BCpc;
   R_BCpc = &currentpc;
 
-#ifdef R_LIVE_HEAP
-# define evalcount R_live->bccount
-#else
-  static int evalcount = 0;
-#endif
+  static R_THREAD_LOCAL int evalcount = 0;
   BC_CHECK_SIGINT();
 
   BEGIN_MACHINE {
@@ -8250,10 +8121,8 @@ static SEXP bcEval_loop(struct bcEval_locals *ploc)
 	    }
 	    break;
 	}
-#ifndef R_LIVE_HEAP
-	if (R_check_constants < 0)
+	if (!R_running_worker() && R_check_constants < 0)
 	    value = duplicate(value);
-#endif
 	MARK_NOT_MUTABLE(value);
 	BCNPUSH(value);
 	NEXT();
@@ -8444,10 +8313,8 @@ static SEXP bcEval_loop(struct bcEval_locals *ploc)
     OP(PUSHCONSTARG, 1):
       {
 	SEXP value = GETCONST(constants, GETOP());
-#ifndef R_LIVE_HEAP
-	if (R_check_constants < 0)
+	if (!R_running_worker() && R_check_constants < 0)
 	    value = duplicate(value);
-#endif
 	MARK_NOT_MUTABLE(value);
 	PUSHCALLARG(value);
 	NEXT();
@@ -9121,10 +8988,6 @@ static SEXP bcEval_loop(struct bcEval_locals *ploc)
     LASTOP;
   }
 }
-#ifdef R_LIVE_HEAP
-# undef evalcount
-# undef R_live
-#endif
 
 #ifdef THREADED_CODE
 /* Translate computed-goto addresses back to instruction numbers. Build
@@ -9204,12 +9067,6 @@ static int opcode_index(void *addr)
     return *opcode_slot(addr) - 1;
 }
 
-#ifdef R_LIVE_OWNER
-attribute_hidden int R_live_opcode(void *addr)
-{
-    return opcode_index(addr);
-}
-#endif
 
 static int findOp(void *addr)
 {

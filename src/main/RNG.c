@@ -80,7 +80,7 @@ static Int32 dummy[628]; // allow for optimizing compilers to read over bound
 
 /* A direct call gets a stream only on explicit seeding. The table below
    still supplies the generator lengths. Only MT and CMRG are admitted. */
-#if defined(R_LIVE_HEAP) || defined(R_LIVE_OWNER)
+#ifdef R_LIVE_RUNTIME
 struct RLiveRNG {
     RNGtype kind;
     Int32 state[628];
@@ -88,11 +88,10 @@ struct RLiveRNG {
 };
 #endif
 
-#ifndef R_LIVE_HEAP
 attribute_hidden RRandomCache *R_random_cache(void)
 {
     static RRandomCache cache = R_RANDOM_CACHE_INIT;
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
     if (R_live) {
 	if (!R_live->rng) GetRNGstate();
 	return &R_live->rng->params;
@@ -100,21 +99,15 @@ attribute_hidden RRandomCache *R_random_cache(void)
 #endif
     return &cache;
 }
-#endif
 
-#ifdef R_LIVE_HEAP
-#define RNG_JOB true
-#define STREAM_SEEDED (R_live->rng != NULL)
-#define STREAM_KIND (R_live->rng ? R_live->rng->kind : RNG_DEFAULT)
-#define STREAM_STATE(kind) (R_live->rng->state)
-#else
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
 #define RNG_JOB (R_live != NULL)
 #define STREAM_SEEDED (R_live->rng != NULL)
+#define STREAM_KIND (RNG_JOB ? (STREAM_SEEDED ? R_live->rng->kind : RNG_DEFAULT) : RNG_kind)
+#define STREAM_STATE(kind) (RNG_JOB ? R_live->rng->state : RNG_Table[kind].i_seed)
 #else
 #define RNG_JOB false
 #define STREAM_SEEDED false
-#endif
 #define STREAM_KIND RNG_kind
 #define STREAM_STATE(kind) (RNG_Table[kind].i_seed)
 #endif
@@ -163,7 +156,7 @@ static double fixup(double x)
    a generator with a mutable cache or a user callback. */
 attribute_hidden N01type R_thread_normal_kind(void)
 {
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
     if (R_live) return N01_DEFAULT;
 #endif
     return N01_kind;
@@ -254,7 +247,7 @@ double unif_rand(void)
 {
     Int32 *mt;
 
-#if defined(R_LIVE_OWNER) || defined(R_LIVE_HEAP)
+#ifdef R_LIVE_RUNTIME
     /* Rmath and registered code enter the exported function. Use the
        same job stream here and in worker calls such as sample.int().
        do_setseed admits only these two generators on a worker. */
@@ -686,8 +679,8 @@ attribute_hidden SEXP do_setseed (SEXP call, SEXP op, SEXP args, SEXP env)
     int seed;
 
     checkArity(op, args);
-#ifdef R_LIVE_HEAP
-    if (isNull(CAR(args)))
+#ifdef R_LIVE_RUNTIME
+    if (R_live && isNull(CAR(args)))
 	error("set.seed() requires an explicit seed in a background job");
 #endif
     if(!isNull(CAR(args))) {
@@ -698,8 +691,8 @@ attribute_hidden SEXP do_setseed (SEXP call, SEXP op, SEXP args, SEXP env)
     skind = CADR(args);
     nkind = CADDR(args);
     sampkind = CADDDR(args);
-#ifdef R_LIVE_HEAP
-    {
+#ifdef R_LIVE_RUNTIME
+    if (R_live) {
 	int kind = isNull(skind) ? (int)STREAM_KIND : asInteger(skind);
 	if (kind == -1) kind = RNG_DEFAULT;
 	if ((kind != MERSENNE_TWISTER && kind != LECUYER_CMRG) ||
@@ -720,7 +713,7 @@ attribute_hidden SEXP do_setseed (SEXP call, SEXP op, SEXP args, SEXP env)
 	RNG_Init((RNGtype)kind, (Int32)seed);
 	return R_NilValue;
     }
-#else
+#endif
     GetRNGkindFromVar();
     if (!isNull(skind)) RNGkind((RNGtype) asInteger(skind));
     if (!isNull(nkind)) Norm_kind((N01type) asInteger(nkind));
@@ -728,7 +721,6 @@ attribute_hidden SEXP do_setseed (SEXP call, SEXP op, SEXP args, SEXP env)
     RNG_Init(RNG_kind, (Int32) seed); /* zaps BM history */
     PutRNGstate();
     return R_NilValue;
-#endif
 }
 
 

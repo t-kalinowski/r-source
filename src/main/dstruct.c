@@ -36,10 +36,9 @@
 
 /* InitNames fills every cache slot before workers start. All interpreters
    read the same permanent objects, including during NextMethod dispatch. */
-#ifndef R_LIVE_HEAP
 static SEXP PrimCache = NULL;
 
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
 /* Old workspace formats can also contain separately allocated primitives. */
 attribute_hidden bool R_live_permanent_primitive(SEXP x)
 {
@@ -78,7 +77,6 @@ attribute_hidden SEXP mkPRIMSXP(int offset, int eval)
 
     return result;
 }
-#endif
 
 /* This is called by function() {}, where an invalid
    body should be impossible. When called from
@@ -156,7 +154,7 @@ static int isDDName(SEXP name)
     return 0;
 }
 
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
 attribute_hidden int R_live_ddval(SEXP name)
 {
     return isDDName(name);
@@ -173,7 +171,7 @@ attribute_hidden SEXP mkSYMSXP(SEXP name, SEXP value)
     i = isDDName(name);
     c = allocSExp(SYMSXP);
     SET_PRINTNAME(c, name);
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
     /* This symbol is new and not yet in its bucket. */
     SYMVALUE(c) = value;
     INCREMENT_REFCNT(value);

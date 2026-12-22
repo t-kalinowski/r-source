@@ -109,7 +109,6 @@ enum language_comparison {
 	ERROR
 };
 
-#ifndef R_LIVE_HEAP
 attribute_hidden int R_language_comparison(void)
 {
     static enum language_comparison option = UNINITIALIZED;
@@ -135,15 +134,15 @@ attribute_hidden int R_language_comparison(void)
 
     return option;
 }
-#endif
 
 static SEXP compute_language_relop(SEXP call, SEXP op, SEXP x, SEXP y)
 {
-#ifdef R_LIVE_HEAP
-    int option = asInteger(R_live_lookup(R_BaseEnv, R_NilValue, LIVE_COMPARE_LANGUAGE));
-#else
-    int option = R_language_comparison();
+    int option;
+#ifdef R_LIVE_RUNTIME
+    if (R_live) option = asInteger(R_live_lookup(R_BaseEnv, R_NilValue, LIVE_COMPARE_LANGUAGE));
+    else
 #endif
+        option = R_language_comparison();
     switch(option) {
     case EQONLY:
 	switch(PRIMVAL(op)) {

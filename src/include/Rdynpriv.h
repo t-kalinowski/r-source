@@ -84,7 +84,7 @@ typedef struct {
 
 typedef Rf_DotCallSymbol Rf_DotExternalSymbol;
 
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
 attribute_hidden void R_live_register_methods(DllInfo *);
 #endif
 

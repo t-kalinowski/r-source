@@ -127,10 +127,7 @@ SEXP CAR(SEXP e);
 # define CHKVEC(x) do {} while(0)
 #endif
 
-INLINE_FUN void *DATAPTR(SEXP x) {
-#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
-    if (R_live) return R_live_api.write_data(x);
-#endif
+HIDDEN INLINE_FUN void *R_internal_dataptr(SEXP x) {
     CHKVEC(x);
     if (ALTREP(x))
 	return ALTVEC_DATAPTR(x);
@@ -148,10 +145,17 @@ INLINE_FUN void *DATAPTR(SEXP x) {
 	return STDVEC_DATAPTR(x);
 }
 
-INLINE_FUN const void *DATAPTR_RO(SEXP x) {
-#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
-    if (R_live) return R_live_api.read_data(x);
+/* The evaluator also uses DATAPTR for scalar reads. Keep the exported
+   write-access check independent of the compiler's inlining decisions. */
+INLINE_FUN void *DATAPTR(SEXP x) {
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(x)) R_live_fail("cannot modify a shared object");
 #endif
+    return R_internal_dataptr(x);
+}
+#define DATAPTR(x) R_internal_dataptr(x)
+
+INLINE_FUN const void *DATAPTR_RO(SEXP x) {
     CHKVEC(x);
     if (ALTREP(x))
 	return ALTVEC_DATAPTR_RO(x);
@@ -219,9 +223,6 @@ INLINE_FUN const Rbyte *RAW_OR_NULL(SEXP x) {
 
 INLINE_FUN R_xlen_t XLENGTH_EX(SEXP x)
 {
-#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
-    if (R_live) return R_live_api.size(x);
-#endif
     return ALTREP(x) ? ALTREP_LENGTH(x) : STDVEC_LENGTH(x);
 }
 
@@ -415,19 +416,14 @@ INLINE_FUN void R_set_altrep_data2(SEXP x, SEXP v) { SETCDR(x, v); }
 
 INLINE_FUN int INTEGER_ELT(SEXP x, R_xlen_t i)
 {
-#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
-    if (R_live) return R_live_api.get_integer(x, i);
-#endif
     CHECK_VECTOR_INT_ELT(x, i);
     return ALTREP(x) ? ALTINTEGER_ELT(x, i) : INTEGER0(x)[i];
 }
 
 INLINE_FUN void SET_INTEGER_ELT(SEXP x, R_xlen_t i, int v)
 {
-#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
-    if (R_live) { R_live_api.put_integer(x, i, v); return; }
-#elif defined(COMPILING_R) && defined(R_LIVE_HEAP)
-    if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify a shared object");
+#if defined(COMPILING_R) && defined(R_LIVE_RUNTIME)
+    if (R_borrowed(x)) R_live_fail("cannot modify a shared object");
 #endif
     CHECK_VECTOR_INT_ELT(x, i);
     if (ALTREP(x)) ALTINTEGER_SET_ELT(x, i, v);
@@ -436,19 +432,14 @@ INLINE_FUN void SET_INTEGER_ELT(SEXP x, R_xlen_t i, int v)
 
 INLINE_FUN int LOGICAL_ELT(SEXP x, R_xlen_t i)
 {
-#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
-    if (R_live) return R_live_api.get_logical(x, i);
-#endif
     CHECK_VECTOR_LGL_ELT(x, i);
     return ALTREP(x) ? ALTLOGICAL_ELT(x, i) : LOGICAL0(x)[i];
 }
 
 INLINE_FUN void SET_LOGICAL_ELT(SEXP x, R_xlen_t i, int v)
 {
-#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
-    if (R_live) { R_live_api.put_logical(x, i, v); return; }
-#elif defined(COMPILING_R) && defined(R_LIVE_HEAP)
-    if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify a shared object");
+#if defined(COMPILING_R) && defined(R_LIVE_RUNTIME)
+    if (R_borrowed(x)) R_live_fail("cannot modify a shared object");
 #endif
     CHECK_VECTOR_LGL_ELT(x, i);
     if (ALTREP(x)) ALTLOGICAL_SET_ELT(x, i, v);
@@ -457,19 +448,14 @@ INLINE_FUN void SET_LOGICAL_ELT(SEXP x, R_xlen_t i, int v)
 
 INLINE_FUN double REAL_ELT(SEXP x, R_xlen_t i)
 {
-#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
-    if (R_live) return R_live_api.get_real(x, i);
-#endif
     CHECK_VECTOR_REAL_ELT(x, i);
     return ALTREP(x) ? ALTREAL_ELT(x, i) : REAL0(x)[i];
 }
 
 INLINE_FUN void SET_REAL_ELT(SEXP x, R_xlen_t i, double v)
 {
-#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
-    if (R_live) { R_live_api.put_real(x, i, v); return; }
-#elif defined(COMPILING_R) && defined(R_LIVE_HEAP)
-    if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify a shared object");
+#if defined(COMPILING_R) && defined(R_LIVE_RUNTIME)
+    if (R_borrowed(x)) R_live_fail("cannot modify a shared object");
 #endif
     CHECK_VECTOR_REAL_ELT(x, i);
     if (ALTREP(x)) ALTREAL_SET_ELT(x, i, v);
@@ -478,19 +464,14 @@ INLINE_FUN void SET_REAL_ELT(SEXP x, R_xlen_t i, double v)
 
 INLINE_FUN Rcomplex COMPLEX_ELT(SEXP x, R_xlen_t i)
 {
-#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
-    if (R_live) return R_live_api.get_complex(x, i);
-#endif
     CHECK_VECTOR_CPLX_ELT(x, i);
     return ALTREP(x) ? ALTCOMPLEX_ELT(x, i) : COMPLEX0(x)[i];
 }
 
 INLINE_FUN void SET_COMPLEX_ELT(SEXP x, R_xlen_t i, Rcomplex v)
 {
-#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
-    if (R_live) { R_live_api.put_complex(x, i, v); return; }
-#elif defined(COMPILING_R) && defined(R_LIVE_HEAP)
-    if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify a shared object");
+#if defined(COMPILING_R) && defined(R_LIVE_RUNTIME)
+    if (R_borrowed(x)) R_live_fail("cannot modify a shared object");
 #endif
     CHECK_VECTOR_CPLX_ELT(x, i);
     if (ALTREP(x)) ALTCOMPLEX_SET_ELT(x, i, v);
@@ -499,19 +480,14 @@ INLINE_FUN void SET_COMPLEX_ELT(SEXP x, R_xlen_t i, Rcomplex v)
 
 INLINE_FUN Rbyte RAW_ELT(SEXP x, R_xlen_t i)
 {
-#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
-    if (R_live) return R_live_api.get_raw(x, i);
-#endif
     CHECK_VECTOR_RAW_ELT(x, i);
     return ALTREP(x) ? ALTRAW_ELT(x, i) : RAW0(x)[i];
 }
 
 INLINE_FUN void SET_RAW_ELT(SEXP x, R_xlen_t i, Rbyte v)
 {
-#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
-    if (R_live) { R_live_api.put_raw(x, i, v); return; }
-#elif defined(COMPILING_R) && defined(R_LIVE_HEAP)
-    if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify a shared object");
+#if defined(COMPILING_R) && defined(R_LIVE_RUNTIME)
+    if (R_borrowed(x)) R_live_fail("cannot modify a shared object");
 #endif
     CHECK_VECTOR_RAW_ELT(x, i);
     if (ALTREP(x)) ALTRAW_SET_ELT(x, i, v);
@@ -538,7 +514,7 @@ LibExtern int R_PPStackSize;
 LibExtern int R_PPStackTop;
 LibExtern SEXP* R_PPStack;
 
-#if defined(R_LIVE_HEAP) || defined(R_LIVE_OWNER)
+#ifdef R_LIVE_RUNTIME
 # define R_PPStackSize R_EXEC_STATE(R_PPStackSize, stack_size)
 # define R_PPStackTop R_EXEC_STATE(R_PPStackTop, stack_top)
 # define R_PPStack R_EXEC_STATE(R_PPStack, stack)
@@ -578,7 +554,7 @@ INLINE_FUN void R_Reprotect(SEXP s, PROTECT_INDEX i)
 	R_signal_reprotect_error(i);
     R_PPStack[i] = s;
 }
-#if defined(R_LIVE_HEAP) || defined(R_LIVE_OWNER)
+#ifdef R_LIVE_RUNTIME
 # undef R_PPStackSize
 # undef R_PPStackTop
 # undef R_PPStack
@@ -596,9 +572,6 @@ int Rf_envlength(SEXP rho);
 */
 INLINE_FUN R_len_t length(SEXP s)
 {
-#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
-    if (R_live) return R_live_api.object_length(s);
-#endif
     switch (TYPEOF(s)) {
     case NILSXP:
 	return 0;
@@ -669,9 +642,6 @@ INLINE_FUN R_xlen_t xlength(SEXP s)
 /* regular allocVector() as a special case of allocVector3() with no custom allocator */
 INLINE_FUN SEXP allocVector(SEXPTYPE type, R_xlen_t length)
 {
-#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
-    if (R_live) return R_live_api.allocate(type, length);
-#endif
     return allocVector3(type, length, NULL);
 }
 
@@ -997,9 +967,6 @@ INLINE_FUN Rboolean isLanguage(SEXP s)
 
 INLINE_FUN Rboolean isMatrix(SEXP s)
 {
-#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
-    if (R_live) return R_live_api.is_matrix(s);
-#endif
     SEXP t;
     if (isVector(s)) {
 	t = getAttrib(s, R_DimSymbol);
@@ -1037,9 +1004,6 @@ INLINE_FUN Rboolean isInteger(SEXP s)
 
 INLINE_FUN Rboolean isFactor(SEXP s)
 {
-#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
-    if (R_live) return R_live_api.is_factor(s);
-#endif
     return (TYPEOF(s) == INTSXP  && inherits(s, "factor"));
 }
 
@@ -1056,9 +1020,6 @@ INLINE_FUN int nlevels(SEXP f)
 
 INLINE_FUN Rboolean isNumeric(SEXP s)
 {
-#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
-    if (R_live) return R_live_api.is_numeric(s);
-#endif
     switch(TYPEOF(s)) {
     case INTSXP:
 	if (inherits(s,"factor")) return FALSE;
@@ -1097,9 +1058,6 @@ INLINE_FUN SEXP ScalarLogical(int x)
 
 INLINE_FUN SEXP ScalarInteger(int x)
 {
-#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
-    if (R_live) return R_live_api.integer_scalar(x);
-#endif
     SEXP ans = allocVector(INTSXP, 1);
     SET_SCALAR_IVAL(ans, x);
     return ans;
@@ -1107,9 +1065,6 @@ INLINE_FUN SEXP ScalarInteger(int x)
 
 INLINE_FUN SEXP ScalarReal(double x)
 {
-#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
-    if (R_live) return R_live_api.real_scalar(x);
-#endif
     SEXP ans = allocVector(REALSXP, 1);
     SET_SCALAR_DVAL(ans, x);
     return ans;
@@ -1124,9 +1079,6 @@ INLINE_FUN SEXP ScalarComplex(Rcomplex x)
 
 INLINE_FUN SEXP ScalarString(SEXP x)
 {
-#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
-    if (R_live) return R_live_api.string_scalar(x);
-#endif
     SEXP ans;
     PROTECT(x);
     ans = allocVector(STRSXP, (R_xlen_t)1);
@@ -1180,9 +1132,6 @@ INLINE_FUN Rboolean isVectorizable(SEXP s)
  */
 INLINE_FUN SEXP mkNamed(SEXPTYPE TYP, const char **names)
 {
-#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
-    if (R_live) return R_live_api.named(TYP, names);
-#endif
     SEXP ans, nms;
     R_xlen_t i, n;
 
@@ -1201,9 +1150,6 @@ INLINE_FUN SEXP mkNamed(SEXPTYPE TYP, const char **names)
 /* short cut for  ScalarString(mkChar(s)) : */
 INLINE_FUN SEXP mkString(const char *s)
 {
-#if defined(COMPILING_R) && defined(R_LIVE_OWNER)
-    if (R_live) return R_live_api.string(s);
-#endif
     SEXP t;
 
     PROTECT(t = allocVector(STRSXP, (R_xlen_t)1));

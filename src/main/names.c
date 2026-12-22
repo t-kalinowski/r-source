@@ -23,9 +23,7 @@
 #include <config.h>
 #endif
 
-#ifndef R_SUBINTERPRETER
 # define __R_Names__ /* used in Defn.h for extern on R_FunTab */
-#endif
 #define R_USE_SIGNALS 1
 #include <Defn.h>
 #include <Internal.h>
@@ -82,7 +80,6 @@
  *
  */
 
-#ifndef R_SUBINTERPRETER
 FUNTAB R_FunTab[] =
 {
 
@@ -1048,11 +1045,10 @@ FUNTAB R_FunTab[] =
 
 {NULL,		NULL,		0,	0,	0,	{PP_INVALID, PREC_FN,	0}},
 };
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
 /* Indexed by the offset in a canonical primitive. Filled once before
    pool startup. The serial dispatch table stays unchanged. */
 attribute_hidden CCODE R_live_dispatch[sizeof(R_FunTab) / sizeof(*R_FunTab)];
-#endif
 #endif
 
 
@@ -1244,7 +1240,6 @@ static SEXP mkSymMarker(SEXP pname)
     return ans;
 }
 
-#ifndef R_SUBINTERPRETER
 attribute_hidden struct RPrimitiveFormals R_primitive_formals;
 
 /* Argument matching only reads these lists. Allocate and preserve one
@@ -1267,7 +1262,6 @@ static void InitPrimitiveFormals(void)
     f->round_args = allocFormalsList2(x, R_DotsSymbol);
     f->math2_args = allocFormalsList2(x, install("digits"));
 }
-#endif
 
 /* initialize the symbol table */
 attribute_hidden void InitNames(void)
@@ -1302,9 +1296,7 @@ attribute_hidden void InitNames(void)
     /* Set up a set of globals so that a symbol table search can be
        avoided when matching something like dim or dimnames. */
     SymbolShortcuts();
-#ifndef R_SUBINTERPRETER
     InitPrimitiveFormals();
-#endif
 
     /*  Builtin Functions */
     for (int i = 0; R_FunTab[i].name; i++) installFunTab(i);
@@ -1327,7 +1319,7 @@ static SEXP findSymbol(const char *name, int i)
     return R_NilValue;
 }
 
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
 /* Installed symbols are permanently rooted. Only the session can add one. */
 attribute_hidden SEXP R_live_find_symbol(const char *name)
 {
@@ -1341,10 +1333,8 @@ attribute_hidden SEXP R_live_find_symbol(const char *name)
 
 SEXP install(const char *name)
 {
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
     if (R_live) return R_live_intern(name, -1, CE_NATIVE);
-#elif defined(R_LIVE_OWNER)
-    if (R_live) return R_live_api.intern(name, -1, CE_NATIVE);
 #endif
     SEXP sym;
     int i, hashcode;
@@ -1372,8 +1362,8 @@ SEXP install(const char *name)
 attribute_hidden
 SEXP installNoTrChar(SEXP charSXP)
 {
-#ifdef R_LIVE_HEAP
-    return R_live_intern(CHAR(charSXP), -1, CE_NATIVE);
+#ifdef R_LIVE_RUNTIME
+    if (R_live) return R_live_intern(CHAR(charSXP), -1, CE_NATIVE);
 #endif
     SEXP sym;
     int i, hashcode;

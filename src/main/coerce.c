@@ -299,9 +299,9 @@ attribute_hidden Rcomplex ComplexFromString(SEXP x, int *warn)
 
 attribute_hidden SEXP StringFromLogical(int x)
 {
-#ifdef R_LIVE_HEAP
-    return x == NA_LOGICAL ? NA_STRING : mkChar(x ? "TRUE" : "FALSE");
-#else
+#ifdef R_LIVE_RUNTIME
+    if (R_live) return x == NA_LOGICAL ? NA_STRING : mkChar(x ? "TRUE" : "FALSE");
+#endif
     static SEXP lglcache = NULL;
     if (x == NA_LOGICAL) return NA_STRING;
     if (lglcache == NULL) {
@@ -311,24 +311,23 @@ attribute_hidden SEXP StringFromLogical(int x)
 	SET_STRING_ELT(lglcache, 1, mkChar("TRUE"));
     }
     return STRING_ELT(lglcache, x ? 1 : 0);
-#endif
 }
 
 /* The conversions for small non-negative integers are saved in a cache. */
 #define SFI_CACHE_SIZE 512
-#ifndef R_LIVE_HEAP
 static SEXP sficache = NULL;
-#endif
 
 attribute_hidden SEXP StringFromInteger(int x, int *warn)
 {
     if (x == NA_INTEGER) return NA_STRING;
-#ifdef R_LIVE_HEAP
-    char buf[16];
-    snprintf(buf, sizeof(buf), "%d", x);
-    return mkChar(buf);
-#else
-    else if (x >= 0 && x < SFI_CACHE_SIZE) {
+#ifdef R_LIVE_RUNTIME
+    if (R_live) {
+        char buf[16];
+        snprintf(buf, sizeof(buf), "%d", x);
+        return mkChar(buf);
+    }
+#endif
+    if (x >= 0 && x < SFI_CACHE_SIZE) {
 	if (sficache == NULL) {
 	    sficache = allocVector(STRSXP, SFI_CACHE_SIZE);
 	    R_PreserveObject(sficache);
@@ -347,7 +346,6 @@ attribute_hidden SEXP StringFromInteger(int x, int *warn)
 	formatInteger(&x, 1, &w);
 	return mkChar(EncodeInteger(x, w));
     }
-#endif
 }
 
 // dropTrailing0 and StringFromReal moved to printutils.c
@@ -373,9 +371,6 @@ static SEXP StringFromRaw(Rbyte x, int *warn)
 
 SEXP PairToVectorList(SEXP x)
 {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.pair_to_vector(x);
-#endif
     SEXP xptr, xnew, xnames;
     int i, len = 0, named = 0;
     for (xptr = x ; xptr != R_NilValue ; xptr = CDR(xptr)) {
@@ -1191,9 +1186,6 @@ SEXP coerceVector(SEXP v, SEXPTYPE type)
     if (TYPEOF(v) == type)
 	return v;
 
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.coerce(v, type);
-#endif
     SEXP ans = R_NilValue;	/* -Wall */
     if (ALTREP(v)) {
 	PROTECT(v); /* the methods should protect, but ... */
@@ -1513,8 +1505,7 @@ attribute_hidden SEXP do_asatomic(SEXP call, SEXP op, SEXP args, SEXP rho)
 
 /* _R_IS_AS_VECTOR_EXPERIMENTS_ : aiming for is.vector(as.vector(.))
    consistency; specified at *start* of R session : */
-#ifndef R_LIVE_HEAP
-static int do_is_as_vector_experiments = -1;
+static R_THREAD_LOCAL int do_is_as_vector_experiments = -1;
 #define MAYBE_CACHE_DO_IS_AS_VECTORS_EXPERI				\
 do {									\
   if(do_is_as_vector_experiments == -1) {				\
@@ -1523,7 +1514,6 @@ do {									\
  	((vector_experi != NULL) && StringTrue(vector_experi)) ? 1 : 0;	\
   }									\
 } while(0)
-#endif
 
 
 /* NB: as.vector is used for several other as.xxxx, including
@@ -1563,7 +1553,6 @@ attribute_hidden SEXP do_asvector(SEXP call, SEXP op, SEXP args, SEXP rho)
 	    return ans;
 	case EXPRSXP:
 	case VECSXP: {
-#ifndef R_LIVE_HEAP
 	    MAYBE_CACHE_DO_IS_AS_VECTORS_EXPERI;
 	    if(do_is_as_vector_experiments) {
 		if(ATTRIB(x) == R_NilValue) return x;
@@ -1576,7 +1565,6 @@ attribute_hidden SEXP do_asvector(SEXP call, SEXP op, SEXP args, SEXP rho)
 		    setAttrib(ans, R_NamesSymbol, nms);
 		return ans;
 	    } else
-#endif
 		return x;
 	}
 	default:
@@ -1610,9 +1598,7 @@ attribute_hidden SEXP do_asvector(SEXP call, SEXP op, SEXP args, SEXP rho)
     }
     ans = ascommon(call, x, type);
     switch(TYPEOF(ans)) { /* keep attributes for these: */
-#ifdef R_LIVE_HEAP
     case SYMSXP: /* An interned symbol belongs to the session. */
-#endif
     case NILSXP: /* doesn't have any */
     case LISTSXP: /* but ascommon fiddled */
     case LANGSXP:
@@ -1767,8 +1753,8 @@ attribute_hidden SEXP do_ascall(SEXP call, SEXP op, SEXP args, SEXP rho)
     args = CAR(args);
     switch (TYPEOF(args)) {
     case LANGSXP:
-#ifdef R_LIVE_HEAP
-        if (R_LIVE_FOREIGN(args)) {
+#ifdef R_LIVE_RUNTIME
+        if (R_borrowed(args)) {
             if (TAG(args) == R_NilValue) return args;
             args = shallow_duplicate(args);
         }
@@ -1842,9 +1828,6 @@ attribute_hidden int asLogical2(SEXP x, int checking, SEXP call)
 
 int asLogical(SEXP x)
 {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.as_logical(x);
-#endif
     return asLogical2(x, /* checking = */ 0, R_NilValue);
 }
 
@@ -1876,9 +1859,6 @@ Rboolean asRboolean(SEXP x)
 
 bool asBool(SEXP x)
 {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.as_bool(x);
-#endif
     int ans = asLogical2(x, 1, R_NilValue);
     if (ans == NA_LOGICAL)
 	error(_("NA in coercion to boolean"));
@@ -1888,9 +1868,6 @@ bool asBool(SEXP x)
 
 int asInteger(SEXP x)
 {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.as_integer(x);
-#endif
     int warn = 0, res;
 
     if (isVectorAtomic(x) && XLENGTH(x) >= 1) {
@@ -1959,9 +1936,6 @@ R_xlen_t asXLength(SEXP x)
 
 double asReal(SEXP x)
 {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.as_real(x);
-#endif
     int warn = 0;
     double res;
 
@@ -2253,12 +2227,11 @@ attribute_hidden SEXP do_isvector(SEXP call, SEXP op, SEXP args, SEXP rho)
 
     if (LOGICAL0(ans)[0]) {
       bool IS_vector = false;
-#ifndef R_LIVE_HEAP
       MAYBE_CACHE_DO_IS_AS_VECTORS_EXPERI;
       if(do_is_as_vector_experiments) {
 	if((IS_vector = any && isVectorList(x) && OBJECT(x))) {
 	    // use of is.vector(.) to check for non-matrix/array => try dim(.) :
-	  static SEXP op_dim = NULL;
+	  static R_THREAD_LOCAL SEXP op_dim = NULL;
 	  if (op_dim == NULL)
 	      op_dim = R_Primitive("dim");
 	  SEXP args = PROTECT(list1(x));
@@ -2266,7 +2239,6 @@ attribute_hidden SEXP do_isvector(SEXP call, SEXP op, SEXP args, SEXP rho)
 	  UNPROTECT(1);
 	}
       }
-#endif
       if(IS_vector) {
 	  // list or expression w/ is.object() and no dim(): stay TRUE
       } else if (ATTRIB(x) != R_NilValue) {
@@ -2854,8 +2826,8 @@ SEXP substitute(SEXP lang, SEXP rho)
 	return substitute(PREXPR(lang), rho);
     case SYMSXP:
 	if (rho != R_NilValue) {
-#ifdef R_LIVE_HEAP
-	    if (R_LIVE_FOREIGN(rho))
+#ifdef R_LIVE_RUNTIME
+	    if (R_borrowed(rho))
 		t = R_live_lookup(rho, lang, LIVE_SUBSTITUTE);
 	    else
 #endif

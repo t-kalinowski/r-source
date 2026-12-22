@@ -80,9 +80,6 @@ void F77_SUB(rexitc)(char *msg, int *nchar);
 
 int nrows(SEXP s) // ~== NROW(.)  in R (except data frames)
 {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.rows(s);
-#endif
     if (isVector(s) || isList(s)) {
 	SEXP t = getAttrib(s, R_DimSymbol);
 	if (t == R_NilValue) return LENGTH(s);
@@ -95,9 +92,6 @@ int nrows(SEXP s) // ~== NROW(.)  in R (except data frames)
 
 int ncols(SEXP s) // ~== NCOL(.)  in R
 {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.cols(s);
-#endif
     if (isVector(s) || isList(s)) {
 	SEXP t = getAttrib(s, R_DimSymbol);
 	if (t == R_NilValue) return 1;
@@ -141,9 +135,6 @@ const static char * const falsenames[] = {
 
 SEXP asChar(SEXP x)
 {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.as_char(x);
-#endif
 	if (isVectorAtomic(x) && XLENGTH(x) >= 1) {
 	    int w, d, e, wi, di, ei;
 	    char buf[MAXELTSIZE];  /* Probably 100 would suffice */
@@ -261,13 +252,7 @@ SEXPTYPE str2type(const char *s)
 
 /* Initialized once during session startup. Both evaluators must see
    the same preserved strings and symbols. */
-#ifdef R_LIVE_HEAP
-extern attribute_hidden
-#elif defined(R_LIVE_OWNER)
-attribute_hidden
-#else
 static
-#endif
 struct RTypeEntry {
     const char *cstrName;
     SEXP rcharName;
@@ -2568,7 +2553,7 @@ static const char *getLocale(void)
 
 attribute_hidden SEXP do_ICUset(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
     if (R_live_jobs) error("cannot change ICU locale while shared-heap jobs are active");
 #endif
     SEXP x;
@@ -2660,7 +2645,6 @@ attribute_hidden SEXP do_ICUget(SEXP call, SEXP op, SEXP args, SEXP rho)
     return mkString(ans);
 }
 
-#ifndef R_LIVE_HEAP
 static void init_collation(void)
 {
     if (!collationLocaleSet) {
@@ -2711,7 +2695,7 @@ static void init_collation(void)
     }
 }
 
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
 attribute_hidden void R_live_collation(RLiveJob *job, bool initialize)
 {
     if (initialize) init_collation();
@@ -2719,29 +2703,34 @@ attribute_hidden void R_live_collation(RLiveJob *job, bool initialize)
     job->collation = collationLocaleSet;
 }
 #endif
-#endif
 
 /* Caller has to manage the R_alloc stack */
 /* NB: strings can have equal collation weight without being identical */
 attribute_hidden
 int Scollate(SEXP a, SEXP b)
 {
-#ifdef R_LIVE_HEAP
-    /* The session initializes ICU once. While a job can use the
-       collator it may neither be reconfigured nor closed. */
-    if (!R_live->job->collation) {
-        int saved = errno;
-        R_live_lookup(R_BaseEnv, R_NilValue, LIVE_COLLATION);
-        errno = saved;
+    const UCollator *current;
+    int mode;
+#ifdef R_LIVE_RUNTIME
+    if (R_live) {
+        if (!R_live->job->collation) {
+            int saved = errno;
+            R_live_lookup(R_BaseEnv, R_NilValue, LIVE_COLLATION);
+            errno = saved;
+        }
+        current = R_live->job->collator;
+        mode = R_live->job->collation;
     }
-    const UCollator *collator = R_live->job->collator;
-    int collationLocaleSet = R_live->job->collation;
-#else
-    init_collation();
+    else
 #endif
+    {
+        init_collation();
+        current = collator;
+        mode = collationLocaleSet;
+    }
     // translation may use escapes, but that is OK here
-    if (collator == NULL)
-	return collationLocaleSet == 2 ?
+    if (current == NULL)
+	return mode == 2 ?
 	    strcmp(translateChar(a), translateChar(b)) :
 	    strcoll(translateChar(a), translateChar(b));
 
@@ -2751,7 +2740,7 @@ int Scollate(SEXP a, SEXP b)
     uiter_setUTF8(&aIter, as, len1);
     uiter_setUTF8(&bIter, bs, len2);
     UErrorCode status = U_ZERO_ERROR;
-    int result = ucol_strcollIter(collator, &aIter, &bIter, &status);
+    int result = ucol_strcollIter(current, &aIter, &bIter, &status);
     if (U_FAILURE(status)) error("could not collate using ICU");
     return result;
 }

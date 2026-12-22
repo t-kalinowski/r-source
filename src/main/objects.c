@@ -381,11 +381,10 @@ SEXP dispatchMethod(SEXP op, SEXP sxp, SEXP dotClass, RCNTXT *cptr, SEXP method,
 		    break;
 		}
 	    if (!matched) {
-#ifdef R_LIVE_HEAP
-                /* Use the default. The session alone reads environment
-                   variables or parses compatibility-mode expressions. */
-                continue;
-#elif defined(USEMETHOD_FORWARD_LOCALS)
+#ifdef R_LIVE_RUNTIME
+                if (R_live) continue;
+#endif
+#ifdef USEMETHOD_FORWARD_LOCALS
 		UNPROTECT(1); /* newvars */
 		newvars = PROTECT(CONS(CAR(s), newvars));
 		SET_TAG(newvars, TAG(s));
@@ -674,17 +673,18 @@ Rboolean equalS3Signature(const char *signature, const char *left,
 
 static R_INLINE SEXP getPrimitive(SEXP symbol)
 {
-#ifdef R_LIVE_HEAP
-    SEXP value = R_live_lookup(R_BaseEnv, symbol, LIVE_FRAME);
-#else
-    SEXP value = SYMVALUE(symbol);
+    SEXP value;
+#ifdef R_LIVE_RUNTIME
+    if (R_live) value = R_live_lookup(R_BaseEnv, symbol, LIVE_FRAME);
+    else
+#endif
+        value = SYMVALUE(symbol);
     if (TYPEOF(value) == PROMSXP) {
 	PROTECT(value);
 	value = eval(value, R_GlobalEnv);
 	UNPROTECT(1);
 	ENSURE_NAMEDMAX(value);
     }
-#endif
     if (TYPEOF(value) == BUILTINSXP || TYPEOF(value) == SPECIALSXP)
         return value;
 
@@ -1084,9 +1084,11 @@ attribute_hidden SEXP do_inherits(SEXP call, SEXP op, SEXP args, SEXP env)
     SEXP what = CADR(args);
     SEXP which = CADDR(args);
 
-#ifdef R_LIVE_HEAP
-    if (IS_S4_OBJECT(x) || (OBJECT(what) && TYPEOF(what) != STRSXP))
-        R_live_fail("cannot use class definitions in a shared-heap worker");
+#ifdef R_LIVE_RUNTIME
+    if (R_live) {
+        if (IS_S4_OBJECT(x) || (OBJECT(what) && TYPEOF(what) != STRSXP))
+            R_live_fail("cannot use class definitions in a shared-heap worker");
+    }
 #endif
     if (OBJECT(what) && TYPEOF(what) != STRSXP) {
 	SEXP name = nameOfClass(what, env);

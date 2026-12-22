@@ -23,7 +23,7 @@
 
 #include <Defn.h>
 #include <R_ext/Altrep.h>
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
 #include <Print.h>
 #endif
 
@@ -359,7 +359,12 @@ THREAD_DISPATCH_VOID(ALTLIST, altlist, Set_elt,
 #define DISPATCH_TARGET(...) DISPATCH_TARGET_HELPER(__VA_ARGS__, dummy)
 #define DISPATCH_TARGET_HELPER(x, ...) x
 
-#ifdef R_LIVE_HEAP
+#define SESSION_DISPATCH(type, fun, ...)					\
+    R_thread_dispatch_##type##_##fun( \
+        ALTREP_CLASS(DISPATCH_TARGET(__VA_ARGS__)), \
+        type##_METHODS_TABLE(DISPATCH_TARGET(__VA_ARGS__))->fun, __VA_ARGS__)
+
+#ifdef R_LIVE_RUNTIME
 /* The interpreter must never call a session method, even for Length.
    Inspect only the common initial sequence of these method tables. */
 typedef union {
@@ -374,16 +379,16 @@ typedef union {
     altlist_methods_t ALTLIST;
 } RLiveMethods;
 static const RLiveMethods *live_methods(SEXP);
-#define DO_DISPATCH(type, fun, ...) __extension__ ({                 \
+#define LIVE_DISPATCH(type, fun, ...) __extension__ ({                 \
     const RLiveMethods *m = live_methods(DISPATCH_TARGET(__VA_ARGS__)); \
     if (!m->type.fun) R_live_fail("unsupported ALTREP method '" #fun "'"); \
     m->type.fun(__VA_ARGS__);                                       \
 })
+#define DO_DISPATCH(type, fun, ...) \
+    (R_live ? LIVE_DISPATCH(type, fun, __VA_ARGS__) \
+            : SESSION_DISPATCH(type, fun, __VA_ARGS__))
 #else
-#define DO_DISPATCH(type, fun, ...)					\
-    R_thread_dispatch_##type##_##fun( \
-        ALTREP_CLASS(DISPATCH_TARGET(__VA_ARGS__)), \
-        type##_METHODS_TABLE(DISPATCH_TARGET(__VA_ARGS__))->fun, __VA_ARGS__)
+#define DO_DISPATCH SESSION_DISPATCH
 #endif
 
 #define ALTREP_DISPATCH(fun, ...) DO_DISPATCH(ALTREP, fun, __VA_ARGS__)
@@ -548,9 +553,6 @@ static R_INLINE void *ALTVEC_DATAPTR_EX(SEXP x, Rboolean writable)
 
 attribute_hidden const void *ALTVEC_DATAPTR_OR_NULL(SEXP x)
 {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.maybe_data(x);
-#endif
     return ALTVEC_DISPATCH(Dataptr_or_null, x);
 }
 
@@ -1035,52 +1037,12 @@ static const void *altlist_Dataptr_or_null_default(SEXP x)
     return NULL;
 }
 
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
 /* Both base sequence classes store (length, first, increment) as three
    immutable doubles in data1. The session may populate data2 at any
    time. Never read it, even to check whether it has been expanded. */
 extern R_altrep_class_t R_compact_intseq_class, R_compact_realseq_class;
 extern attribute_hidden R_altrep_class_t R_deferred_string_class;
-
-/* The two links and any materialized storage belong to the worker up
-   to publication. The session then inherits a normal base conversion. */
-attribute_hidden SEXP R_deferred_coerceToString(SEXP v, SEXP info)
-{
-    PROTECT(v);
-    if (!info) {
-        info = PROTECT(ScalarInteger(R_print.scipen));
-        if (strcmp(OutDec, ".")) {
-            SEXP decimal = PROTECT(mkString(OutDec));
-            setAttrib(info, install("OutDec"), decimal);
-            UNPROTECT(1);
-        }
-    } else PROTECT(info);
-    MARK_NOT_MUTABLE(v);
-    SEXP state = PROTECT(CONS(v, info));
-    SEXP result = R_new_altrep(R_deferred_string_class, state, R_NilValue);
-    UNPROTECT(3);
-    return result;
-}
-
-/* Publish an ordinary base sequence. Only its allocator and the methods
-   used before publication differ from the session's implementation. */
-attribute_hidden SEXP R_compact_intrange(R_xlen_t from, R_xlen_t to)
-{
-    R_xlen_t step = from <= to ? 1 : -1;
-    R_xlen_t n = (to - from) * step + 1;
-    if (n >= R_XLEN_T_MAX) R_live_fail("result would be too long a vector");
-    int real = from <= INT_MIN || from > INT_MAX || to <= INT_MIN || to > INT_MAX;
-    if (n == 1) return real ? ScalarReal(from) : ScalarInteger((int)from);
-    SEXP info = PROTECT(allocVector(REALSXP, 3));
-    REAL0(info)[0] = n;
-    REAL0(info)[1] = from;
-    REAL0(info)[2] = step;
-    R_altrep_class_t cls = real ? R_compact_realseq_class : R_compact_intseq_class;
-    SEXP x = R_new_altrep(cls, info, R_NilValue);
-    MARK_NOT_MUTABLE(x);
-    UNPROTECT(1);
-    return x;
-}
 
 static R_xlen_t range_length(SEXP x)
 {
@@ -1132,7 +1094,7 @@ static void *range_dataptr(SEXP x, Rboolean writable)
 {
     if (writable) R_live_fail("cannot write to a compact sequence");
     SEXP data;
-    if (R_LIVE_FOREIGN(x)) data = R_live_translate(x, expand_range);
+    if (R_LIVE_FOREIGN(x)) data = R_live_vector_view(x, expand_range);
     else {
         data = R_altrep_data2(x);
         if (data == R_NilValue) {
@@ -1230,7 +1192,7 @@ static void *wrapped_dataptr(SEXP x, Rboolean writable)
 {
     if (!R_LIVE_FOREIGN(x)) return STDVEC_DATAPTR(expand_private_strings(x));
     if (writable) R_live_fail("cannot write to a shared attribute wrapper");
-    SEXP data = R_live_translate(x, wrapped_storage);
+    SEXP data = R_live_vector_view(x, wrapped_storage);
     return (void *) DATAPTR_RO(data);
 }
 

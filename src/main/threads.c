@@ -23,6 +23,13 @@
 attribute_hidden void (*R_thread_completion_handler)(void *);
 attribute_hidden void (*R_thread_prepare_exit)(void);
 
+#ifdef R_NATIVE_THREADS
+attribute_hidden bool R_thread_is_worker(void)
+{
+    return R_live != NULL;
+}
+#endif
+
 #define RT_MAX_WORKERS 8
 
 attribute_hidden int R_thread_width(void)
@@ -679,7 +686,7 @@ static void start_lookups(RLiveJob *job)
         ++live_readers;
         pthread_mutex_unlock(&pool_mutex);
         if (atomic_load(&job->task->cancel))
-            R_live_api.fail("background computation cancelled");
+            R_live_fail("background computation cancelled");
     }
 }
 
@@ -722,7 +729,7 @@ static R_INLINE void checkpoint(RLiveJob *job)
         pthread_mutex_unlock(&pool_mutex);
     }
     if (atomic_load(&task->cancel))
-        R_live_api.fail("background computation cancelled");
+        R_live_fail("background computation cancelled");
 }
 
 attribute_hidden void R_live_checkpoint(void)
@@ -788,9 +795,9 @@ attribute_hidden SEXP R_live_lookup(SEXP env, SEXP symbol, RLiveLookup mode)
     job->failure = NULL;
     dispatch_request(job, direct);
     if (job->failure && !isSymbol(symbol))
-        R_live_api.fail("%s", job->failure);
+        R_live_fail("%s", job->failure);
     if (job->failure)
-        R_live_api.fail("%s '%s' in a shared-heap worker", job->failure,
+        R_live_fail("%s '%s' in a shared-heap worker", job->failure,
                         CHAR(PRINTNAME(symbol)));
     SEXP value = job->value;
     job->env = job->symbol = job->value = NULL;

@@ -29,9 +29,9 @@ typedef struct {
  size_t defaultSize;
 } R_StringBuffer;
 
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
 struct RLiveBuffers {
-    R_StringBuffer bind, paste, character;
+    R_StringBuffer bind, paste, character, string;
 };
 #endif
 

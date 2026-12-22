@@ -68,10 +68,10 @@ As from R 4.1.0 we translate latin1 strings in a non-latin1-locale to UTF-8.
 #include <wchar.h>
 #include <wctype.h>    /* for wctrans_t */
 
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
 /* Keep PCRE's optional process-wide JIT stack on the session thread. */
-# define R_PCRE_use_JIT FALSE
-# define R_PCRE_limit_recursion (R_live->job->pcre_limit)
+# define R_PCRE_use_JIT (!R_live && R_PCRE_use_JIT)
+# define R_PCRE_limit_recursion R_EXEC_STATE(R_PCRE_limit_recursion, job->pcre_limit)
 #endif
 
 /* As from TRE 0.8.0, tre.h replaces regex.h */
@@ -93,15 +93,15 @@ As from R 4.1.0 we translate latin1 strings in a non-latin1-locale to UTF-8.
 
 /* Worker errors and cancellation can leave a pattern before its normal
    release. Register each resource where ownership begins. */
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
 static void release_tre(void *p) { tre_regfree(p); }
 # ifdef HAVE_PCRE2
 static void release_code(void *p) { pcre2_code_free(p); }
 static void release_match(void *p) { pcre2_match_data_free(p); }
 static void release_context(void *p) { pcre2_match_context_free(p); }
 # endif
-# define RX_KEEP(p, release) R_live_track((void *) (p), release)
-# define RX_FREE(p, release) (R_live_untrack(p), release(p))
+# define RX_KEEP(p, release) do { if (R_live) R_live_track((void *) (p), release); } while (0)
+# define RX_FREE(p, release) do { if (R_live) R_live_untrack(p); release(p); } while (0)
 #else
 # define RX_KEEP(p, release) ((void) 0)
 # define RX_FREE(p, release) release(p)
@@ -219,7 +219,6 @@ static SEXP mkCharWLenASCII(const wchar_t *wc, int nc, bool maybe_ascii)
     return ans;
 }
 
-#ifndef R_LIVE_HEAP
 /* Resolve each flag at first use or before starting the worker pool. */
 attribute_hidden int R_regex_mark_bytes(int fresh)
 {
@@ -231,7 +230,6 @@ attribute_hidden int R_regex_mark_bytes(int fresh)
     }
     return flags[fresh];
 }
-#endif
 
 static SEXP markBytesOld(SEXP x, bool useBytes, bool haveBytesInput)
 {

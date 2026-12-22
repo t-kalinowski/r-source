@@ -34,14 +34,14 @@ the same time without a global interpreter lock.
    └───────────────────────────────────────────────────────────────┘
 ```
 
-The [build](src/main/Makefile.in) compiles the evaluator and a subset
-of the runtime twice. A partial link resolves calls among the worker
-objects locally. The main evaluator and existing package binaries
-continue to use R's ordinary globals. Worker code uses a
-[thread-local interpreter](src/include/Rlive.h) and a
-[per-invocation context](src/include/Rlivecontext.h). Both evaluators
-live in the same executable or shared library. The C API entry points
-that support workers dispatch using the current thread's interpreter.
+The session and workers run the same [evaluator](src/main/eval.c) and
+use the same bytecode, including instruction addresses. A call from
+a package binary enters the same C function as a call from R. Inside
+the runtime, the [current interpreter](src/include/Rlive.h) selects
+the call and protection stacks, error handlers, random stream and
+[allocation pages](src/main/memory.c). The session still uses the
+ordinary exported data symbols. Code that reads or writes those symbols
+directly bypasses the thread-aware functions.
 
 The Linux/glibc backend runs on the system pthread implementation.
 Other builds keep ordinary serial R. Building a shared `libR` is

@@ -190,19 +190,18 @@ attribute_hidden const char *R_ExpandFileName_unix(const char *s, char *buff)
    The R entry point does not require that storage to be freed, so we
    copy the value to a static buffer, to void a memory leak in R<=1.6.0.
 
-   This is not thread-safe, but as R_ExpandFileName is a public entry
-   point (in R-exts.texi) it would need to deprecated and replaced by a
-   version which takes a buffer as an argument.
-
    BDR 10/2002
 */
 
 extern Rboolean UsingReadline;
-static char newFileName[R_PATH_MAX];
+static R_THREAD_LOCAL char newFileName[R_PATH_MAX];
 
 const char *R_ExpandFileName(const char *s)
 {
 #if defined(HAVE_LIBREADLINE) && defined(HAVE_TILDE_EXPAND_WORD)
+#ifdef R_NATIVE_THREADS
+    if (R_thread_is_worker()) return R_ExpandFileName_unix(s, newFileName);
+#endif
     if(UsingReadline) {
 	const char * c = R_ExpandFileName_readline(s, newFileName);
 	/* we can return the result only if tilde_expand is not broken */

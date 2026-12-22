@@ -175,7 +175,7 @@ checkValidSymbolId(SEXP op, SEXP call, DL_FUNC *fun,
     return; /* not reached */
 }
 
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
 static DL_FUNC live_native_fn(SEXP op, int nargs, RLiveLookup mode, const char *entry)
 {
     /* Never take an address or calling convention from the R list.
@@ -199,15 +199,14 @@ static DL_FUNC live_native_fn(SEXP op, int nargs, RLiveLookup mode, const char *
 
 attribute_hidden
 DL_FUNC R_dotCallFn(SEXP op, SEXP call, int nargs) {
-#ifdef R_LIVE_HEAP
-    return live_native_fn(op, nargs, LIVE_NATIVE, ".Call");
-#else
+#ifdef R_LIVE_RUNTIME
+    if (R_live) return live_native_fn(op, nargs, LIVE_NATIVE, ".Call");
+#endif
     R_RegisteredNativeSymbol symbol = {R_CALL_SYM, {NULL}, NULL};
     DL_FUNC fun = NULL;
     checkValidSymbolId(op, call, &fun, &symbol, NULL);
     /* should check arg count here as well */
     return fun;
-#endif
 }
 
 /*
@@ -577,33 +576,38 @@ attribute_hidden SEXP do_External(SEXP call, SEXP op, SEXP args, SEXP env)
 
     if (length(args) < 1) errorcall(call, _("'.NAME' is missing"));
     check1arg2(args, call, ".NAME");
-#ifdef R_LIVE_HEAP
-    RLiveLookup mode = PRIMVAL(op) ? LIVE_EXTERNAL2 : LIVE_EXTERNAL;
-    ofun = live_native_fn(CAR(args), length(args) - 1, mode, PRIMNAME(op));
-    R_live->job->routine = NULL;
-#else
-    R_RegisteredNativeSymbol symbol = {R_EXTERNAL_SYM, {NULL}, NULL};
-    char buf[MaxSymbolBytes];
-    args = resolveNativeRoutine(args, &ofun, &symbol, buf, NULL, NULL,
-				call, env);
-
-    if(symbol.symbol.external && symbol.symbol.external->numArgs > -1) {
-	int nargs = length(args) - 1;
-	if(symbol.symbol.external->numArgs != nargs)
-	    errorcall(call,
-		      _("Incorrect number of arguments (%d), expecting %d for '%s'"),
-		      nargs, symbol.symbol.external->numArgs, buf);
+#ifdef R_LIVE_RUNTIME
+    if (R_live) {
+        RLiveLookup mode = PRIMVAL(op) ? LIVE_EXTERNAL2 : LIVE_EXTERNAL;
+        ofun = live_native_fn(CAR(args), length(args) - 1, mode, PRIMNAME(op));
+        R_live->job->routine = NULL;
     }
+    else
 #endif
+    {
+        R_RegisteredNativeSymbol symbol = {R_EXTERNAL_SYM, {NULL}, NULL};
+        char buf[MaxSymbolBytes];
+        args = resolveNativeRoutine(args, &ofun, &symbol, buf, NULL, NULL,
+                                    call, env);
+
+        if(symbol.symbol.external && symbol.symbol.external->numArgs > -1) {
+            int nargs = length(args) - 1;
+            if(symbol.symbol.external->numArgs != nargs)
+                errorcall(call,
+                          _("Incorrect number of arguments (%d), expecting %d for '%s'"),
+                          nargs, symbol.symbol.external->numArgs, buf);
+        }
+    }
 
     /* args is escaping into user C code and might get captured, so
        make sure it is reference counting. */
     R_args_enable_refcnt(args);
 
-#ifndef R_LIVE_HEAP
     R_thread_native_scope thread_scope;
-    R_thread_enter_native(&thread_scope);
+#ifdef R_LIVE_RUNTIME
+    if (!R_live)
 #endif
+        R_thread_enter_native(&thread_scope);
     if (PRIMVAL(op) == 1) {
 	R_ExternalRoutine2 fun = (R_ExternalRoutine2) ofun;
 	retval = fun(call, op, args, env);
@@ -611,19 +615,21 @@ attribute_hidden SEXP do_External(SEXP call, SEXP op, SEXP args, SEXP env)
 	R_ExternalRoutine fun = (R_ExternalRoutine) ofun;
 	retval = fun(args);
     }
-#ifndef R_LIVE_HEAP
-    R_thread_leave_native(&thread_scope);
+#ifdef R_LIVE_RUNTIME
+    if (!R_live)
 #endif
+    R_thread_leave_native(&thread_scope);
 
     R_try_clear_args_refcnt(args);
 
     vmaxset(vmax);
-#ifdef R_LIVE_HEAP
-    if (!retval) R_live_fail("worker '%s' returned a null pointer", PRIMNAME(op));
-    return retval;
-#else
-    return check_retval(call, retval);
+#ifdef R_LIVE_RUNTIME
+    if (R_live) {
+        if (!retval) R_live_fail("worker '%s' returned a null pointer", PRIMNAME(op));
+        return retval;
+    }
 #endif
+    return check_retval(call, retval);
 }
 
 #define R_FUNTYPES(R, N, A)                                                   \
@@ -787,7 +793,7 @@ R_FUNTYPES(SEXP, S, SEXP)
 /* typedef void (*FUNV1)(void *); */
 R_FUNTYPES(void, V, void *)
 
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
 #include <dlfcn.h>
 #include <link.h>
 
@@ -882,14 +888,16 @@ attribute_hidden void R_live_retain_dll(RLiveJob *job, DllInfo *dll)
 attribute_hidden SEXP R_doDotCall(DL_FUNC fun, int nargs, SEXP *cargs,
 				  SEXP call) {
     /* Both .Call and the direct DOTCALL bytecode path enter here. */
-#ifdef R_LIVE_HEAP
-    if (!fun || fun != R_live->job->routine || nargs != R_live->job->length)
-        R_live_fail("unauthorized worker '.Call'");
-    R_live->job->routine = NULL;
-#else
     R_thread_native_scope thread_scope;
-    R_thread_enter_native(&thread_scope);
+#ifdef R_LIVE_RUNTIME
+    if (R_live) {
+        if (!fun || fun != R_live->job->routine || nargs != R_live->job->length)
+            R_live_fail("unauthorized worker '.Call'");
+        R_live->job->routine = NULL;
+    }
+    else
 #endif
+        R_thread_enter_native(&thread_scope);
     SEXP retval = R_NilValue;	/* -Wall */
     switch (nargs) {
     case 0:
@@ -1544,33 +1552,19 @@ attribute_hidden SEXP R_doDotCall(DL_FUNC fun, int nargs, SEXP *cargs,
     default:
 	errorcall(call, _("too many arguments, sorry"));
     }
-#ifdef R_LIVE_HEAP
-    if (!retval) R_live_fail("worker '.Call' returned a null pointer");
-    return retval;
-#else
+#ifdef R_LIVE_RUNTIME
+    if (R_live) {
+        if (!retval) R_live_fail("worker '.Call' returned a null pointer");
+        return retval;
+    }
+#endif
     R_thread_leave_native(&thread_scope);
     return check_retval(call, retval);
-#endif
 }
 
 /* .Call(name, <args>) */
 attribute_hidden SEXP do_dotcall(SEXP call, SEXP op, SEXP args, SEXP env)
 {
-#ifdef R_LIVE_HEAP
-    if (args == R_NilValue) errorcall(call, _("'.NAME' is missing"));
-    check1arg2(args, call, ".NAME");
-    SEXP cargs[MAX_ARGS];
-    int n = 0;
-    for (SEXP p = CDR(args); p != R_NilValue; p = CDR(p)) {
-        if (n == MAX_ARGS) errorcall(call, _("too many arguments in foreign function call"));
-        cargs[n++] = CAR(p);
-    }
-    DL_FUNC fun = R_dotCallFn(CAR(args), call, n);
-    const void *vmax = vmaxget();
-    SEXP value = R_doDotCall(fun, n, cargs, call);
-    vmaxset(vmax);
-    return value;
-#else
     DL_FUNC ofun = NULL;
     SEXP retval, cargs[MAX_ARGS], pargs;
     R_RegisteredNativeSymbol symbol = {R_CALL_SYM, {NULL}, NULL};
@@ -1583,7 +1577,11 @@ attribute_hidden SEXP do_dotcall(SEXP call, SEXP op, SEXP args, SEXP env)
     if (length(args) < 1) errorcall(call, _("'.NAME' is missing"));
     check1arg2(args, call, ".NAME");
 
-    args = resolveNativeRoutine(args, &ofun, &symbol, buf, NULL, NULL, call, env);
+#ifdef R_LIVE_RUNTIME
+    if (R_live) ofun = R_dotCallFn(CAR(args), call, length(args) - 1);
+    else
+#endif
+        args = resolveNativeRoutine(args, &ofun, &symbol, buf, NULL, NULL, call, env);
     args = CDR(args);
 
     for(nargs = 0, pargs = args ; pargs != R_NilValue; pargs = CDR(pargs)) {
@@ -1643,7 +1641,6 @@ attribute_hidden SEXP do_dotcall(SEXP call, SEXP op, SEXP args, SEXP env)
     }
     vmaxset(vmax);
     return retval;
-#endif
 }
 
 /*  Call dynamically loaded "internal" graphics functions

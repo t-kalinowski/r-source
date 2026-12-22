@@ -78,7 +78,6 @@ SEXP GetColNames(SEXP dimnames)
 	return R_NilValue;
 }
 
-#ifndef R_LIVE_HEAP
 /* The session establishes the policy on its first matrix() or before
    creating pool threads, whichever comes first. */
 attribute_hidden int R_check_matrix_data(void)
@@ -90,7 +89,6 @@ attribute_hidden int R_check_matrix_data(void)
     }
     return strict;
 }
-#endif
 
 // .Internal(matrix(data, nrow, ncol, byrow, dimnames, missing(nrow), missing(ncol)))
 attribute_hidden SEXP do_matrix(SEXP call, SEXP op, SEXP args, SEXP rho)
@@ -230,9 +228,6 @@ attribute_hidden SEXP do_matrix(SEXP call, SEXP op, SEXP args, SEXP rho)
 
 SEXP allocMatrix(SEXPTYPE mode, int nrow, int ncol)
 {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.matrix(mode, nrow, ncol);
-#endif
     SEXP s, t;
     R_xlen_t n;
 
@@ -1919,10 +1914,10 @@ attribute_hidden SEXP do_colsum(SEXP call, SEXP op, SEXP args, SEXP rho)
     if (OP == 0 || OP == 1) { /* columns */
 	ans = PROTECT(allocVector((type == CPLXSXP) ? CPLXSXP : REALSXP, p));
         /* An OpenMP thread would have no worker interpreter. */
-#if defined(_OPENMP) && !defined(R_LIVE_HEAP)
+#ifdef _OPENMP
 	int nthreads;
 	/* This gives a spurious -Wunused-but-set-variable error */
-	if (R_num_math_threads > 0)
+	if (!R_running_worker() && R_num_math_threads > 0)
 	    nthreads = R_num_math_threads;
 	else
 	    nthreads = 1; /* for now */

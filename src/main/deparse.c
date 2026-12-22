@@ -122,9 +122,14 @@
 
 #include "RBufferUtils.h"
 
-#ifdef R_LIVE_HEAP
-# undef SYMVALUE
-# define SYMVALUE(op) R_live_lookup(R_BaseEnv, (op), LIVE_DEPARSE_OP)
+#ifdef R_LIVE_RUNTIME
+static R_INLINE SEXP deparse_symbol(SEXP op)
+{
+    if (R_live) return R_live_lookup(R_BaseEnv, op, LIVE_DEPARSE_OP);
+    return SYMVALUE(op);
+}
+#undef SYMVALUE
+#define SYMVALUE(op) deparse_symbol(op)
 #endif
 
 typedef R_StringBuffer DeparseBuffer;
@@ -365,9 +370,6 @@ SEXP deparse1line_ex(SEXP call, bool abbrev, int opts)
 // used in bind.c builtin.c coerce.c match.c relop.c
 SEXP deparse1line(SEXP call, bool abbrev)
 {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.one_line(call, abbrev);
-#endif
     return deparse1line_ex(call, abbrev, SIMPLEDEPARSE);
 }
 
@@ -901,8 +903,8 @@ static void deparse2buff(SEXP s, LocalParseData *d)
     if (!d->active) return;
 
     if (IS_S4_OBJECT(s)) {
-#ifdef R_LIVE_HEAP
-        R_live_fail("cannot deparse S4 objects in a shared-heap worker");
+#ifdef R_LIVE_RUNTIME
+        if (R_live) R_live_fail("cannot deparse S4 objects in a shared-heap worker");
 #endif
 	d->isS4 = true;
 	/* const void *vmax = vmaxget(); */
@@ -1506,8 +1508,8 @@ static void deparse2buff(SEXP s, LocalParseData *d)
 	break;
     case EXTPTRSXP:
     {
-#ifdef R_LIVE_HEAP
-        R_live_fail("cannot deparse external pointers in a shared-heap worker");
+#ifdef R_LIVE_RUNTIME
+        if (R_live) R_live_fail("cannot deparse external pointers in a shared-heap worker");
 #endif
 	char tpb[32]; /* need 12+2+2*sizeof(void*) */
 	d->sourceable = false;

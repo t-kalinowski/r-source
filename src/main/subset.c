@@ -729,9 +729,9 @@ attribute_hidden SEXP do_subset_dflt(SEXP call, SEXP op, SEXP args, SEXP rho)
     /* Handle cases of extracting a single element from a simple vector
        or matrix directly to improve speed for these simple cases. */
     SEXP x = CAR(args);
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
     /* Avoid inspecting mutable attributes in the vector fast paths. */
-    if (live_reference(x)) errorcallNotSubsettable(x, call);
+    if (R_live && live_reference(x)) errorcallNotSubsettable(x, call);
 #endif
     SEXP cdrArgs = CDR(args);
     SEXP cddrArgs = CDR(cdrArgs);

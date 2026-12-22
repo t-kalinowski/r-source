@@ -180,11 +180,9 @@ attribute_hidden SEXP getAttrib0(SEXP vec, SEXP name)
 
 SEXP getAttrib(SEXP vec, SEXP name)
 {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.get_attribute(vec, name);
-#elif defined(R_LIVE_HEAP)
+#ifdef R_LIVE_RUNTIME
     /* Reference objects can change attributes without being copied. */
-    if (live_reference(vec) && R_LIVE_FOREIGN(vec)) {
+    if (live_reference(vec) && R_borrowed(vec)) {
         if (isScalarString(name)) name = installTrChar(STRING_ELT(name, 0));
         if (!isSymbol(name)) error(_("'name' is not a symbol or a scalar string"));
         return R_live_lookup(vec, name, LIVE_ATTRIBUTE);
@@ -249,8 +247,8 @@ SEXP do_copyDFattr(SEXP call, SEXP op, SEXP args, SEXP env)
 {
     checkArity(op, args);
     SEXP in = CAR(args), out = CADR(args);
-#ifdef R_LIVE_HEAP
-    if (R_LIVE_FOREIGN(out)) R_live_fail("cannot overwrite a shared data frame");
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(out)) R_live_fail("cannot overwrite a shared data frame");
 #endif
     SET_ATTRIB(out, shallow_duplicate(ATTRIB(in)));
     IS_S4_OBJECT(in) ?  SET_S4_OBJECT(out) : UNSET_S4_OBJECT(out);
@@ -262,8 +260,8 @@ SEXP do_copyDFattr(SEXP call, SEXP op, SEXP args, SEXP env)
 /* 'name' should be 1-element STRSXP or SYMSXP */
 static R_INLINE void check_env_attributes(SEXP x)
 {
-#ifdef R_LIVE_HEAP
-    if (live_reference(x) && R_LIVE_FOREIGN(x)) {
+#ifdef R_LIVE_RUNTIME
+    if (live_reference(x) && R_borrowed(x)) {
         if (TYPEOF(x) == ENVSXP)
             R_live_fail("cannot change attributes of a shared environment");
         R_live_fail("cannot change attributes of a shared object");
@@ -273,12 +271,9 @@ static R_INLINE void check_env_attributes(SEXP x)
 
 SEXP setAttrib(SEXP vec, SEXP name, SEXP val)
 {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.set_attribute(vec, name, val);
-#endif
     check_env_attributes(vec);
-#ifdef R_LIVE_HEAP
-    if (vec != R_NilValue && R_LIVE_FOREIGN(vec))
+#ifdef R_LIVE_RUNTIME
+    if (vec != R_NilValue && R_borrowed(vec))
         R_live_fail("cannot change attributes of a shared object");
 #endif
     PROTECT(vec);
@@ -355,10 +350,8 @@ void copyMostAttrib(SEXP inp, SEXP ans)
 /* version that does not preserve ts information, for subsetting */
 void copyMostAttribNoTs(SEXP inp, SEXP ans)
 {
-#ifdef R_LIVE_OWNER
-    if (R_live) { R_live_api.copy_no_ts(inp, ans); return; }
-#elif defined(R_LIVE_HEAP)
-    if (R_LIVE_FOREIGN(ans)) R_live_fail("cannot modify shared attributes");
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(ans)) R_live_fail("cannot modify shared attributes");
 #endif
     SEXP s;
     int is_object = OBJECT(inp);
@@ -684,11 +677,7 @@ attribute_hidden SEXP do_class(SEXP call, SEXP op, SEXP args, SEXP env)
 }
 
 /* These symbols, like the implicit classes, are fixed for the session. */
-#ifdef R_LIVE_HEAP
-extern attribute_hidden
-#else
 attribute_hidden
-#endif
 struct RLanguageClasses {
     SEXP if_sym, while_sym, for_sym, eq_sym, gets_sym, lpar_sym, call_sym;
 } R_language_classes;
@@ -821,13 +810,7 @@ attribute_hidden SEXP R_S4_extends(SEXP klass, SEXP useTable)
 
 
 /* The immutable default classes are preserved by session startup. */
-#ifdef R_LIVE_HEAP
-extern attribute_hidden
-#elif defined(R_LIVE_OWNER)
-attribute_hidden
-#else
 static
-#endif
 struct RDefaultClasses {
     SEXP vector;
     SEXP matrix;
@@ -915,8 +898,8 @@ void InitS3DefaultTypes(void)
 /* Version for S3- and S4-dispatch -- workhorse for R's  .class2() */
 attribute_hidden SEXP R_data_class2 (SEXP obj)
 {
-#ifdef R_LIVE_HEAP
-    if (IS_S4_OBJECT(obj))
+#ifdef R_LIVE_RUNTIME
+    if (R_live && IS_S4_OBJECT(obj))
         R_live_fail("cannot use class definitions in a shared-heap worker");
 #endif
     SEXP klass = getAttrib(obj, R_ClassSymbol);
@@ -1478,9 +1461,9 @@ attribute_hidden SEXP do_attributesgets(SEXP call, SEXP op, SEXP args, SEXP env)
 
     bool outer = R_begin_replacement(object);
     /* Empty the existing attribute list */
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
     /* Duplicating a reference object can return the original object. */
-    if (R_LIVE_FOREIGN(object)) R_live_fail("cannot modify a shared object");
+    if (R_borrowed(object)) R_live_fail("cannot modify a shared object");
 #endif
 
     /* FIXME: the code below treats pair-based structures */

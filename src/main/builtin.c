@@ -96,12 +96,12 @@ attribute_hidden SEXP do_delayed(SEXP call, SEXP op, SEXP args, SEXP rho)
     if (!isEnvironment(aenv))
 	error(_("invalid '%s' argument"), "assign.env");
 
-#ifdef R_LIVE_HEAP
-    if (R_LIVE_FOREIGN(aenv))
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(aenv))
         R_live_fail("cannot create a delayed binding in a shared environment");
 #endif
     SEXP promise = mkPROMISE(expr, eenv);
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
     /* A forwarding entry permits only a checked lookup of its target.
        A worker never runs the expression stored in this promise. */
     if (PRIMVAL(op)) SETLEVELS(promise, PROMISE_METHOD_MASK);
@@ -110,7 +110,7 @@ attribute_hidden SEXP do_delayed(SEXP call, SEXP op, SEXP args, SEXP rho)
     return R_NilValue;
 }
 
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
 /* lazyLoad's local fun(db) installs a namespace's lazy bindings.
    Check the actual enclosing activation. A matching expression in
    delayedAssign or a direct call to makeLazy does not suffice. */
@@ -147,7 +147,7 @@ attribute_hidden SEXP do_makelazy(SEXP call, SEXP op, SEXP args, SEXP rho)
     aenv = CAR(args);
     if (!isEnvironment(aenv)) error(_("invalid '%s' argument"), "assign.env");
 
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
     int package = namespace_loader(rho, aenv);
 #endif
     for(i = 0; i < XLENGTH(names); i++) {
@@ -156,7 +156,7 @@ attribute_hidden SEXP do_makelazy(SEXP call, SEXP op, SEXP args, SEXP rho)
 	PROTECT(expr0 = duplicate(expr));
 	SETCAR(CDR(expr0), val);
         SEXP promise = mkPROMISE(expr0, eenv);
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
         if (package) SETLEVELS(promise, PROMISE_LOADER_MASK);
 #endif
 	defineVar(name, promise, aenv);
@@ -365,10 +365,9 @@ attribute_hidden SEXP do_envirgets(SEXP call, SEXP op, SEXP args, SEXP rho)
 	else {
 	    /* An explicit call can bypass the assignment evaluator's
 	       normal copy, including for a formula handed to a reader. */
-#ifdef R_LIVE_HEAP
-	    if (R_LIVE_FOREIGN(s)) s = shallow_duplicate(s);
-#elif defined(R_LIVE_OWNER)
-	    if (R_live_jobs && MAYBE_REFERENCED(s)) s = shallow_duplicate(s);
+#ifdef R_LIVE_RUNTIME
+        if (R_borrowed(s) || (!R_live && R_live_jobs && MAYBE_REFERENCED(s)))
+            s = shallow_duplicate(s);
 #endif
 	    PROTECT(s);
 	    setAttrib(s, R_DotEnvSymbol, env);
@@ -1045,17 +1044,12 @@ static SEXP expandDots(SEXP el, SEXP rho)
 static SEXP setDflt(SEXP arg, SEXP dflt)
 {
     if (dflt) {
-#ifdef R_LIVE_HEAP
-        /* The deparser uses session printing state. */
-        error(_("duplicate 'switch' defaults"));
-#else
 	SEXP dflt1, dflt2;
 	PROTECT(dflt1 = deparse1line(dflt, true));
 	PROTECT(dflt2 = deparse1line(CAR(arg), true));
 	error(_("duplicate 'switch' defaults: '%s' and '%s'"),
 	      CHAR(STRING_ELT(dflt1, 0)), CHAR(STRING_ELT(dflt2, 0)));
 	UNPROTECT(2); /* won't get here, but just for good form */
-#endif
     }
     return(CAR(arg));
 }

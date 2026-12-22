@@ -64,6 +64,7 @@
 #define R_USE_SIGNALS 1
 #include <Defn.h>
 #include <Internal.h>
+#define R_DEFINE_PRINT
 #include "Print.h"
 #include "Fileio.h"
 #include "Rconnections.h"
@@ -73,7 +74,7 @@
 #include <trioremap.h> /* for %lld */
 #endif
 
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
 /* asChar() can format a value before an explicit PrintDefaults(). */
 attribute_hidden R_PrintData *R_live_print(void)
 {
@@ -81,8 +82,6 @@ attribute_hidden R_PrintData *R_live_print(void)
     if (!p->na_string) PrintInit(p, R_GlobalEnv);
     return p;
 }
-#else
-R_PrintData R_print;
 #endif
 
 static void printAttributes(SEXP, R_PrintData *, bool);
@@ -120,11 +119,7 @@ attribute_hidden void PrintInit(R_PrintData *data, SEXP env)
    alter there if you alter this */
 void PrintDefaults(void)
 {
-#ifdef R_LIVE_HEAP
-    PrintInit(R_live->printing, R_GlobalEnv);
-#else
     PrintInit(&R_print, R_GlobalEnv);
-#endif
 }
 
 attribute_hidden SEXP do_invisible(SEXP call, SEXP op, SEXP args, SEXP rho)

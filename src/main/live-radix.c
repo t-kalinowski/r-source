@@ -8,6 +8,8 @@
 #include <Defn.h>
 #include <Internal.h>
 
+#ifdef R_LIVE_RUNTIME
+
 static uint64_t real_key(double d, bool desc, bool group)
 {
     /* As in dtwiddle(), order negatives by their inverted bits and
@@ -249,7 +251,7 @@ static void group_rows(SEXP ans, SEXP *columns, int count, int *tmp, uint64_t *k
     UNPROTECT(2);
 }
 
-attribute_hidden SEXP do_radixsort(SEXP call, SEXP op, SEXP args, SEXP rho)
+attribute_hidden SEXP R_live_radixsort(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     int last = asLogical(CAR(args));
     SEXP decreasing = CADR(args);
@@ -303,3 +305,4 @@ attribute_hidden SEXP do_radixsort(SEXP call, SEXP op, SEXP args, SEXP rho)
     UNPROTECT(dropped ? 2 : 1);
     return ans;
 }
+#endif

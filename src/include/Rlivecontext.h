@@ -16,7 +16,7 @@ typedef struct RLiveMap {
 
 typedef struct RTTask RTTask;
 
-/* Both worker roots and translations use tables of object identities.
+/* Worker roots and borrowed vector views use tables of object identities.
    Tables have power-of-two capacity and are at most half full. */
 static R_INLINE size_t R_live_slot(SEXP *table, size_t n, SEXP x, SEXP empty)
 {
@@ -45,7 +45,6 @@ typedef enum {
     LIVE_REMOVE, LIVE_PROMISE_RESULT, LIVE_OPTIONS
 } RLiveLookup;
 
-#ifdef R_LIVE_OWNER
 /* One binding location per slot. Only the session traces the cache. */
 #define R_GLOBAL_CACHE_SIZE 16384
 extern attribute_hidden _Atomic(SEXP) R_GlobalCache[R_GLOBAL_CACHE_SIZE];
@@ -94,7 +93,6 @@ attribute_hidden void R_live_adopt_pending(RLiveJob *);
 attribute_hidden SEXP R_live_find_tr_symbol(SEXP);
 attribute_hidden SEXP R_live_option(SEXP);
 attribute_hidden void R_live_share(RLiveJob *);
-#endif
 
 struct RLiveJob {
     RTTask *task;
@@ -138,7 +136,6 @@ struct RLiveJob {
     int pending;
 };
 
-#ifdef R_LIVE_OWNER
 /* A job has one producer at a time (the worker or the session while it
    is parked). Sampling progress needs no atomic read-modify-write. */
 static R_INLINE void R_live_count_lookup(RLiveJob *job)
@@ -167,7 +164,6 @@ static R_INLINE SEXP R_live_read_binding(RLiveJob *job, SEXP env, SEXP symbol,
     }
     return R_live_search_binding(job, env, symbol, mode, unmarked);
 }
-#endif
 
 /* Only wholly unused pages. Bound idle storage to 1 MiB per worker. */
 typedef struct RLivePages {
@@ -176,11 +172,9 @@ typedef struct RLivePages {
 } RLivePages;
 attribute_hidden void R_live_release_pages(RLivePages *);
 
-#ifdef R_LIVE_HEAP
 attribute_hidden void *R_live_track(void *, void (*)(void *));
 attribute_hidden void R_live_untrack(const void *);
 attribute_hidden void R_live_unwind(struct RCNTXT *);
-#endif
 
 #define R_PPStackSize R_EXEC_STATE(R_PPStackSize, stack_size)
 #define R_PPStackTop R_EXEC_STATE(R_PPStackTop, stack_top)
@@ -225,9 +219,6 @@ attribute_hidden void R_live_unwind(struct RCNTXT *);
 #define OutDec R_EXEC_STATE(OutDec, decimal)
 #define R_BrowseLines R_EXEC_STATE(R_BrowseLines, browse)
 
-#ifdef R_LIVE_HEAP
-attribute_hidden void R_live_free_encoder(void);
-
 /* The debugger belongs to the session. In particular, the session writes
    the debug flag on its calling frame at the end of every loop. */
 #undef RDEBUG
@@ -236,32 +227,32 @@ attribute_hidden void R_live_free_encoder(void);
 #undef SET_RDEBUG
 #undef SET_RSTEP
 #undef SET_RTRACE
-#define RDEBUG(x) 0
-#define RSTEP(x) 0
-#define RTRACE(x) 0
-#define SET_RDEBUG(x, v) ((void)0)
-#define SET_RSTEP(x, v) ((void)0)
-#define SET_RTRACE(x, v) ((void)0)
+#define RDEBUG(x) (!R_live && (x)->sxpinfo.debug)
+#define RSTEP(x) (!R_live && (x)->sxpinfo.spare)
+#define RTRACE(x) (!R_live && (x)->sxpinfo.trace)
+#define SET_RDEBUG(x, v) do { if (!R_live) (x)->sxpinfo.debug = (v); } while (0)
+#define SET_RSTEP(x, v) do { if (!R_live) (x)->sxpinfo.spare = (v); } while (0)
+#define SET_RTRACE(x, v) do { if (!R_live) (x)->sxpinfo.trace = (v); } while (0)
 
-/* The session can change binding flags in a symbol's gp field. Workers
-   search all local frames and recognize ..n by its immutable spelling. */
+/* The session can change flags in a symbol's gp field. Workers search
+   all local frames and recognize ..n by its immutable spelling. */
 #undef IS_SPECIAL_SYMBOL
 #undef DDVAL
-#define IS_SPECIAL_SYMBOL(x) 0
+#define IS_SPECIAL_SYMBOL(x) (!R_live && ((x)->sxpinfo.gp & SPECIAL_SYMBOL_MASK))
 attribute_hidden int R_live_ddval(SEXP);
-#define DDVAL(x) (CHAR(PRINTNAME(x))[0] == '.' && R_live_ddval(PRINTNAME(x)))
+#define DDVAL(x) (R_live ? (CHAR(PRINTNAME(x))[0] == '.' && R_live_ddval(PRINTNAME(x))) \
+                       : ((x)->sxpinfo.gp & DDVAL_MASK))
 
 #undef PRIMFUN
 extern attribute_hidden CCODE R_live_dispatch[];
-#define PRIMFUN(x) (R_live_dispatch[PRIMOFFSET(x)])
-#endif
+#define PRIMFUN(x) (R_live ? R_live_dispatch[PRIMOFFSET(x)] : R_FunTab[PRIMOFFSET(x)].cfun)
+attribute_hidden SEXP R_live_radixsort(SEXP, SEXP, SEXP, SEXP);
 
 attribute_hidden RLiveHeap *R_live_create_heap(void);
 attribute_hidden void R_live_adopt(RLiveJob *, SEXP);
 attribute_hidden void R_live_mark_job(RLiveJob *, SEXP *, int);
 attribute_hidden int R_live_prepare_gc(int);
 attribute_hidden void R_live_visit_roots(SEXP *);
-attribute_hidden int R_live_opcode(void *);
 attribute_hidden void R_live_init_evaluator(void);
 attribute_hidden void R_live_init_bytecode(void);
 attribute_hidden void R_live_collect(void);
@@ -275,20 +266,18 @@ attribute_hidden void R_live_resume(void);
 attribute_hidden void R_live_request(RLiveJob *);
 attribute_hidden void R_live_vfail(const char *, va_list) __attribute__((noreturn));
 attribute_hidden SEXP R_live_lookup(SEXP, SEXP, RLiveLookup);
-#ifdef R_LIVE_HEAP
-attribute_hidden SEXP R_live_new_translation(SEXP, SEXP (*)(SEXP));
-static R_INLINE SEXP R_live_translate(SEXP key, SEXP (*translate)(SEXP))
+attribute_hidden SEXP R_live_new_view(SEXP, SEXP (*)(SEXP));
+static R_INLINE SEXP R_live_vector_view(SEXP key, SEXP (*materialize)(SEXP))
 {
-    SEXP entries = R_live->translations;
+    SEXP entries = R_live->vector_views;
     if (entries != R_NilValue) {
         size_t n = STDVEC_LENGTH(entries) / 2;
         SEXP *table = STDVEC_DATAPTR(entries);
         size_t i = R_live_slot(table, n, key, R_NilValue);
         if (table[i] == key) return table[n + i];
     }
-    return R_live_new_translation(key, translate);
+    return R_live_new_view(key, materialize);
 }
-#endif
 attribute_hidden SEXP R_live_string_state(SEXP);
 attribute_hidden SEXP R_live_string_elt(SEXP, R_xlen_t);
 attribute_hidden SEXP R_live_intern(const char *, int, cetype_t);
@@ -312,12 +301,11 @@ static R_INLINE int live_reference(SEXP x)
     return TYPEOF(x) == ENVSXP || TYPEOF(x) == EXTPTRSXP || TYPEOF(x) == WEAKREFSXP;
 }
 
-#ifdef R_LIVE_OWNER
 /* The object bit shares the TYPEOF byte. A reference object keeps
    its identity across class changes, even when it has many readers. */
 static R_INLINE void live_set_object(SEXP x, int value)
 {
-    if (R_live_jobs && live_reference(x)) {
+    if (!R_live && R_live_jobs && live_reference(x)) {
         if (OBJECT(x) == value) return;
         R_live_pause(LIVE_PAUSE_MUTATION);
         SET_OBJECT(x, value);
@@ -327,12 +315,12 @@ static R_INLINE void live_set_object(SEXP x, int value)
 }
 #undef SET_OBJECT
 #define SET_OBJECT(x, v) live_set_object(x, v)
-#else
+
 /* S4 shares gp with frame locks, binding caches and promise flags. */
 static R_INLINE int live_s4(SEXP x)
 {
     if ((live_reference(x) || TYPEOF(x) == SYMSXP || TYPEOF(x) == PROMSXP) &&
-        R_LIVE_FOREIGN(x))
+        R_borrowed(x))
         return R_live_lookup(x, R_NilValue, LIVE_S4) == R_TrueValue ? S4_OBJECT_MASK : 0;
     return IS_S4_OBJECT(x);
 }
@@ -347,7 +335,7 @@ static R_INLINE int live_s4(SEXP x)
 attribute_hidden SEXP R_live_attribute_cells(SEXP);
 static R_INLINE SEXP live_attrib(SEXP x)
 {
-    if (live_reference(x) && R_LIVE_FOREIGN(x))
+    if (live_reference(x) && R_borrowed(x))
         return R_live_attribute_cells(x);
     return ATTRIB(x);
 }
@@ -358,7 +346,6 @@ static R_INLINE SEXP live_attrib(SEXP x)
    cannot be a reference object's mutable attribute list to inspect. */
 #undef IS_SIMPLE_SCALAR
 #define IS_SIMPLE_SCALAR(x, type) (IS_SCALAR(x, type) && (x)->attrib == R_NilValue)
-#endif
 #endif
 
 #endif

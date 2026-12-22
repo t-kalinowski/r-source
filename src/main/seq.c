@@ -152,12 +152,16 @@ attribute_hidden SEXP do_colon(SEXP call, SEXP op, SEXP args, SEXP rho)
     if (n1 != 1 || n2 != 1) {
 	if (n1 == 0 || n2 == 0)
 	    errorcall(call, _("argument of length 0"));
-#ifdef R_LIVE_HEAP
-	bool strict = R_live_lookup(R_BaseEnv, R_NilValue, LIVE_CHECK_COLON) == R_TrueValue;
-#else
-	char *check = getenv("_R_CHECK_LENGTH_COLON_");
-	bool strict = check && StringTrue(check);
+	bool strict;
+#ifdef R_LIVE_RUNTIME
+	if (R_live)
+	    strict = R_live_lookup(R_BaseEnv, R_NilValue, LIVE_CHECK_COLON) == R_TrueValue;
+	else
 #endif
+	{
+	    char *check = getenv("_R_CHECK_LENGTH_COLON_");
+	    strict = check && StringTrue(check);
+	}
 	if (strict) // warn by default
 	    errorcall(call, _("numerical expression has length > 1"));
 	else
@@ -1067,9 +1071,7 @@ attribute_hidden SEXP do_seq_along(SEXP call, SEXP op, SEXP args, SEXP rho)
 	}
         /* Workers borrow a builtin from the session's permanent primitive
            cache. No worker allocation can outlive this invocation. */
-#ifndef R_LIVE_HEAP
-	R_PreserveObject(length_op);
-#endif
+	if (!R_running_worker()) R_PreserveObject(length_op);
     }
 
     checkArity(op, args);
@@ -1160,11 +1162,10 @@ attribute_hidden SEXP do_sequence(SEXP call, SEXP op, SEXP args, SEXP rho)
 	i, i1, i2, i3;
     if(!recycle_1st && lengths_len < max_len) {
 	/* Warn once per interpreter if the argument was missing. */
-#ifdef R_LIVE_HEAP
-	bool *warned = &R_live->warned_sequence;
-#else
 	static bool issued;
 	bool *warned = &issued;
+#ifdef R_LIVE_RUNTIME
+	if (R_live) warned = &R_live->warned_sequence;
 #endif
 	if(!*warned && maybe_warn) {
 	    char msg[99];

@@ -109,10 +109,12 @@ R_compute_identical(SEXP x, SEXP y, int flags)
 {
     if(x == y) /* same pointer */
 	return TRUE;
-#ifdef R_LIVE_HEAP
-    /* No attribute traversal is needed for distinct reference identities. */
-    if (TYPEOF(x) == ENVSXP || TYPEOF(x) == SYMSXP || TYPEOF(x) == WEAKREFSXP)
-        return FALSE;
+#ifdef R_LIVE_RUNTIME
+    if (R_live) {
+        /* No attribute traversal is needed for distinct reference identities. */
+        if (TYPEOF(x) == ENVSXP || TYPEOF(x) == SYMSXP || TYPEOF(x) == WEAKREFSXP)
+            return FALSE;
+    }
 #endif
     if(TYPEOF(x) != TYPEOF(y) ||
        OBJECT(x) != OBJECT(y) ||
@@ -345,10 +347,10 @@ R_compute_identical(SEXP x, SEXP y, int flags)
     case EXTPTRSXP:
 	if (EXTPTR_AS_REF)
 	    return x == y ? TRUE : FALSE;
-#ifdef R_LIVE_HEAP
-        if (R_LIVE_FOREIGN(x) && R_LIVE_FOREIGN(y))
+#ifdef R_LIVE_RUNTIME
+        if (R_borrowed(x) && R_borrowed(y))
             return R_live_lookup(x, y, LIVE_SAME_POINTER) == R_TrueValue;
-        if (R_LIVE_FOREIGN(x) || R_LIVE_FOREIGN(y))
+        if (R_borrowed(x) || R_borrowed(y))
             R_live_fail("cannot compare private and shared pointer addresses");
 #endif
 	return (EXTPTR_PTR(x) == EXTPTR_PTR(y) ? TRUE : FALSE);
@@ -359,8 +361,8 @@ R_compute_identical(SEXP x, SEXP y, int flags)
 		      XLENGTH(x) * sizeof(Rbyte)) == 0 ? TRUE : FALSE;
     case PROMSXP:
     {
-#ifdef R_LIVE_HEAP
-        if (R_LIVE_FOREIGN(x) || R_LIVE_FOREIGN(y))
+#ifdef R_LIVE_RUNTIME
+        if (R_borrowed(x) || R_borrowed(y))
             R_live_fail("cannot compare shared promises");
 #endif
 	// args are evaluated -- but can be seen from DOTSXP dissection

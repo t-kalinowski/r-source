@@ -34,7 +34,7 @@ SOURCES_C = \
 	radixsort.c random.c raw.c registration.c relop.c rlocale.c \
 	saveload.c scan.c seq.c serialize.c sort.c source.c split.c \
 	sprintf.c startup.c subassign.c subscript.c subset.c summary.c sysutils.c \
-	times.c threads.c live.c \
+	times.c threads.c live.c live-radix.c \
 	unique.c util.c \
 	version.c \
 	g_alab_her.c g_cntrlify.c g_fontdb.c g_her_glyph.c
@@ -50,19 +50,6 @@ DEPENDS = $(SOURCES_C:.c=.d) $(EXTRA_SOURCES_C:.c=.d)
 SOURCES = $(SOURCES_C) $(SOURCES_F)
 OBJECTS = $(SOURCES_C:.c=.o) $(SOURCES_F:.f=.o) @LIBOBJS@ @ALLOCA@
 
-## Compile the evaluator against worker state once, alongside the ordinary
-## session evaluator. A partial link binds calls between the worker objects
-## locally. Unresolved references (symbols, constants, session services)
-## still resolve in the same libR. No data symbols in the public ABI change.
-ifeq (@R_NATIVE_THREADS@,yes)
-WORKER_SOURCES = altrep apply arithmetic array attrib bind builtin character coerce complex cum \
-  context deparse dotcode dstruct duplicate envir errors eval format grep identical inlined lapack list live logic \
-  mapply match memory names objects options paste platform print printutils qsort random relop RNG seq sort split subassign subscript subset summary \
-  sprintf sysutils times unique util live-radix
-WORKER_OBJECTS = $(WORKER_SOURCES:%=%.worker.o)
-OBJECTS += evaluator.o
-OBJCOPY ?= objcopy
-endif
 HEADERS = \
 	RBufferUtils.h Rcomplex.h Rstrptime.h \
 	arithmetic.h \
@@ -85,7 +72,6 @@ distdir = $(top_builddir)/$(PACKAGE)-$(VERSION)/$(subdir)
 DISTFILES = Makefile.in Makefile.win \
 	$(HEADERS) \
 	$(SOURCES_C) \
-	live-radix.c \
 	$(EXTRA_SOURCES_C) \
 	$(SOURCES_F) \
 	gram.y
@@ -135,30 +121,16 @@ LIBR_LDFLAGS = @LIBR_LDFLAGS@
 
 all: R
 
-ifneq (,$(WORKER_OBJECTS))
-## The session and worker must agree on the job and interpreter layouts.
-LIVE_HEADERS = $(top_srcdir)/src/include/Defn.h \
+ifeq (@R_NATIVE_THREADS@,yes)
+$(SOURCES_C:.c=.o): $(top_srcdir)/src/include/Defn.h \
   $(top_srcdir)/src/include/Print.h \
   $(top_srcdir)/src/include/Rlive.h $(top_srcdir)/src/include/Rlivecontext.h \
   $(top_srcdir)/src/include/Rinlinedfuns.h $(top_srcdir)/src/include/Rthread.h
-$(SOURCES_C:.c=.o): $(LIVE_HEADERS)
-qsort.o qsort.worker.o: $(srcdir)/qsort-body.c
-split.o split.worker.o: $(srcdir)/split-incl.c
-bind.worker.o character.worker.o live.worker.o paste.worker.o: $(srcdir)/RBufferUtils.h
-apply.o array.o bind.o duplicate.o summary.o \
-  apply.worker.o array.worker.o bind.worker.o duplicate.worker.o summary.worker.o: $(srcdir)/duplicate.h
-RNG.o RNG.worker.o: $(top_srcdir)/src/nmath/rngcache.h
-%.worker.o: %.c $(LIVE_HEADERS)
-	$(CC) $(ALL_CPPFLAGS) -DR_SUBINTERPRETER $(ALL_CFLAGS) \
-	  -ffunction-sections -fdata-sections -c $< -o $@
-
-evaluator.o: $(WORKER_OBJECTS)
-	$(CC) -r -nostdlib -Wl,--gc-sections -u R_live_execute -u R_live_init_evaluator -u R_live_api \
-	  -o evaluator.tmp.o $^
-	$(OBJCOPY) --keep-global-symbol=R_live_execute \
-	  --keep-global-symbol=R_live --keep-global-symbol=R_live_api \
-	  --keep-global-symbol=R_live_init_evaluator evaluator.tmp.o $@
-	@rm -f evaluator.tmp.o
+qsort.o: $(srcdir)/qsort-body.c
+split.o: $(srcdir)/split-incl.c
+bind.o character.o live.o paste.o: $(srcdir)/RBufferUtils.h
+apply.o array.o bind.o duplicate.o summary.o: $(srcdir)/duplicate.h
+RNG.o: $(top_srcdir)/src/nmath/rngcache.h
 endif
 
 Makefile: $(srcdir)/Makefile.in \

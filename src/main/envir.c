@@ -171,7 +171,7 @@ static void thread_udb_onAttach(Rdb_onAttach fun, R_ObjectTable *table)
 }
 
 
-#ifndef R_LIVE_OWNER
+#ifndef R_LIVE_RUNTIME
 #define FAST_BASE_CACHE_LOOKUP  /* Define to enable fast lookups of symbols */
 				/*    in global cache from base environment */
 #endif
@@ -188,10 +188,10 @@ static R_INLINE bool database_frame(SEXP env)
 
 /* A location grants write access, even when the first change is just
    to a binding flag. Every such operation requires a private frame. */
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
 static R_INLINE void require_local_frame(SEXP env)
 {
-    if (R_LIVE_FOREIGN(env)) R_live_fail("cannot modify a shared environment");
+    if (R_borrowed(env)) R_live_fail("cannot modify a shared environment");
 }
 #else
 # define require_local_frame(env) ((void)0)
@@ -674,9 +674,7 @@ static SEXP R_HashProfile(SEXP table)
 
 */
 
-#ifndef R_LIVE_HEAP
 #define USE_GLOBAL_CACHE
-#endif
 #ifdef USE_GLOBAL_CACHE  /* NB leave in place: see below */
 /* R_GlobalCache stores the first binding found from R_GlobalEnv.
    The location is the binding LISTSXP cell, or the symbol itself
@@ -721,18 +719,14 @@ static SEXP R_HashProfile(SEXP table)
 #define MARK_AS_LOCAL_FRAME(e) \
   SET_ENVFLAGS(e, ENVFLAGS(e) & (~ GLOBAL_FRAME_MASK))
 
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
 attribute_hidden _Atomic(SEXP) R_GlobalCache[R_GLOBAL_CACHE_SIZE];
 #else
 #define INITIAL_CACHE_SIZE 1000
 static SEXP R_GlobalCache, R_GlobalCachePreserve;
 #endif
 #endif
-#ifdef R_LIVE_HEAP
-extern attribute_hidden
-#else
 attribute_hidden
-#endif
 struct RNamespaceSymbols {
     SEXP base_name, exports, lazydata, get_name, load, x;
 } R_namespace_symbols;
@@ -752,7 +746,7 @@ attribute_hidden void InitGlobalEnv(void)
 #endif
 #ifdef USE_GLOBAL_CACHE
     MARK_AS_GLOBAL_FRAME(R_GlobalEnv);
-#ifndef R_LIVE_OWNER
+#ifndef R_LIVE_RUNTIME
     R_GlobalCache = R_NewHashTable(INITIAL_CACHE_SIZE);
     R_GlobalCachePreserve = CONS(R_GlobalCache, R_NilValue);
     R_PreserveObject(R_GlobalCachePreserve);
@@ -775,7 +769,7 @@ attribute_hidden void InitGlobalEnv(void)
 }
 
 #ifdef USE_GLOBAL_CACHE
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
 /* The location identifies its own key. It is either the symbol itself
    (base) or a binding cell tagged with the symbol. A collision evicts
    one entry. Readers can fill a slot concurrently without allocating,
@@ -840,7 +834,7 @@ static void R_FlushGlobalCacheFromUserTable(SEXP udb)
 	R_FlushGlobalCache(Rf_installTrChar(STRING_ELT(names,i)));
 }
 
-#ifndef R_LIVE_OWNER
+#ifndef R_LIVE_RUNTIME
 static void R_AddGlobalCache(SEXP symbol, SEXP place)
 {
     int oldpri = HASHPRI(R_GlobalCache);
@@ -988,7 +982,7 @@ R_BindingType_t R_GetBindingType(SEXP sym, SEXP env) {
     return R_GetVarLocType(loc);
 }
 
-#if defined(R_LIVE_OWNER) || defined(R_LIVE_HEAP)
+#ifdef R_LIVE_RUNTIME
 static Rboolean mget_needs_eval(SEXP value)
 {
     return isFunction(value) || TYPEOF(value) == PROMSXP;
@@ -997,8 +991,8 @@ static Rboolean mget_needs_eval(SEXP value)
 
 static SEXP internChar(const char *, int, cetype_t, bool);
 
-#ifdef R_LIVE_OWNER
-static SEXP findVarLocInFrame(SEXP, SEXP, Rboolean *);
+#ifdef R_LIVE_RUNTIME
+static SEXP lookup_frame_location(SEXP, SEXP, Rboolean *);
 
 static SEXP live_binding(RLiveJob *job, SEXP env, SEXP symbol)
 {
@@ -1025,9 +1019,9 @@ static SEXP read_immediate(SEXP cell)
     switch (BNDCELL_TAG(cell)) {
     case REALSXP:
         __atomic_load(&BNDCELL_DVAL(cell), &d, __ATOMIC_RELAXED);
-        return R_live_api.real_scalar(d);
+        return ScalarReal(d);
     case INTSXP:
-        return R_live_api.integer_scalar(__atomic_load_n(&BNDCELL_IVAL(cell), __ATOMIC_RELAXED));
+        return ScalarInteger(__atomic_load_n(&BNDCELL_IVAL(cell), __ATOMIC_RELAXED));
     case LGLSXP:
         return ScalarLogical(__atomic_load_n(&BNDCELL_LVAL(cell), __ATOMIC_RELAXED));
     }
@@ -1042,7 +1036,7 @@ static R_INLINE SEXP read_binding(SEXP env, SEXP symbol, bool inherit)
     if (database_frame(env) || (env == R_GlobalEnv && symbol == R_SeedsSymbol))
         return NULL;
     SEXP cell = env == R_GlobalEnv && inherit ? findGlobalVarLoc(symbol, true)
-                                            : findVarLocInFrame(env, symbol, NULL);
+                                            : lookup_frame_location(env, symbol, NULL);
     if (!cell) return NULL;
     if (cell == symbol)
         return IS_ACTIVE_BINDING(symbol) ? NULL : SYMVALUE(symbol);
@@ -1244,7 +1238,7 @@ static int read_group(RLiveJob *job, RLiveJob **unmarked)
     }
     int n = LENGTH(names), count = LENGTH(defaults);
     /* job->value protects the temporary result during scalar boxing. */
-    SEXP values = job->value = R_live_api.allocate(VECSXP, n);
+    SEXP values = job->value = allocVector(VECSXP, n);
     for (int i = 0; i < n; ++i) {
         SEXP key = R_live_find_tr_symbol(STRING_ELT(names, i));
         if (key == R_NilValue) return 0;
@@ -1342,7 +1336,7 @@ attribute_hidden int R_live_try_read(RLiveJob *job, RLiveJob **unmarked)
         break;
     case LIVE_S4:
         if (TYPEOF(env) == PROMSXP && !R_live_watch_promise(job, env)) return 0;
-        value = IS_S4_OBJECT(env) ? R_TrueValue : R_FalseValue;
+        value = (env->sxpinfo.gp & S4_OBJECT_MASK) ? R_TrueValue : R_FalseValue;
         if (TYPEOF(env) == PROMSXP) R_live_leave_promise(job);
         break;
     case LIVE_ENV_LOCKED:
@@ -1363,7 +1357,7 @@ attribute_hidden int R_live_try_read(RLiveJob *job, RLiveJob **unmarked)
         if (job->mode == LIVE_FRAME_NAMES) {
             /* Only the worker allocates. The print names remain rooted
                by their symbols. No binding getter is invoked. */
-            job->value = R_live_api.allocate(STRSXP, job->length);
+            job->value = allocVector(STRSXP, job->length);
             frame_names(env, all, job->value);
         }
         R_live_count_lookup(job);
@@ -1372,8 +1366,8 @@ attribute_hidden int R_live_try_read(RLiveJob *job, RLiveJob **unmarked)
     case LIVE_ATTRIBUTE_CELLS: {
         /* Keep a stable list for raw traversals, lending the values
            individually so a later replacement can drop the old cells. */
-        SEXP a = ATTRIB(env);
-        job->value = R_live_api.allocate(LISTSXP, length(a));
+        SEXP a = env->attrib;
+        job->value = allocVector(LISTSXP, length(a));
         for (SEXP dst = job->value; a != R_NilValue; a = CDR(a), dst = CDR(dst)) {
             if (!record_root(job, CAR0(a), unmarked)) {
                 job->failure = "cannot record a shared attribute";
@@ -1387,7 +1381,7 @@ attribute_hidden int R_live_try_read(RLiveJob *job, RLiveJob **unmarked)
     }
     case LIVE_ATTRIBUTE:
         value = R_NilValue;
-        for (SEXP a = ATTRIB(env); a != R_NilValue; a = CDR(a))
+        for (SEXP a = env->attrib; a != R_NilValue; a = CDR(a))
             if (TAG(a) == job->symbol) {
                 /* getAttrib may expand compact row names or signal an
                    error for obsolete dimnames. Keep those on the session. */
@@ -1783,9 +1777,8 @@ attribute_hidden void unbindVar(SEXP symbol, SEXP rho)
   Callers set *canCache = TRUE or NULL
 */
 
-static SEXP findVarLocInFrame(SEXP rho, SEXP symbol, Rboolean *canCache)
+static SEXP lookup_frame_location(SEXP rho, SEXP symbol, Rboolean *canCache)
 {
-    require_local_frame(rho);
     if (rho == R_BaseEnv || rho == R_BaseNamespace)
 	return (SYMVALUE(symbol) == R_UnboundValue) ? R_NilValue : symbol;
 
@@ -1819,6 +1812,14 @@ static SEXP findVarLocInFrame(SEXP rho, SEXP symbol, Rboolean *canCache)
     }
 
     return frame_binding(rho, symbol);
+}
+
+/* A reader can inspect a cell under the table read protocol. Returning
+   it as a mutable location requires a frame owned by this interpreter. */
+static SEXP findVarLocInFrame(SEXP rho, SEXP symbol, Rboolean *canCache)
+{
+    require_local_frame(rho);
+    return lookup_frame_location(rho, symbol, canCache);
 }
 
 
@@ -1885,8 +1886,8 @@ void R_SetVarLocValue(R_varloc_t vl, SEXP value)
 // In Rinternals.h
 SEXP findVarInFrame3(SEXP rho, SEXP symbol, Rboolean doGet)
 {
-#ifdef R_LIVE_HEAP
-    if (R_LIVE_FOREIGN(rho)) return R_live_lookup(rho, symbol, LIVE_FRAME);
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(rho)) return R_live_lookup(rho, symbol, LIVE_FRAME);
 #endif
 
     if (TYPEOF(rho) == NILSXP)
@@ -1924,11 +1925,8 @@ SEXP findVarInFrame3(SEXP rho, SEXP symbol, Rboolean doGet)
    binding functions in calls to exists() with mode = "any" */
 Rboolean R_existsVarInFrame(SEXP rho, SEXP symbol)
 {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.exists_in_frame(rho, symbol);
-#endif
-#ifdef R_LIVE_HEAP
-    if (R_LIVE_FOREIGN(rho))
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(rho))
         return R_live_lookup(rho, symbol, LIVE_EXISTS) == R_TrueValue;
 #endif
     if (TYPEOF(rho) == NILSXP)
@@ -2052,13 +2050,13 @@ static SEXP searchGlobalVarLoc(SEXP symbol, bool shared)
     bool ordinary = true;
     for (rho = R_GlobalEnv; rho != R_EmptyEnv; rho = ENCLOS(rho)) {
 	if (rho != R_BaseEnv) { /* we won't have R_BaseNamespace */
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
             if (database_frame(rho)) {
                 if (shared) return NULL;
                 ordinary = false;
             }
 #endif
-	    vl = findVarLocInFrame(rho, symbol, &canCache);
+	    vl = lookup_frame_location(rho, symbol, &canCache);
 	    if (vl != R_NilValue) {
 		if (ordinary && canCache)
 		    R_AddGlobalCache(symbol, vl);
@@ -2092,9 +2090,10 @@ attribute_hidden SEXP R_findVar(SEXP symbol, SEXP rho)
 	error(_("argument to '%s' is not an environment"), "findVar");
 
     while (rho != R_EmptyEnv) {
-#ifdef R_LIVE_HEAP
-        if (R_LIVE_FOREIGN(rho)) return R_live_lookup(rho, symbol, LIVE_VALUE);
-#elif defined(USE_GLOBAL_CACHE)
+#ifdef R_LIVE_RUNTIME
+        if (R_borrowed(rho)) return R_live_lookup(rho, symbol, LIVE_VALUE);
+#endif
+#ifdef USE_GLOBAL_CACHE
         if (rho == R_GlobalEnv) return findGlobalVar(symbol);
 #endif
 	SEXP vl = R_findVarInFrame(rho, symbol);
@@ -2119,32 +2118,20 @@ static SEXP findVarLoc(SEXP symbol, SEXP rho)
     if (!isEnvironment(rho))
 	error(_("argument to '%s' is not an environment"), "findVarLoc");
 
-#ifdef USE_GLOBAL_CACHE
-    /* This first loop handles local frames, if there are any.  It
-       will also handle all frames if rho is a global frame other than
-       R_GlobalEnv */
-    while (rho != R_GlobalEnv && rho != R_EmptyEnv) {
-	vl = findVarLocInFrame(rho, symbol, NULL);
-	if (vl != R_NilValue) return vl;
-	rho = ENCLOS(rho);
-    }
-    if (rho == R_GlobalEnv)
-	return findGlobalVarLoc(symbol, false);
-    else
-	return R_NilValue;
-#else
     while (rho != R_EmptyEnv) {
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
         /* A non-local replacement reads the value and later calls
            setVar. Only a private cell can carry its pending flag. */
-        if (R_LIVE_FOREIGN(rho)) return R_NilValue;
+        if (R_borrowed(rho)) return R_NilValue;
+#endif
+#ifdef USE_GLOBAL_CACHE
+        if (rho == R_GlobalEnv) return findGlobalVarLoc(symbol, false);
 #endif
 	vl = findVarLocInFrame(rho, symbol, NULL);
 	if (vl != R_NilValue) return vl;
 	rho = ENCLOS(rho);
     }
     return R_NilValue;
-#endif
 }
 
 R_varloc_t R_findVarLoc(SEXP symbol, SEXP rho)
@@ -2288,8 +2275,8 @@ static int ddVal(SEXP symbol)
 SEXP R_findDotsEnv(SEXP env)
 {
     while (env != R_EmptyEnv) {
-#ifdef R_LIVE_HEAP
-        if (R_LIVE_FOREIGN(env)) return R_live_lookup(env, R_DotsSymbol, LIVE_DOTS);
+#ifdef R_LIVE_RUNTIME
+        if (R_borrowed(env)) return R_live_lookup(env, R_DotsSymbol, LIVE_DOTS);
 #endif
 	SEXP vl = R_findVarInFrame(env, R_DotsSymbol);
 	if (vl != R_UnboundValue &&
@@ -2601,8 +2588,8 @@ SEXP findFun3(SEXP symbol, SEXP rho, SEXP call)
 
     while (rho != R_EmptyEnv) {
 	/* This is not really right.  Any variable can mask a function */
-#ifdef R_LIVE_HEAP
-        if (R_LIVE_FOREIGN(rho)) {
+#ifdef R_LIVE_RUNTIME
+        if (R_borrowed(rho)) {
             vl = R_live_lookup(rho, symbol, LIVE_FUNCTION);
             if (vl == R_UnboundValue) break;
             if (vl == R_MissingArg) R_live_fail("missing argument '%s'", CHAR(PRINTNAME(symbol)));
@@ -2665,10 +2652,8 @@ SEXP findFun(SEXP symbol, SEXP rho)
 
 void defineVar(SEXP symbol, SEXP value, SEXP rho)
 {
-#ifdef R_LIVE_OWNER
-    if (R_live) { R_live_api.define_var(symbol, value, rho); return; }
-#elif defined(R_LIVE_HEAP)
-    if (R_LIVE_FOREIGN(rho)) {
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(rho)) {
         R_live->job->value = value;
         R_live_lookup(rho, symbol, LIVE_DEFINE);
         return;
@@ -2874,13 +2859,10 @@ static SEXP setVarInFrame(SEXP rho, SEXP symbol, SEXP value)
 
 void setVar(SEXP symbol, SEXP value, SEXP rho)
 {
-#ifdef R_LIVE_OWNER
-    if (R_live) { R_live_api.set_var(symbol, value, rho); return; }
-#endif
     SEXP vl;
     while (rho != R_EmptyEnv) {
-#ifdef R_LIVE_HEAP
-        if (R_LIVE_FOREIGN(rho)) {
+#ifdef R_LIVE_RUNTIME
+        if (R_borrowed(rho)) {
             R_live->job->value = value;
             R_live_lookup(rho, symbol, LIVE_SET);
             return;
@@ -3007,8 +2989,8 @@ static int RemoveVariable(SEXP name, int hashcode, SEXP env)
     int found;
     SEXP list;
 
-#ifdef R_LIVE_HEAP
-    if (R_LIVE_FOREIGN(env))
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(env))
         return R_live_lookup(env, name, LIVE_REMOVE) == R_TrueValue;
 #endif
     if (env == R_BaseNamespace)
@@ -3096,9 +3078,6 @@ attribute_hidden SEXP do_remove(SEXP call, SEXP op, SEXP args, SEXP rho)
 
 void R_removeVarFromFrame(SEXP name, SEXP env)
 {
-#ifdef R_LIVE_OWNER
-    if (R_live) { R_live_api.remove_var(name, env); return; }
-#endif
     int hashcode = -1;
 
     if (TYPEOF(env) == NILSXP)
@@ -3110,8 +3089,8 @@ void R_removeVarFromFrame(SEXP name, SEXP env)
     if (TYPEOF(name) != SYMSXP)
 	error(_("not a symbol"));
 
-#ifdef R_LIVE_HEAP
-    if (R_LIVE_FOREIGN(env)) {
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(env)) {
         R_live_lookup(env, name, LIVE_REMOVE);
         return;
     }
@@ -3334,12 +3313,12 @@ attribute_hidden SEXP do_mget(SEXP call, SEXP op, SEXP args, SEXP rho)
     PROTECT(ans = allocVector(VECSXP, nvals));
 
     int nprotect = 2;
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
     SEXP query = NULL, group = NULL;
     /* Group ordinary name reads in one shared frame. A mode filter,
        inherited search or computed element needs the usual evaluation
        order on the worker. */
-    if (nvals > 1 && R_LIVE_FOREIGN(env) && !ginherits && nmode == 1 &&
+    if (nvals > 1 && R_borrowed(env) && !ginherits && nmode == 1 &&
 	!ALTREP(x) && !ALTREP(mode) && !ALTREP(ifnotfound) &&
 	!strcmp(CHAR(STRING_ELT(mode, 0)), "any")) {
 	query = PROTECT(list4(x, ifnotfound, R_NilValue, R_NilValue));
@@ -3353,7 +3332,7 @@ attribute_hidden SEXP do_mget(SEXP call, SEXP op, SEXP args, SEXP rho)
 	SEXP nf = VECTOR_ELT(ifnotfound, i % nifnfnd);
 	const char *name = translateChar(STRING_ELT(x, i));
 	SEXP value;
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
 	if (query) {
 	    if (!group) {
 		SETCADDR(query, ScalarInteger(i));
@@ -3378,9 +3357,6 @@ attribute_hidden SEXP do_mget(SEXP call, SEXP op, SEXP args, SEXP rho)
 // In Rinternals.h
 SEXP R_getVarEx(SEXP sym, SEXP rho, Rboolean inherits, SEXP ifnotfound)
 {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.get_var_ex(sym, rho, inherits, ifnotfound);
-#endif
     if (TYPEOF(sym) != SYMSXP)
 	error(_("first argument to '%s' must be a symbol"), __func__);
     if (TYPEOF(rho) != ENVSXP)
@@ -3402,9 +3378,6 @@ SEXP R_getVarEx(SEXP sym, SEXP rho, Rboolean inherits, SEXP ifnotfound)
 // In Rinternals.h
 SEXP R_getVar(SEXP sym, SEXP rho, Rboolean inherits)
 {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.get_var(sym, rho, inherits);
-#endif
     SEXP val = R_getVarEx(sym, rho, inherits, R_UnboundValue);
     if (val == R_UnboundValue)
 	error(_("object '%s' not found"), EncodeChar(PRINTNAME(sym)));
@@ -3430,8 +3403,8 @@ SEXP R_getVar(SEXP sym, SEXP rho, Rboolean inherits)
 
 static SEXP findRootPromise(SEXP p) {
     while (TYPEOF(p) == PROMSXP) {
-#ifdef R_LIVE_HEAP
-        if (R_LIVE_FOREIGN(p)) break;
+#ifdef R_LIVE_RUNTIME
+        if (R_borrowed(p)) break;
 #endif
         if (TYPEOF(PREXPR(p)) != PROMSXP) break;
         p = PREXPR(p);
@@ -3479,17 +3452,16 @@ Rboolean R_isMissing(SEXP symbol, SEXP rho)
 	if (BNDCELL_TAG(vl))
 	    return FALSE;
 	SEXP p = findRootPromise(CAR(vl));
-#ifdef R_LIVE_HEAP
-        if (TYPEOF(p) == PROMSXP && R_LIVE_FOREIGN(p))
+#ifdef R_LIVE_RUNTIME
+        if (TYPEOF(p) == PROMSXP && R_borrowed(p))
             return R_live_lookup(p, R_DotsSymbol, LIVE_MISSING) == R_TrueValue;
-#else
+#endif
         /* Do not shorten a promise chain in a dots cell another evaluator
            can be reading. Only the session owns promise cycle detection. */
-# ifdef R_LIVE_OWNER
-        if (!R_live_jobs)
+# ifdef R_LIVE_RUNTIME
+        if (!R_live && !R_live_jobs)
 # endif
             SETCAR(vl, p);
-#endif
 	if (TYPEOF(p) == PROMSXP && !PROMISE_IS_EVALUATED(p) &&
 	    TYPEOF(PREXPR(p)) == SYMSXP) {
 	    /* This code uses the PRSEEN value to detect cycles.  If a
@@ -3555,10 +3527,10 @@ Rboolean R_missing(SEXP var, SEXP rho)
     }
     // deal with promise :
     t = findRootPromise(t);
-#ifdef R_LIVE_HEAP
-    if (R_LIVE_FOREIGN(t))
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(t))
         return R_live_lookup(t, R_DotsSymbol, LIVE_MISSING) == R_TrueValue;
-    if (PROMISE_IS_EVALUATED(t)) return FALSE;
+    if (R_live && PROMISE_IS_EVALUATED(t)) return FALSE;
 #endif
     if (!isSymbol(PREXPR(t)))
 	return FALSE;
@@ -4069,8 +4041,8 @@ static void frame_names(SEXP env, int all, SEXP names)
 // In Rinternals.h
 SEXP R_lsInternal3(SEXP env, Rboolean all, Rboolean sorted)
 {
-#ifdef R_LIVE_HEAP
-    if (R_LIVE_FOREIGN(env)) {
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(env)) {
         if (TYPEOF(env) != ENVSXP)
             R_live_fail("unsupported shared frame enumeration");
         SEXP ans = PROTECT(R_live_lookup(env, all ? R_TrueValue : R_FalseValue,
@@ -4124,8 +4096,8 @@ SEXP R_envSymbols(SEXP env)
    resolve each of its bindings by name under the usual lookup rules. */
 static SEXP environmentValues(SEXP env, int all, SEXP names)
 {
-#ifdef R_LIVE_HEAP
-    if (R_LIVE_FOREIGN(env)) {
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(env)) {
 	SEXP shared = PROTECT(R_live_lookup(env, names, LIVE_FRAME_VALUES));
 	SEXP values = shallow_duplicate(shared);
 	UNPROTECT(1);
@@ -4249,8 +4221,8 @@ attribute_hidden SEXP do_eapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 
     /* FUN may change the environment after we have read its values. */
     bool needNames = useNms;
-#ifdef R_LIVE_HEAP
-    needNames = needNames || R_LIVE_FOREIGN(env);
+#ifdef R_LIVE_RUNTIME
+    needNames = needNames || R_borrowed(env);
 #endif
     SEXP names = PROTECT(needNames ? R_lsInternal3(env, all, FALSE) : R_NilValue);
     PROTECT(tmp2 = environmentValues(env, all, names));
@@ -4290,9 +4262,9 @@ attribute_hidden SEXP do_eapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 
 /* Count under the same read permission as binding lookup. Pass the
    count back directly without allocating a session scalar. */
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
 #define SHARED_FRAME_SIZE(rho, type) do { \
-    if (R_LIVE_FOREIGN(rho)) { \
+    if (R_borrowed(rho)) { \
         R_live_lookup(rho, R_NilValue, LIVE_FRAME_SIZE); \
         return (type) R_live->job->length; \
     } \
@@ -4488,7 +4460,7 @@ void R_LockEnvironment(SEXP env, Rboolean bindings)
     require_local_frame(env);
     if (env == R_BaseEnv || env == R_BaseNamespace) {
 	if (bindings) {
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
             int startup = env == R_BaseNamespace && !FRAME_IS_LOCKED(env);
 #endif
 	    SEXP s;
@@ -4496,7 +4468,7 @@ void R_LockEnvironment(SEXP env, Rboolean bindings)
 	    for (j = 0; j < HSIZE; j++)
 		for (s = R_SymbolTable[j]; s != R_NilValue; s = CDR(s))
 		    if(SYMVALUE(CAR(s)) != R_UnboundValue) {
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
                         SEXP p = SYMVALUE(CAR(s));
                         if (startup && TYPEOF(p) == PROMSXP && !PROMISE_IS_EVALUATED(p))
                             SETLEVELS(p, PROMISE_LOADER_MASK);
@@ -4538,8 +4510,8 @@ Rboolean R_EnvironmentIsLocked(SEXP env)
     if (TYPEOF(env) != ENVSXP &&
 	TYPEOF((env = simple_as_environment(env))) != ENVSXP)
 	error(_("not an environment"));
-#ifdef R_LIVE_HEAP
-    if (R_LIVE_FOREIGN(env))
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(env))
         return R_live_lookup(env, R_NilValue, LIVE_ENV_LOCKED) == R_TrueValue;
 #endif
     return FRAME_IS_LOCKED(env) != 0;
@@ -4672,7 +4644,7 @@ void R_MakeActiveBinding(SEXP sym, SEXP fun, SEXP env)
     R_end_table_update(outer);
 }
 
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
 static Rboolean shared_binding_flag(SEXP sym, SEXP env, RLiveLookup mode)
 {
     SEXP flag = R_live_lookup(env, sym, mode);
@@ -4691,8 +4663,8 @@ Rboolean R_BindingIsLocked(SEXP sym, SEXP env)
     if (TYPEOF(env) != ENVSXP &&
 	TYPEOF((env = simple_as_environment(env))) != ENVSXP)
 	error(_("not an environment"));
-#ifdef R_LIVE_HEAP
-    if (R_LIVE_FOREIGN(env)) return shared_binding_flag(sym, env, LIVE_BINDING_LOCKED);
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(env)) return shared_binding_flag(sym, env, LIVE_BINDING_LOCKED);
 #endif
     if (env == R_BaseEnv || env == R_BaseNamespace)
 	/* It is a symbol, so must have a binding even if it is
@@ -4715,8 +4687,8 @@ Rboolean R_BindingIsActive(SEXP sym, SEXP env)
     if (TYPEOF(env) != ENVSXP &&
 	TYPEOF((env = simple_as_environment(env))) != ENVSXP)
 	error(_("not an environment"));
-#ifdef R_LIVE_HEAP
-    if (R_LIVE_FOREIGN(env)) return shared_binding_flag(sym, env, LIVE_BINDING_ACTIVE);
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(env)) return shared_binding_flag(sym, env, LIVE_BINDING_ACTIVE);
 #endif
     if (env == R_BaseEnv || env == R_BaseNamespace)
 	/* It is a symbol, so must have a binding even if it is
@@ -4837,8 +4809,8 @@ SEXP R_ActiveBindingFunction(SEXP sym, SEXP env)
     if (TYPEOF(env) != ENVSXP &&
 	TYPEOF((env = simple_as_environment(env))) != ENVSXP)
 	error(_("not an environment"));
-#ifdef R_LIVE_HEAP
-    if (R_LIVE_FOREIGN(env)) R_live_fail("cannot read active binding");
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(env)) R_live_fail("cannot read active binding");
 #endif
     if (env == R_BaseEnv || env == R_BaseNamespace) {
 	SEXP val = SYMVALUE(sym);
@@ -5123,12 +5095,11 @@ attribute_hidden SEXP do_getRegNS(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     SEXP name, val;
     checkArity(op, args);
-#ifdef R_LIVE_HEAP
-    name = checkNSname(call, CAR(args));
-#else
-    name = checkNSname(call, PROTECT(coerceVector(CAR(args), SYMSXP)));
-    UNPROTECT(1);
-#endif
+    if (R_running_worker()) name = checkNSname(call, CAR(args));
+    else {
+        name = checkNSname(call, PROTECT(coerceVector(CAR(args), SYMSXP)));
+        UNPROTECT(1);
+    }
     val = R_findVarInFrame(R_NamespaceRegistry, name);
 
     switch(PRIMVAL(op)) {
@@ -5210,14 +5181,13 @@ attribute_hidden SEXP R_getNSValue(SEXP call, SEXP ns, SEXP name, int exported)
     else {
 	SEXP pkg = checkNSname(call, ns);
 	ns = R_findVarInFrame(R_NamespaceRegistry, pkg);
-#ifdef R_LIVE_HEAP
-        if (ns == R_UnboundValue)
+#ifdef R_LIVE_RUNTIME
+        if (R_live && ns == R_UnboundValue)
             R_live_fail("cannot load namespace '%s' in a shared-heap worker",
                         CHAR(PRINTNAME(pkg)));
-#else
+#endif
 	if (ns == R_UnboundValue)
 	    ns = callR1(R_namespace_symbols.load, pkg);
-#endif
 	PROTECT(ns);
 	if (! R_IsNamespaceEnv(ns))
 	    errorcall(call, _("bad namespace"));
@@ -5574,10 +5544,8 @@ static void reportInvalidString(SEXP cval, int actionWhenInvalid)
 
 SEXP mkCharLenCE(const char *name, int len, cetype_t enc)
 {
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
     if (R_live) return R_live_intern(name, len, enc);
-#elif defined(R_LIVE_OWNER)
-    if (R_live) return R_live_api.intern(name, len, enc);
 #endif
     return internChar(name, len, enc, true);
 }
@@ -5593,7 +5561,7 @@ static R_INLINE SEXP find_string(SEXP chain, const char *name, int len, int enco
     return R_NilValue;
 }
 
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
 static R_INLINE SEXP *string_bucket(unsigned int i)
 {
     return &((SEXP *) STDVEC_DATAPTR(R_StringHash))[i];
@@ -5684,7 +5652,7 @@ static SEXP internChar(const char *name, int len, cetype_t enc, bool session)
     hashcode = hash & char_hash_mask;
 
     /* Search for a cached value */
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
     chain = R_intern_head(string_bucket(hashcode));
 #else
     chain = VECTOR_ELT(R_StringHash, hashcode);
@@ -5692,7 +5660,7 @@ static SEXP internChar(const char *name, int len, cetype_t enc, bool session)
     cval = find_string(chain, name, len, need_enc);
     if (cval == R_NilValue) {
 	/* no cached value; need to allocate one and add to the cache */
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
         if (!session) {
             if (string_hash_full() || (!is_ascii && checkValid) ||
                 enc == CE_SYMBOL || enc == CE_ANY)
@@ -5719,7 +5687,7 @@ static SEXP internChar(const char *name, int len, cetype_t enc, bool session)
 	}
 	if (is_ascii) SET_ASCII(cval);
 	SET_CACHED(cval);  /* Mark it */
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
         if (!session)
             return publish_string(cval, string_bucket(hashcode), chain, name, len, need_enc);
         if (R_live_jobs) {
@@ -5750,7 +5718,7 @@ static SEXP internChar(const char *name, int len, cetype_t enc, bool session)
 	   Maximum possible power of two is 2^30 for a VECSXP.
 	   FIXME: this has changed with long vectors.
 	*/
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
 	if (string_hash_full())
 #else
 	if (R_HashSizeCheck(R_StringHash) && char_hash_size < 1073741824)

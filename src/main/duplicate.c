@@ -133,9 +133,6 @@ attribute_hidden void reset_duplicate_counter(void)
 
 // In Rinternals.h
 SEXP duplicate(SEXP s){
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.copy_object(s);
-#endif
     SEXP t;
 
 #ifdef R_PROFILING
@@ -155,9 +152,6 @@ SEXP duplicate(SEXP s){
 
 SEXP shallow_duplicate(SEXP s)
 {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.copy_shallow(s);
-#endif
     SEXP t;
 
 #ifdef R_PROFILING
@@ -625,8 +619,11 @@ FILL_ELT_WITH_RECYCLE(Vector, VECTOR_ELT, SET_VECTOR_ELT) /* xfillVectorMatrixWi
 #define WRAP_THRESHOLD 64
 static SEXP duplicate_attr(SEXP x, Rboolean deep)
 {
-#ifndef R_LIVE_HEAP
-    if (isVector(x) && XLENGTH(x) >= WRAP_THRESHOLD) {
+    if (
+#ifdef R_LIVE_RUNTIME
+        !R_live &&
+#endif
+        isVector(x) && XLENGTH(x) >= WRAP_THRESHOLD) {
 	SEXP val = R_tryWrap(x);
 	if (val != x) {
 	    if (deep) {
@@ -638,7 +635,6 @@ static SEXP duplicate_attr(SEXP x, Rboolean deep)
 	    return val;
 	}
     }
-#endif
     return deep ? duplicate(x) : shallow_duplicate(x);
 }
 

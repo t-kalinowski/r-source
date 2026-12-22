@@ -20,6 +20,17 @@ for (job in jobs) {
 stopifnot(thread_info(plain)[["bytecode"]] == 0,
           identical(compiled(131072L, 2.5), wait(jobs[[1L]])))
 
+# A break inside a lazy argument needs a loop context in the bytecode.
+# The worker should run the same compiled body, even on the non-jump path.
+loop <- compile(function(x) {
+    for (i in x) if (i < 0L) identity(break)
+    i
+})
+for (x in list(1:4, 2:-3)) {
+    job <- background(loop, x)
+    stopifnot(identical(wait(job), loop(x)), thread_info(job)[["bytecode"]] > 0)
+}
+
 math <- compile(function(x) list(floor(x), ceiling(x), sin(x), lgamma(x)))
 inputs <- list(2.5, NA_real_, NaN, c(a = 0.25, b = 0.75))
 jobs <- lapply(inputs, function(x) background(math, x))
@@ -47,7 +58,7 @@ for (x in list(TRUE, FALSE, NA, 1L)) {
     stopifnot(identical(wait(job), short(x)), thread_info(job)[["bytecode"]] == 1L)
 }
 
-# The translated instructions and live operands must survive private
+# The shared instructions and live operands must survive private
 # collections. A shared constant vector must stay unchanged.
 grow <- compile(function(x, n = 40L) {
     total <- x

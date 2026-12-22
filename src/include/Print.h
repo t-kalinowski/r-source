@@ -43,11 +43,14 @@
 /* For backward compatibility */
 #define R_print_par_t R_PrintData
 
-#ifdef R_LIVE_HEAP
-attribute_hidden R_PrintData *R_live_print(void);
-# define R_print (*R_live_print())
+#ifdef R_DEFINE_PRINT
+R_print_par_t R_print;
 #else
 extern R_print_par_t R_print;
+#endif
+#ifdef R_LIVE_RUNTIME
+attribute_hidden R_PrintData *R_live_print(void);
+# define R_print (*(R_live ? R_live_print() : &R_print))
 #endif
 
 /* Computation of printing formats */

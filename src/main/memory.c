@@ -225,19 +225,18 @@ const char *sexptype2char(SEXPTYPE type) {
 
 #define GC_TORTURE
 
-static int gc_pending = 0;
+static R_THREAD_LOCAL int gc_pending = 0;
 #ifdef GC_TORTURE
 /* **** if the user specified a wait before starting to force
    **** collections it might make sense to also wait before starting
    **** to inhibit releases */
-#ifdef R_LIVE_HEAP
-# define gc_force_wait (R_live->heap->force_wait)
-# define gc_force_gap (R_live->heap->force_gap)
-# define gc_inhibit_release (R_live->heap->inhibit_release)
-#else
 static int gc_force_wait = 0;
 static int gc_force_gap = 0;
 static Rboolean gc_inhibit_release = FALSE;
+#ifdef R_LIVE_RUNTIME
+# define gc_force_wait R_EXEC_STATE(gc_force_wait, heap->force_wait)
+# define gc_force_gap R_EXEC_STATE(gc_force_gap, heap->force_gap)
+# define gc_inhibit_release R_EXEC_STATE(gc_inhibit_release, heap->inhibit_release)
 #endif
 #define FORCE_GC (gc_pending || (gc_force_wait > 0 ? (--gc_force_wait > 0 ? 0 : (gc_force_wait = gc_force_gap, 1)) : 0))
 #else
@@ -269,10 +268,10 @@ static void R_gc_lite(void);
 static void mem_err_heap(R_size_t size);
 static void mem_err_malloc(R_size_t size);
 
-#ifdef R_LIVE_HEAP
-static SEXPREC UnmarkedNodeTemplate = { .sxpinfo.worker = 1 };
-#else
 static SEXPREC UnmarkedNodeTemplate;
+#ifdef R_LIVE_RUNTIME
+static SEXPREC WorkerNodeTemplate = { .sxpinfo.worker = 1 };
+#define UnmarkedNodeTemplate (*(R_live ? &WorkerNodeTemplate : &UnmarkedNodeTemplate))
 #endif
 #define NODE_IS_MARKED(s) (MARK(s)==1)
 #define MARK_NODE(s) (MARK(s)=1)
@@ -527,10 +526,8 @@ static R_size_t R_SmallVallocSize = 0;
 static R_size_t orig_R_NSize;
 static R_size_t orig_R_VSize;
 
-#ifndef R_LIVE_HEAP
 static R_size_t R_N_maxused=0;
 static R_size_t R_V_maxused=0;
-#endif
 
 /* Node Classes.  Non-vector nodes are of class zero. Small vector
    nodes are in classes 1, ..., NUM_SMALL_NODE_CLASSES, and large
@@ -648,7 +645,7 @@ static RHeapClass R_GenHeap[NUM_NODE_CLASSES];
 
 static R_size_t R_NodesInUse = 0;
 
-#if defined(R_LIVE_HEAP) || defined(R_LIVE_OWNER)
+#ifdef R_LIVE_RUNTIME
 /* An invocation uses R's normal node layout and size classes. A shared
    assignment can transfer individual nodes before the final handoff. */
 struct RLiveHeap {
@@ -662,17 +659,15 @@ struct RLiveHeap {
     SEXP *work, *forwarded;
     size_t used, work_size;
 };
-#ifdef R_LIVE_HEAP
-#define R_GenHeap (R_live->heap->classes)
-#define R_NodesInUse (R_live->heap->nodes)
-#define R_LargeVallocSize (R_live->heap->large)
-#define R_SmallVallocSize (R_live->heap->small)
-#define R_NSize (R_live->heap->nsize)
-#define R_VSize (R_live->heap->vsize)
-#define R_N_maxused (R_live->heap->peak_nodes)
-#define R_V_maxused (R_live->heap->peak_vectors)
-#define R_VStack (R_live->heap->vstack)
-#endif
+#define R_GenHeap R_EXEC_STATE(R_GenHeap, heap->classes)
+#define R_NodesInUse R_EXEC_STATE(R_NodesInUse, heap->nodes)
+#define R_LargeVallocSize R_EXEC_STATE(R_LargeVallocSize, heap->large)
+#define R_SmallVallocSize R_EXEC_STATE(R_SmallVallocSize, heap->small)
+#define R_NSize R_EXEC_STATE(R_NSize, heap->nsize)
+#define R_VSize R_EXEC_STATE(R_VSize, heap->vsize)
+#define R_N_maxused R_EXEC_STATE(R_N_maxused, heap->peak_nodes)
+#define R_V_maxused R_EXEC_STATE(R_V_maxused, heap->peak_vectors)
+#define R_VStack R_EXEC_STATE(R_VStack, heap->vstack)
 
 _Static_assert(sizeof(struct sxpinfo_struct) == 8, "R node header layout");
 
@@ -689,11 +684,8 @@ static R_INLINE unsigned char *live_page_state(void *node)
     return (unsigned char *)(page + R_PAGE_SIZE);
 }
 
-#ifdef R_LIVE_OWNER
 static atomic_int mixed_heaps;
-#endif
 
-#ifdef R_LIVE_HEAP
 /* Reserve one mark entry per possible node before expanding this heap.
    A joint collection cannot allocate or raise an error on the worker. */
 static void live_reserve(RLiveHeap *h, size_t extra)
@@ -712,7 +704,6 @@ static void live_reserve(RLiveHeap *h, size_t extra)
         h->work_size = size;
     }
 }
-#endif
 #endif
 
 #define NEXT_NODE(s) (s)->gengc_next_node
@@ -1079,7 +1070,7 @@ static void GetNewPage(int node_class)
     node_size = NODE_SIZE(node_class);
     page_count = (R_PAGE_SIZE - sizeof(PAGE_HEADER)) / node_size;
 
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
     if (R_live) {
         live_reserve(R_live->heap, page_count);
         RLivePages *reserve = R_live->reserve;
@@ -1155,7 +1146,7 @@ static void ReleasePage(PAGE_HEADER *page, int node_class)
     page_count = (R_PAGE_SIZE - sizeof(PAGE_HEADER)) / node_size;
     data = PAGE_DATA(page);
 
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
     /* The final sweep releases only pages with no published or surviving
        nodes. Unless a previous sweep moved a slot, unlink the entire page
        in one operation and leave its internal links ready for reuse. */
@@ -1197,7 +1188,7 @@ static void ReleasePage(PAGE_HEADER *page, int node_class)
     free(page);
 }
 
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
 attribute_hidden void R_live_release_pages(RLivePages *reserve)
 {
     for (int i = 0; i < NUM_SMALL_NODE_CLASSES; i++) {
@@ -1299,7 +1290,7 @@ static R_INLINE R_size_t getVecSizeInVEC(SEXP s)
     return BYTE2VEC(size);
 }
 
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
 attribute_hidden RLiveHeap *R_live_create_heap(void)
 {
     RLiveHeap *h = calloc(1, sizeof(*h));
@@ -1315,22 +1306,15 @@ attribute_hidden RLiveHeap *R_live_create_heap(void)
     return h;
 }
 
-#endif
 
-#ifdef R_LIVE_OWNER
 static void ForwardThreadRoot(SEXP, SEXP *);
-#endif
-
-#if defined(R_LIVE_HEAP) || defined(R_LIVE_OWNER)
 /* The worker only marks its own nodes. During a joint collection the
    session also forwards every edge leaving this private heap. */
 static void live_mark(SEXP x, RLiveHeap *h)
 {
     if (!x) return;
     if (R_LIVE_FOREIGN(x)) {
-#ifdef R_LIVE_OWNER
         if (h->forwarded) ForwardThreadRoot(x, h->forwarded);
-#endif
         return;
     }
     if (MARK(x)) return;
@@ -1360,7 +1344,7 @@ static void live_mark_roots(RLiveInterpreter *c)
     live_mark(c->warnings, h);
     live_mark(c->source, h);
     live_mark(c->bcbody, h);
-    live_mark(c->translations, h);
+    live_mark(c->vector_views, h);
     live_mark(c->printing->na_string, h);
     live_mark(c->printing->na_string_noquote, h);
     live_mark(h->vstack, h);
@@ -1403,9 +1387,7 @@ static void live_peak(RLiveJob *job)
     size_t pages, bytes = live_size(job->heap, &pages);
     if (job->peak_heap_bytes < bytes) job->peak_heap_bytes = bytes;
 }
-#endif
 
-#ifdef R_LIVE_HEAP
 static void live_sweep(RLiveJob *job, int final)
 {
     RLiveHeap *h = job->heap;
@@ -1485,7 +1467,6 @@ attribute_hidden void R_live_finish_heap(SEXP result)
     job->adopted_bytes += live_size(h, &job->adopted_pages);
 }
 
-#elif defined(R_LIVE_OWNER)
 /* The private pages stay in the job. Undo every temporary mark without
    walking unused pages or touching the worker's allocation lists. */
 static void live_mark_parked(RLiveJob *job, SEXP *list)
@@ -1533,8 +1514,8 @@ static void live_detach_node(RLiveJob *job, SEXP x)
 {
     RLiveHeap *h = job->heap;
     int cls = NODE_CLASS(x);
-    x->sxpinfo.worker = 0;
     MARK_NOT_MUTABLE(x);
+    x->sxpinfo.worker = 0;
     UNSNAP_NODE(x);
     h->classes[cls].AllocCount--;
     h->nodes--;
@@ -1845,12 +1826,12 @@ static void old_to_new(SEXP x, SEXP y)
 #ifdef COMPUTE_REFCNT_VALUES
 static R_INLINE void drop_stored_reference(SEXP old)
 {
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
     /* A native store can remove an edge from a borrowed aggregate.
        A worker may have followed that edge without incrementing the
        child's count. Preserve copy-on-modify through any other alias,
        including in a callback before the native frame returns. */
-    if (R_live_jobs && R_thread_native_parent) {
+    if (!R_live && R_live_jobs && R_thread_native_parent) {
         MARK_NOT_MUTABLE(old);
         return;
     }
@@ -1889,11 +1870,13 @@ static R_INLINE void drop_stored_reference(SEXP old)
     } while (0)
 #endif
 
-#ifdef R_LIVE_HEAP
-/* Each worker has a single generation. Its store barrier must prevent
-   publishing private pointers into objects owned by the session. */
-#define CHECK_OLD_TO_NEW(x,y) do { \
-    if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify a shared object"); \
+#ifdef R_LIVE_RUNTIME
+/* Worker pages have one generation. A borrowed object cannot acquire
+   an edge into them. Session stores use the usual generation barrier. */
+#define CHECK_OLD_TO_NEW(x,y) do {                                   \
+    if (R_live) {                                                    \
+        if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify a shared object"); \
+    } else if (NODE_IS_OLDER(CHK(x), CHK(y))) old_to_new(x,y);        \
 } while (0)
 #else
 #define CHECK_OLD_TO_NEW(x,y) do { \
@@ -2302,7 +2285,7 @@ static void ForwardThreadRoot(SEXP root, SEXP *list)
 
 static int RunGenCollect(R_size_t size_needed)
 {
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
     bool outer = R_begin_table_update();
     int paused = 0;
 #endif
@@ -2329,7 +2312,7 @@ static int RunGenCollect(R_size_t size_needed)
 
  again:
     gens_collected = num_old_gens_to_collect;
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
     /* A young collection can escalate within this same invocation. */
     if (R_live_jobs && !paused) paused = R_live_prepare_gc(gens_collected);
 #endif
@@ -2397,7 +2380,7 @@ static int RunGenCollect(R_size_t size_needed)
     FORWARD_NODE(R_InBCInterpreter);
 
     FORWARD_NODE(R_GlobalEnv);	           /* Global environment */
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
     /* Cache entries can refer to young cells. Scan them as roots so
        installing a location never needs an R write barrier. */
     for (i = 0; i < R_GLOBAL_CACHE_SIZE; i++)
@@ -2459,7 +2442,7 @@ static int RunGenCollect(R_size_t size_needed)
     }
 
     FORWARD_NODE(R_PreciousList);
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
     if (R_live_jobs) R_live_visit_roots(&forwarded_nodes);
 #endif
 
@@ -2643,7 +2626,7 @@ static int RunGenCollect(R_size_t size_needed)
 	DEBUG_CHECK_NODE_COUNTS("after heap adjustment");
     }
 #ifdef SORT_NODES
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
     /* Sorting rebuilds the free list from whole pages. Mixed pages
        join that list only when the worker relinquishes its last slot. */
     if (!mixed_heaps)
@@ -2652,7 +2635,7 @@ static int RunGenCollect(R_size_t size_needed)
 	SortNodes();
 #endif
 
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
     if (paused) R_live_resume();
     R_end_table_update(outer);
 #endif
@@ -2769,25 +2752,30 @@ attribute_hidden SEXP do_gc(SEXP call, SEXP op, SEXP args, SEXP rho)
     SEXP value;
     checkArity(op, args);
     int reset_max = asLogical(CADR(args));
-#ifdef R_LIVE_HEAP
-    /* Private heaps have one generation and no session finalizers. */
-    if (asLogical(CAR(args)) == TRUE)
-        R_live_fail("verbose gc is not supported in a shared-heap worker");
-    R_gc_internal(0);
-    R_size_t used = R_NodesInUse;
-#else
-    R_size_t onsize = R_NSize /* can change during collection */;
-    int ogc = gc_reporting;
-    gc_reporting = asLogical(CAR(args));
-    int full = asLogical(CADDR(args));
-    if (full)
-	R_gc();
+    R_size_t used;
+#ifdef R_LIVE_RUNTIME
+    if (R_live) {
+        /* Private heaps have one generation and no session finalizers. */
+        if (asLogical(CAR(args)) == TRUE)
+            R_live_fail("verbose gc is not supported in a shared-heap worker");
+        R_gc_internal(0);
+        used = R_NodesInUse;
+    }
     else
-	R_gc_lite();
-
-    gc_reporting = ogc;
-    R_size_t used = onsize - R_Collected;
 #endif
+    {
+        R_size_t onsize = R_NSize /* can change during collection */;
+        int ogc = gc_reporting;
+        gc_reporting = asLogical(CAR(args));
+        int full = asLogical(CADDR(args));
+        if (full)
+            R_gc();
+        else
+            R_gc_lite();
+
+        gc_reporting = ogc;
+        used = onsize - R_Collected;
+    }
     /*- now return the [used , gc trigger size] for cells and heap */
     PROTECT(value = allocVector(REALSXP, 14));
     REAL(value)[0] = used;
@@ -2962,7 +2950,7 @@ attribute_hidden void InitMemory(void)
    allocates off the heap as RAWSXP/REALSXP and maintains the stack of
    allocations through the ATTRIB pointer.  The stack pointer R_VStack
    is traced by the collector. */
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
 /* A caller traversing ATTRIB(x) normally keeps the list alive by
    protecting x. For mutable references we made private cells instead.
    Keep those cells on the worker's R_alloc stack for the same call. */
@@ -2980,25 +2968,16 @@ attribute_hidden SEXP R_live_attribute_cells(SEXP x)
 
 void *vmaxget(void)
 {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.scratch_top();
-#endif
     return (void *) R_VStack;
 }
 
 void vmaxset(const void *ovmax)
 {
-#ifdef R_LIVE_OWNER
-    if (R_live) { R_live_api.scratch_reset(ovmax); return; }
-#endif
     R_VStack = (SEXP) ovmax;
 }
 
 char *R_alloc(size_t nelem, int eltsize)
 {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.scratch(nelem, eltsize);
-#endif
     R_size_t size = nelem * eltsize;
     /* doubles are a precaution against integer overflow on 32-bit */
     double dsize = (double) nelem * eltsize;
@@ -3161,9 +3140,6 @@ static SEXP allocSExpNonCons(SEXPTYPE t)
    unless a GC will actually occur. */
 SEXP cons(SEXP car, SEXP cdr)
 {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.pair(car, cdr);
-#endif
     SEXP s;
     if (FORCE_GC || NO_FREE_NODES()) {
 	PROTECT(car);
@@ -3550,7 +3526,7 @@ SEXP allocVector3(SEXPTYPE type, R_xlen_t length, R_allocator_t *allocator)
 	      type2char(type), (long long)length);
     }
 
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
     if (R_live && allocator) R_live_fail("custom allocation in a shared-heap worker");
 #endif
     if (allocator) {
@@ -3602,7 +3578,7 @@ SEXP allocVector3(SEXPTYPE type, R_xlen_t length, R_allocator_t *allocator)
 	    Rboolean success = FALSE;
 	    R_size_t hdrsize = sizeof(SEXPREC_ALIGN);
 	    void *mem = NULL; /* initialize to suppress warning */
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
             if (R_live) live_reserve(R_live->heap, 1);
 #endif
 	    if (size < (R_SIZE_T_MAX / sizeof(VECREC)) - hdrsize) { /*** not sure this test is quite right -- why subtract the header? LT */
@@ -3716,11 +3692,11 @@ attribute_hidden SEXP allocCharsxp(R_len_t len)
     return allocVector(intCHARSXP, len);
 }
 
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
 attribute_hidden SEXP R_live_new_string(R_len_t len)
 {
     RLiveJob *job = R_live->job;
-    SEXP s = R_live_api.allocate(intCHARSXP, len);
+    SEXP s = allocVector(intCHARSXP, len);
     live_stage_node(job, s);
     return s;
 }
@@ -3819,28 +3795,24 @@ SEXP allocFormalsList6(SEXP sym1, SEXP sym2, SEXP sym3, SEXP sym4,
 
 void R_gc(void)
 {
-#ifndef R_LIVE_HEAP
-    num_old_gens_to_collect = NUM_OLD_GENERATIONS;
-#endif
+    if (!R_running_worker()) num_old_gens_to_collect = NUM_OLD_GENERATIONS;
     R_gc_internal(0);
-#if !defined(IMMEDIATE_FINALIZERS) && !defined(R_LIVE_HEAP)
-    R_RunPendingFinalizers();
+#ifndef IMMEDIATE_FINALIZERS
+    if (!R_running_worker()) R_RunPendingFinalizers();
 #endif
 }
 
 void R_gc_lite(void)
 {
     R_gc_internal(0);
-#if !defined(IMMEDIATE_FINALIZERS) && !defined(R_LIVE_HEAP)
-    R_RunPendingFinalizers();
+#ifndef IMMEDIATE_FINALIZERS
+    if (!R_running_worker()) R_RunPendingFinalizers();
 #endif
 }
 
 static void R_gc_no_finalizers(R_size_t size_needed)
 {
-#ifndef R_LIVE_HEAP
-    num_old_gens_to_collect = NUM_OLD_GENERATIONS;
-#endif
+    if (!R_running_worker()) num_old_gens_to_collect = NUM_OLD_GENERATIONS;
     R_gc_internal(size_needed);
 }
 
@@ -3925,7 +3897,7 @@ attribute_hidden void R_check_thread(const char *s) {}
 static void R_gc_internal(R_size_t size_needed)
 {
     R_CHECK_THREAD;
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
     if (R_live) {
         R_N_maxused = R_MAX(R_N_maxused, R_NodesInUse);
         R_V_maxused = R_MAX(R_V_maxused, R_VSize - VHEAP_FREE());
@@ -4298,8 +4270,8 @@ void *R_chk_calloc(size_t nelem, size_t elsize)
     if(!p)
 	error(_("'R_Calloc' could not allocate memory (%llu of %llu bytes)"),
 	      (unsigned long long)nelem, (unsigned long long)elsize);
-#ifdef R_LIVE_HEAP
-    R_live_track(p, free);
+#ifdef R_LIVE_RUNTIME
+    if (R_live) R_live_track(p, free);
 #endif
     return(p);
 }
@@ -4308,13 +4280,15 @@ void *R_chk_realloc(void *ptr, size_t size)
 {
     void *p;
     /* Protect against broken realloc */
-#ifdef R_LIVE_HEAP
-    R_live_untrack(ptr);
+#ifdef R_LIVE_RUNTIME
+    if (R_live) R_live_untrack(ptr);
 #endif
     if(ptr) p = realloc(ptr, size); else p = malloc(size);
-#ifdef R_LIVE_HEAP
-    if (p) R_live_track(p, free);
-    else if (size) free(ptr);
+#ifdef R_LIVE_RUNTIME
+    if (R_live) {
+        if (p) R_live_track(p, free);
+        else if (size) free(ptr);
+    }
 #endif
     if(!p)
 	error(_("'R_Realloc' could not re-allocate memory (%llu bytes)"),
@@ -4324,8 +4298,8 @@ void *R_chk_realloc(void *ptr, size_t size)
 
 void R_chk_free(void *ptr)
 {
-#ifdef R_LIVE_HEAP
-    R_live_untrack(ptr);
+#ifdef R_LIVE_RUNTIME
+    if (R_live) R_live_untrack(ptr);
 #endif
     /* S-PLUS warns here, but there seems no reason to do so */
     /* if(!ptr) warning("attempt to free NULL pointer by Free"); */
@@ -4389,8 +4363,8 @@ static int precious_inited = FALSE;
 
 void R_PreserveObject(SEXP object)
 {
-#ifdef R_LIVE_HEAP
-    R_live_fail("cannot preserve an object beyond the current invocation");
+#ifdef R_LIVE_RUNTIME
+    if (R_live) R_live_fail("cannot preserve an object beyond the current invocation");
 #endif
     R_CHECK_THREAD;
     if (! precious_inited) {
@@ -4671,24 +4645,15 @@ attribute_hidden int (RTRACE)(SEXP x) { return RTRACE(CHK(x)); }
 //attribute_hidden
 int (LEVELS)(SEXP x) { return LEVELS(CHK(x)); }
 int (REFCNT)(SEXP x) {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.references(x);
-#endif
     return REFCNT(CHK(x));
 }
 attribute_hidden int (TRACKREFS)(SEXP x) { return TRACKREFS(CHK(x)); }
 int (ALTREP)(SEXP x) { return ALTREP(CHK(x)); }
 void (MARK_NOT_MUTABLE)(SEXP x) { MARK_NOT_MUTABLE(CHK(x)); }
 int (MAYBE_SHARED)(SEXP x) {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.references(x) > 1;
-#endif
     return MAYBE_SHARED(CHK(x));
 }
 int (NO_REFERENCES)(SEXP x) {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.references(x) == 0;
-#endif
     return NO_REFERENCES(CHK(x));
 }
 
@@ -4719,17 +4684,15 @@ attribute_hidden
 void (MARK_ASSIGNMENT_CALL)(SEXP x) { MARK_ASSIGNMENT_CALL(CHK(x)); }
 
 void (SET_ATTRIB)(SEXP x, SEXP v) {
-#ifdef R_LIVE_OWNER
-    if (R_live) { R_live_api.set_attributes(x, v); return; }
-#elif defined(R_LIVE_HEAP)
-    if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify shared attributes");
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(x)) R_live_fail("cannot modify shared attributes");
 #endif
     if(TYPEOF(v) != LISTSXP && TYPEOF(v) != NILSXP)
 	error("value of 'SET_ATTRIB' must be a pairlist or NULL, not a '%s'",
 	      R_typeToChar(v));
     FIX_REFCNT(x, ATTRIB(x), v);
     CHECK_OLD_TO_NEW(x, v);
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
     if (live_reference(x)) {
         R_TABLE_UPDATE(ATTRIB(x) = v);
         return;
@@ -4738,10 +4701,8 @@ void (SET_ATTRIB)(SEXP x, SEXP v) {
     ATTRIB(x) = v;
 }
 void (SET_OBJECT)(SEXP x, int v) {
-#ifdef R_LIVE_OWNER
-    if (R_live) { R_live_api.set_object_bit(x, v); return; }
-#elif defined(R_LIVE_HEAP)
-    if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify a shared object");
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(x)) R_live_fail("cannot modify a shared object");
 #endif
     SET_OBJECT(CHK(x), v);
 }
@@ -4762,11 +4723,9 @@ void DUPLICATE_ATTRIB(SEXP to, SEXP from) {
     IS_S4_OBJECT(from) ?  SET_S4_OBJECT(to) : UNSET_S4_OBJECT(to);
 }
 void SHALLOW_DUPLICATE_ATTRIB(SEXP to, SEXP from) {
-#ifdef R_LIVE_OWNER
-    if (R_live) { R_live_api.copy_attributes(to, from); return; }
-#elif defined(R_LIVE_HEAP)
-    if (R_LIVE_FOREIGN(to)) R_live_fail("cannot modify a shared object");
-    if (live_reference(from) && R_LIVE_FOREIGN(from))
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(to)) R_live_fail("cannot modify a shared object");
+    if (live_reference(from) && R_borrowed(from))
         R_live_fail("cannot copy attributes from a shared reference object");
 #endif
     SET_ATTRIB(CHK(to), shallow_duplicate(CHK(ATTRIB(CHK(from)))));
@@ -4885,15 +4844,9 @@ static R_INLINE SEXP CHK2(SEXP x)
 
 /* Vector Accessors */
 int (LENGTH)(SEXP x) {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.vector_length(x);
-#endif
     return x == R_NilValue ? 0 : LENGTH(CHK2(x));
 }
 R_xlen_t (XLENGTH)(SEXP x) {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.size(x);
-#endif
     return XLENGTH(CHK2(x));
 }
 attribute_hidden
@@ -4932,9 +4885,6 @@ const char *(R_CHAR)(SEXP x) {
 }
 
 SEXP (STRING_ELT)(SEXP x, R_xlen_t i) {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.read_string(x, i);
-#endif
     if(TYPEOF(x) != STRSXP)
 	error("%s() can only be applied to a '%s', not a '%s'",
 	      "STRING_ELT", "character vector", R_typeToChar(x));
@@ -4950,10 +4900,8 @@ SEXP (STRING_ELT)(SEXP x, R_xlen_t i) {
 }
 
 SEXP (VECTOR_ELT)(SEXP x, R_xlen_t i) {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.element(x, i);
-#elif defined(R_LIVE_HEAP)
-    if (TYPEOF(x) == WEAKREFSXP && R_LIVE_FOREIGN(x))
+#ifdef R_LIVE_RUNTIME
+    if (TYPEOF(x) == WEAKREFSXP && R_borrowed(x))
         R_live_fail("cannot inspect a shared weak reference");
 #endif
     /* We need to allow vector-like types here */
@@ -5011,19 +4959,14 @@ void *DATAPTR_RW(SEXP x) { return DATAPTR(x); }
    access through the caller's interpreter, including ALTREP storage. */
 static R_INLINE void *writable_data(SEXP x)
 {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.write_data(x);
-#elif defined(R_LIVE_HEAP)
-    if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify a shared object");
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(x)) R_live_fail("cannot modify a shared object");
 #endif
     return DATAPTR(x);
 }
 
 static R_INLINE const void *readonly_data(SEXP x)
 {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.read_data(x);
-#endif
     return DATAPTR_RO(x);
 }
 
@@ -5033,7 +4976,7 @@ static R_INLINE const void *readonly_data(SEXP x)
    including when obtaining a pointer materializes an ALTREP vector. */
 static R_INLINE void *atomic_data(SEXP x)
 {
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
     if (R_live && R_LIVE_FOREIGN(x)) return (void *) readonly_data(x);
 #endif
     return writable_data(x);
@@ -5145,10 +5088,8 @@ const SEXP *(VECTOR_PTR_RO)(SEXP x) {
 }
 
 void (SET_STRING_ELT)(SEXP x, R_xlen_t i, SEXP v) {
-#ifdef R_LIVE_OWNER
-    if (R_live) { R_live_api.write_string(x, i, v); return; }
-#elif defined(R_LIVE_HEAP)
-    if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify a shared object");
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(x)) R_live_fail("cannot modify a shared object");
 #endif
     if(TYPEOF(CHK(x)) != STRSXP)
 	error("%s() can only be applied to a '%s', not a '%s'",
@@ -5170,10 +5111,8 @@ void (SET_STRING_ELT)(SEXP x, R_xlen_t i, SEXP v) {
 }
 
 SEXP (SET_VECTOR_ELT)(SEXP x, R_xlen_t i, SEXP v) {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.set_element(x, i, v);
-#elif defined(R_LIVE_HEAP)
-    if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify a shared object");
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(x)) R_live_fail("cannot modify a shared object");
 #endif
     /*  we need to allow vector-like types here */
     if(TYPEOF(x) != VECSXP &&
@@ -5368,10 +5307,8 @@ attribute_hidden int (MISSING)(SEXP x) { return MISSING(CHKCONS(x)); }
 
 void (SET_TAG)(SEXP x, SEXP v)
 {
-#ifdef R_LIVE_OWNER
-    if (R_live) { R_live_api.set_tag(x, v); return; }
-#elif defined(R_LIVE_HEAP)
-    if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify a shared pairlist");
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(x)) R_live_fail("cannot modify a shared pairlist");
 #endif
     if (CHKCONS(x) == NULL || x == R_NilValue)
 	error(_("bad value"));
@@ -5382,10 +5319,8 @@ void (SET_TAG)(SEXP x, SEXP v)
 
 SEXP (SETCAR)(SEXP x, SEXP y)
 {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.set_car(x, y);
-#elif defined(R_LIVE_HEAP)
-    if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify a shared pairlist");
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(x)) R_live_fail("cannot modify a shared pairlist");
 #endif
     if (CHKCONS(x) == NULL || x == R_NilValue)
 	error(_("bad value"));
@@ -5400,10 +5335,8 @@ SEXP (SETCAR)(SEXP x, SEXP y)
 
 SEXP (SETCDR)(SEXP x, SEXP y)
 {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.set_cdr(x, y);
-#elif defined(R_LIVE_HEAP)
-    if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify a shared pairlist");
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(x)) R_live_fail("cannot modify a shared pairlist");
 #endif
     if (CHKCONS(x) == NULL || x == R_NilValue)
 	error(_("bad value"));
@@ -5421,10 +5354,8 @@ SEXP (SETCDR)(SEXP x, SEXP y)
 /* Check the actual destination. A private call may share its tail. */
 static R_INLINE SEXP set_argument(SEXP cell, SEXP y)
 {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.set_car(cell, y);
-#elif defined(R_LIVE_HEAP)
-    if (R_LIVE_FOREIGN(cell)) R_live_fail("cannot modify a shared pairlist");
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(cell)) R_live_fail("cannot modify a shared pairlist");
 #endif
     CLEAR_BNDCELL_TAG(cell);
     FIX_REFCNT(cell, CAR(cell), y);
@@ -5565,8 +5496,8 @@ SEXP (HASHTAB)(SEXP x) { CHKENVSXP(x); return CHK(HASHTAB(CHK(x))); }
 int (ENVFLAGS)(SEXP x) { CHKENVSXP(x); return ENVFLAGS(CHK(x)); }
 SEXP R_ParentEnv(SEXP x)
 {
-#ifdef R_LIVE_HEAP
-    if (TYPEOF(x) == ENVSXP && R_LIVE_FOREIGN(x))
+#ifdef R_LIVE_RUNTIME
+    if (TYPEOF(x) == ENVSXP && R_borrowed(x))
         return R_live_lookup(x, R_NilValue, LIVE_PARENT);
 #endif
     return (ENCLOS)(x);

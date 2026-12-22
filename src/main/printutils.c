@@ -123,38 +123,6 @@ R_size_t R_Decode2Long(char *p, int *ierr)
 /* There is no documented (or enforced) limit on 'w' here,
    so use snprintf */
 #define NB 1000
-#ifdef R_LIVE_HEAP
-/* Encoders return pointers valid until the next call to that encoder.
-   Use one workspace per invocation, allocated only on first use. */
-struct RLiveEncoder {
-    char logical[NB], integer[NB], raw[10], real[NB], real2[NB],
-         real_dec[2*NB], drop[NB], drop_dec[2*NB], cplx[NB+3];
-    char environment[1000];
-    R_StringBuffer string;
-};
-static struct RLiveEncoder *encoder(void)
-{
-    RLiveInterpreter *ctx = R_live;
-    if (!ctx->encoder) {
-        ctx->encoder = malloc(sizeof(struct RLiveEncoder));
-        if (!ctx->encoder) R_live_fail("cannot allocate worker formatting buffers");
-        ctx->encoder->string = (R_StringBuffer){NULL, 0, BUFSIZE};
-    }
-    return ctx->encoder;
-}
-attribute_hidden void R_live_free_encoder(void)
-{
-    struct RLiveEncoder *e = R_live->encoder;
-    if (e) {
-        R_FreeStringBuffer(&e->string);
-        free(e);
-    }
-}
-# define ENCODE_BUFFER(name, member, len) char *name = encoder()->member
-#else
-# define ENCODE_BUFFER(name, member, len) static char name[len]
-#endif
-
 const char *EncodeLogical(int x, int w)
 {
     /* fast path when 'w' fits exactly */
@@ -165,7 +133,7 @@ const char *EncodeLogical(int x, int w)
     } else
 	if(w == 5) return "FALSE";
     /* general case */
-    ENCODE_BUFFER(buff, logical, NB);
+    static R_THREAD_LOCAL char buff[NB];
     if(x == NA_LOGICAL) snprintf(buff, NB, "%*s", min(w, (NB-1)), CHAR(R_print.na_string));
     else if(x) snprintf(buff, NB, "%*s", min(w, (NB-1)), "TRUE");
     else snprintf(buff, NB, "%*s", min(w, (NB-1)), "FALSE");
@@ -175,7 +143,7 @@ const char *EncodeLogical(int x, int w)
 
 const char *EncodeInteger(int x, int w)
 {
-    ENCODE_BUFFER(buff, integer, NB);
+    static R_THREAD_LOCAL char buff[NB];
     if(x == NA_INTEGER) snprintf(buff, NB, "%*s", min(w, (NB-1)), CHAR(R_print.na_string));
     else snprintf(buff, NB, "%*d", min(w, (NB-1)), x);
     buff[NB-1] = '\0';
@@ -185,7 +153,7 @@ const char *EncodeInteger(int x, int w)
 attribute_hidden
 const char *EncodeRaw(Rbyte x, const char * prefix)
 {
-    ENCODE_BUFFER(buff, raw, 10);
+    static R_THREAD_LOCAL char buff[10];
     snprintf(buff, 10, "%s%02x", prefix, x);
     return buff;
 }
@@ -194,7 +162,7 @@ attribute_hidden
 const char *EncodeEnvironment(SEXP x)
 {
     const void *vmax = vmaxget();
-    ENCODE_BUFFER(ch, environment, 1000);
+    static R_THREAD_LOCAL char ch[1000];
     if (x == R_GlobalEnv)
 	snprintf(ch, 1000,  "<environment: R_GlobalEnv>");
     else if (x == R_BaseEnv)
@@ -234,8 +202,8 @@ const char *EncodeReal(double x, int w, int d, int e, char cdec)
 
 const char *EncodeReal0(double x, int w, int d, int e, const char *dec)
 {
-    ENCODE_BUFFER(buff, real, NB);
-    ENCODE_BUFFER(buff2, real_dec, 2*NB);
+    static R_THREAD_LOCAL char buff[NB];
+    static R_THREAD_LOCAL char buff2[2*NB];
     char fmt[20], *out = buff;
 
     /* IEEE allows signed zeros (yuck!) */
@@ -283,8 +251,8 @@ const char *EncodeReal0(double x, int w, int d, int e, const char *dec)
 static const char
 *EncodeRealDrop0(double x, int w, int d, int e, const char *dec)
 {
-    ENCODE_BUFFER(buff, drop, NB);
-    ENCODE_BUFFER(buff2, drop_dec, 2*NB);
+    static R_THREAD_LOCAL char buff[NB];
+    static R_THREAD_LOCAL char buff2[2*NB];
     char fmt[20], *out = buff;
 
     /* IEEE allows signed zeros (yuck!) */
@@ -350,7 +318,7 @@ attribute_hidden SEXP StringFromReal(double x, int *warn)
     else return mkChar(EncodeRealDrop0(x, w, d, e, OutDec));
 }
 
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
 /* Convert a borrowed (numeric data . print settings) pair without
    populating the session's expansion cache. */
 attribute_hidden SEXP R_live_string_elt(SEXP state, R_xlen_t i)
@@ -382,7 +350,7 @@ attribute_hidden SEXP R_live_string_elt(SEXP state, R_xlen_t i)
 attribute_hidden
 const char *EncodeReal2(double x, int w, int d, int e)
 {
-    ENCODE_BUFFER(buff, real2, NB);
+    static R_THREAD_LOCAL char buff[NB];
     char fmt[20];
 
     /* IEEE allows signed zeros (yuck!) */
@@ -416,7 +384,7 @@ const char
 *EncodeComplex(Rcomplex x, int wr, int dr, int er, int wi, int di, int ei,
 	       const char *dec)
 {
-    ENCODE_BUFFER(buff, cplx, NB3);
+    static R_THREAD_LOCAL char buff[NB3];
 
     /* IEEE allows signed zeros; strip these here */
     if (x.r == 0.0) x.r = 0.0;
@@ -638,11 +606,10 @@ const char *EncodeString(SEXP s, int w, int quote, Rprt_adj justify)
        passed on by EncodeElement -- so no way could be end user be
        responsible for freeing it.  However, this is not thread-safe. */
 
-#ifdef R_LIVE_HEAP
-    R_StringBuffer *buffer = &encoder()->string;
-#else
     static R_StringBuffer gBuffer = {NULL, 0, BUFSIZE};
     R_StringBuffer *buffer = &gBuffer;
+#ifdef R_LIVE_RUNTIME
+    if (R_live) buffer = &R_live->buffers->string;
 #endif
 
     if (s == NA_STRING) {
@@ -1043,8 +1010,8 @@ int Rcons_vprintf(const char *format, va_list arg)
 
 void Rvprintf(const char *format, va_list arg)
 {
-#if defined(R_LIVE_HEAP) || defined(R_LIVE_OWNER)
-    if (R_live) R_live_api.fail("a worker cannot write to the session console");
+#ifdef R_LIVE_RUNTIME
+    if (R_live) R_live_fail("a worker cannot write to the session console");
 #endif
     int i=0, con_num=R_OutputCon;
     Rconnection con;
@@ -1081,8 +1048,8 @@ void Rvprintf(const char *format, va_list arg)
 attribute_hidden
 int REvprintf_internal(const char *format, va_list arg)
 {
-#if defined(R_LIVE_HEAP) || defined(R_LIVE_OWNER)
-    if (R_live) R_live_api.fail("a worker cannot write to the session console");
+#ifdef R_LIVE_RUNTIME
+    if (R_live) R_live_fail("a worker cannot write to the session console");
 #endif
     static char *malloc_buf = NULL;
     int res;

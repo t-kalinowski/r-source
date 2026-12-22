@@ -62,7 +62,7 @@ inError = 1: In internal error handling, e.g. `verrorcall_dflt`, others.
 inError = 2: Writing traceback
 inError = 3: In user error handler (i.e. options(error=handler))
 */
-static int inError = 0;
+static R_THREAD_LOCAL int inError = 0;
 static int inWarning = 0;
 static int inPrintWarnings = 0;
 static R_THREAD_LOCAL int immediateWarning = 0;
@@ -113,10 +113,6 @@ NORET void R_SignalCStackOverflow(intptr_t usage)
 
 void attribute_no_sanitizer_instrumentation (R_CheckStack)(void)
 {
-#ifdef R_LIVE_OWNER
-    /* Mathlib and package code share the exported stack checks. */
-    if (R_live) { R_live_api.check_stack(0); return; }
-#endif
     int dummy;
     intptr_t usage = R_CStackDir * (R_CStackStart - (uintptr_t)&dummy);
 
@@ -127,9 +123,6 @@ void attribute_no_sanitizer_instrumentation (R_CheckStack)(void)
 
 void attribute_no_sanitizer_instrumentation R_CheckStack2(size_t extra)
 {
-#ifdef R_LIVE_OWNER
-    if (R_live) { R_live_api.check_stack(extra); return; }
-#endif
     int dummy;
     intptr_t usage = R_CStackDir * (R_CStackStart - (uintptr_t)&dummy);
 
@@ -147,11 +140,8 @@ void attribute_no_sanitizer_instrumentation R_CheckStack2(size_t extra)
 
 void R_CheckUserInterrupt(void)
 {
-#ifdef R_LIVE_OWNER
-    if (R_live) { R_live_api.interrupt(); return; }
-#endif
     R_CheckStack();
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
     if (R_live) {
         R_live_checkpoint();
         return;
@@ -162,7 +152,7 @@ void R_CheckUserInterrupt(void)
        asynchronous events if interrupts are suspended. */
     if (R_interrupts_suspended) return;
 
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
     R_live_service();
 #endif
 
@@ -414,7 +404,7 @@ static SEXP getCurrentCall(void)
 static SEXP R_vmakeWarningCondition(SEXP, const char *, const char *,
                                    int, const char *, va_list, bool);
 
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
 attribute_hidden void R_live_warning(SEXP call, const char *format, va_list ap)
 {
     /* Only Rf_warning strips one trailing newline. */
@@ -431,9 +421,9 @@ void warning(const char *format, ...)
 
     va_list(ap);
     va_start(ap, format);
-#if defined(R_LIVE_HEAP) || defined(R_LIVE_OWNER)
+#ifdef R_LIVE_RUNTIME
     if (R_live) {
-        R_live_api.raise_warning(NULL, format, ap);
+        R_live_warning(NULL, format, ap);
         va_end(ap);
         return;
     }
@@ -609,11 +599,11 @@ void warningcall_immediate(SEXP call, const char *format, ...)
     va_list(ap);
 
     va_start(ap, format);
-#if defined(R_LIVE_HEAP) || defined(R_LIVE_OWNER)
+#ifdef R_LIVE_RUNTIME
     /* The immediate flag controls session output. Worker warnings are
        handled locally or delivered with the result. */
     if (R_live) {
-        R_live_api.raise_warning(call, format, ap);
+        R_live_warning(call, format, ap);
         va_end(ap);
         return;
     }
@@ -777,7 +767,7 @@ static SEXP GetSrcLoc(SEXP srcref)
     return result;
 }
 
-static char errbuf[BUFSIZE + 1]; /* add 1 to leave room for a null byte */
+static R_THREAD_LOCAL char errbuf[BUFSIZE + 1]; /* add 1 to leave room for a null byte */
 
 #define ERRBUFCAT(txt) Rstrncat(errbuf, txt, BUFSIZE - strlen(errbuf))
 
@@ -957,7 +947,7 @@ NORET static void errorcall_dflt(SEXP call, const char *format,...)
     va_end(ap);
 }
 
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
 /* Supply the condition itself to exiting handlers. A worker cannot
    defer its construction to the session's last-error buffer. */
 attribute_hidden void R_live_error(SEXP call, const char *format, va_list ap)
@@ -973,10 +963,10 @@ attribute_hidden void R_live_error(SEXP call, const char *format, va_list ap)
 NORET void errorcall(SEXP call, const char *format,...)
 {
     va_list(ap);
-#if defined(R_LIVE_HEAP) || defined(R_LIVE_OWNER)
+#ifdef R_LIVE_RUNTIME
     if (R_live) {
         va_start(ap, format);
-        R_live_api.raise_error(call, format, ap);
+        R_live_error(call, format, ap);
     }
 #endif
 
@@ -1024,8 +1014,8 @@ void error(const char *format, ...)
 
     va_list(ap);
     va_start(ap, format);
-#if defined(R_LIVE_HEAP) || defined(R_LIVE_OWNER)
-    if (R_live) R_live_api.raise_error(R_CurrentExpression, format, ap);
+#ifdef R_LIVE_RUNTIME
+    if (R_live) R_live_error(R_CurrentExpression, format, ap);
 #endif
     Rvsnprintf_mbcs(buf, min(BUFSIZE, R_WarnLength), format, ap);
     va_end(ap);
@@ -1273,10 +1263,10 @@ attribute_hidden SEXP do_gettext(SEXP call, SEXP op, SEXP args, SEXP rho)
 
     if(!isString(string)) error(_("invalid '%s' value"), "string");
 
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
     /* Do not walk the session's mutable namespace chain to infer a
        translation domain. A direct call reports its original message. */
-    if (isNull(CAR(args))) return string;
+    if (R_live && isNull(CAR(args))) return string;
 #endif
     const char * domain = determine_domain_gettext(CAR(args), /*up*/TRUE);
 
@@ -1780,13 +1770,13 @@ attribute_hidden SEXP R_UnwindHandlerStack(SEXP target)
 
 #define RESULT_SIZE 4
 
-#ifndef R_LIVE_HEAP
 static SEXP R_HandlerResultToken = NULL;
-#endif
 
 attribute_hidden void R_FixupExitingHandlerResult(SEXP result)
 {
-#ifndef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
+    if (R_live) return;
+#endif
     /* The internal error handling mechanism stores the error message
        in 'errbuf'.  If an on.exit() action is processed while jumping
        to an exiting handler for such an error, then endcontext()
@@ -1804,7 +1794,6 @@ attribute_hidden void R_FixupExitingHandlerResult(SEXP result)
 	VECTOR_ELT(result, RESULT_SIZE - 1) == R_HandlerResultToken) {
 	SET_VECTOR_ELT(result, 0, mkString(errbuf));
     }
-#endif
 }
 
 attribute_hidden SEXP do_addCondHands(SEXP call, SEXP op, SEXP args, SEXP rho)
@@ -1813,12 +1802,14 @@ attribute_hidden SEXP do_addCondHands(SEXP call, SEXP op, SEXP args, SEXP rho)
     int calling, i, n;
     PROTECT_INDEX osi;
 
-#ifndef R_LIVE_HEAP
-    if (R_HandlerResultToken == NULL) {
+    if (
+#ifdef R_LIVE_RUNTIME
+        !R_live &&
+#endif
+        R_HandlerResultToken == NULL) {
 	R_HandlerResultToken = allocVector(VECSXP, 1);
 	R_PreserveObject(R_HandlerResultToken);
     }
-#endif
 
     checkArity(op, args);
 
@@ -1839,9 +1830,10 @@ attribute_hidden SEXP do_addCondHands(SEXP call, SEXP op, SEXP args, SEXP rho)
     oldstack = R_HandlerStack;
 
     PROTECT(result = allocVector(VECSXP, RESULT_SIZE));
-#ifndef R_LIVE_HEAP
-    SET_VECTOR_ELT(result, RESULT_SIZE - 1, R_HandlerResultToken);
+#ifdef R_LIVE_RUNTIME
+    if (!R_live)
 #endif
+    SET_VECTOR_ELT(result, RESULT_SIZE - 1, R_HandlerResultToken);
     PROTECT_WITH_INDEX(newstack = oldstack, &osi);
 
     for (i = n - 1; i >= 0; i--) {
@@ -1880,9 +1872,9 @@ static SEXP findSimpleErrorHandler(void)
 
 static void vsignalWarning(SEXP call, const char *format, va_list ap)
 {
-#if defined(R_LIVE_HEAP) || defined(R_LIVE_OWNER)
+#ifdef R_LIVE_RUNTIME
     if (R_live) {
-        R_live_api.raise_warning(call, format, ap);
+        R_live_warning(call, format, ap);
         return;
     }
 #endif
@@ -2116,7 +2108,7 @@ R_InsertRestartHandlers(RCNTXT *cptr, const char *cname)
     addInternalRestart(cptr, cname);
 }
 
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
 static void live_default_warning(SEXP cond, SEXP msg, SEXP call)
 {
     RLiveInterpreter *ctx = R_live;
@@ -2134,18 +2126,20 @@ attribute_hidden SEXP do_dfltWarn(SEXP call, SEXP op, SEXP args, SEXP rho)
 
     if (TYPEOF(CAR(args)) != STRSXP || LENGTH(CAR(args)) != 1)
 	error(_("bad error message"));
-#ifdef R_LIVE_HEAP
-    /* The R caller has already signalled the condition and offered
-       muffleWarning. Queue only the unhandled warning. */
-    SEXP cond = CADDR(args);
-    if (!inherits(cond, "condition")) error("invalid warning condition");
-    live_default_warning(cond, CAR(args), CADR(args));
-#else
+#ifdef R_LIVE_RUNTIME
+    if (R_live) {
+        /* The R caller has already signalled the condition and offered
+           muffleWarning. Queue only the unhandled warning. */
+        SEXP cond = CADDR(args);
+        if (!inherits(cond, "condition")) error("invalid warning condition");
+        live_default_warning(cond, CAR(args), CADR(args));
+        return R_NilValue;
+    }
+#endif
     const char *msg = translateChar(STRING_ELT(CAR(args), 0));
     SEXP ecall = CADR(args);
 
     warningcall_dflt(ecall, "%s", msg);
-#endif
     return R_NilValue;
 }
 
@@ -2155,20 +2149,21 @@ NORET attribute_hidden SEXP do_dfltStop(SEXP call, SEXP op, SEXP args, SEXP rho)
 
     if (TYPEOF(CAR(args)) != STRSXP || LENGTH(CAR(args)) != 1)
 	error(_("bad error message"));
-#ifdef R_LIVE_HEAP
-    /* Handlers have run. Unwind with the original condition, including
-       any extra fields, just as for an error signalled from C. */
-    SEXP cond = CADDR(args);
-    if (TYPEOF(cond) != VECSXP || !inherits(cond, "condition") ||
-        XLENGTH(cond) < 1 || !isScalarString(VECTOR_ELT(cond, 0)))
-        error("a worker error must be a list with a message as its first field");
-    R_jumpctxt(R_ToplevelContext, 0, cond);
-#else
+#ifdef R_LIVE_RUNTIME
+    if (R_live) {
+        /* Handlers have run. Unwind with the original condition, including
+           any extra fields, just as for an error signalled from C. */
+        SEXP cond = CADDR(args);
+        if (TYPEOF(cond) != VECSXP || !inherits(cond, "condition") ||
+            XLENGTH(cond) < 1 || !isScalarString(VECTOR_ELT(cond, 0)))
+            error("a worker error must be a list with a message as its first field");
+        R_jumpctxt(R_ToplevelContext, 0, cond);
+    }
+#endif
     const char *msg = translateChar(STRING_ELT(CAR(args), 0));
     SEXP ecall = CADR(args);
 
     errorcall_dflt(ecall, "%s", msg);
-#endif
 }
 
 
@@ -2212,10 +2207,12 @@ attribute_hidden SEXP do_addRestart(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
     CHECK_RESTART(CAR(args));
-#ifdef R_LIVE_HEAP
-    SEXP exit = VECTOR_ELT(CAR(args), 1);
-    if (TYPEOF(exit) != ENVSXP || R_LIVE_FOREIGN(exit))
-        R_live_fail("a worker restart requires a private environment");
+#ifdef R_LIVE_RUNTIME
+    if (R_live) {
+        SEXP exit = VECTOR_ELT(CAR(args), 1);
+        if (TYPEOF(exit) != ENVSXP || R_LIVE_FOREIGN(exit))
+            R_live_fail("a worker restart requires a private environment");
+    }
 #endif
     R_RestartStack = CONS(CAR(args), R_RestartStack);
     return R_NilValue;
@@ -2228,8 +2225,8 @@ NORET static void invokeRestart(SEXP r, SEXP arglist)
     SEXP exit = RESTART_EXIT(r);
 
     if (exit == R_NilValue) {
-#ifdef R_LIVE_HEAP
-        R_live_fail("cannot abort the session from a shared-heap worker");
+#ifdef R_LIVE_RUNTIME
+        if (R_live) R_live_fail("cannot abort the session from a shared-heap worker");
 #endif
 	R_RestartStack = R_NilValue;
 	jump_to_toplevel();
@@ -2837,7 +2834,7 @@ void R_signalErrorConditionEx(SEXP cond, SEXP call, int exitOnly)
     if (TYPEOF(elt) != STRSXP || LENGTH(elt) != 1)
 	error(_("first element of condition object must be a scalar string"));
 
-#ifdef R_LIVE_HEAP
+#ifdef R_LIVE_RUNTIME
     if (R_live) R_jumpctxt(R_ToplevelContext, 0, cond);
 #endif
     errorcall_dflt(call, "%s", translateChar(STRING_ELT(elt, 0)));
@@ -2852,36 +2849,39 @@ void R_signalErrorCondition(SEXP cond, SEXP call)
 attribute_hidden /* for now */
 void R_signalWarningCondition(SEXP cond)
 {
-#ifdef R_LIVE_HEAP
-    /* An exiting handler resumes through its own R frame. A calling
-       handler may instead take this private muffleWarning restart.
-       No restart contains an address on the worker's C stack. */
-    PROTECT(cond);
-    if (R_HandlerStack == R_NilValue)
-        live_default_warning(cond, VECTOR_ELT(cond, 0), VECTOR_ELT(cond, 1));
-    else {
-        Rboolean visible = R_Visible;
-        SEXP returned = PROTECT(R_ReturnedValue);
-        SEXP exit = PROTECT(NewEnvironment(R_NilValue, R_NilValue, R_EmptyEnv));
-        SEXP restart = PROTECT(allocVector(VECSXP, 2));
-        SET_VECTOR_ELT(restart, 0, mkString("muffleWarning"));
-        SET_VECTOR_ELT(restart, 1, exit);
-        setAttrib(restart, R_ClassSymbol, mkString("restart"));
-        RCNTXT boundary;
-        begincontext(&boundary, CTXT_FUNCTION, R_NilValue, exit, R_GlobalEnv,
-                     R_NilValue, R_NilValue);
-        if (!SETJMP(boundary.cjmpbuf)) {
-            R_RestartStack = CONS(restart, R_RestartStack);
-            R_signalCondition(cond, VECTOR_ELT(cond, 1), TRUE, FALSE);
+#ifdef R_LIVE_RUNTIME
+    if (R_live) {
+        /* An exiting handler resumes through its own R frame. A calling
+           handler may instead take this private muffleWarning restart.
+           No restart contains an address on the worker's C stack. */
+        PROTECT(cond);
+        if (R_HandlerStack == R_NilValue)
             live_default_warning(cond, VECTOR_ELT(cond, 0), VECTOR_ELT(cond, 1));
+        else {
+            Rboolean visible = R_Visible;
+            SEXP returned = PROTECT(R_ReturnedValue);
+            SEXP exit = PROTECT(NewEnvironment(R_NilValue, R_NilValue, R_EmptyEnv));
+            SEXP restart = PROTECT(allocVector(VECSXP, 2));
+            SET_VECTOR_ELT(restart, 0, mkString("muffleWarning"));
+            SET_VECTOR_ELT(restart, 1, exit);
+            setAttrib(restart, R_ClassSymbol, mkString("restart"));
+            RCNTXT boundary;
+            begincontext(&boundary, CTXT_FUNCTION, R_NilValue, exit, R_GlobalEnv,
+                         R_NilValue, R_NilValue);
+            if (!SETJMP(boundary.cjmpbuf)) {
+                R_RestartStack = CONS(restart, R_RestartStack);
+                R_signalCondition(cond, VECTOR_ELT(cond, 1), TRUE, FALSE);
+                live_default_warning(cond, VECTOR_ELT(cond, 0), VECTOR_ELT(cond, 1));
+            }
+            endcontext(&boundary);
+            R_ReturnedValue = returned;
+            R_Visible = visible;
+            UNPROTECT(3);
         }
-        endcontext(&boundary);
-        R_ReturnedValue = returned;
-        R_Visible = visible;
-        UNPROTECT(3);
+        UNPROTECT(1);
+        return;
     }
-    UNPROTECT(1);
-#else
+#endif
     static SEXP condSym = NULL;
     static SEXP expr = NULL;
     if (expr == NULL) {
@@ -2893,7 +2893,6 @@ void R_signalWarningCondition(SEXP cond)
     defineVar(condSym, cond, env);
     evalKeepVis(expr, env);
     UNPROTECT(1); /* env*/
-#endif
 }
 
 
@@ -2903,13 +2902,8 @@ void R_signalWarningCondition(SEXP cond)
    buffer for the current invocation. */
 static SEXP condition_message(const char *format, va_list ap, bool trim)
 {
-#ifdef R_LIVE_HEAP
-    char *buf = R_live->job->message;
-    size_t size = R_live->job->capacity;
-#else
-    static char buf[BUFSIZE];
+    static R_THREAD_LOCAL char buf[BUFSIZE];
     size_t size = sizeof(buf);
-#endif
     Rvsnprintf_mbcs(buf, size, format, ap);
     if (trim) {
         size_t len = strlen(buf);
@@ -3089,7 +3083,6 @@ attribute_hidden SEXP R_makeCStackOverflowError(SEXP call, intptr_t usage)
 }
 
 /* Workers share the immutable emergency conditions preserved at startup. */
-#ifndef R_LIVE_HEAP
 static SEXP R_protectStackOverflowError = NULL;
 attribute_hidden SEXP R_getProtectStackOverflowError(void)
 {
@@ -3107,7 +3100,6 @@ attribute_hidden SEXP R_getNodeStackOverflowError(void)
 {
     return R_nodeStackOverflowError;
 }
-#endif
 
 static SEXP R_vmakeWarningCondition(SEXP call,
                                      const char *classname, const char *subclassname,
@@ -3176,7 +3168,6 @@ SEXP R_makePartialMatchWarningCondition(SEXP call, SEXP argument, SEXP formal)
 }
 
 
-#ifndef R_LIVE_HEAP
 #define PROT_SO_MSG _("protect(): protection stack overflow")
 #define EXPR_SO_MSG _("evaluation nested too deeply: infinite recursion / options(expressions=)?")
 #define NODE_SO_MSG _("node stack overflow")
@@ -3202,4 +3193,3 @@ void R_InitConditions(void)
     MARK_NOT_MUTABLE(R_nodeStackOverflowError);
     R_PreserveObject(R_nodeStackOverflowError);
 }
-#endif

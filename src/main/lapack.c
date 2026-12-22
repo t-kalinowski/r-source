@@ -25,7 +25,6 @@
 #include <Rdynpriv.h>
 #include <Rmodules/Rlapack.h>
 
-#ifndef R_LIVE_HEAP
 static R_LapackRoutines *ptr;
 static DllInfo *module;
 
@@ -51,7 +50,7 @@ attribute_hidden void R_lapack_unload(DllInfo *dll)
     }
 }
 
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
 #include <dlfcn.h>
 /* A module built by stock R inlines the session's protection stack.
    Require the installed dispatch table to be the audited one. */
@@ -67,34 +66,36 @@ attribute_hidden void R_live_lapack(RLiveJob *job)
     job->lapack = ptr->do_lapack;
 }
 #endif
-#endif
 
 
 attribute_hidden SEXP
 do_lapack(SEXP call, SEXP op, SEXP args, SEXP env)
 {
     checkArity(op, args);
-#ifdef R_LIVE_HEAP
-    RLiveJob *job = R_live->job;
-    if (!job->lapack) {
-        job->mode = LIVE_LAPACK;
-        job->failure = NULL;
-        R_live_request(job);
-        if (job->failure) R_live_fail("%s", job->failure);
-    }
-    CCODE routine = job->lapack;
-    bool concurrent = true;
-#else
-    if(!initialized) La_Init();
-    if(initialized < 1)
-	error(_("LAPACK routines cannot be loaded"));
-    CCODE routine = ptr->do_lapack;
-# ifdef R_LIVE_OWNER
-    bool concurrent = R_live_jobs != 0;
-# else
+    CCODE routine;
     bool concurrent = false;
-# endif
+#ifdef R_LIVE_RUNTIME
+    if (R_live) {
+        RLiveJob *job = R_live->job;
+        if (!job->lapack) {
+            job->mode = LIVE_LAPACK;
+            job->failure = NULL;
+            R_live_request(job);
+            if (job->failure) R_live_fail("%s", job->failure);
+        }
+        routine = job->lapack;
+        concurrent = true;
+    }
+    else
 #endif
+    {
+        if (!initialized) La_Init();
+        if (initialized < 1) error(_("LAPACK routines cannot be loaded"));
+        routine = ptr->do_lapack;
+#ifdef R_LIVE_RUNTIME
+        concurrent = R_live_jobs != 0;
+#endif
+    }
     /* Some implementations temporarily overwrite the reflectors when
        applying Q. A factorization may be in use by another interpreter. */
     int code = PRIMVAL(op);
@@ -108,7 +109,6 @@ do_lapack(SEXP call, SEXP op, SEXP args, SEXP env)
     return routine(call, op, args, env);
 }
 
-#ifndef R_LIVE_HEAP
 R_LapackRoutines *
 R_setLapackRoutines(R_LapackRoutines *routines)
 {
@@ -117,4 +117,3 @@ R_setLapackRoutines(R_LapackRoutines *routines)
     ptr = routines;
     return(tmp);
 }
-#endif

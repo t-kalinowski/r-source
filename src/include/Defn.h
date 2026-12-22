@@ -262,20 +262,19 @@ typedef union { VECTOR_SEXPREC s; double align; } SEXPREC_ALIGN;
 #define ANY_ATTRIB(x) (ATTRIB(x) != R_NilValue)
 
 #if defined(R_CORE_EXECUTION) && !defined(__MAIN__) && defined(R_NATIVE_THREADS)
-# ifdef R_SUBINTERPRETER
-#  define R_LIVE_HEAP 1
-# else
-#  define R_LIVE_OWNER 1
-# endif
+# define R_LIVE_RUNTIME 1
 # include <Rlive.h>
+# define R_running_worker() (R_live != NULL)
+#else
+# define R_running_worker() false
 #endif
 
 #if defined(COMPUTE_REFCNT_VALUES)
-# ifdef R_LIVE_HEAP
-#  define REFCNT(x) (R_LIVE_FOREIGN(x) ? REFCNTMAX : (x)->sxpinfo.named)
+# ifdef R_LIVE_RUNTIME
+#  define REFCNT(x) (R_borrowed(x) ? REFCNTMAX : (x)->sxpinfo.named)
 /* The spare bit shares a memory location with the generation and mark
    bits. A worker never consults that byte on a session node. */
-#  define TRACKREFS(x) (R_LIVE_FOREIGN(x) || TYPEOF(x) == CLOSXP || !(x)->sxpinfo.spare)
+#  define TRACKREFS(x) (R_borrowed(x) || TYPEOF(x) == CLOSXP || !(x)->sxpinfo.spare)
 # else
 #  define REFCNT(x) ((x)->sxpinfo.named)
 #  define TRACKREFS(x) (TYPEOF(x) == CLOSXP ? TRUE : ! (x)->sxpinfo.spare)
@@ -286,8 +285,8 @@ typedef union { VECTOR_SEXPREC s; double align; } SEXPREC_ALIGN;
 #endif
 
 #if defined(COMPUTE_REFCNT_VALUES)
-# ifdef R_LIVE_HEAP
-#  define SET_REFCNT(x,v) do { if (!R_LIVE_FOREIGN(x)) (x)->sxpinfo.named = (v); } while (0)
+# ifdef R_LIVE_RUNTIME
+#  define SET_REFCNT(x,v) do { if (!R_borrowed(x)) (x)->sxpinfo.named = (v); } while (0)
 # else
 #  define SET_REFCNT(x,v) (REFCNT(x) = (v))
 # endif
@@ -541,7 +540,7 @@ typedef union {
 #define BNDCELL_IVAL(v) ((R_bndval_t *) &CAR0(v))->ival
 #define BNDCELL_LVAL(v) ((R_bndval_t *) &CAR0(v))->ival
 
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
 /* A change of tag excludes readers. Replacing just the bits of the
    same type (e.g. the next loop index) needs only an atomic store. */
 #define SET_BNDCELL_DVAL(cell, value) do {                       \
@@ -1856,7 +1855,7 @@ extern0 int R_PCRE_limit_recursion;
 #endif
 #undef INI_as
 
-#if defined(R_LIVE_HEAP) || defined(R_LIVE_OWNER)
+#ifdef R_LIVE_RUNTIME
 # include <Rlivecontext.h>
 #endif
 
@@ -1866,7 +1865,7 @@ extern0 int R_PCRE_limit_recursion;
    collector still sees ordinary vectors and symbol chains. */
 static R_INLINE SEXP R_intern_head(SEXP *slot)
 {
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
     return __atomic_load_n(slot, __ATOMIC_ACQUIRE);
 #else
     return *slot;
@@ -1875,7 +1874,7 @@ static R_INLINE SEXP R_intern_head(SEXP *slot)
 
 static R_INLINE void R_publish_intern(SEXP *slot, SEXP head)
 {
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
     __atomic_store_n(slot, head, __ATOMIC_RELEASE);
 #else
     *slot = head;
@@ -1885,7 +1884,7 @@ static R_INLINE void R_publish_intern(SEXP *slot, SEXP head)
 #ifdef Unix
 attribute_hidden const char *R_ExpandFileName_unix(const char *, char *);
 #endif
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
 attribute_hidden int R_setenv(const char *, const char *, int);
 attribute_hidden int R_unsetenv(const char *);
 #else
@@ -1897,8 +1896,8 @@ attribute_hidden int R_unsetenv(const char *);
    replacement or another update. R_jumpctxt releases an abandoned writer. */
 static R_INLINE bool R_begin_table_update(void)
 {
-#ifdef R_LIVE_OWNER
-    if (R_live_jobs && !R_live_writer) {
+#ifdef R_LIVE_RUNTIME
+    if (!R_live && R_live_jobs && !R_live_writer) {
         R_live_start_write();
         return true;
     }
@@ -1908,7 +1907,7 @@ static R_INLINE bool R_begin_table_update(void)
 
 static R_INLINE void R_end_table_update(bool outer)
 {
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
     if (outer) R_live_finish_write();
 #endif
 }
@@ -1921,9 +1920,9 @@ static R_INLINE void R_end_table_update(bool outer)
 
 /* A non-allocating update. Most promises belong to the session's
    current call and have never been visible to another interpreter. */
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
 #define R_PROMISE_UPDATE(p, change) do {                   \
-    bool watch__ = R_live_jobs && !R_live_writer;          \
+    bool watch__ = !R_live && R_live_jobs && !R_live_writer;          \
     bool closed__ = watch__ && R_live_start_promise_write(p); \
     change;                                               \
     if (watch__) R_live_finish_promise_write(closed__);    \
@@ -1932,7 +1931,7 @@ static R_INLINE void R_end_table_update(bool outer)
 #define R_PROMISE_UPDATE(p, change) do { change; } while (0)
 #endif
 
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
 static R_INLINE void live_set_s4(SEXP x, bool value)
 {
     bool outer = (live_reference(x) || TYPEOF(x) == SYMSXP || TYPEOF(x) == PROMSXP)
@@ -1953,8 +1952,8 @@ static R_INLINE void live_set_s4(SEXP x, bool value)
    caller cannot submit a new one in the middle of an in-place write. */
 static R_INLINE bool R_begin_replacement(SEXP target)
 {
-#ifdef R_LIVE_OWNER
-    if (!R_live_writer && TYPEOF(target) != ENVSXP) {
+#ifdef R_LIVE_RUNTIME
+    if (!R_live && !R_live_writer && TYPEOF(target) != ENVSXP) {
 	R_live_start_write();
 	return true;
     }
@@ -1964,7 +1963,7 @@ static R_INLINE bool R_begin_replacement(SEXP target)
 
 static R_INLINE void R_end_replacement(bool outer)
 {
-#ifdef R_LIVE_OWNER
+#ifdef R_LIVE_RUNTIME
     if (outer) R_live_finish_write();
 #endif
 }
@@ -2469,15 +2468,11 @@ extern int R_Newhashpjw(const char *);
    by a worker. HASHASH and the encoding flags share the gp field. */
 static R_INLINE void R_cacheSymbolHash(SEXP s, int hash)
 {
-#ifndef R_LIVE_HEAP
-# ifdef R_LIVE_OWNER
-    /* Workers also use this translation unit to walk shared frames.
-       Only the session can consult its outstanding-job count. */
+#ifdef R_LIVE_RUNTIME
     if (R_live || R_live_jobs) return;
-# endif
+#endif
     SET_HASHVALUE(s, hash);
     SET_HASHASH(s, 1);
-#endif
 }
 
 static R_INLINE int R_symbolHash(SEXP s)

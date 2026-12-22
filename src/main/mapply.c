@@ -43,12 +43,8 @@ do_mapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 	SEXP tmp1 = VECTOR_ELT(varyingArgs, i);
 	lengths[i] = xlength(tmp1);
 	if (isObject(tmp1)) { // possibly dispatch on length()
-#ifdef R_LIVE_HEAP
-	    SEXP length_op = R_Primitive("length");
-#else
-	    static SEXP length_op = NULL;
+	    static R_THREAD_LOCAL SEXP length_op = NULL;
 	    if (length_op == NULL) length_op = R_Primitive("length");
-#endif
 	    // DispatchOrEval() needs 'args' to be a pairlist
 	    SEXP ans, tmp2 = PROTECT(list1(tmp1));
 	    if (DispatchOrEval(call, length_op, "length", tmp2, rho, &ans, 0, 1))

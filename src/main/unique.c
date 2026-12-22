@@ -640,9 +640,6 @@ static void removeEntry(SEXP table, SEXP x, R_xlen_t indx, HashData *d)
 /* used in scan() */
 SEXP duplicated(SEXP x, Rboolean from_last)
 {
-#ifdef R_LIVE_OWNER
-    if (R_live) return R_live_api.duplicates(x, from_last);
-#endif
     SEXP ans;
     int *v, nmax = NA_INTEGER;
 

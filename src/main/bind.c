@@ -31,10 +31,9 @@
 #define imax2(x, y) ((x < y) ? y : x)
 
 #include "RBufferUtils.h"
-#ifdef R_LIVE_HEAP
-# define cbuff (R_live->buffers->bind)
-#else
 static R_StringBuffer cbuff = {NULL, 0, MAXELTSIZE};
+#ifdef R_LIVE_RUNTIME
+# define cbuff R_EXEC_STATE(cbuff, buffers->bind)
 #endif
 
 #include "duplicate.h"
@@ -1119,12 +1118,11 @@ attribute_hidden SEXP do_bind(SEXP call, SEXP op, SEXP args, SEXP env)
 
     tryS4 = anyS4 && (method == R_NilValue);
     if (tryS4) {
-#ifdef R_LIVE_HEAP
-        R_live_fail("cannot dispatch S4 binding in a shared-heap worker");
-#else
+#ifdef R_LIVE_RUNTIME
+        if (R_live) R_live_fail("cannot dispatch S4 binding in a shared-heap worker");
+#endif
 	/* use methods:::cbind / rbind */
 	method = findFun(install(generic), R_MethodsNamespace);
-#endif
     }
     if (method != R_NilValue) { // found an S3 or S4 method
 	PROTECT(method);

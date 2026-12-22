@@ -11,7 +11,7 @@ calls and `background()` for a future you can collect later.
 
 ## Build
 
-Use Linux with glibc, GNU make, binutils (including `objcopy`) and the
+Use Linux with glibc, GNU make and the
 usual R build dependencies. For a minimal build from the Git checkout,
 run these commands from the repository root.
 

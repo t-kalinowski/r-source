@@ -36,10 +36,9 @@
 
 #include "Print.h"
 #include "RBufferUtils.h"
-#ifdef R_LIVE_HEAP
-# define cbuff (R_live->buffers->paste)
-#else
 static R_StringBuffer cbuff = {NULL, 0, MAXELTSIZE};
+#ifdef R_LIVE_RUNTIME
+# define cbuff R_EXEC_STATE(cbuff, buffers->paste)
 #endif
 
 #ifndef HAVE_STPCPY
@@ -100,9 +99,10 @@ attribute_hidden SEXP do_paste(SEXP call, SEXP op, SEXP args, SEXP env)
 
     /* We use formatting and so we must initialize printing. */
 
-#ifndef R_LIVE_HEAP
-    PrintDefaults();
+#ifdef R_LIVE_RUNTIME
+    if (!R_live)
 #endif
+    PrintDefaults();
 
     /* Check the arguments */
 
@@ -465,11 +465,10 @@ attribute_hidden SEXP do_format(SEXP call, SEXP op, SEXP args, SEXP env)
 	return mkString(EncodeEnvironment(x));
     }
     else if (TYPEOF(x) == EXTPTRSXP) {
-#ifdef R_LIVE_HEAP
-	R_live_fail("cannot format a shared external pointer");
-#else
-	return mkString(EncodeExtptr(x));
+#ifdef R_LIVE_RUNTIME
+	if (R_live) R_live_fail("cannot format a shared external pointer");
 #endif
+	return mkString(EncodeExtptr(x));
     }
     else if (!isVectorAtomic(x))
 	error(_("first argument must be atomic or environment"));
