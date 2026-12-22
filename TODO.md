@@ -1,6 +1,39 @@
 # Native threads follow-up
 
-## Linux x86-64 validation, 22 December 2026
+## Serial overhead, 22 December 2026
+
+The [profile](tests/native-thread/evidence/2026-12-22-8df4218898/README.md)
+compares stock R, the preview and the optimized interpreter. The local
+preview and its downloads still describe `c6c8fefdf3`.
+
+- [x] Profile the same warmed R calls with and without threading
+  compiled in. The original slowdown occurred on CPU before any jobs
+  existed. The stack and heap selectors, thread-local counters and
+  ownership checks account for much of the additional work.
+- [x] Reduce that work in the shared evaluator. At `8df4218898` the
+  serial gaps to stock were 4.7% for arithmetic, 14.7% for closures and
+  12.8% for allocations. Vector arithmetic was within 1% and environment
+  lookup took 21.5% less time than stock.
+- [x] Keep the 42 installed headers and 1,256 minimal-build exports
+  unchanged with and without threading. The debug ABI reports match the
+  corresponding preview reports after normalizing source line numbers.
+- [x] Pass 125 checks on the development build and 123 on the extracted
+  Ubuntu installer. Run all 122 R scripts under each of AddressSanitizer
+  and ThreadSanitizer, nine focused Memcheck cases and 17,920 concurrent
+  binding replacements. Check GCC at `-O0` and Clang 18 at `-O2` on the
+  affected interpreter, allocator, frame, context and arithmetic files.
+- [x] Repeat the [bootstrap instruction profile](tests/native-thread/evidence/2026-12-22-8df4218898/README.md#effect-on-a-parallel-bootstrap).
+  The five-worker map now takes 6.31% more instructions than width one.
+- [ ] Finish upstream checks with the offline documentation indexes and
+  the delegated package replay in the original stock environment.
+- [ ] Check elapsed times at widths one through five on an idle host.
+  Compare further allocator changes with these measurements before
+  adopting them.
+
+Scratch data are in `unified/serial-study/`. Keep the serial-only
+diagnostic libraries separate from any threaded run.
+
+## Linux x86-64 preview validation, 22 December 2026
 
 The runtime is committed through `0964589760`. Installer `c6c8fefdf3`
 includes the updated help and design notes. Harness `4651f6078e` records
@@ -36,7 +69,7 @@ Nothing was pushed, tagged, deployed or emailed.
   still fails for V8 and rstan, and earlier bit64 formatting controls
   returned incorrect answers under blanket concurrency.
 
-### Verified on the current runtime
+### Verified on the preview runtime
 
 - [x] Build the Ubuntu x86-64 installer at `c6c8fefdf3`.
 - [x] Delegate the complete package replay using the installer and
@@ -103,10 +136,6 @@ Nothing was pushed, tagged, deployed or emailed.
 
 ### Next engineering questions
 
-- In the matched builds, serial arithmetic, closures and allocation took
-  33–40% longer than stock R before starting any workers. Four idle
-  workers changed those three medians by less than 1%. Profile serial
-  interpreter and C API costs before tuning the scheduler.
 - In 475 of the 870 jobs at width five, workers held exclusive access
   through completion. Separate work that truly needs the session heap
   from work that can safely return to the worker. Preserve the default
