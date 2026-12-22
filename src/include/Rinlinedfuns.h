@@ -127,7 +127,11 @@ SEXP CAR(SEXP e);
 # define CHKVEC(x) do {} while(0)
 #endif
 
+#ifdef R_LIVE_RUNTIME
 HIDDEN INLINE_FUN void *R_internal_dataptr(SEXP x) {
+#else
+INLINE_FUN void *DATAPTR(SEXP x) {
+#endif
     CHKVEC(x);
     if (ALTREP(x))
 	return ALTVEC_DATAPTR(x);
@@ -145,15 +149,15 @@ HIDDEN INLINE_FUN void *R_internal_dataptr(SEXP x) {
 	return STDVEC_DATAPTR(x);
 }
 
+#ifdef R_LIVE_RUNTIME
 /* The evaluator also uses DATAPTR for scalar reads. Keep the exported
    write-access check independent of the compiler's inlining decisions. */
 INLINE_FUN void *DATAPTR(SEXP x) {
-#ifdef R_LIVE_RUNTIME
     if (R_borrowed(x)) R_live_fail("cannot modify a shared object");
-#endif
     return R_internal_dataptr(x);
 }
 #define DATAPTR(x) R_internal_dataptr(x)
+#endif
 
 INLINE_FUN const void *DATAPTR_RO(SEXP x) {
     CHKVEC(x);
