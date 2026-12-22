@@ -680,7 +680,7 @@ struct RLiveHeap {
     R_size_t nodes, small, large, nsize, vsize;
     R_size_t peak_nodes, peak_vectors;
     int force_wait, force_gap;
-    size_t epoch;
+    size_t epoch, pages, mixed;
     bool active;
     Rboolean inhibit_release;
     SEXP preserved;
@@ -718,6 +718,8 @@ _Static_assert(sizeof(struct sxpinfo_struct) == 8, "R node header layout");
 /* The worker owns the page metadata even when individual slots have
    joined a shared generation. Count each page once per invocation. */
 #define LIVE_PAGE_SIZE 8192
+#define LIVE_IDLE_BYTES (1024 * 1024)
+#define LIVE_IDLE_PAGES (LIVE_IDLE_BYTES / LIVE_PAGE_SIZE)
 typedef struct {
     size_t published;
     bool reordered;
@@ -1116,6 +1118,7 @@ static void GetNewPage(int node_class)
         page = aligned_alloc(LIVE_PAGE_SIZE, LIVE_PAGE_SIZE);
         if (!page) R_live_fail("cannot allocate worker page");
         ++R_live->job->new_pages;
+        ++R_live_heap->pages;
         *live_page(page) = (RLocalPage) {0};
     } else
 #endif
@@ -1286,6 +1289,9 @@ attribute_hidden RLiveHeap *R_live_begin_job(int index)
             SET_NEXT_NODE(c->New, c->New);
         }
     }
+    /* An idle area may have recovered slots during a full collection.
+       Its previous mark stack may also have been released. */
+    live_reserve(h, 0);
     h->active = true;
     ++h->epoch;
     h->preserved = R_NilValue;
@@ -1494,6 +1500,7 @@ static void live_detach_node(RLiveJob *job, SEXP x)
     } else {
         RLocalPage *page = live_page(x);
         if (page->published != h->epoch) {
+            if (!page->published) ++h->mixed;
             page->published = h->epoch;
             ++job->adopted_pages;
             job->adopted_bytes += LIVE_PAGE_SIZE;
@@ -1628,25 +1635,27 @@ attribute_hidden void R_live_share(RLiveJob *job)
    shared slots stays in the heap directory until a full collection. */
 static void live_rewind(RLiveHeap *h)
 {
-    size_t pages = 0;
-    for (int i = 0; i < NUM_SMALL_NODE_CLASSES; ++i)
-        pages += h->classes[i].PageCount;
     for (int i = 0; i < NUM_SMALL_NODE_CLASSES; ++i) {
         RHeapClass *c = &h->classes[i];
         PAGE_HEADER **link = &c->pages;
-        while (pages > 1024 * 1024 / LIVE_PAGE_SIZE && *link) {
+        while (h->pages - h->mixed > LIVE_IDLE_PAGES && *link) {
             PAGE_HEADER *page = *link;
             if (live_page(page)->published) link = &page->next;
             else {
                 *link = page->next;
                 ReleasePage(page, i);
-                --pages;
+                --h->pages;
             }
         }
         c->Free = NEXT_NODE(c->New);
     }
     live_release_large(h);
     h->nodes = h->small = 0;
+    if (h->work_size > LIVE_IDLE_BYTES / sizeof(SEXP)) {
+        free(h->work);
+        h->work = NULL;
+        h->work_size = 0;
+    }
     h->active = false;
 }
 
@@ -1920,10 +1929,9 @@ static R_INLINE void drop_stored_reference(SEXP old)
 #define SORT_NODES
 #ifdef SORT_NODES
 #ifdef R_LIVE_RUNTIME
-/* The shared free list is being rebuilt with all threads stopped.
-   Fold an idle area's mixed pages into the shared directory. On an
-   active page only unmarked, previously published slots are free here.
-   The local collector retains exclusive control of its own links. */
+/* During the full free-list rebuild an idle worker can reclaim dead
+   slots alongside live results. Give excess pages to the session.
+   Never disturb the links of an active allocation area. */
 static void sort_local_pages(int cls, int node_size, int page_count)
 {
     RHeapClass *to = &R_GenHeap[cls];
@@ -1938,8 +1946,23 @@ static void sort_local_pages(int cls, int node_size, int page_count)
                 continue;
             }
             char *data = PAGE_DATA(page);
+            bool reclaim = !h->active && h->pages <= LIVE_IDLE_PAGES;
+            bool shared = false;
             for (int j = 0; j < page_count; ++j, data += node_size) {
                 SEXP x = (SEXP) data;
+                if (NODE_IS_MARKED(x)) {
+                    shared = true;
+                    continue;
+                }
+                if (reclaim) {
+                    if (R_LIVE_FOREIGN(x)) {
+                        x->sxpinfo.worker = 1;
+                        SNAP_NODE(x, c->New);
+                        ++c->AllocCount;
+                        --to->AllocCount;
+                    }
+                    continue;
+                }
                 if (R_LIVE_PRIVATE(x)) {
                     if (h->active) continue;
                     UNSNAP_NODE(x);
@@ -1947,15 +1970,23 @@ static void sort_local_pages(int cls, int node_size, int page_count)
                     --c->AllocCount;
                     ++to->AllocCount;
                 }
-                if (!NODE_IS_MARKED(x)) SNAP_NODE(x, to->New);
+                SNAP_NODE(x, to->New);
             }
-            if (h->active) link = &page->next;
+            if (h->active || reclaim) {
+                if (reclaim && !shared) {
+                    *live_page(page) = (RLocalPage) { .reordered = true };
+                    --h->mixed;
+                }
+                link = &page->next;
+            }
             else {
                 *link = page->next;
                 page->next = to->pages;
                 to->pages = page;
                 --c->PageCount;
                 ++to->PageCount;
+                --h->pages;
+                --h->mixed;
             }
         }
         if (!h->active && c->New) c->Free = NEXT_NODE(c->New);

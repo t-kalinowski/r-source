@@ -29,4 +29,15 @@ for (i in 1:64) {
     stopifnot(identical(closures[[i]](), list(i + 1L, rep(i, 40L))))
 }
 stopifnot(identical(values, as.list(2:257)))
+
+# A full collection should give unused slots back to this worker even
+# if the page still holds a result. The worker is idle during each GC.
+before <- thread_info()
+retained <- lapply(1:12, function(i) {
+    x <- wait(background(increment, i))
+    invisible(gc())
+    x
+})
+stopifnot(identical(retained, as.list(2:13)),
+          thread_info()$worker_pages - before$worker_pages < length(retained))
 cat("Worker allocation reuses slots alongside live results\n")
