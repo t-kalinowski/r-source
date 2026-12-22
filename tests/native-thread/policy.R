@@ -58,6 +58,8 @@ load <- function() native_callback(function() {
 })
 stopifnot(identical(wait(background(load())), 21L),
           "nativecompat" %in% loadedNamespaces())
+capture <- function() capture.output(cat("one\n"), print(2L))
+stopifnot(identical(wait(background(capture())), capture()), sink.number() == 0L)
 for (f in list(function() thread_poll(), function() eval(quote(thread_poll())))) {
     err <- tryCatch(wait(background(f())), error = identity)
     stopifnot(inherits(err, "thread_error"),

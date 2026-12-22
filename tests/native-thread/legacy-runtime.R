@@ -50,4 +50,16 @@ setMethod("rbind2", c("ThreadValue", "ThreadValue"),
           function(x, y) rbind(x@x, y@x))
 combine <- function(x) list(cbind(x, x), rbind(x, x))
 stopifnot(identical(wait(background(combine, input)), combine(input)))
+
+draw <- function() {
+    pdf(NULL)
+    on.exit(dev.off())
+    grid::grid.newpage()
+    grid::grid.rect()
+    plot.new()
+    plot.window(c(0, 1), c(0, 1))
+    par("usr")
+}
+device <- dev.cur()
+stopifnot(identical(wait(background(draw())), draw()), identical(dev.cur(), device))
 cat("Session heap handoff, files, S4 methods and slots passed\n")

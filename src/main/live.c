@@ -250,16 +250,17 @@ static CCODE worker_entry(const FUNTAB *op)
        interpreters parked. Nested callbacks already on the host stay there. */
     static const CCODE host[] = {
         do_dotCode, do_system, do_setwd, do_setenv, do_unsetenv,
-        do_setlocale, do_bindtextdomain, do_dynload
+        do_setlocale, do_bindtextdomain, do_dynload, do_sink,
+        do_cat, do_printdefault, do_dotcallgr, do_Externalgr, do_recordGraphics
     };
     for (size_t i = 0; i < sizeof(host) / sizeof(*host); i++)
         if (f == host[i]) return on_host;
     static const CCODE unsupported_ops[] = {
         do_quit, do_browser, do_sysbrowser, do_debug, do_trace, do_traceOnOff,
-        do_readln, do_fileshow, do_filechoose, do_recordGraphics, do_Externalgr,
-        do_dotcallgr, do_pipe, do_ICUset, do_readEnviron, do_sysumask,
+        do_readln, do_fileshow, do_filechoose,
+        do_pipe, do_ICUset, do_readEnviron, do_sysumask,
         do_setTimeLimit, do_setSessionTimeLimit, do_dynunload,
-        do_attach, do_detach, do_addGlobHands, do_resetCondHands, do_sink,
+        do_attach, do_detach, do_addGlobHands, do_resetCondHands,
         do_bcprofstart, do_bcprofstop, do_enablejit, do_compilepkgs,
         do_setnumthreads, do_setmaxnumthreads, do_thread_prepare,
         do_thread_background, do_thread_then, do_thread_cancel, do_thread_info

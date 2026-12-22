@@ -65,12 +65,10 @@ for (i in 1:4) {
 stopifnot(identical(wait(background(suppressWarnings(.Call(signal, source_call, 2L)))),
                     source_call))
 
-# Even an authorized routine must not write through session connections.
-for (i in 5:6) {
-    failed <- tryCatch(wait(background(handler, i)), error = identity)
-    stopifnot(inherits(failed, "thread_error"),
-              grepl("console", conditionMessage(failed), fixed = TRUE))
-}
+# Console writes use the host's connections, including both sink stacks.
+output <- capture.output(invisible(wait(background(handler, 5L))))
+diagnostic <- capture.output(invisible(wait(background(handler, 6L))), type = "message")
+stopifnot(identical(output, "native output"), identical(diagnostic, "native diagnostic"))
 
 # The actual registration determines arity, including for a renamed entry.
 other <- calls$native_pointer

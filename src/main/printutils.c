@@ -1008,10 +1008,41 @@ int Rcons_vprintf(const char *format, va_list arg)
     return res;
 }
 
+#ifdef R_LIVE_RUNTIME
+/* Format through the original output or message connection. The worker
+   remains parked with its arguments live until the host has flushed. */
+typedef struct {
+    const char *format;
+    va_list args;
+    bool diagnostic;
+    int result;
+} ConsoleWrite;
+
+static SEXP write_console(void *data)
+{
+    ConsoleWrite *w = data;
+    if (w->diagnostic) w->result = REvprintf_internal(w->format, w->args);
+    else Rvprintf(w->format, w->args);
+    return R_NilValue;
+}
+
+static int host_printf(const char *format, va_list args, bool diagnostic)
+{
+    ConsoleWrite w = { .format = format, .diagnostic = diagnostic };
+    va_copy(w.args, args);
+    R_live_host_call(write_console, &w);
+    va_end(w.args);
+    return w.result;
+}
+#endif
+
 void Rvprintf(const char *format, va_list arg)
 {
 #ifdef R_LIVE_RUNTIME
-    if (R_live) R_live_fail("a worker cannot write to the session console");
+    if (R_live && !R_live_on_host()) {
+        host_printf(format, arg, false);
+        return;
+    }
 #endif
     int i=0, con_num=R_OutputCon;
     Rconnection con;
@@ -1049,7 +1080,7 @@ attribute_hidden
 int REvprintf_internal(const char *format, va_list arg)
 {
 #ifdef R_LIVE_RUNTIME
-    if (R_live) R_live_fail("a worker cannot write to the session console");
+    if (R_live && !R_live_on_host()) return host_printf(format, arg, true);
 #endif
     static char *malloc_buf = NULL;
     int res;
