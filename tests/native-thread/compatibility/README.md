@@ -85,6 +85,12 @@ one at a time. The 12 inconclusive runs were short two-worker tests
 of magrittr, vctrs, stringi and bitops. This was a selected sample.
 It doesn't estimate how often an arbitrary package will run in parallel.
 
+In an [independent repeat](overlap-repeat.csv) with the same binaries,
+all 70,896 answers matched again. We observed overlap in 82 of 96 runs,
+compared with 84 of 96 above. Two five-worker runs of the short magrittr
+expression were also inconclusive. The package selector on the homepage
+shows the first run of the study.
+
 For the table, use the `default` rows for ranked package names at
 widths two and five. Each row covers three runs. The columns
 `overlap` and `host_handoffs_overlap` count runs meeting the CPU
