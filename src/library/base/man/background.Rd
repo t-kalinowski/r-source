@@ -93,18 +93,32 @@ options. This includes \code{warn}. Negative values suppress unhandled
 warnings, values of two or more convert them to errors, and zero and
 one queue them for delivery at \code{wait}. The expression limit and
 partial matching warning settings used by the evaluator are copied at
-submission. Use \code{file.path} to join path components. Only the
-session can change the working directory.
+submission. Changes to the working directory or process environment
+with \code{setwd} or \code{Sys.setenv} affect the whole process.
 
 \strong{Random numbers.}
-For \code{sample}, \code{sample.int} and supported random draws such
-as \code{runif} and \code{rnorm}, call \code{set.seed} in the job
-first. Mersenne-Twister and L'Ecuyer-CMRG are available with the
-default normal and sample kinds. The stream belongs to the invocation.
-Workers cannot read the session's \code{.Random.seed} binding.
-Each parallel call to \code{FUN} starts unseeded, including when a worker
-handles several inputs. For a reproducible map, seed each call using the
-input index.
+With the default \code{options(threads.rng = "auto")}, call
+\code{set.seed} once before submission to reproduce a computation.
+Each nonempty map, future and continuation reserves six uniform draws
+from the caller, even if no random numbers are used or the job is
+cancelled. Each input position gets its own L'Ecuyer-CMRG stream.
+The assignment is independent of scheduling and worker count, including
+a map with one thread. It differs from drawing serially with \code{lapply}.
+An empty map consumes no draws.
+
+R and native routines using the R random number API draw from the same
+stream. A call to \code{set.seed(i)} inside the function resets its
+stream, using the submitting generator by default in automatic mode.
+Using the same seed in every call repeats the same sequence.
+The supported generators are Mersenne-Twister and L'Ecuyer-CMRG.
+With \code{options(threads.rng = "explicit")} there is no reservation.
+Set a seed in each invocation before drawing or calling an unreviewed
+native routine on a worker.
+
+Code that explicitly reads or replaces the global \code{.Random.seed}
+binding opts into the session generator for the rest of that invocation.
+This lets packages save, swap and restore the seed. A subsequent draw
+can require exclusive access and can affect the caller's stream.
 
 \strong{Dependencies.}
 \code{then} applies a closure or builtin to the predecessor's value
@@ -118,7 +132,8 @@ earlier running job or a result awaiting publication. Waiting occupies
 one worker. A worker cannot wait for a queued job, itself, or a job
 that started later. If all inputs to \code{wait_any} are unfinished,
 at least one must be eligible for a wait. Any member can then finish
-first. Selection leaves the value, warnings and errors for \code{wait}.
+first. A job with exclusive access cannot wait for an unfinished
+peer. Selection leaves the value, warnings and errors for \code{wait}.
 
 Cancellation is cooperative. A long primitive can delay it.
 }
@@ -126,24 +141,40 @@ Cancellation is cooperative. A long primitive can delay it.
 Workers support a subset of base R. They can create private frames
 and closures, use local active and delayed bindings, and call
 \code{lapply}, \code{vapply}, \code{mapply} and \code{rapply}.
-The runtime rejects access to shared active bindings, forcing
-unevaluated shared user promises, writes through a user database,
-and arbitrary native callbacks. Supported shared ALTREP objects include
-base compact sequences, deferred numeric strings and base attribute
-wrappers over supported storage.
+A worker can inspect the function behind a shared active binding.
+It cannot implicitly invoke the getter or setter during concurrent
+execution or write through a user database. Supported shared ALTREP
+objects include base compact sequences, deferred numeric strings and
+base attribute wrappers over supported storage.
 
-Load packages in the session before using them in a worker.
-The session can fetch lazy exports and their private helpers from loaded
-namespaces. Supported \pkg{stats} operations include linear models,
-binomial and Poisson regression, optimization and numerical integration.
-R callbacks run on the worker performing the computation.
+A namespace requested through \code{::} can be loaded by the session.
+Loading it before submission keeps initialization out of the job.
+Forcing an unevaluated shared user promise, parsing source and some
+operations on process state require exclusive access. Other interpreters
+pause at safe points until the current future or map input finishes.
+Effects already performed are never replayed.
 
-A registered \code{.Call} routine may opt into concurrent use of the
-loaded DLL through \code{R_ThreadSharedMethods_v1}. The corresponding
-tables for \code{.External} and \code{.External2} are
-\code{R_ThreadSharedExternalMethods_v1} and
-\code{R_ThreadSharedExternal2Methods_v1}. The session checks the routine
-and argument count and prevents unloading until publication.
+\strong{Native code.}
+With the default \code{options(threads.native = "auto")}, ordinary
+package binaries can use \code{.Call}, \code{.External}, \code{.C}
+and \code{.Fortran}. By default R runs unreviewed routines on the
+session's operating system thread with exclusive access, using the
+job's evaluation context. A successful call can therefore serialize
+work. Registered routines can opt into concurrent execution with
+\code{R_ThreadSharedMethods_v1}, \code{R_ThreadSharedExternalMethods_v1}
+or \code{R_ThreadSharedExternal2Methods_v1}. These tables specify the
+calling convention, routine address, name and arity.
+
+For an existing binary, \code{threads.native} can instead be a list of
+individual registered \code{.Call} and \code{.External} routines from
+\code{\link{getDLLRegisteredRoutines}}. R reads the option at submission.
+Only include routines whose code and dependencies support simultaneous
+calls from different threads. They must treat shared inputs as read-only.
+The experimental setting \code{"concurrent"} extends this permission to
+all registered routines using these interfaces. It can produce incorrect
+answers or crash R if a library shares mutable C state or requires a
+particular operating system thread. Raw addresses, \code{.C} and
+\code{.Fortran} still use the session thread.
 
 Ordinary errors and warnings run worker-local handlers. An uncaught
 error runs exit actions and retains its message and classes at \code{wait}.
@@ -152,13 +183,11 @@ unsupported runtime operations terminate evaluation directly.
 The worker can format numeric and complex values and deparse ordinary
 expressions. It leaves messages untranslated by default. Calls to
 \code{Sys.time()} read the wall clock. \code{proc.time()} reports
-process-wide CPU usage and elapsed time since R started. Calendar
-conversions that can change the time zone remain on the caller.
-Calls to \code{gc()} collect the invocation's private heap and report its usage.
-Both values of \code{full} collect its single generation. Verbose output
-is unsupported. GC torture settings also belong to one invocation.
-While jobs are active, the session cannot change the locale or
-reconfigure its ICU collator.
+process-wide CPU usage and elapsed time since R started. On a private heap,
+\code{gc()} collects its single generation and reports its usage.
+With exclusive access the job uses the session heap. While jobs are
+active the character locale (\code{LC_CTYPE}) cannot change. Other
+locale and ICU changes are coordinated with the session.
 Indexing a compact range does not expand it in the session. An operation
 requiring contiguous data can allocate a private buffer for the job.
 The session defers automatic compilation of uncompiled closures while
@@ -256,7 +285,11 @@ excluding the initial call and permanently rooted environments.
 \code{collections}
 counts private garbage collections, excluding the final scan for surviving
 objects. \code{bytecode} counts entries into the worker bytecode evaluator.
-\code{native_calls} counts direct native calls authorized by the session.
+\code{native_calls} counts calls through the native interfaces.
+\code{exclusive} is 1 if the job took exclusive access.
+\code{thread_info()$exclusive_jobs} is the cumulative count of such
+jobs, including map workers. A zero flag alone cannot establish that
+two jobs ran simultaneously.
 For a finished job, \code{requests} counts all shared operations,
 including interning and ordinary reads handled by the worker.
 \code{session_requests} counts the subset that needed the session thread.
@@ -279,10 +312,8 @@ objects contribute zero bytes.
 \examples{
 \dontrun{
 old <- options(threads = 2L)
-mtlapply(1:4, function(i) {
-    set.seed(i)
-    mean(stats::rnorm(10000L))
-})
+set.seed(42)
+mtlapply(1:4, function(i) mean(stats::rnorm(10000L)))
 
 job <- background(sum(1:1000000))
 average <- then(job, function(total) total / 1000000)

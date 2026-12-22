@@ -9,10 +9,15 @@
   draws made in R, in a stock-built DLL and across callbacks.
 - [x] Support ordinary registered calls, named routines, .C, .Fortran
   and cold namespace loads without replaying an expression.
-- [ ] Exercise simultaneous calls through the public C API in unmodified
-  DLLs. Track which probes need exclusive access separately from matches.
-- [ ] Check thread-affine libraries, process state and nonlocal exits from
-  nested native callbacks.
+- [x] Exercise simultaneous calls through the public C API in stock-built
+  DLLs. Record exclusive access separately from result equality.
+- [x] Check thread-affine libraries, process state and nonlocal exits from
+  nested native callbacks. The default runs unreviewed calls on the host.
+- [x] Keep temporary native preserves, C error handlers and binding
+  metadata reads concurrent. Check opaque references after publication,
+  cancellation and collection.
+- [ ] Repeat the multiworker tests with the packaged build. Separate
+  correctness, jobs in flight and measured simultaneous CPU execution.
 - [ ] Repeat the 200-package comparison using the installer and the same
   stock-built binaries, both in the session and inside background().
 - [ ] Check clean builds with and without threads, the ABI, GC stress,
