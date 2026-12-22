@@ -1,0 +1,201 @@
+rank,package,downloads,version,dll,stock,serial,preload,active,postjoin,worker,worker_message
+1,rlang,2228197,1.3.0,rlang.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+2,ggplot2,2077739,4.0.5,,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+3,cli,1914554,3.6.6,cli.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+4,lifecycle,1797356,1.0.5,,ok,match,match,match,match,thread_error,'.External' requires a registered shared routine with matching arity
+5,vctrs,1785966,0.7.4,vctrs.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+6,R6,1726244,2.6.1,,ok,match,match,match,match,match,
+7,Rcpp,1719898,1.1.2,Rcpp.so,ok,match,match,match,match,thread_error,'.Call' is not supported without a registered shared routine
+8,glue,1656908,1.8.1,glue.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+9,withr,1614452,3.0.3,,ok,match,match,match,match,match,
+10,dplyr,1610723,1.2.1,dplyr.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+11,magrittr,1568924,2.0.5,magrittr.so,ok,match,match,match,match,match,
+12,fs,1550928,2.1.0,fs.so,ok,match,match,match,match,match,
+13,tibble,1509867,3.3.1,tibble.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+14,jsonlite,1508040,2.0.0,jsonlite.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+15,RcppEigen,1476284,0.5.0.1-1,RcppEigen.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+16,cpp11,1458069,0.5.5,,ok,match,match,match,match,thread_error,'.Call' is not supported without a registered shared routine
+17,scales,1392360,1.4.0,,ok,match,match,match,match,thread_error,'range' is not supported in a shared-heap worker
+18,S7,1365085,1.0.1,S7.so,ok,match,match,match,match,thread_error,'topenv' is not supported in a shared-heap worker
+19,pillar,1343461,1.11.1,,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+20,bslib,1313315,0.12.0,,ok,match,match,match,match,thread_error,'file.exists' is not supported in a shared-heap worker
+21,sass,1264667,0.5.0,sass.so,ok,match,match,match,match,thread_error,'.External2' requires a registered shared routine with matching arity
+22,curl,1251228,8.3.0,curl.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+23,rmarkdown,1247399,2.32,,ok,match,match,match,match,thread_error,'file' is not supported in a shared-heap worker
+24,gtable,1212591,0.3.6,,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+25,utf8,1194296,1.2.6,utf8.so,ok,match,match,match,match,thread_error,'Sys.getlocale' is not supported in a shared-heap worker
+26,isoband,1189642,0.3.0,isoband.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+27,pkgconfig,1188277,2.0.3,,ok,match,match,match,match,thread_error,'topenv' is not supported in a shared-heap worker
+28,generics,1178289,0.1.4,,ok,match,match,match,match,match,
+29,viridisLite,1157322,0.4.3,,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+30,farver,1154932,2.1.2,farver.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+31,RColorBrewer,1127647,1.1-3,,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+32,xfun,1116006,0.63,xfun.so,ok,match,match,match,match,match,
+33,purrr,1100298,1.3.0,purrr.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+34,otel,1098639,0.3.0,,ok,match,match,match,match,thread_error,'Sys.getenv' is not supported in a shared-heap worker
+35,mime,1093881,0.13,mime.so,ok,match,match,match,match,thread_error,cannot load namespace 'tools' in a shared-heap worker
+36,labeling,1088581,0.4.3,,ok,match,match,match,match,match,
+37,RcppParallel,1070148,6.2.2,RcppParallel.so,ok,match,match,match,match,thread_error,'.Call' is not supported without a registered shared routine
+38,processx,1060753,3.10.0,client.so processx.so,ok,match,match,match,match,thread_error,'interactive' is not supported in a shared-heap worker
+39,digest,1049885,0.6.39,digest.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+40,stringi,1014778,1.8.9,stringi.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+41,tidyr,1003430,1.3.2,tidyr.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+42,callr,999244,3.8.0,,ok,match,match,match,match,thread_error,'file.exists' is not supported in a shared-heap worker
+43,knitr,999050,1.52,,ok,match,match,match,match,thread_error,'Sys.getenv' is not supported in a shared-heap worker
+44,stringr,987332,1.6.0,,ok,match,match,match,match,thread_error,cannot load namespace 'vctrs' in a shared-heap worker
+45,htmltools,980501,0.5.9,htmltools.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+46,tidyselect,980330,1.2.1,,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+47,base64enc,973934,0.1-6,base64enc.so,ok,match,match,match,match,thread_error,'charToRaw' is not supported in a shared-heap worker
+48,StanHeaders,969634,2.39.2,,ok,match,match,match,match,thread_error,'.Call' is not supported without a registered shared routine
+49,ps,964059,1.9.3,ps.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+50,openssl,954234,3.0.0,openssl.so,ok,match,match,match,match,thread_error,'charToRaw' is not supported in a shared-heap worker
+51,fastmap,949395,1.2.0,fastmap.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+52,cachem,936499,1.1.0,cachem.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+53,crayon,927727,1.5.3,,ok,match,match,match,match,match,
+54,rstan,927081,2.39.1,rstan.so,ok,match,match,match,match,thread_error,'tempdir' is not supported in a shared-heap worker
+55,rappdirs,918110,0.3.4,rappdirs.so,ok,match,match,match,match,thread_error,'Sys.getenv' is not supported in a shared-heap worker
+56,tinytex,912988,0.62,,ok,match,match,match,match,thread_error,'list.files' is not supported in a shared-heap worker
+57,fontawesome,899298,0.5.3,,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+58,yaml,893120,2.3.12,yaml.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+59,shiny,875230,1.16.0,,ok,match,match,match,match,thread_error,use set.seed() in the job instead of reading the session's '.Random.seed' in a shared-heap worker
+60,evaluate,866526,1.0.5,,ok,match,match,match,match,thread_error,'Sys.getenv' is not supported in a shared-heap worker
+61,backports,863387,1.5.1,backports.so,ok,match,match,match,match,thread_error,'compareNumericVersion' is not supported in a shared-heap worker
+62,highr,862840,0.12,,ok,match,match,match,match,thread_error,'stdin' is not supported in a shared-heap worker
+63,jquerylib,856432,0.1.4,,ok,match,match,match,match,match,
+64,readxl,829898,1.6.0,readxl.so,ok,match,match,match,match,thread_error,'file.exists' is not supported in a shared-heap worker
+65,memoise,826144,2.0.1,,ok,match,match,match,match,thread_error,'args' is not supported in a shared-heap worker
+66,httr,823595,1.4.9,,ok,match,match,match,match,thread_error,cannot load namespace 'curl' in a shared-heap worker
+67,pkgbuild,807376,1.4.8,,ok,match,match,match,match,thread_error,'file.exists' is not supported in a shared-heap worker
+68,numDeriv,783949,2016.8-1.1,,ok,match,match,match,match,match,
+69,desc,777810,1.4.3,,ok,match,match,match,match,thread_error,'file.exists' is not supported in a shared-heap worker
+70,gridExtra,773548,2.3.1,,ok,match,match,match,match,thread_error,cannot write to a compact sequence
+71,tidyverse,754985,2.0.0,,ok,match,match,match,match,thread_error,'file.exists' is not supported in a shared-heap worker
+72,abind,752769,1.4-8,,ok,match,match,match,match,match,
+73,data.table,740057,1.18.6.1,data_table.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+74,pkgload,726870,1.5.3,,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+75,xml2,698296,1.6.0,xml2.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+76,BH,675983,1.93.0-1,,ok,match,match,match,match,thread_error,'.Call' is not supported without a registered shared routine
+77,zoo,672185,1.9-1,zoo.so,ok,match,match,match,match,thread_error,'trunc' is not supported in a shared-heap worker
+78,hms,653336,1.1.4,,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+79,checkmate,648696,2.3.4,checkmate.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+80,testthat,647806,3.3.2,testthat.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+81,later,643503,1.4.8,later.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+82,textshaping,643267,1.1.0,textshaping.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+83,htmlwidgets,642299,1.6.4,,ok,match,match,match,match,match,
+84,readr,634013,2.2.0,readr.so,ok,match,match,match,match,thread_error,cannot load namespace 'vroom' in a shared-heap worker
+85,systemfonts,631275,1.3.6,systemfonts.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+86,prettyunits,630297,1.2.0,,ok,match,match,match,match,match,
+87,RcppArmadillo,629989,15.8.0-1,RcppArmadillo.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+88,matrixStats,621842,1.6.0,matrixStats.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+89,lme4,621595,2.1-0,lme4.so,ok,match,match,match,match,thread_error,cannot force shared promise 'sleepstudy' in a shared-heap worker
+90,askpass,619450,1.2.1,askpass.so,ok,match,match,match,match,match,
+91,rstudioapi,616722,0.19.0,,ok,match,match,match,match,match,
+92,sys,614596,3.4.3,sys.so,ok,match,match,match,match,thread_error,'rawConnection' is not supported in a shared-heap worker
+93,bit64,609695,4.8.6,bit64.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+94,rprojroot,609077,2.1.2,,ok,match,match,match,match,thread_error,'file.create' is not supported in a shared-heap worker
+95,promises,605371,1.5.0,,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+96,httpuv,583166,1.6.17,httpuv.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+97,progress,577899,1.2.3,,ok,match,match,match,match,thread_error,'stderr' is not supported in a shared-heap worker
+98,ragg,568175,1.6.0,ragg.so,ok,match,match,match,match,thread_error,'environmentName' is not supported in a shared-heap worker
+99,vroom,560514,1.7.1,vroom.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+100,bit,556210,4.6.0,bit.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+101,DBI,548105,1.4.0,,ok,match,match,match,match,thread_error,'standardGeneric' is not supported in a shared-heap worker
+102,lubridate,546371,1.9.5,lubridate.so,ok,match,locale_call,locale_call,match,thread_error,'Sys.getlocale' is not supported in a shared-heap worker
+103,diffobj,540965,0.3.10,diffobj.so,ok,match,match,match,match,thread_error,'standardGeneric' is not supported in a shared-heap worker
+104,commonmark,539487,2.0.0,commonmark.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+105,tzdb,516432,0.5.0,tzdb.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+106,xtable,510932,1.8-8,,ok,match,match,match,match,thread_error,'Version' is not supported in a shared-heap worker
+107,timechange,500896,0.4.0,timechange.so,ok,match,match,match,match,thread_error,'strptime' is not supported in a shared-heap worker
+108,broom,498510,1.0.13,,ok,match,match,match,match,thread_error,cannot force shared promise 'mtcars' in a shared-heap worker
+109,car,497985,3.1-5,,ok,match,match,match,match,thread_error,cannot force shared promise 'mtcars' in a shared-heap worker
+110,waldo,495412,0.6.2,,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+111,sourcetools,494469,0.1.7-2,sourcetools.so,ok,match,match,match,match,thread_error,'.Call' is not supported without a registered shared routine
+112,clipr,487181,0.8.1,,ok,match,match,match,match,thread_error,'interactive' is not supported in a shared-heap worker
+113,posterior,485158,1.8.1,,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+114,distributional,483611,0.9.0,,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+115,plyr,481968,1.8.9,plyr.so,ok,match,match,match,match,match,
+116,colorspace,481410,2.1-4,colorspace.so,ok,match,match,match,match,thread_error,'@' is not supported in a shared-heap worker
+117,loo,477321,2.10.1,,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+118,brio,475967,1.1.5,brio.so,ok,match,match,match,match,thread_error,'normalizePath' is not supported in a shared-heap worker
+119,lmtest,475350,0.9-40,lmtest.so,ok,match,match,match,match,thread_error,cannot force shared promise 'mtcars' in a shared-heap worker
+120,igraph,470912,2.3.4,igraph.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+121,praise,465783,1.0.0,,ok,match,match,match,match,match,
+122,Rdpack,446907,2.6.6,,ok,match,match,match,match,thread_error,'stdin' is not supported in a shared-heap worker
+123,reformulas,443350,0.4.4,,ok,match,match,match,match,thread_error,'stdin' is not supported in a shared-heap worker
+124,QuickJSR,442808,1.11.0,QuickJSR.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+125,watcher,442706,0.2.3,watcher.so,ok,match,match,match,match,thread_error,'getwd' is not supported in a shared-heap worker
+126,forecast,442244,9.1.0,forecast.so,ok,match,match,match,match,thread_error,'trunc' is not supported in a shared-heap worker
+127,reshape2,437038,1.4.5,reshape2.so,ok,match,match,match,match,match,
+128,cellranger,435773,1.1.0,,ok,match,match,match,match,thread_error,cannot load namespace 'rematch' in a shared-heap worker
+129,nloptr,432039,2.2.1,nloptr.so,ok,match,match,match,match,thread_error,cannot write to a compact sequence
+130,rematch,429195,2.0.0,,ok,match,match,match,match,match,
+131,rbibutils,426133,2.4.1,rbibutils.so,ok,match,match,match,match,thread_error,'tempdir' is not supported in a shared-heap worker
+132,haven,425578,2.6.0,haven.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+133,httr2,417378,1.3.0,,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+134,lazyeval,417197,0.2.3,lazyeval.so,ok,match,match,match,match,match,
+135,openxlsx,412938,4.2.9,openxlsx.so,ok,match,match,match,match,thread_error,'Sys.getenv' is not supported in a shared-heap worker
+136,minqa,408314,1.2.8,minqa.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+137,inline,405401,0.3.21,,ok,match,match,match,match,thread_error,'search' is not supported in a shared-heap worker
+138,Formula,404714,1.2-6,,ok,match,match,match,match,match,
+139,quantreg,400775,6.1,quantreg.so,ok,match,match,match,match,thread_error,cannot force shared promise 'mtcars' in a shared-heap worker
+140,MatrixModels,400180,0.5-4,,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+141,ggrepel,396134,0.9.8,ggrepel.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+142,mvtnorm,395586,1.5-0,mvtnorm.so,ok,match,match,match,match,thread_error,'backsolve' is not supported in a shared-heap worker
+143,markdown,386314,2.1,,ok,match,match,match,match,thread_error,cannot load namespace 'litedown' in a shared-heap worker
+144,tensorA,386081,0.36.2.1,tensorA.so,ok,match,match,match,match,match,
+145,modelr,385225,0.1.11,,ok,match,match,match,match,thread_error,cannot force shared promise 'mtcars' in a shared-heap worker
+146,crosstalk,382058,1.2.2,,ok,match,match,match,match,thread_error,'file.exists' is not supported in a shared-heap worker
+147,cowplot,378811,1.2.0,,ok,match,match,match,match,thread_error,cannot force shared promise 'mtcars' in a shared-heap worker
+148,gargle,375025,1.7.0,,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+149,googledrive,373937,2.2.0,,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+150,forcats,370349,1.0.1,,ok,match,match,match,match,match,
+151,blob,367900,1.3.0,,ok,match,match,match,match,thread_error,'.External2' requires a registered shared routine with matching arity
+152,timeDate,367054,4052.112,,ok,match,match,match,match,thread_error,'standardGeneric' is not supported in a shared-heap worker
+153,googlesheets4,366542,1.1.3,,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+154,urca,366355,1.3-4,urca.so,ok,match,match,match,match,thread_error,'@' is not supported in a shared-heap worker
+155,fracdiff,360018,1.5-4,fracdiff.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+156,doBy,351319,4.7.2,,ok,match,match,match,match,thread_error,'all.names' is not supported in a shared-heap worker
+157,quadprog,347370,1.5-8,quadprog.so,ok,match,match,match,match,thread_error,'.Fortran' is not supported in a shared-heap worker
+158,patchwork,345377,1.3.2,,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+159,dbplyr,342309,2.6.1,,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+160,pbkrtest,342107,0.5.5,,ok,match,match,match,match,thread_error,cannot force shared promise 'sleepstudy' in a shared-heap worker
+161,SparseM,339446,1.84-2,SparseM.so,ok,match,match,match,match,thread_error,'standardGeneric' is not supported in a shared-heap worker
+162,zip,336903,3.0.2,zip.so,ok,match,match,match,match,thread_error,'file' is not supported in a shared-heap worker
+163,e1071,333540,1.7-17,e1071.so,ok,match,match,match,match,match,
+164,DT,331494,0.34.0,,ok,match,match,match,match,thread_error,cannot load namespace 'crosstalk' in a shared-heap worker
+165,png,328329,0.1-9,png.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+166,reprex,324544,2.1.1,,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+167,sandwich,321349,3.1-3,,ok,match,match,match,match,thread_error,cannot force shared promise 'mtcars' in a shared-heap worker
+168,selectr,320846,0.8-1,,ok,match,match,match,match,thread_error,'validUTF8' is not supported in a shared-heap worker
+169,uuid,320760,1.2-2,uuid.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+170,remotes,318305,2.5.0,,ok,match,match,match,match,match,
+171,future,315199,1.83.0,,ok,match,match,match,match,thread_error,'environmentName' is not supported in a shared-heap worker
+172,proxy,315151,0.4-29,proxy.so,ok,match,match,match,match,thread_error,cannot force shared promise 'f' in a shared-heap worker
+173,miniUI,313964,0.1.2,,ok,match,match,match,match,thread_error,'file.exists' is not supported in a shared-heap worker
+174,sf,308878,1.1-4,sf.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+175,rvest,307262,1.1.0,,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+176,parallelly,305723,1.50.0,parallelly.so,ok,match,match,match,match,thread_error,'system' is not supported in a shared-heap worker
+177,foreach,303849,1.5.2,,ok,match,match,match,match,thread_error,'topenv' is not supported in a shared-heap worker
+178,litedown,301511,1.0,litedown.so,ok,match,match,match,match,thread_error,'file.exists' is not supported in a shared-heap worker
+179,renv,300134,1.3.1,renv.so,ok,match,match,locale_load,match,thread_error,'file' is not supported in a shared-heap worker
+180,carData,299200,3.0-6,,ok,match,match,match,match,thread_error,cannot force shared promise 'Duncan' in a shared-heap worker
+181,iterators,298112,1.0.14,,ok,match,match,match,match,match,
+182,Matrix,292692,1.7-8,Matrix.so,ok,match,match,match,match,thread_error,'standardGeneric' is not supported in a shared-heap worker
+183,Deriv,287180,4.3.6,Deriv.so,ok,match,match,match,match,thread_error,'args' is not supported in a shared-heap worker
+184,globals,286520,0.20.0,,ok,match,match,match,match,match,
+185,BiocManager,284885,1.30.27,,ok,match,match,match,match,thread_error,'Sys.getenv' is not supported in a shared-heap worker
+186,writexl,283758,2.0.1,writexl.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+187,conflicted,272793,1.2.1,,ok,match,match,match,match,thread_error,'search' is not supported in a shared-heap worker
+188,V8,272717,8.3.0,V8.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+189,ggridges,270628,0.5.7,,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+190,listenv,267234,1.1.0,,ok,match,match,match,match,match,
+191,pak,253740,0.11.2,,ok,match,match,match,match,thread_error,'Sys.getenv' is not supported in a shared-heap worker
+192,coda,251077,0.19-4.1,,ok,match,match,match,match,match,
+193,dtplyr,245942,1.3.3,,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+194,roxygen2,245535,8.1.2,roxygen2.so,ok,match,match,match,match,thread_error,'tempdir' is not supported in a shared-heap worker
+195,devtools,242947,2.5.2,,ok,match,match,match,match,thread_error,'file.exists' is not supported in a shared-heap worker
+196,xts,242930,0.14.3,xts.so,ok,match,match,match,match,thread_error,'strptime' is not supported in a shared-heap worker
+197,gtools,241015,3.9.5,gtools.so,ok,match,match,match,match,thread_error,'Recall' is not supported in a shared-heap worker
+198,psych,239275,2.6.9,,ok,match,match,match,match,match,
+199,bitops,237255,1.1-0,bitops.so,ok,match,match,match,match,thread_error,'.Call' requires a registered shared routine with matching arity
+200,rematch2,236979,2.1.2,,ok,match,match,match,match,match,

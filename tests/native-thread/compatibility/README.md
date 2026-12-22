@@ -1,80 +1,97 @@
 # Testing the fork with 200 CRAN packages
 
-On 21 December 2026 UTC, all 200 packages attached to the preview at
-`e94a278795` and matched stock R 4.6.2 for one operation each, both
-before starting work and after a job finished. The two interpreters used
-the same read-only package library. No package needed recompilation.
+On 22 December 2026 we tried one operation from each of 200 CRAN packages
+on Ubuntu 24.04 x86-64. **All 200 matched stock R 4.6.2 in each of four
+session scenarios and in a background job.** The fork at `c6c8fefdf3`
+and stock R used the same read-only library installed by stock R. We
+didn't rebuild any package.
 
-This gives evidence for ordinary package use on Ubuntu 24.04 x86-64. A single
-operation per package cannot establish full ABI compatibility, thread safety,
-or compatibility on another platform.
+[Results by package](results.csv) · [Worker counts](workers.csv) ·
+[Operations tested](probes.R) · [Versions and archive checksums](packages.csv)
 
-[Per-package results](results.csv) · [Operations tested](probes.R) ·
-[Versions and archive checksums](packages.csv)
+## What matched stock R?
 
-## What worked
+We started a fresh `Rscript --vanilla` process for each package and
+scenario. A match means the uncompressed R serialization of the answer
+was byte-for-byte identical to the stock result. We also checked the
+package's loaded libraries. One operation per package gives evidence
+for these calls on this platform. Other functions, arguments and
+combinations of concurrent calls can behave differently.
 
-Each row used 200 fresh `Rscript --vanilla` sessions. A match means the
-uncompressed R serialization of the selected result was byte-for-byte
-identical to the stock result. Versions 0.1.1 and 0.1.2 produced the same
-1,028 serialized values, including the stock references. They also produced
-the same errors. All 1,024 values common to 0.1.0 and 0.1.1 matched.
-
-We repeated all six scenarios with the same package binaries on eight
-0.1.3 previews. We tested `4ee7de0fa5` and `8f93a531c6` on 19 December
-2026. On 20 December, we tested `8a5f4231b8`, `668a9d7600`, `5e28d7be65`
-and `bd8c3c0f12`. On 21 December, we tested `1564cc5917` and
-`e94a278795`. All eight matched the 1,028 serialized values from 0.1.2
-byte for byte. The same operations failed with the same errors, and all
-2,949 native registrations were unchanged.
-
-| Scenario | Attached | Matched stock |
+| Scenario | Packages tested | Answers matching stock |
 | --- | ---: | ---: |
-| `stock` · Stock R reference | 200 | Reference |
-| `serial` · Fork without submitting a job | 200 | 200 |
-| `postjoin` · Fork after a job finished and `wait()` returned | 200 | 200 |
-| `preload` · Attach first, then call from the session while a job runs | 200 | 199 |
-| `active` · Attach and call from the session while a job runs | 199 | 198 |
-| `worker` · Attach in the session, then call on a worker | 200 | 31 |
+| `serial` · Before submitting any work | 200 | 200/200 |
+| `postjoin` · After `wait()` returned | 200 | 200/200 |
+| `preload` · Attach first, then call from the session during a job | 200 | 200/200 |
+| `active` · Attach and call from the session during a job | 200 | 200/200 |
+| `worker` · Attach in the session and call in one new job | 200 | 200/200 |
+| `workers2` · Release two jobs together | 174 | 348/348 |
+| `workers5` · Release five jobs together | 174 | 870/870 |
 
-While a job ran, 199 of 200 caller probes matched stock R when we attached
-the package first. When we attached it during the job, 199 packages attached
-and 198 returned the expected value. Two caller operations tried to change
-the process locale during a job.
+That gave 2,218 matching answers across 1,548 processes including 200
+stock references. All fresh references matched the ones saved for
+`091949aa6e`. The [recovery test](recovery.R) also checked `renv` and
+`lubridate` during a job and after cancellation and `wait()`.
 
-- `library(renv)` failed during a job. Loading it first allowed
-  `renv::dependencies()` to scan a script while the job ran.
-- `lubridate::ymd("2024-02-29")` failed even when lubridate was already
-  attached. Parse these dates before launching a job or after waiting for it.
+The [26 exclusions](repeat-exclusions.csv) apply only to the batches
+of two and five. These operations can interfere by writing the same
+file, temporarily changing an option, sharing a selection context or
+draining the same event queue. Even among the remaining calls, `callr`
+and `sass` warned about directories that another job had already
+created. We compared return values, not warning streams.
 
-[The recovery test](recovery.R) reproduced both errors in one session,
-cancelled the job, waited for it, and verified both operations then worked.
-Attaching future masks `base::cancel` and `base::resolved`, and promises masks
-`base::then`. Qualify these names when calling the fork's functions.
+## What happened on the workers?
 
-Four more worker calls matched stock than in 0.1.0. The withr and askpass
-examples changed session options, globals wrote to a shared environment,
-and jquerylib used `file.path()`. The askpass example used a mock callback.
-Another 14 expressions reached a different first error. Repeating each of
-these 18 operations in a fresh session reproduced its outcome.
+The default policy, `threads.native = "auto"`, lets R run an unreviewed
+native routine on the session thread. Other workers pause for that
+call. A job can continue in parallel afterwards. If it needs the
+session heap, the job instead holds exclusive access through completion.
+The [worker counts](workers.csv) distinguish these paths.
 
-| First worker restriction | Expressions |
-| --- | ---: |
-| Native call without matching registration for workers | 81 |
-| Unsupported operation, including `file.exists()` and `Sys.getenv()` | 67 |
-| Unforced shared promise | 11 |
-| Attempt to load a namespace | 7 |
-| Write to a compact sequence | 2 |
-| Access to the session's random seed | 1 |
+| Jobs released together | Jobs observed | No exclusive access | Resumed after host calls | Held exclusive access to the end |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 200 | 44 | 41 | 115 |
+| 2 | 348 | 82 | 78 | 188 |
+| 5 | 870 | 205 | 190 | 475 |
 
-These 169 errors apply to the selected expressions. Other operations in
-the same package can take different paths. The [worker investigation](worker-study.md)
-traces the first blocked calls, measures changes to R with the same package
-binaries, and shows a wrong result when two selections overlap in an
-experimental build. See also the [worker restrictions](../../../doc/native-threads.md)
-and [examples for package authors](../integration/packages/README.md).
+For example, `vctrs::vec_group_id()` returned to the worker after one
+host call in the individual test. The `ggplot2` example needed the
+session heap. Which job first loads a dependency can change these
+counts. Releasing jobs together tests results under contention. It
+doesn't measure speedup.
 
-## Separate check of S3 dispatch
+### Native opt-in
+
+In a separate diagnostic, enabling `threads.native = "concurrent"` for
+all registrations matched 198 of 200 individual calls. V8 and rstan
+raised R errors. An earlier stress test with that policy also found
+incorrect integer formatting in bit64. Leave the default in place
+unless you've reviewed the routines and their dependencies.
+
+We tried a narrower opt-in for three registered bit64 routines,
+`as_integer64_character`, `as_integer64_integer` and `plus_integer64`.
+Arithmetic used three host calls per answer by default and zero with
+this selection. The original expression also converts its result to
+text, which still used one host call. Both policies matched 24,576
+of 24,576 answers across arithmetic, formatting, distinct inputs and the
+original expression at one, two and five workers. These are separate
+controls, outside the 2,218 answers above.
+
+See [shared state and C calls](../../../doc/native-thread-effects.md)
+and the [package examples](../integration/packages/README.md).
+Attaching future masks `base::cancel` and `base::resolved`, and promises
+masks `base::then`. Qualify these names when using the fork's futures.
+
+## Earlier previews
+
+The [earlier results](results-e94a278795.csv) at `e94a278795` matched
+31 of 200 worker calls. The [worker investigation](worker-study.md)
+documents all 169 errors and an overlapping selection that gave the
+wrong result in a separate experimental build. The unified interpreter
+and host calls now let the same package binaries complete all 200
+individual probes with the default policy.
+
+### Separate check of S3 dispatch
 
 We ran two consecutive `mtlapply()` calls with three workers in each of
 five fresh sessions per preview. Each call applied `stats::start()` to
@@ -100,19 +117,16 @@ diff(c(n0, n1, n2))
 ## Binary checks
 
 We compared [Posit's stock R 4.6.2](https://cdn.posit.co/r/ubuntu-2404/pkgs/r-4.6.2_1_amd64.deb)
-with the Ubuntu installer for `e94a278795`. All 1,960 files in its R tree
-matched those in `r-threads:0.1.3-pre.e94a278795` (`5cfcea72cc74`).
-We compared the results with the `1564cc5917` preview (`ef560fb45e92`).
-Earlier runs used 0.1.2 (`cb96772fba6a` at `0a637ae952`), 0.1.1
-(`f3457a12c726` at `e4b7e5921b`) and 0.1.0 (`e009aabd3c7e`).
+with the Ubuntu installer for `c6c8fefdf3` using the
+[comparison harness](run.sh) at `4651f6078e`. The tested installer's
+SHA-256 was `b3acbcfd834188df0ef1f12b71050b03772eced5a1910000a081ee8c1941d16c`.
+We verified all 141 native-file hashes before and after the run.
 
 The preview [exports the same 1,258 symbols](symbols.py) as Posit's
-`libR.so`. Its exports matched the previous preview. Both omit the three
-fork-only functions used by the isolated evaluator in 0.1.2.
+`libR.so`, with unchanged types, binding and visibility.
 Of 153 data symbols, only the internal primitive table `R_FunTab` differed
-in size. It occupied 30,760 bytes in stock R, 31,520 in 0.1.2 and 31,480
-in both previews. None of the package libraries below directly imported
-the table or any of the three removed functions.
+in size. It occupied 30,760 bytes in stock R and 31,480 in the fork.
+None of the ranked package libraries directly imported the table.
 
 Stock R installed
 240 [Posit Package Manager binaries](https://packagemanager.posit.co/cran/__linux__/noble/2026-12-16/src/contrib/PACKAGES.gz)
@@ -156,8 +170,18 @@ only approximate use.
 ## Reproduce
 
 Use x86-64 Linux with Docker, Bash, Python 3.11 or later, curl and dpkg-deb.
-Load the preview image with `docker load -i r-threads-0.1.3-pre.e94a278795-amd64.tar.gz`.
-From this directory, choose an unused output directory and run
+Build the tested image from the repository root with the following commands.
+The checkout used to build R is separate from the updated test harness.
+
+```sh
+src=$(mktemp -d)
+out=$(mktemp -d)
+git archive c6c8fefdf3 | tar -xf - -C "$src"
+(cd "$src" && bash tools/native-threads/build.sh 0.1.3-pre.c6c8fefdf3 "$out")
+```
+
+From `tests/native-thread/compatibility`, choose an unused output
+directory and run
 
 ```sh
 ./run.sh /tmp/r-threads-compat
@@ -182,16 +206,16 @@ downloads and package installation.
 
 The six original scenarios appear in `results.csv`. A separate `workers.csv`
 records one job for each package and batches of two and five jobs for
-174 operations. The [26 exclusions](repeat-exclusions.csv) cover conflicts
-such as writing the same file, changing a process option or draining the
-same event queue. They apply only to batches. Each batch starts in a fresh
-process with the default native policy. The [worker script](workers.R)
-releases the jobs together after all are running, checks for distinct worker
-IDs and saves each answer. The report counts byte matches, jobs that entered
-exclusive execution and native calls. Files ending in `.jobs` preserve
-individual counters and errors. Jobs in flight at the same time can still
-run package code serially. These checks do not establish parallel speedup
-or the absence of other shared state.
+the 174 repeated operations. The [worker script](workers.R) releases
+each batch once all jobs are running, checks for distinct worker IDs
+and saves each answer. The driver checks the answers and fails if a
+default scenario unexpectedly fails or differs from stock.
+
+Each row sums the individual `thread_info(job)` counters for that batch.
+`exclusive` counts jobs that ever needed exclusive access. Subtract
+`promoted` to count jobs that resumed. `native_calls` and `host_calls`
+count calls, not jobs. Files ending in `.jobs` retain individual counters
+and errors.
 
 Before running the sessions, the harness uses `readelf` to compare both
 copies of `libR.so` and inspect the package libraries listed in `results.csv`.

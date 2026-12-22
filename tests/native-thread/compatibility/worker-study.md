@@ -1,4 +1,7 @@
-# Why 169 examples stopped on a worker
+# Why 169 examples stopped on a worker at `e94a278795`
+
+This investigation predates the unified interpreter. See the
+[current results](README.md) for the repeat with unchanged package binaries.
 
 On 22 December 2026 we repeated the [200-package study](README.md) on
 Ubuntu 24.04 x86-64. All 200 [examples](probes.R) matched stock R 4.6.2
@@ -6,14 +9,14 @@ when run in the main session before starting a job or after joining one.
 The packaged preview at `e94a278795` matched 31 on a background worker.
 We reproduced all 169 first errors.
 
-**The preview still scores 31/200.** An experimental build of R reached
+An experimental build of R reached
 157/200 on individual calls with unchanged package binaries. In a separate
 test of that build, `tidyselect` silently returned the wrong column when
 two selections overlapped. A match on a single call does not establish
 that a package is safe to use concurrently.
 
 [Per-package results](worker-study.csv) · [Package versions](packages.csv) ·
-[Original errors](results.csv)
+[Original errors](results-e94a278795.csv)
 
 ## What stopped the first call
 
@@ -161,7 +164,7 @@ in the caller when it needs exclusive access across multiple calls.
 Test with different inputs, overlapping calls, errors and cancellation
 before enabling a new path by default.
 
-## Implementation priorities
+## Priorities at the time
 
 1. Start with local base operations and read-only access to compact
    sequences. Test shared-frame argument checks separately. Even
