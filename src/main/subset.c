@@ -1375,7 +1375,9 @@ attribute_hidden SEXP R_subset3_dflt(SEXP x, SEXP input, SEXP call)
 #else
 		    ENSURE_NAMEDMAX(y);
 #endif
-		    SET_VECTOR_ELT(x,i,y);
+		    /* An ordinary list already contains y. Only an ALTREP
+		       method can have returned a computed element. */
+		    if (ALTREP(x)) SET_VECTOR_ELT(x,i,y);
 		}
 		imatch = i;
 		break;

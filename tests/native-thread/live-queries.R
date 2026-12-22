@@ -1,5 +1,23 @@
 options(threads = 4L, warn = 2)
 
+# A partial match in a borrowed list is a read, even when a later
+# element matches exactly or a second partial match makes it ambiguous.
+rows <- list(list(longer = 1:3), list(longer = 1:3, long = 4L),
+             list(longer = 1:3, longest = 5L))
+read <- function(row) row$long
+for (fun in list(read, compiler::cmpfun(read))) {
+    before <- thread_info()$exclusive_jobs
+    stopifnot(identical(mtlapply(rows, fun), list(1:3, 4L, NULL)),
+              thread_info()$exclusive_jobs == before)
+}
+job <- background({
+    local <- rows[[1L]]
+    local$long[1L] <- 7L
+    local
+})
+stopifnot(identical(wait(job), list(longer = 1:3, long = c(7L, 2:3))),
+          identical(rows[[1L]], list(longer = 1:3)))
+
 # A package can inspect its surroundings and transform data without taking
 # the session away from other interpreters.
 paths <- function() {
