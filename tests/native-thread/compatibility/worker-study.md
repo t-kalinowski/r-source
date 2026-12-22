@@ -64,12 +64,30 @@ other libraries. The first blocked call in `ggplot2` was S7's
 
 ## What helped without changing packages
 
-On the preview, loading the missing namespace before submission rescued
-`cellranger` and `mime`. Forcing the dataset rescued `car`, `lmtest`,
-`modelr` and `carData`. That gave **37/200**. Eleven other examples
-reached a second restriction. Running each whole example in the caller
-first, then resetting the seed, gave **38/200**. That repeats any side
-effects and is useful only as a diagnostic.
+On the preview, loading a missing namespace or forcing the required
+dataset before submitting the job raised the score to **37/200**.
+We attached the package as usual, then ran just the setup for that
+example in the main session.
+
+| Setup before submission | Examples that then matched |
+| --- | --- |
+| `invisible(mtcars)` | car, lmtest, modelr |
+| `invisible(carData::Duncan)` | carData |
+| `loadNamespace("rematch")` | cellranger |
+| `loadNamespace("tools")` | mime |
+
+Eleven other examples reached a second restriction. Running each whole
+example in the caller first, then resetting the seed, gave **38/200**.
+That repeats any side effects and is useful only as a diagnostic.
+
+With targeted setup and the original native rules, the experimental base
+operations brought the score to **43/200**. The extra matches were
+`scales`, `pkgconfig`, `backports`, `zoo`, `mvtnorm` and `gtools`.
+Having the session handle process queries brought it to **46/200**.
+All three new matches (`otel`, `rappdirs` and `BiocManager`) used
+`Sys.getenv()`. The `rappdirs` example also used `Sys.info()`.
+
+## What changed without caller preparation
 
 The following runs started fresh with the original package setup. Each
 row adds to the previous row. Each example ran once in a new process
