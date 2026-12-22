@@ -202,7 +202,12 @@ DL_FUNC R_dlsym(DllInfo *info, char const *name,
   SEXP R_MakeExternalPtrFn(DL_FUNC p, SEXP tag, SEXP prot);
   DL_FUNC R_ExternalPtrAddrFn(SEXP s);
 */
-DL_FUNC R_dotCallFn(SEXP, SEXP, int);
-SEXP R_doDotCall(DL_FUNC, int, SEXP *, SEXP);
+void R_initDotCode(void);
+typedef struct {
+    DL_FUNC fun;
+    bool host;
+} R_DotCall;
+R_DotCall R_dotCallFn(SEXP, SEXP, int);
+SEXP R_doDotCall(R_DotCall, int, SEXP *, SEXP);
 
 #endif /* ifdef R_DYNPRIV_H */

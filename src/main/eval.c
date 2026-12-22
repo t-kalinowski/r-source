@@ -5466,9 +5466,10 @@ static R_INLINE double (*getMath1Fun(int i, SEXP call))(double) {
 #define DO_DOTCALL() do {						\
 	SEXP call = GETCONST(constants, GETOP());			\
 	int nargs = GETOP();						\
-	DL_FUNC ofun = nargs <= DOTCALL_MAX				\
-	    ? R_dotCallFn(GETSTACK(- nargs - 1), call, nargs) : NULL;	\
-	if (ofun) {							\
+	R_DotCall ofun = { NULL, false };				\
+	if (nargs <= DOTCALL_MAX)					\
+	    ofun = R_dotCallFn(GETSTACK(- nargs - 1), call, nargs);	\
+	if (ofun.fun) {							\
 	    SEXP cargs[DOTCALL_MAX];					\
 	    for (int i = 0; i < nargs; i++)				\
 		cargs[i] = GETSTACK(i - nargs);				\

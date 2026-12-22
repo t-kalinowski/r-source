@@ -108,6 +108,21 @@ options(threads.native = list(selected$.Call$native_compute,
                               selected$.External$native_nargs))
 job <- background(native_callback(function() .External(count, 1L)))
 stopifnot(identical(wait(job), 1L), thread_info(job)[["exclusive"]] == 0)
+named <- function(i) {
+    list(.Call("native_callback", function() i, PACKAGE = "threadpolicy"),
+         .External("native_nargs", i, PACKAGE = "threadpolicy"),
+         .Call(reg$.Call$native_callback, function() i + 1L, PACKAGE = "threadpolicy"),
+         .External(count, i, i, PACKAGE = "threadpolicy"),
+         .Call("native_callback", function() i + 2L))
+}
+for (fn in list(named, compiler::cmpfun(named))) {
+    job <- background(fn, 10L)
+    stopifnot(identical(wait(job), named(10L)), thread_info(job)[["native_calls"]] == 5,
+              thread_info(job)[["exclusive"]] == 0)
+    before <- thread_info()$exclusive_jobs
+    stopifnot(identical(mtlapply(1:16, fn), lapply(1:16, named)),
+              thread_info()$exclusive_jobs == before)
+}
 gate <- new.env(parent = emptyenv())
 stopifnot(identical(mtlapply(1:2, compute_pair), list(c(1L, 11L), c(2L, 12L))))
 
@@ -116,6 +131,11 @@ stopifnot(identical(mtlapply(1:2, compute_pair), list(c(1L, 11L), c(2L, 12L))))
 other <- reg$.Call$native_unspecified
 other$name <- "native_callback"
 job <- background(.Call(other, function() 42L))
+stopifnot(identical(wait(job), 42L), thread_info(job)[["exclusive"]] == 1)
+job <- background(.Call("native_unspecified", function() 42L, PACKAGE = "threadpolicy"))
+stopifnot(identical(wait(job), 42L), thread_info(job)[["exclusive"]] == 1)
+raw <- getNativeSymbolInfo("native_callback", "threadpolicy")$address
+job <- background(.Call(raw, function() 42L))
 stopifnot(identical(wait(job), 42L), thread_info(job)[["exclusive"]] == 1)
 host <- reg$.External$native_external_thread
 stopifnot(isTRUE(wait(background(.External(host)))))

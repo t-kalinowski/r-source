@@ -147,6 +147,7 @@ attribute_hidden void
 InitDynload(void)
 {
     initLoadedDLL();
+    R_initDotCode();
     int which = addDLL(Rstrdup("base"), "base", NULL);
     DllInfo *dll = LoadedDLL[which];
     R_init_base(dll);
