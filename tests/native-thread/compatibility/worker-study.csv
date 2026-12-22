@@ -1,0 +1,201 @@
+rank,package,version,preview,first_group,stopped_at,dll,symbol,lookup,provider,prepared,first_match,native_gate,experiment,native_handoffs,other_tagged_requests,caller_frame,last_error
+1,rlang,1.3.0,thread_error,Native routines,.Call,rlang,ffi_enexpr,registered,own DLL,thread_error,,thread_error,thread_error,31,3,thread_error,invalid 'eval.env' argument
+2,ggplot2,4.0.5,thread_error,Native routines,.Call,S7,class_type_,registered,other DLL,thread_error,,thread_error,thread_error,3,1,thread_error,"could not find function ""enquo0"""
+3,cli,3.6.6,thread_error,Native routines,.Call,cli,clic_ansi_strip,registered,own DLL,thread_error,native,thread_error,match,1,0,match,
+4,lifecycle,1.0.5,thread_error,Native routines,.External,rlang,ffi_arg_match0,registered,other DLL,thread_error,native,thread_error,match,1,0,match,
+5,vctrs,0.7.4,thread_error,Native routines,.Call,vctrs,vctrs_group_id,registered,own DLL,thread_error,native,thread_error,match,1,0,match,
+6,R6,2.6.1,match,Matched in preview,,,,,,match,preview,match,match,0,0,match,
+7,Rcpp,1.1.2,thread_error,Native routines,.Call,rcpp,rcpp_sum,by name,compiled fixture,thread_error,native,thread_error,match,1,0,match,
+8,glue,1.8.1,thread_error,Native routines,.Call,glue,glue_,registered,own DLL,thread_error,lazy,thread_error,match,1,1,match,
+9,withr,3.0.3,match,Matched in preview,,,,,,match,preview,match,match,0,2,match,
+10,dplyr,1.2.1,thread_error,Native routines,.Call,rlang,ffi_enquo,registered,other DLL,thread_error,frames,thread_error,match,134,47,match,
+11,magrittr,2.0.5,match,Matched in preview,,,,,,match,preview,match,match,0,0,match,
+12,fs,2.1.0,match,Matched in preview,,,,,,match,preview,match,match,0,0,match,
+13,tibble,3.3.1,thread_error,Native routines,.Call,rlang,ffi_quos_interp,registered,other DLL,thread_error,frames,thread_error,match,32,10,match,
+14,jsonlite,2.0.0,thread_error,Native routines,.Call,jsonlite,R_validate,registered,own DLL,thread_error,native,thread_error,match,8,0,match,
+15,RcppEigen,0.5.0.1-1,thread_error,Native routines,.Call,RcppEigen,_RcppEigen_fastLm_Impl,registered,own DLL,thread_error,native,thread_error,match,1,0,match,
+16,cpp11,0.5.5,thread_error,Native routines,.Call,headers,cpp11_add,by name,compiled fixture,thread_error,native,thread_error,match,1,0,match,
+17,scales,1.4.0,thread_error,Other base R functions,range,,,,,thread_error,primitives,match,match,0,0,match,
+18,S7,1.0.1,thread_error,Other base R functions,topenv,,,,,thread_error,,thread_error,thread_error,3,0,thread_error,cannot modify a shared object
+19,pillar,1.11.1,thread_error,Native routines,.Call,cli,clic_ansi_strip,registered,other DLL,thread_error,,thread_error,thread_error,32,9,thread_error,cannot modify a shared object
+20,bslib,0.12.0,thread_error,File and process queries,file.exists,,,,,thread_error,lazy,thread_error,match,15,23,match,
+21,sass,0.5.0,thread_error,Native routines,.External2,rlang,ffi_list2,registered,other DLL,thread_error,,thread_error,thread_error,2,2,thread_error,'bindtextdomain' is not supported in a shared-heap worker
+22,curl,8.3.0,thread_error,Native routines,.Call,curl,R_curl_escape,registered,own DLL,thread_error,native,thread_error,match,1,0,match,
+23,rmarkdown,2.32,thread_error,Connections and side effects,file,,,,,thread_error,,thread_error,thread_error,0,5,thread_error,'system' is not supported in a shared-heap worker
+24,gtable,0.3.6,thread_error,Native routines,.Call,grid,constructUnits,registered,other DLL,thread_error,native,thread_error,match,7,0,match,
+25,utf8,1.2.6,thread_error,File and process queries,Sys.getlocale,,,,,thread_error,dispatch,thread_error,match,1,2,match,
+26,isoband,0.3.0,thread_error,Native routines,.Call,isoband,_isoband_isolines_impl,registered,own DLL,thread_error,native,thread_error,match,1,0,match,
+27,pkgconfig,2.0.3,thread_error,Other base R functions,topenv,,,,,thread_error,primitives,match,match,0,0,match,
+28,generics,0.1.4,match,Matched in preview,,,,,,match,preview,match,match,0,0,match,
+29,viridisLite,0.4.3,thread_error,Native routines,.Call,grDevices,rgb,registered,other DLL,thread_error,native,thread_error,match,9,0,match,
+30,farver,2.1.2,thread_error,Native routines,.Call,farver,farver_decode_c,registered,own DLL,thread_error,native,thread_error,match,1,0,match,
+31,RColorBrewer,1.1-3,thread_error,Native routines,.Call,grDevices,rgb,registered,other DLL,thread_error,native,thread_error,match,1,0,match,
+32,xfun,0.63,match,Matched in preview,,,,,,match,preview,match,match,0,0,match,
+33,purrr,1.3.0,thread_error,Native routines,.Call,rlang,ffi_is_call,registered,other DLL,thread_error,native,thread_error,match,6,0,match,
+34,otel,0.3.0,thread_error,File and process queries,Sys.getenv,,,,,thread_error,queries,match,match,0,2,match,
+35,mime,0.13,thread_error,Namespace loading,tools,,,,,match,lazy,match,match,0,1,match,
+36,labeling,0.4.3,match,Matched in preview,,,,,,match,preview,match,match,0,0,match,
+37,RcppParallel,6.2.2,thread_error,Native routines,.Call,RcppParallel,defaultNumThreads,by name,own DLL,thread_error,native,thread_error,match,1,0,match,
+38,processx,3.10.0,thread_error,Other base R functions,interactive,,,,,thread_error,,thread_error,thread_error,12,9,thread_error,'reg.finalizer' is not supported in a shared-heap worker
+39,digest,0.6.39,thread_error,Native routines,.Call,digest,digest,raw address,own DLL,thread_error,native,thread_error,match,1,0,match,
+40,stringi,1.8.9,thread_error,Native routines,.Call,stringi,C_stri_trans_nfc,registered,own DLL,thread_error,native,thread_error,match,1,0,match,
+41,tidyr,1.3.2,thread_error,Native routines,.Call,rlang,ffi_enexpr,registered,other DLL,thread_error,frames,thread_error,match,241,74,match,
+42,callr,3.8.0,thread_error,File and process queries,file.exists,,,,,thread_error,,thread_error,thread_error,0,22,thread_error,'cat' is not supported in a shared-heap worker
+43,knitr,1.52,thread_error,File and process queries,Sys.getenv,,,,,thread_error,,thread_error,thread_error,8,10,thread_error,'setwd' is not supported in a shared-heap worker
+44,stringr,1.6.0,thread_error,Namespace loading,vctrs,,,,,thread_error,frames,thread_error,match,4,5,match,
+45,htmltools,0.5.9,thread_error,Native routines,.Call,rlang,ffi_dots_list,registered,other DLL,thread_error,lazy,thread_error,match,5,1,match,
+46,tidyselect,1.2.1,thread_error,Native routines,.Call,rlang,ffi_env_dots_length,registered,other DLL,thread_error,frames,thread_error,match,40,23,match,
+47,base64enc,0.1-6,thread_error,Other base R functions,charToRaw,,,,,thread_error,native,thread_error,match,1,0,match,
+48,StanHeaders,2.39.2,thread_error,Native routines,.Call,headers,stan_log1p_exp,by name,compiled fixture,thread_error,native,thread_error,match,1,0,match,
+49,ps,1.9.3,thread_error,Native routines,.Call,ps,psll_handle,registered,own DLL,thread_error,native,thread_error,match,2,0,match,
+50,openssl,3.0.0,thread_error,Other base R functions,charToRaw,,,,,thread_error,native,thread_error,match,1,0,match,
+51,fastmap,1.2.0,thread_error,Native routines,.Call,fastmap,C_map_create,registered,own DLL,thread_error,native,thread_error,match,7,0,match,
+52,cachem,1.1.0,thread_error,Native routines,.Call,rlang,ffi_enquo,registered,other DLL,thread_error,lazy,thread_error,match,16,1,match,
+53,crayon,1.5.3,match,Matched in preview,,,,,,match,preview,match,match,0,0,match,
+54,rstan,2.39.1,thread_error,File and process queries,tempdir,,,,,thread_error,dispatch,thread_error,match,6,21,match,
+55,rappdirs,0.3.4,thread_error,File and process queries,Sys.getenv,,,,,thread_error,queries,match,match,0,4,match,
+56,tinytex,0.62,thread_error,File and process queries,list.files,,,,,thread_error,,thread_error,thread_error,0,3,thread_error,'system' is not supported in a shared-heap worker
+57,fontawesome,0.5.3,thread_error,Native routines,.Call,rlang,ffi_dots_list,registered,other DLL,thread_error,native,thread_error,match,1,0,match,
+58,yaml,2.3.12,thread_error,Native routines,.Call,yaml,unserialize_from_yaml,registered,own DLL,thread_error,native,thread_error,match,1,0,match,
+59,shiny,1.16.0,thread_error,Session RNG,.Random.seed,,,,,thread_error,,thread_error,thread_error,0,0,thread_error,use set.seed() in the job instead of reading the session's '.Random.seed' in a shared-heap worker
+60,evaluate,1.0.5,thread_error,File and process queries,Sys.getenv,,,,,thread_error,,thread_error,thread_error,0,26,thread_error,'registerNamespace' is not supported in a shared-heap worker
+61,backports,1.5.1,thread_error,Other base R functions,compareNumericVersion,,,,,thread_error,primitives,match,match,0,0,match,
+62,highr,0.12,thread_error,Connections and side effects,stdin,,,,,thread_error,connections,match,match,0,7,match,
+63,jquerylib,0.1.4,match,Matched in preview,,,,,,match,preview,match,match,0,0,match,
+64,readxl,1.6.0,thread_error,File and process queries,file.exists,,,,,thread_error,lazy,thread_error,match,33,12,match,
+65,memoise,2.0.1,thread_error,Other base R functions,args,,,,,thread_error,dispatch,thread_error,match,23,1,match,
+66,httr,1.4.9,thread_error,Namespace loading,curl,,,,,thread_error,lazy,thread_error,match,2,1,match,
+67,pkgbuild,1.4.8,thread_error,File and process queries,file.exists,,,,,thread_error,lazy,match,match,0,40,match,
+68,numDeriv,2016.8-1.1,match,Matched in preview,,,,,,match,preview,match,match,0,0,match,
+69,desc,1.4.3,thread_error,File and process queries,file.exists,,,,,thread_error,lazy,match,match,0,34,match,
+70,gridExtra,2.3.1,thread_error,Compact sequences,ALTREP,,,,,thread_error,native,thread_error,match,194,0,match,
+71,tidyverse,2.0.0,thread_error,File and process queries,file.exists,,,,,thread_error,dispatch,match,match,0,28,match,
+72,abind,1.4-8,match,Matched in preview,,,,,,match,preview,match,match,0,0,match,
+73,data.table,1.18.6.1,thread_error,Native routines,.Call,data_table,Cchin,registered,own DLL,thread_error,native,thread_error,match,65,0,thread_error,
+74,pkgload,1.5.3,thread_error,Native routines,.Call,rlang,ffi_is_string,registered,other DLL,thread_error,native,thread_error,match,1,0,match,
+75,xml2,1.6.0,thread_error,Native routines,.Call,rlang,ffi_is_string,registered,other DLL,thread_error,native,thread_error,match,6,0,match,
+76,BH,1.93.0-1,thread_error,Native routines,.Call,headers,boost_factorial,by name,compiled fixture,thread_error,native,thread_error,match,1,0,match,
+77,zoo,1.9-1,thread_error,Other base R functions,trunc,,,,,thread_error,primitives,match,match,0,0,match,
+78,hms,1.1.4,thread_error,Native routines,.Call,rlang,ffi_enexpr,registered,other DLL,thread_error,lazy,thread_error,match,12,2,match,
+79,checkmate,2.3.4,thread_error,Native routines,.Call,checkmate,c_check_integerish,registered,own DLL,thread_error,native,thread_error,match,1,0,match,
+80,testthat,3.3.2,thread_error,Native routines,.Call,rlang,ffi_is_call,registered,other DLL,thread_error,classes,thread_error,match,49,45,match,
+81,later,1.4.8,thread_error,Native routines,.Call,later,_later_getCurrentRegistryId,registered,own DLL,thread_error,native,thread_error,match,6,0,match,
+82,textshaping,1.1.0,thread_error,Native routines,.Call,rlang,ffi_missing_arg,registered,other DLL,thread_error,lazy,thread_error,match,7,2,match,
+83,htmlwidgets,1.6.4,match,Matched in preview,,,,,,match,preview,match,match,0,0,match,
+84,readr,2.2.0,thread_error,Namespace loading,vroom,,,,,thread_error,classes,thread_error,match,28,25,thread_error,
+85,systemfonts,1.3.6,thread_error,Native routines,.Call,systemfonts,_systemfonts_locate_fonts_c,registered,own DLL,thread_error,native,thread_error,match,1,0,match,
+86,prettyunits,1.2.0,match,Matched in preview,,,,,,match,preview,match,match,0,0,match,
+87,RcppArmadillo,15.8.0-1,thread_error,Native routines,.Call,RcppArmadillo,_RcppArmadillo_fastLm_impl,registered,own DLL,thread_error,native,thread_error,match,1,0,match,
+88,matrixStats,1.6.0,thread_error,Native routines,.Call,matrixStats,rowMedians,registered,own DLL,thread_error,native,thread_error,match,1,0,match,
+89,lme4,2.1-0,thread_error,Lazy values,sleepstudy,,,,,thread_error,,thread_error,thread_error,2,11,thread_error,promise already under evaluation: recursive default argument reference or earlier problems?
+90,askpass,1.2.1,match,Matched in preview,,,,,,match,preview,match,match,0,1,match,
+91,rstudioapi,0.19.0,match,Matched in preview,,,,,,match,preview,match,match,0,0,match,
+92,sys,3.4.3,thread_error,Connections and side effects,rawConnection,,,,,thread_error,connections,thread_error,match,1,10,match,
+93,bit64,4.8.6,thread_error,Native routines,.Call,bit64,as_integer64_character,registered,own DLL,thread_error,native,thread_error,match,4,0,match,
+94,rprojroot,2.1.2,thread_error,Connections and side effects,file.create,,,,,thread_error,connections,match,match,0,5,match,
+95,promises,1.5.0,thread_error,Native routines,.Call,later,_later_getCurrentRegistryId,registered,other DLL,thread_error,native,thread_error,match,11,0,match,
+96,httpuv,1.6.17,thread_error,Native routines,.Call,httpuv,_httpuv_encodeURI,registered,own DLL,thread_error,native,thread_error,match,1,0,match,
+97,progress,1.2.3,thread_error,Connections and side effects,stderr,,,,,thread_error,dispatch,match,match,0,2,match,
+98,ragg,1.6.0,thread_error,Other base R functions,environmentName,,,,,thread_error,native,thread_error,match,6,2,match,
+99,vroom,1.7.1,thread_error,Native routines,.Call,rlang,ffi_standalone_check_number_1.0.7,registered,other DLL,thread_error,,thread_error,thread_error,29,27,thread_error,cannot dispatch on a shared ALTREP object
+100,bit,4.6.0,thread_error,Native routines,.Call,bit,R_bit_set_attr,registered,own DLL,thread_error,native,thread_error,match,8,0,match,
+101,DBI,1.4.0,thread_error,S4 dispatch and slots,standardGeneric,,,,,thread_error,classes,match,match,0,3,match,
+102,lubridate,1.9.5,thread_error,File and process queries,Sys.getlocale,,,,,thread_error,,thread_error,thread_error,0,2,thread_error,'Sys.setlocale' is not supported in a shared-heap worker
+103,diffobj,0.3.10,thread_error,S4 dispatch and slots,standardGeneric,,,,,thread_error,,thread_error,thread_error,0,3,thread_error,no method for coercing this S4 class to a vector
+104,commonmark,2.0.0,thread_error,Native routines,.Call,commonmark,R_render_markdown,registered,own DLL,thread_error,native,thread_error,match,1,0,match,
+105,tzdb,0.5.0,thread_error,Native routines,.Call,tzdb,_tzdb_tzdb_names_cpp,registered,own DLL,thread_error,native,thread_error,match,1,0,match,
+106,xtable,1.8-8,thread_error,Other base R functions,Version,,,,,thread_error,dispatch,thread_error,match,80,33,match,
+107,timechange,0.4.0,thread_error,Date parsing,strptime,,,,,thread_error,dispatch,thread_error,match,1,6,match,
+108,broom,1.0.13,thread_error,Lazy values,mtcars,,,,,thread_error,frames,thread_error,match,59,15,match,
+109,car,3.1-5,thread_error,Lazy values,mtcars,,,,,match,lazy,match,match,0,1,match,
+110,waldo,0.6.2,thread_error,Native routines,.Call,rlang,ffi_is_string,registered,other DLL,thread_error,,thread_error,thread_error,30,35,thread_error,no method for coercing this S4 class to a vector
+111,sourcetools,0.1.7-2,thread_error,Native routines,.Call,sourcetools,sourcetools_tokenize_string,by name,own DLL,thread_error,native,thread_error,match,1,0,match,
+112,clipr,0.8.1,thread_error,Other base R functions,interactive,,,,,thread_error,,thread_error,thread_error,0,1,thread_error,'seterrmessage' is not supported in a shared-heap worker
+113,posterior,1.8.1,thread_error,Native routines,.Call,checkmate,c_any_infinite,registered,other DLL,thread_error,lazy,thread_error,match,15,1,match,
+114,distributional,0.9.0,thread_error,Native routines,.Call,vctrs,ffi_cast,registered,other DLL,thread_error,lazy,thread_error,match,15,5,match,
+115,plyr,1.8.9,match,Matched in preview,,,,,,match,preview,match,match,0,0,match,
+116,colorspace,2.1-4,thread_error,S4 dispatch and slots,@,,,,,thread_error,dispatch,thread_error,match,4,3,match,
+117,loo,2.10.1,thread_error,Native routines,.Call,matrixStats,rowLogSumExps,registered,other DLL,thread_error,native,thread_error,match,4,0,match,
+118,brio,1.1.5,thread_error,File and process queries,normalizePath,,,,,thread_error,native,thread_error,match,2,2,match,
+119,lmtest,0.9-40,thread_error,Lazy values,mtcars,,,,,match,lazy,match,match,0,1,match,
+120,igraph,2.3.4,thread_error,Native routines,.Call,igraph,R_igraph_ring,registered,own DLL,thread_error,frames,thread_error,match,107,12,match,
+121,praise,1.0.0,match,Matched in preview,,,,,,match,preview,match,match,0,0,match,
+122,Rdpack,2.6.6,thread_error,Connections and side effects,stdin,,,,,thread_error,connections,match,match,0,4,match,
+123,reformulas,0.4.4,thread_error,Connections and side effects,stdin,,,,,thread_error,connections,match,match,0,2,match,
+124,QuickJSR,1.11.0,thread_error,Native routines,.Call,QuickJSR,qjs_eval_,registered,own DLL,thread_error,native,thread_error,match,1,0,match,
+125,watcher,0.2.3,thread_error,File and process queries,getwd,,,,,thread_error,native,thread_error,match,3,1,match,
+126,forecast,9.1.0,thread_error,Other base R functions,trunc,,,,,thread_error,native,thread_error,match,3,0,match,
+127,reshape2,1.4.5,match,Matched in preview,,,,,,match,preview,match,match,0,0,match,
+128,cellranger,1.1.0,thread_error,Namespace loading,rematch,,,,,match,lazy,match,match,0,1,match,
+129,nloptr,2.2.1,thread_error,Compact sequences,ALTREP,,,,,thread_error,connections,thread_error,match,1,30,match,
+130,rematch,2.0.0,match,Matched in preview,,,,,,match,preview,match,match,0,0,match,
+131,rbibutils,2.4.1,thread_error,File and process queries,tempdir,,,,,thread_error,connections,thread_error,match,2,20,match,
+132,haven,2.6.0,thread_error,Native routines,.Call,rlang,ffi_is_string,registered,other DLL,thread_error,dispatch,thread_error,match,27,7,match,
+133,httr2,1.3.0,thread_error,Native routines,.Call,rlang,ffi_is_string,registered,other DLL,thread_error,lazy,thread_error,match,6,1,match,
+134,lazyeval,0.2.3,match,Matched in preview,,,,,,match,preview,match,match,0,0,match,
+135,openxlsx,4.2.9,thread_error,File and process queries,Sys.getenv,,,,,thread_error,,thread_error,thread_error,0,4,thread_error,object of type 'closure' is not subsettable
+136,minqa,1.2.8,thread_error,Native routines,.Call,minqa,bobyqa_cpp,registered,own DLL,thread_error,native,thread_error,match,1,0,match,
+137,inline,0.3.21,thread_error,Other base R functions,search,,,,,thread_error,,thread_error,thread_error,0,25,thread_error,'registerNamespace' is not supported in a shared-heap worker
+138,Formula,1.2-6,match,Matched in preview,,,,,,match,preview,match,match,0,0,match,
+139,quantreg,6.1,thread_error,Lazy values,mtcars,,,,,thread_error,,thread_error,thread_error,0,2,thread_error,promise already under evaluation: recursive default argument reference or earlier problems?
+140,MatrixModels,0.5-4,thread_error,Native routines,.Call,methods,R_getClassFromCache,registered,other DLL,thread_error,,thread_error,thread_error,36,52,thread_error,'setS4Object' is not supported in a shared-heap worker
+141,ggrepel,0.9.8,thread_error,Native routines,.Call,grid,constructUnits,registered,other DLL,thread_error,,thread_error,thread_error,5,1,thread_error,"could not find function ""enquo0"""
+142,mvtnorm,1.5-0,thread_error,Other base R functions,backsolve,,,,,thread_error,primitives,match,match,0,0,match,
+143,markdown,2.1,thread_error,Namespace loading,litedown,,,,,thread_error,,thread_error,thread_error,5,29,thread_error,'setwd' is not supported in a shared-heap worker
+144,tensorA,0.36.2.1,match,Matched in preview,,,,,,match,preview,match,match,0,0,match,
+145,modelr,0.1.11,thread_error,Lazy values,mtcars,,,,,match,lazy,match,match,0,1,match,
+146,crosstalk,1.2.2,thread_error,File and process queries,file.exists,,,,,thread_error,,thread_error,thread_error,0,8,thread_error,call set.seed() in this background job before drawing random numbers
+147,cowplot,1.2.0,thread_error,Lazy values,mtcars,,,,,thread_error,,thread_error,thread_error,3,2,thread_error,"could not find function ""enquo0"""
+148,gargle,1.7.0,thread_error,Native routines,.Call,rlang,ffi_is_function,registered,other DLL,thread_error,lazy,thread_error,match,11,2,match,
+149,googledrive,2.2.0,thread_error,Native routines,.Call,rlang,ffi_is_call,registered,other DLL,thread_error,native,thread_error,match,11,0,match,
+150,forcats,1.0.1,match,Matched in preview,,,,,,match,preview,match,match,0,0,match,
+151,blob,1.3.0,thread_error,Native routines,.External2,rlang,ffi_list2,registered,other DLL,thread_error,lazy,thread_error,match,11,1,match,
+152,timeDate,4052.112,thread_error,S4 dispatch and slots,standardGeneric,,,,,thread_error,classes,match,match,0,42,match,
+153,googlesheets4,1.1.3,thread_error,Native routines,.Call,rlang,ffi_is_call,registered,other DLL,thread_error,native,thread_error,match,26,0,match,
+154,urca,1.3-4,thread_error,S4 dispatch and slots,@,,,,,thread_error,,thread_error,thread_error,0,1,thread_error,promise already under evaluation: recursive default argument reference or earlier problems?
+155,fracdiff,1.5-4,thread_error,Native routines,.Call,stats,nextn,registered,other DLL,thread_error,native,thread_error,match,4,0,match,
+156,doBy,4.7.2,thread_error,Other base R functions,all.names,,,,,thread_error,dispatch,match,match,0,3,match,
+157,quadprog,1.5-8,thread_error,Native routines,.Fortran,quadprog,qpgen2,interface unsupported,own DLL,thread_error,native,thread_error,match,1,0,match,
+158,patchwork,1.3.2,thread_error,Native routines,.Call,S7,class_type_,registered,other DLL,thread_error,frames,thread_error,match,189,61,match,
+159,dbplyr,2.6.1,thread_error,Native routines,.Call,rlang,ffi_exprs_interp,registered,other DLL,thread_error,frames,thread_error,match,26,8,match,
+160,pbkrtest,0.5.5,thread_error,Lazy values,sleepstudy,,,,,thread_error,,thread_error,thread_error,2,11,thread_error,promise already under evaluation: recursive default argument reference or earlier problems?
+161,SparseM,1.84-2,thread_error,S4 dispatch and slots,standardGeneric,,,,,thread_error,dispatch,match,match,0,1,match,
+162,zip,3.0.2,thread_error,Connections and side effects,file,,,,,thread_error,,thread_error,thread_error,0,4,thread_error,'setwd' is not supported in a shared-heap worker
+163,e1071,1.7-17,match,Matched in preview,,,,,,match,preview,match,match,0,0,match,
+164,DT,0.34.0,thread_error,Namespace loading,crosstalk,,,,,thread_error,frames,thread_error,match,8,30,match,
+165,png,0.1-9,thread_error,Native routines,.Call,png,write_png,raw address,own DLL,thread_error,native,thread_error,match,2,0,match,
+166,reprex,2.1.1,thread_error,Native routines,.Call,rlang,ffi_enexpr,registered,other DLL,thread_error,,thread_error,thread_error,3,3,thread_error,"argument ""outfile"" is missing, with no default"
+167,sandwich,3.1-3,thread_error,Lazy values,mtcars,,,,,thread_error,lazy,thread_error,match,1,1,match,
+168,selectr,0.8-1,thread_error,Other base R functions,validUTF8,,,,,thread_error,,thread_error,thread_error,0,0,thread_error,'max.col' is not supported in a shared-heap worker
+169,uuid,1.2-2,thread_error,Native routines,.Call,uuid,UUID_parse,registered,own DLL,thread_error,native,thread_error,match,1,0,match,
+170,remotes,2.5.0,match,Matched in preview,,,,,,match,preview,match,match,0,0,match,
+171,future,1.83.0,thread_error,Other base R functions,environmentName,,,,,thread_error,,thread_error,thread_error,1,3,thread_error,'sink' is not supported in a shared-heap worker
+172,proxy,0.4-29,thread_error,Lazy values,f,,,,,thread_error,lazy,thread_error,match,1,3,match,
+173,miniUI,0.1.2,thread_error,File and process queries,file.exists,,,,,thread_error,dispatch,thread_error,match,8,32,match,
+174,sf,1.1-4,thread_error,Native routines,.Call,sf,_sf_sfc_is_null,registered,own DLL,thread_error,native,thread_error,match,6,0,match,
+175,rvest,1.1.0,thread_error,Native routines,.Call,rlang,ffi_standalone_is_bool_1.0.7,registered,other DLL,thread_error,,thread_error,thread_error,28,9,match,Inputs to defuse must be argument names.
+176,parallelly,1.50.0,thread_error,Connections and side effects,system,,,,,thread_error,,thread_error,thread_error,0,0,thread_error,'system' is not supported in a shared-heap worker
+177,foreach,1.5.2,thread_error,Other base R functions,topenv,,,,,thread_error,,thread_error,thread_error,0,0,thread_error,'putconst' is not supported in a shared-heap worker
+178,litedown,1.0,thread_error,File and process queries,file.exists,,,,,thread_error,,thread_error,thread_error,5,26,thread_error,'setwd' is not supported in a shared-heap worker
+179,renv,1.3.1,thread_error,Connections and side effects,file,,,,,thread_error,,thread_error,thread_error,0,38,thread_error,'Sys.setlocale' is not supported in a shared-heap worker
+180,carData,3.0-6,thread_error,Lazy values,Duncan,,,,,match,lazy,match,match,0,1,match,
+181,iterators,1.0.14,match,Matched in preview,,,,,,match,preview,match,match,0,0,match,
+182,Matrix,1.7-8,thread_error,S4 dispatch and slots,standardGeneric,,,,,thread_error,dispatch,match,match,0,1,match,
+183,Deriv,4.3.6,thread_error,Other base R functions,args,,,,,thread_error,connections,thread_error,match,2,6,match,
+184,globals,0.20.0,match,Matched in preview,,,,,,match,preview,match,match,0,2,match,
+185,BiocManager,1.30.27,thread_error,File and process queries,Sys.getenv,,,,,thread_error,queries,match,match,0,11,match,
+186,writexl,2.0.1,thread_error,Native routines,.Call,grDevices,col2rgb,registered,other DLL,thread_error,lazy,thread_error,match,15,7,match,
+187,conflicted,1.2.1,thread_error,Other base R functions,search,,,,,thread_error,,thread_error,thread_error,0,25,thread_error,'registerNamespace' is not supported in a shared-heap worker
+188,V8,8.3.0,thread_error,Native routines,.Call,V8,_V8_make_context,registered,own DLL,thread_error,native,thread_error,match,3,0,thread_error,
+189,ggridges,0.5.7,thread_error,Native routines,.Call,rlang,ffi_enexpr,registered,other DLL,thread_error,,thread_error,thread_error,6,6,thread_error,"could not find function ""aesthetics"""
+190,listenv,1.1.0,match,Matched in preview,,,,,,match,preview,match,match,0,0,match,
+191,pak,0.11.2,thread_error,File and process queries,Sys.getenv,,,,,thread_error,,thread_error,thread_error,0,24,thread_error,'registerNamespace' is not supported in a shared-heap worker
+192,coda,0.19-4.1,match,Matched in preview,,,,,,match,preview,match,match,0,0,match,
+193,dtplyr,1.3.3,thread_error,Native routines,.Call,vctrs,ffi_check_list,registered,other DLL,thread_error,,thread_error,thread_error,38,9,thread_error,Inputs to defuse must be argument names.
+194,roxygen2,8.1.2,thread_error,File and process queries,tempdir,,,,,thread_error,,thread_error,thread_error,56,53,match,cannot modify a shared environment (findVarLocInFrame)
+195,devtools,2.5.2,thread_error,File and process queries,file.exists,,,,,thread_error,,thread_error,thread_error,7,33,thread_error,'registerNamespace' is not supported in a shared-heap worker
+196,xts,0.14.3,thread_error,Date parsing,strptime,,,,,thread_error,dispatch,thread_error,match,6,5,match,
+197,gtools,3.9.5,thread_error,Other base R functions,Recall,,,,,thread_error,primitives,match,match,0,0,match,
+198,psych,2.6.9,match,Matched in preview,,,,,,match,preview,match,match,0,0,match,
+199,bitops,1.1-0,thread_error,Native routines,.Call,bitops,bitXor,registered,own DLL,thread_error,native,thread_error,match,1,0,match,
+200,rematch2,2.1.2,match,Matched in preview,,,,,,match,preview,match,match,0,0,match,

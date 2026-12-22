@@ -68,7 +68,10 @@ these 18 operations in a fresh session reproduced its outcome.
 | Access to the session's random seed | 1 |
 
 These 169 errors apply to the selected expressions. Other operations in
-the same package can take different paths. See the [worker restrictions](../../../doc/native-threads.md)
+the same package can take different paths. The [worker investigation](worker-study.md)
+traces the first blocked calls, measures changes to R with the same package
+binaries, and shows a wrong result when two selections overlap in an
+experimental build. See also the [worker restrictions](../../../doc/native-threads.md)
 and [examples for package authors](../integration/packages/README.md).
 
 ## Separate check of S3 dispatch
