@@ -1,0 +1,45 @@
+options(threads = 2L, warn = 2, threads.native = "concurrent")
+library(threadpolicy)
+reg <- getDLLRegisteredRoutines("threadpolicy")
+compute <- reg$.Call$native_compute
+count <- reg$.External$native_nargs
+
+# This package has only the standard R registration tables. Check admission
+# before the rendezvous so a serialized implementation fails immediately.
+job <- background(native_callback(function() .External(count, 1L, 2L)))
+stopifnot(identical(wait(job), 2L), thread_info(job)[["exclusive"]] == 0,
+          thread_info(job)[["native_calls"]] == 2)
+
+# Each invocation enters C with a live protection stack and waits for the
+# other invocation inside its callback. Both must be running for either to
+# return. No scheduling order or elapsed time is assumed.
+gate <- new.env(parent = emptyenv())
+compute_pair <- function(i) {
+    .Call(compute, environment(), function() {
+        gate[[as.character(i)]] <- TRUE
+        while (is.null(gate[[as.character(3L - i)]])) {}
+        gc()
+        i + 10L
+    }, i)
+}
+for (fn in list(compute_pair, compiler::cmpfun(compute_pair))) {
+    gate <- new.env(parent = emptyenv())
+    before <- thread_info()$exclusive_jobs
+    stopifnot(identical(mtlapply(1:2, fn), list(c(1L, 11L), c(2L, 12L))),
+              thread_info()$exclusive_jobs == before)
+}
+
+# A condition must unwind only the interpreter that raised it.
+checked <- function(i) {
+    .Call(compute, environment(), function() {
+        if (i %% 2L) stop("odd")
+        i * 2L
+    }, i)
+}
+recover <- function(i) tryCatch(checked(i), error = conditionMessage)
+expected <- function(i) if (i %% 2L) "odd" else c(i, i * 2L)
+stopifnot(identical(mtlapply(1:40, recover), lapply(1:40, expected)))
+options(threads.native = "invalid")
+problem <- tryCatch(background(1L), error = identity)
+stopifnot(inherits(problem, "error"), grepl("threads.native", conditionMessage(problem)))
+cat("Simultaneous stock DLL calls, allocation, GC and callback errors passed\n")

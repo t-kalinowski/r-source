@@ -9,6 +9,7 @@
 #include <R_ext/Rallocators.h>
 #include <R_ext/Connections.h>
 #include <R_ext/Random.h>
+#include <R_ext/Utils.h>
 #include <stdlib.h>
 #include <stdint.h>
 #include <poll.h>
@@ -157,6 +158,26 @@ static SEXP native_callback(SEXP f) {
 /* This DLL has ordinary R registration only. Exercise the public API on
    the original caller's stack, including a collection inside a callback. */
 static pthread_t initializing_thread;
+static SEXP native_compute(SEXP caller, SEXP f, SEXP x) {
+    if (pthread_equal(initializing_thread, pthread_self()))
+        Rf_error("expected a worker");
+    if (R_GetCurrentEnv() != caller)
+        Rf_error("lost the calling frame");
+    R_CheckStack();
+    PROTECT_INDEX index;
+    SEXP out;
+    PROTECT_WITH_INDEX(out = Rf_allocVector(INTSXP, 1), &index);
+    int *scratch = (int *) R_alloc(1, sizeof(int));
+    *scratch = INTEGER(x)[0];
+    SEXP value = PROTECT(native_callback(f));
+    R_gc();
+    REPROTECT(out = Rf_lengthgets(out, 2), index);
+    INTEGER(out)[0] = *scratch;
+    INTEGER(out)[1] = Rf_asInteger(value);
+    UNPROTECT(2);
+    return out;
+}
+
 static SEXP native_roundtrip(SEXP caller, SEXP f, SEXP value) {
     if (R_GetCurrentEnv() != caller)
         Rf_error("lost the calling frame");
@@ -325,6 +346,7 @@ static const R_CallMethodDef methods[] = {
     {"native_clear_first", (DL_FUNC) &native_clear_first, 1},
     {"native_materialized", (DL_FUNC) &native_materialized, 1},
     {"native_callback", (DL_FUNC) &native_callback, 1},
+    {"native_compute", (DL_FUNC) &native_compute, 3},
     {"native_roundtrip", (DL_FUNC) &native_roundtrip, 3},
     {"native_custom_vector", (DL_FUNC) &native_custom_vector, 2},
     {"native_custom_connection", (DL_FUNC) &native_custom_connection, 0},

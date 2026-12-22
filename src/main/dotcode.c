@@ -201,15 +201,15 @@ static DL_FUNC live_native_fn(SEXP op, int nargs, RLiveLookup mode, const char *
     job->length = nargs;
     job->failure = NULL;
     job->routine = NULL;
-    job->needs_exclusive = false;
+    job->ordinary_native = false;
     if (job->exclusive) R_live_authorize_call(job);
     else R_live_request(job);
     job->env = NULL;
     if (job->failure) R_live_fail("%s", job->failure);
-    if (!job->routine && !job->needs_exclusive)
+    if (!job->routine && !job->ordinary_native)
         R_live_fail("'%s' does not match the registered routine's interface or arity", entry);
-    if (job->needs_exclusive) {
-        R_live_exclusive();
+    if (job->ordinary_native) {
+        if (!job->routine || !job->concurrent_native) R_live_exclusive();
         if (job->routine) R_live_check_native_rng();
     }
     return job->routine;
@@ -872,9 +872,9 @@ attribute_hidden void R_live_register_methods(DllInfo *dll)
                     dll->ExternalSymbols, dll->numExternalSymbols);
 }
 
-/* .Call registration already identifies the interface. A missing opt-in
-   means exclusive access. The two .External conventions share a single
-   registration type, so respect a DLL's explicit choice of ABI. */
+/* .Call registration already identifies the interface. Both .External
+   conventions use the same registration type, so respect a DLL's
+   explicit choice of ABI. */
 static bool permits_call(Rf_DotCallSymbol *call, RLiveLookup kind)
 {
     if (!(call->thread_modes & EXTERNAL_ABI)) return true;
@@ -901,7 +901,7 @@ attribute_hidden void R_live_authorize_call(RLiveJob *job)
 {
     SEXP address = job->env;
     if (R_ExternalPtrTag(address) != R_live_find_symbol("registered native symbol")) {
-        job->needs_exclusive = true;
+        job->ordinary_native = true;
         return;
     }
     R_RegisteredNativeSymbol *record = R_ExternalPtrAddr(address);
@@ -913,7 +913,7 @@ attribute_hidden void R_live_authorize_call(RLiveJob *job)
     if (!dll->handle || !call || !call->fun ||
         (call->numArgs >= 0 && call->numArgs != job->length) ||
         !permits_call(call, job->mode)) return;
-    job->needs_exclusive = !call->thread_modes;
+    job->ordinary_native = !call->thread_modes;
     R_live_retain_dll(job, dll);
     job->routine = call->fun;
 }

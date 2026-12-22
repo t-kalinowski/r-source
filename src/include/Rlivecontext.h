@@ -121,7 +121,7 @@ struct RLiveJob {
     RLiveHeap *heap;
     RLiveInterpreter *interpreter; /* inspect only while parked */
     RLiveInterpreter *suspended; /* session roots during exclusive execution */
-    bool exclusive, needs_exclusive;
+    bool exclusive, concurrent_native, ordinary_native;
     SEXP *borrowed;
     SEXP pending_nodes; /* awaiting the session's generation lists */
     RLiveJob *unmarked_next;

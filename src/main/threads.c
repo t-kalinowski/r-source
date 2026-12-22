@@ -1228,9 +1228,23 @@ typedef struct {
     R_xlen_t length;
     RLiveMap *cursor;
     RLiveSeed seed;
+    bool concurrent_native;
     int submitted, slot;
     RTTask *tasks[RT_MAX_WORKERS];
 } RTMap;
+
+/* Sample the policy once, on the submitting thread. A change to options
+   while the map runs must not change admission halfway through a map. */
+static bool concurrent_native(void)
+{
+    SEXP opt = GetOption1(install("threads.native"));
+    if (isNull(opt)) return false;
+    const char *policy = isString(opt) && XLENGTH(opt) == 1 ?
+        CHAR(STRING_ELT(opt, 0)) : "";
+    if (!strcmp(policy, "auto")) return false;
+    if (!strcmp(policy, "concurrent")) return true;
+    error("options(threads.native=) must be 'auto' or 'concurrent'");
+}
 
 static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, RTMap *map)
 {
@@ -1258,6 +1272,7 @@ static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, RTMap *map)
     SEXP box = PROTECT(allocVector(VECSXP, 3));
     if (map) SET_VECTOR_ELT(map->parts, map->slot, box);
     else R_SetExternalPtrProtected(future, box);
+    bool concurrent = map ? map->concurrent_native : concurrent_native();
     RLiveSeed seed = map ? map->seed : R_live_reserve_rng();
     RTTask *task = calloc(1, sizeof(*task));
     if (!task) error("cannot allocate native thread task");
@@ -1267,6 +1282,7 @@ static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, RTMap *map)
         job->parent_box = parent->job.box;
     }
     job->task = task;
+    job->concurrent_native = concurrent;
     job->seed = seed;
     job->call = call;
     job->box = box;
@@ -1597,6 +1613,7 @@ static SEXP run_map(void *data)
     SEXP values = PROTECT(allocVector(VECSXP, 2));
     SET_VECTOR_ELT(values, 0, x);
     SET_VECTOR_ELT(values, 1, R_findVarInFrame(env, install("FUN")));
+    map->concurrent_native = concurrent_native();
     map->seed = R_live_reserve_rng();
     for (map->slot = 0; map->slot < count; ++map->slot)
         submit_call(loop, values, NULL, map);
