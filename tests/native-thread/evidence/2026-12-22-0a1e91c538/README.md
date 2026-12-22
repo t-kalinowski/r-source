@@ -77,15 +77,49 @@ build. Use the unsampled times above for comparisons.
 In the closure test, `Rf_eval` still ran 48 million more instructions
 than stock. Updating list cells in `SETCAR` cost another 43.5 million,
 and updating the environment and value of promises in `SET_PRENV`
-and `SET_PRVALUE` cost 69 million extra between them. Function
-boundaries vary with inlining. The [serial-only controls](../2026-12-22-8df4218898/README.md#isolating-the-remaining-overhead)
-show how much of the gap would disappear if the compiler could assume
-session ownership throughout. Such a build cannot run workers safely.
+and `SET_PRVALUE` cost 69 million extra between them. How much of
+that is the check for workers reading a promise as it changes?
 
-A further experiment could finish a forced promise in one operation
-when the evaluator still owns it. It must keep the publication check
-after evaluating the expression. A default argument can publish its
-own frame, and evaluation can switch the worker to the session heap.
+We recompiled selected files from `0a1e91c538` with one assumption
+at a time. Each row gives [millions of instructions](residual.csv)
+for the same warmed call. These diagnostic builds are unsafe for
+workers. All the serial answers matched stock.
+
+| Build or assumption | Arithmetic | Closures | Allocations |
+| --- | ---: | ---: | ---: |
+| Stock R | 3,678.2 | 2,985.2 | 2,209.4 |
+| Optimized fork | 4,018.1 | 3,479.9 | 2,507.9 |
+| No readers during promise updates | 4,018.1 | 3,456.4 | 2,498.7 |
+| No borrowed objects | 3,964.1 | 3,349.4 | 2,424.7 |
+| Session only in `memory.c` | 3,838.0 | 3,317.8 | 2,373.7 |
+| Session only in `eval.c` and `context.c` | 3,727.1 | 3,289.4 | 2,408.7 |
+| Session only in the other 16 files | 3,925.1 | 3,357.4 | 2,434.9 |
+| Session only in all 19 files | 3,454.0 | 3,004.8 | 2,201.5 |
+
+The promise check alone cost 23.5 million instructions in closures,
+0.7% of the optimized total. Letting the compiler assume session
+execution in the evaluator and context code saved 190.5 million
+(5.5%). The same assumption in the allocator and setters saved
+162.2 million (4.7%). Across all 19 files, closure and allocation
+counts came within 1% of stock. The assumptions overlap and change
+inlining, so the [function counts](residual-functions.csv) and
+savings are specific to each build.
+
+One next experiment is to finish a forced promise in one operation.
+Its value, flags and environment could share an ownership check while
+retaining the reference count and GC updates for both fields. The
+check belongs **after** evaluating the expression. A default argument
+can publish its own frame, and an interpreter can keep its stack while
+switching heaps. Simply dropping the check would save little and could
+break concurrent reads.
+
+To repeat these controls, use the [same 19 source files](../2026-12-22-8df4218898/README.md#isolating-the-remaining-overhead)
+and keep the remaining objects unchanged. For the first control,
+expand `R_PROMISE_UPDATE(p, change)` to just the change in `eval.c`
+and `memory.c`. For the second, treat `R_borrowed(x)` as false in
+all 19 files. For each session-only control, treat `R_live` and
+`R_live_heap` as null pointers in the indicated files.
+An unmodified relink produced a byte-identical `libR.so`.
 
 ## Sensitivity to code placement
 
