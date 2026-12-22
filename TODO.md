@@ -28,7 +28,7 @@ thread checks. These results do not establish general thread safety.
 - [x] Record fresh bootstrap counts and timings after warmup at one
   through five workers. Use the same inputs, physical cores and build
   settings for the previous commit and the current commit.
-- [ ] Profile any remaining gap from linear speedup on longer maps.
+- [x] Profile any remaining gap from linear speedup on longer maps.
   Separate worker computation, shared writes, collections and result
   publication.
 - [x] Check ordinary background reads while the session evaluates R,
@@ -47,14 +47,27 @@ thread checks. These results do not establish general thread safety.
   [guide](doc/native-threads-guide/index.qmd). Ordinary reads can proceed
   while the session runs R. Workers can create canonical strings. Shared
   writes, new symbols, table resize and collection still coordinate.
-- [ ] Refresh the [homepage](doc/native-threads-site/index.html) and
+- [x] Refresh the [homepage](doc/native-threads-site/index.html) and
   [`native-thread-validation.md`](doc/native-thread-validation.md) from
   verified measurements. Render the guide and run both website checks.
 - [x] Build the Ubuntu x86-64 package and Docker archive. Run the
   distribution checks in R and Rscript and verify that installing and
   removing the package with rig leaves stock R as the default.
-- [ ] Refresh the installation notes and [R-devel draft](tools/native-threads/r-devel.txt)
+- [x] Refresh the installation notes and [R-devel draft](tools/native-threads/r-devel.txt)
   with the verified behavior, timings and remaining limits.
 - [x] Rerun the [200-package comparison](tests/native-thread/compatibility/README.md)
   against the packaged build. The same binaries matched stock R for all
   200 ordinary operations before and after a job.
+- [ ] Refresh the guide's longer loops with matching stock and threaded
+  builds, including the serial control with four idle workers.
+
+## Before announcing a release
+
+- [ ] Enable Actions and Pages on the fork, then push the branch to
+  test both Linux package builds. Follow the
+  [publishing instructions](tools/native-threads/README.md).
+- [ ] Verify the ARM64 image on Apple silicon and the x86-64 image
+  on Windows with Docker Desktop. Local testing covered Linux x86-64.
+- [ ] After reviewing the branch builds, tag the chosen revision, check
+  the public downloads, checksums and Pages links, then review and send
+  the announcement.
