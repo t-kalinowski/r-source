@@ -148,7 +148,7 @@ struct RLiveJob {
     SEXP pending_nodes; /* awaiting the session's generation lists */
     RLiveRun result_nodes[8]; /* indexed by R's three-bit node class */
     size_t result_vectors;
-    SEXP preserved;
+    SEXP preserved; /* non-NULL until the detached runs have been linked */
     size_t count, slots;
     /* thread_info() may sample these three while the worker is running. */
     _Atomic size_t lookups, peak_roots, native_calls;

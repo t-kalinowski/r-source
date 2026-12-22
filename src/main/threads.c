@@ -254,8 +254,8 @@ static void fail_dependency(RTTask *child, const RTTask *parent)
                  parent->dependency_failed ? "" : "dependency failed: ", task_error(parent));
 }
 
-/* Only the session can publish results or discard a partial heap.
-   Send cancelled jobs through the same handoff, even before startup. */
+/* Only the session publishes results. Send cancelled jobs through
+   the same handoff, even before startup. */
 static void handoff_locked(RTTask *task, RTState state)
 {
     if (task->state == RT_QUEUED && !task->blocked) dequeue_locked(&ready, task);
@@ -1117,10 +1117,11 @@ attribute_hidden int R_live_prepare_gc(int old_generations)
         if (task->job.pending_nodes) R_live_adopt_pending(&task->job);
     if (!old_generations && !pause_depth && !joint_required) return 0;
     R_live_pause(LIVE_PAUSE_GC);
-    /* A worker may already be on its next invocation. Attach completed
-       results before the collector follows any of their links. */
-    for (RTTask *task = all_tasks; task; task = task->next)
-        if (task->job.call && task->job.preserved) R_live_adopt(&task->job);
+    /* The completion queue is stable while workers are parked. They
+       may already have reused their allocation areas. Link the pending
+       results before the collector follows any of their edges. */
+    for (RTTask *task = handoffs.head; task; task = task->queue_next)
+        R_live_adopt(&task->job);
     joint_required = 0;
     return 1;
 }
