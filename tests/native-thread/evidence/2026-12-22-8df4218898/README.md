@@ -130,6 +130,37 @@ in `R_live_lookup`, 244,200 in `R_live_search_binding` and 161,125 in
 `record_root`. Even a single worker looks up shared bindings and keeps
 the returned objects alive.
 
+## Validation
+
+On Linux x86-64 the development build passed 125 checks and the
+extracted Ubuntu installer passed 123. All 122 core R scripts passed
+under AddressSanitizer and again under ThreadSanitizer. Nine focused
+Memcheck cases reported zero errors. Concurrent readers and garbage
+collection ran through 17,920 binding replacements.
+
+Upstream `make check-all` passed offline with local documentation
+indexes. All 29 packages reported `OK`. The test and installer builds
+had identical `libR.so` executable sections. Live internet behavior
+remains untested. Both minimal builds, with threading enabled and
+disabled, preserved all 42 installed headers and 1,256 stock exports.
+
+The [package checks](../../compatibility/README.md) ran against the
+extracted `0.1.3-pre.8df4218898` installer. All 2,218 results matched
+stock byte for byte using the same read-only package library. All
+200 saved stock results, 2,949 registrations and 141 native file
+hashes matched. The test covers one operation per package. The same
+[26 exclusions](../../compatibility/repeat-exclusions.csv) apply only to
+repeated jobs. The installer SHA-256 was
+`ed037971da088128cb261b843a5f22a20aef6559174b05f794b8d3b3dbb90fae`.
+
+An additional `--enable-strict-barrier` build passed 120 of the 122
+scripts. Both exceptions also occurred on the preview. The bounds
+check on a custom integer seed invokes its length method once in
+[`live-access.R`](../../live-access.R). The debug collector forces full
+collections where [`live-generations.R`](../../live-generations.R)
+expects a young collection. Both tests passed in the normal builds
+with their original assertions.
+
 ## Repeat the measurements
 
 Use the [matched build instructions](../2026-12-22-c6c8fefdf3/README.md#reproduce)

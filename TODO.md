@@ -24,8 +24,10 @@ preview and its downloads still describe `c6c8fefdf3`.
   affected interpreter, allocator, frame, context and arithmetic files.
 - [x] Repeat the [bootstrap instruction profile](tests/native-thread/evidence/2026-12-22-8df4218898/README.md#effect-on-a-parallel-bootstrap).
   The five-worker map now takes 6.31% more instructions than width one.
-- [ ] Finish upstream checks with the offline documentation indexes and
-  the delegated package replay in the original stock environment.
+- [x] Finish upstream checks offline (29 packages OK) and the delegated
+  package replay in the original stock environment (2,218/2,218 matches).
+  The extra strict-barrier build reproduced two preview exceptions in
+  122 scripts. See the [validation notes](tests/native-thread/evidence/2026-12-22-8df4218898/README.md#validation).
 - [ ] Check elapsed times at widths one through five on an idle host.
   Compare further allocator changes with these measurements before
   adopting them.
