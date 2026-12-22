@@ -1,12 +1,15 @@
 # Native threads follow-up
 
-## WIP checkpoint, 22 December 2026
+## Linux x86-64 validation, 22 December 2026
 
 The runtime is committed through `0964589760`. Installer `c6c8fefdf3`
-adds the updated help and design notes. Harness `4651f6078e` records short
-host calls and promotion separately and fails on any unexpected mismatch
-in the supported default scenarios. The homepage changes at this
-checkpoint are WIP. Its input CSVs and public reports still need updating.
+includes the updated help and design notes. Harness `4651f6078e` records
+short host calls separately from promotion. Later commits include the
+[validation report](doc/native-thread-validation.md), [package results](tests/native-thread/compatibility/README.md),
+[example timings](tests/native-thread/evidence/examples/README.md) and
+[matched builds](tests/native-thread/evidence/2026-12-22-c6c8fefdf3/README.md).
+No runtime changes were made during validation. The preview is local.
+Nothing was pushed, tagged, deployed or emailed.
 
 ### Current design and findings
 
@@ -59,80 +62,76 @@ checkpoint are WIP. Its input CSVs and public reports still need updating.
   `san-scoped` wrapper run, which found only two tests.
 - [x] Complete clean builds with and without threading. Both retained
   all 1,256 exports in the matching-configuration stock comparison and
-  all 42 installed headers were identical. Review the retained debug ABI
-  reports when writing the public summary. They also describe internal
-  type changes and DATAPTR's out-of-line implementation.
+  all 42 installed headers were identical. The debug ABI reports flag
+  private type changes, the size of `R_FunTab` and the out-of-line
+  implementation of `DATAPTR` in the threaded build.
 - [x] Pass the complete native-thread runner on the clean threaded build,
   including lifecycle and optional package checks, with 125 PASS lines.
-- [x] Exercise the updated homepage with staged diagnostic CSVs and the
-  previous preview image. The public browser check failed for the missing
-  worker details before the changes, then passed after them.
+- [x] Run all 123 checks on the extracted installer. Repeat upstream
+  `make check-all` with the same executable code in `libR.so`. All
+  29 package checks reported `Status: OK`. Exercise 17,920 shared
+  replacements with concurrent readers and GC.
+- [x] Load the saved Docker archive, verify all 1,960 installed files
+  against the extracted package, run the distribution checks and test
+  install, run and removal via rig. Stock R remained the default.
+- [x] Record `results.csv` and `workers.csv` and preserve the previous
+  results and worker study under their original revision. The delegated
+  CPU experiment matched 70,896 answers per study. For 16 selected
+  operations the adjusted CPU measurements showed overlap in 84/96
+  runs, then 82/96 in the portable reproduction. Short calls can be
+  inconclusive even when multiple jobs are running.
+- [x] Measure widths one through five on six physical cores without
+  overlapping builds or package tests. With five workers, π ran 4.46×
+  as fast as the fork's `lapply()`. The small bootstrap reached 3.87×,
+  the larger bootstrap 4.57×. The first two reached 4.26× and 2.85×
+  against stock R. Stock R won on tiny maps.
+- [x] Profile the bootstrap. Five workers executed 7.19% more instructions
+  than a width-one map. Setup and return took 14.3% of the small map
+  and 0.6% of the larger one. Scoring alone made zero session requests.
+  The 12-draw cache variants both made 24 requests at widths two to
+  five. For 200 draws, publishing once reduced 400 requests to zero
+  and the five-worker median from 13.92 to 1.44 ms including publication.
+- [x] Update the homepage, guide, validation report, release notes and
+  [R-devel draft](tools/native-threads/r-devel.txt). Run the downloaded
+  scripts, copied examples and draft examples in the packaged runtime.
+  Check all 200 selector entries on phone and desktop. Render from a
+  clean Git archive and exercise the site and guide at four widths each.
+- [x] Collect the local HTML preview, stock comparisons, scripts, raw
+  profiles, package reports, installer, Docker archive and checksums.
+  Verify the offline links and regenerate the reported numbers from
+  the raw observations.
 
-### Pending work and implementation notes
+### Next engineering questions
 
-- [ ] Copy the final package `results.csv` and `workers.csv` into the
-  repository and refresh the compatibility README. Archive historical
-  results before replacing them. Label the old worker investigation as
-  historical. The homepage now requires `workers.csv`, which is currently
-  absent from the repository, and rejects any nonmatching default result.
-- [ ] Run the prepared 16-expression CPU comparison on the final
-  installer using the package subagent. The earlier `scoped15` experiment
-  matched all 70,896 default answers and showed adjusted CPU overlap in
-  84/96 processes. Twelve short width-two runs were inconclusive. Those
-  timings predate the preserved-object fix and remain diagnostic.
-- [ ] Run the native-thread suite against the extracted final installer,
-  then repeat upstream `make check-all`, Docker archive checks and rig
-  install/remove checks. The earlier installer `091949aa6e` passed all
-  29 upstream package checks and the rig checks. Its results do not cover
-  the later short-host-call change.
-- [ ] Measure the final build at one through five workers on idle
-  physical cores. Use the prepared `measure-release` script for the
-  bootstrap with shared writes, scoring-only control, homepage examples,
-  larger samples and single-worker controls. Do not overlap CPU timings
-  with builds or package tests.
-- [ ] Refresh the website timings, guide datasets, validation report and
-  R-devel email from that evidence. They still contain measurements and
-  some package claims from `e94a278795`. Preserve historical profiles with
-  their actual build identifiers. The current homepage browser check
-  covers staged data, not the final published files.
-- [ ] Render and check the final homepage and guide. Inspect desktop and
-  mobile layouts, copied R examples, local downloads and release links.
-- [ ] Assemble a local preview, installer, Docker archive, checksums,
-  email draft and evidence archive. Commit the refreshed evidence and
-  docs. Nothing has been pushed, tagged, published or emailed.
+- In the matched builds, serial arithmetic, closures and allocation took
+  33–40% longer than stock R before starting any workers. Four idle
+  workers changed those three medians by less than 1%. Profile serial
+  interpreter and C API costs before tuning the scheduler.
+- In 475 of the 870 jobs at width five, workers held exclusive access
+  through completion. Separate work that truly needs the session heap
+  from work that can safely return to the worker. Preserve the default
+  policy and compare both results and CPU overlap when testing changes.
 
-### Scratch files for resuming
+### Local evidence
 
-The scratch root is
-`/home/tomasz/.codex/visualizations/2026/12/17/01a28597-c451-7870-b0fe-d4e407142659`.
-Paths below are relative to it.
+Paths are relative to the validation workspace for this branch.
 
+- `native-threads-c6c8fefdf3/index.html` uses local downloads and notes.
+  `site/index.html` is the Pages build with future release URLs. The
+  preview includes `measurements.zip`, the package replay archive under
+  `compatibility/`, and validation logs under `verification/`.
 - `unified/c6c8fefdf3/dist/r-threads-0.1.3-pre.c6c8fefdf3-amd64.deb`
   has SHA-256
   `b3acbcfd834188df0ef1f12b71050b03772eced5a1910000a081ee8c1941d16c`.
-- `worker-probe-study/unified/c6c8fefdf3/README.md` records the final
-  installer comparison. Its CSVs, per-job logs, independent checks,
-  `concurrent/` and `bit64/` retain the results. The harness snapshot is
-  `worker-probe-study/unified/c6c8fefdf3-study/`.
-- `worker-probe-study/unified/c6c8fefdf3-study/overlap/run.sh` is ready for
-  the final package CPU measurement. Keep package work delegated.
-- `worker-probe-study/unified/overlap/scoped15/` holds the earlier CPU
-  measurements. `worker-probe-study/unified/scoped15/` holds its replay.
-- `unified/san-0964589760/`, `unified/san-0964589760.log`,
-  `unified/memcheck-scoped/report/` and
-  `unified/c6c8fefdf3/checks/` retain the sanitizer, Memcheck, clean-build
-  and ABI evidence. No command remained running at this checkpoint.
-- `unified/{fullsuite,instsuite,bundle,measure-release}` are prepared
-  verification scripts. `unified/h.js` records the command helper paths.
-  Set `H=c6c8fefdf3`, `VERSION=0.1.3-pre.c6c8fefdf3` and the corresponding
-  `D=.../unified/c6c8fefdf3` before using these scripts. Review required
-  environment variables in each script.
-- `unified/c6c8fefdf3/dev/` is the staged homepage with diagnostic data.
-  `checks/home-red.log` and `checks/home-compare.log` under the same build
-  directory retain its public browser checks.
-- `work-e94a278795/` holds the previous distribution, rig, page,
-  preview-assembly and benchmark scripts. Adapt their build identifiers
-  explicitly before reuse.
+  The Docker archive and `SHA256SUMS` are in the same directory.
+- `worker-probe-study/unified/c6c8fefdf3/` holds the stock comparisons,
+  opt-in checks and timing data. The sibling `c6c8fefdf3-study/` holds
+  the harness and `c6c8fefdf3-overlap-reproduction.tar.gz` includes both
+  CPU runs. Keep package experiments delegated.
+- `unified/san-0964589760/`, `unified/memcheck-scoped/report/` and
+  `unified/c6c8fefdf3/checks/` hold the sanitizer, Memcheck and build
+  evidence. `unified/c6c8fefdf3/` also holds the benchmarking and
+  preview assembly scripts.
 
 ## Unified interpreter and existing package binaries
 
@@ -154,16 +153,15 @@ Paths below are relative to it.
   correctness, jobs in flight and measured simultaneous CPU execution.
 - [x] Repeat the 200-package comparison using the installer and the same
   stock-built binaries, both in the session and inside background().
-- [ ] Check clean builds with and without threads, the ABI, GC stress,
+- [x] Check clean builds with and without threads, the ABI, GC stress,
   sanitizers, the R suite and scaling from one to five workers.
-- [ ] Refresh the guide, website, draft email and validation evidence
+- [x] Refresh the guide, website, draft email and validation evidence
   using the measurements from this build.
 
 ## Previous preview
 
 The checked items in the following sections describe the earlier
-`e94a278795` preview. Pending validation of the current build is tracked
-above.
+`e94a278795` preview. Current results are tracked above.
 
 The Ubuntu x86-64 preview at `e94a278795` includes the runtime changes
 through `3a21228d94`. After warmup the 12-draw bootstrap with four
@@ -187,7 +185,7 @@ thread checks. These results do not establish general thread safety.
 - [x] Run `make check-all` in a clean Ubuntu build with local sockets
   enabled and no user startup profile. All 29 package checks passed.
 
-## Measure the current behavior
+## Measurements from the previous preview
 
 - [x] Record fresh bootstrap counts and timings after warmup at one
   through five workers. Use the same inputs, physical cores and build
