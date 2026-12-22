@@ -1937,14 +1937,10 @@ void R_SetVarLocValue(R_varloc_t vl, SEXP value)
   symbol in this frame (FALSE).  This is used for get() and exists().
 */
 
-// In Rinternals.h
-SEXP findVarInFrame3(SEXP rho, SEXP symbol, Rboolean doGet)
+/* The caller has already handled borrowed frames and any access to
+   the session's seed binding. Keep the actual frame search shared. */
+static R_INLINE SEXP frame_value(SEXP rho, SEXP symbol, Rboolean doGet)
 {
-#ifdef R_LIVE_RUNTIME
-    if (doGet) note_seed(rho, symbol);
-    if (R_borrowed(rho)) return R_live_lookup(rho, symbol, LIVE_FRAME);
-#endif
-
     if (TYPEOF(rho) == NILSXP)
 	error(_("use of NULL environment is defunct"));
 
@@ -1974,6 +1970,16 @@ SEXP findVarInFrame3(SEXP rho, SEXP symbol, Rboolean doGet)
     }
     SEXP cell = frame_binding(rho, symbol);
     return cell == R_NilValue ? R_UnboundValue : BINDING_VALUE(cell);
+}
+
+// In Rinternals.h
+SEXP findVarInFrame3(SEXP rho, SEXP symbol, Rboolean doGet)
+{
+#ifdef R_LIVE_RUNTIME
+    if (doGet) note_seed(rho, symbol);
+    if (R_borrowed(rho)) return R_live_lookup(rho, symbol, LIVE_FRAME);
+#endif
+    return frame_value(rho, symbol, doGet);
 }
 
 /* This variant of findVarinFrame3 is needed to avoid running active
@@ -2153,8 +2159,10 @@ attribute_hidden SEXP R_findVar(SEXP symbol, SEXP rho)
 #endif
 #ifdef USE_GLOBAL_CACHE
         if (rho == R_GlobalEnv) return findGlobalVar(symbol);
-#endif
+	SEXP vl = frame_value(rho, symbol, TRUE);
+#else
 	SEXP vl = R_findVarInFrame(rho, symbol);
+#endif
 	if (vl != R_UnboundValue) return (vl);
 	rho = ENCLOS(rho);
     }
@@ -2642,7 +2650,7 @@ SEXP findFun3(SEXP symbol, SEXP rho, SEXP call)
 	    vl = findGlobalVar(symbol);
 #endif
 	else
-	    vl = R_findVarInFrame(rho, symbol);
+	    vl = frame_value(rho, symbol, TRUE);
 #else
 	vl = R_findVarInFrame(rho, symbol);
 #endif
