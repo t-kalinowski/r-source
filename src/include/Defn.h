@@ -179,8 +179,8 @@ struct sxpinfo_struct {
     unsigned int gcgen :  1;  /* old generation number */
     unsigned int gccls :  3;  /* node class */
     unsigned char      :  0;
-    unsigned int named : NAMED_BITS;
 #ifdef R_NATIVE_THREADS
+    unsigned short named; /* independently addressable for atomic updates */
     /* The immediate binding and promise tags use only the low byte of
        extra. Keep that byte in place. The high byte is zero on every
        session object, as it is in the ordinary interpreter. */
@@ -190,6 +190,7 @@ struct sxpinfo_struct {
     unsigned char extra, worker;
 # endif
 #else
+    unsigned int named : NAMED_BITS;
     unsigned int extra : 32 - NAMED_BITS; /* used for immediate bindings */
 #endif
 }; /*		    Tot: 64 */
@@ -293,46 +294,71 @@ typedef union { VECTOR_SEXPREC s; double align; } SEXPREC_ALIGN;
 #if defined(COMPUTE_REFCNT_VALUES)
 # define REFCNT_FIELD(x) ((x)->sxpinfo.named)
 # ifdef R_LIVE_RUNTIME
-#  define REFCNT(x) (R_borrowed(x) ? REFCNTMAX : REFCNT_FIELD(x))
 /* The spare bit shares a memory location with the generation and mark
    bits. A worker never consults that byte on a session node. */
 #  define TRACKREFS(x) (R_borrowed(x) || TYPEOF(x) == CLOSXP || !(x)->sxpinfo.spare)
 # else
-#  define REFCNT(x) REFCNT_FIELD(x)
 #  define TRACKREFS(x) (TYPEOF(x) == CLOSXP ? TRUE : ! (x)->sxpinfo.spare)
-# endif
-#else
-# define REFCNT(x) 0
-# define TRACKREFS(x) FALSE
-#endif
-
-#if defined(COMPUTE_REFCNT_VALUES)
-# ifdef R_LIVE_RUNTIME
-#  define SET_REFCNT(x,v) do { if (!R_borrowed(x)) REFCNT_FIELD(x) = (v); } while (0)
-# else
-#  define SET_REFCNT(x,v) (REFCNT(x) = (v))
 # endif
 # if defined(EXTRA_REFCNT_FIELDS)
 #  define SET_TRACKREFS(x,v) (TRACKREFS(x) = (v))
 # else
 #  define SET_TRACKREFS(x,v) ((x)->sxpinfo.spare = ! (v))
 # endif
-/* A borrowed object reads as REFCNTMAX. A lower count is writable
-   until we re-enter R, so a single ownership check covers the update. */
-# define DECREMENT_REFCNT(x) do {				\
+# ifdef R_NATIVE_THREADS
+/* Object publication is synchronized separately. A foreign interpreter
+   can only set MAX. An owner racing that store must never write back a
+   stale increment or decrement over it. */
+/* Also inlined in R_FixupRHS, which has external linkage. */
+extern R_INLINE __attribute__((gnu_inline, always_inline))
+unsigned short R_refcnt(SEXP x)
+{
+    unsigned short n = __atomic_load_n(&REFCNT_FIELD(x), __ATOMIC_RELAXED);
+#  ifdef R_LIVE_RUNTIME
+    if (n != REFCNTMAX && R_borrowed(x)) {
+        __atomic_store_n(&REFCNT_FIELD(x), REFCNTMAX, __ATOMIC_RELAXED);
+        return REFCNTMAX;
+    }
+#  endif
+    return n;
+}
+
+static R_HOT_INLINE void R_saturate_refcnt(SEXP x)
+{
+    if (__atomic_load_n(&REFCNT_FIELD(x), __ATOMIC_RELAXED) != REFCNTMAX)
+        __atomic_store_n(&REFCNT_FIELD(x), REFCNTMAX, __ATOMIC_RELAXED);
+}
+
+static R_HOT_INLINE void R_change_refcnt(SEXP x, int delta)
+{
+    unsigned short n = R_refcnt(x);
+    while (n != REFCNTMAX && (delta > 0 || n)) {
+        if (__atomic_compare_exchange_n(&REFCNT_FIELD(x), &n, n + delta, true,
+                                        __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+            return;
+    }
+}
+#  define REFCNT(x) R_refcnt(x)
+#  define DECREMENT_REFCNT(x) R_change_refcnt(x, -1)
+#  define INCREMENT_REFCNT(x) R_change_refcnt(x, 1)
+# else
+#  define REFCNT(x) REFCNT_FIELD(x)
+#  define DECREMENT_REFCNT(x) do {				\
 	SEXP drc__x__ = (x);					\
 	unsigned int drc__n__ = REFCNT(drc__x__);		\
 	if (drc__n__ > 0 && drc__n__ < REFCNTMAX)		\
 	    REFCNT_FIELD(drc__x__) = drc__n__ - 1;		\
     } while (0)
-# define INCREMENT_REFCNT(x) do {				\
+#  define INCREMENT_REFCNT(x) do {				\
 	SEXP irc__x__ = (x);					\
 	unsigned int irc__n__ = REFCNT(irc__x__);		\
 	if (irc__n__ < REFCNTMAX)				\
 	    REFCNT_FIELD(irc__x__) = irc__n__ + 1;		\
     } while (0)
+# endif
 #else
-# define SET_REFCNT(x,v) do {} while(0)
+# define REFCNT(x) 0
+# define TRACKREFS(x) FALSE
 # define SET_TRACKREFS(x,v) do {} while(0)
 # define DECREMENT_REFCNT(x) do {} while(0)
 # define INCREMENT_REFCNT(x) do {} while(0)
@@ -342,7 +368,11 @@ typedef union { VECTOR_SEXPREC s; double align; } SEXPREC_ALIGN;
 #define DISABLE_REFCNT(x) SET_TRACKREFS(x, FALSE)
 
 #ifdef SWITCH_TO_REFCNT
-# define MARK_NOT_MUTABLE(x) SET_REFCNT(x, REFCNTMAX)
+# ifdef R_NATIVE_THREADS
+#  define MARK_NOT_MUTABLE(x) R_saturate_refcnt(x)
+# else
+#  define MARK_NOT_MUTABLE(x) (REFCNT_FIELD(x) = REFCNTMAX)
+# endif
 #else
 # define MARK_NOT_MUTABLE(x) SET_NAMED(x, NAMEDMAX)
 #endif

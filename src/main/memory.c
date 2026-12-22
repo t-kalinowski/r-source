@@ -271,6 +271,15 @@ static void R_gc_lite(void);
 static void mem_err_heap(R_size_t size);
 static void mem_err_malloc(R_size_t size);
 
+#ifdef R_LIVE_RUNTIME
+_Static_assert(sizeof(struct sxpinfo_struct) == 8 &&
+               offsetof(struct sxpinfo_struct, named) == 4 &&
+               sizeof(unsigned short) * CHAR_BIT == NAMED_BITS,
+               "unexpected SEXP header layout");
+_Static_assert(__atomic_always_lock_free(sizeof(unsigned short), 0),
+               "native threads need lock-free reference counts");
+#endif
+
 /* Fresh nodes start unmarked with a zero reference count. Build the
    complete header before storing it, including the private heap tag. */
 static R_INLINE struct sxpinfo_struct fresh_header(SEXPTYPE type, bool track)
@@ -2970,7 +2979,9 @@ attribute_hidden void InitMemory(void)
        because of checks for nil */
     GET_FREE_NODE(R_NilValue);
     R_NilValue->sxpinfo = fresh_header(NILSXP, true);
-    SET_REFCNT(R_NilValue, REFCNTMAX);
+#ifdef SWITCH_TO_REFCNT
+    MARK_NOT_MUTABLE(R_NilValue);
+#endif
     CAR0(R_NilValue) = R_NilValue;
     CDR(R_NilValue) = R_NilValue;
     TAG(R_NilValue) = R_NilValue;
