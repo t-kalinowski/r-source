@@ -966,6 +966,9 @@ R_tryEval(SEXP e, SEXP env, int *ErrorOccurred)
 SEXP R_tryEvalSilent(SEXP e, SEXP env, int *ErrorOccurred)
 {
     SEXP val;
+    /* Workers already pass the condition to their own top-level
+       context without printing or consulting the session option. */
+    if (R_running_worker()) return R_tryEval(e, env, ErrorOccurred);
     int oldshow = R_ShowErrorMessages;
     R_ShowErrorMessages = FALSE;
     val = R_tryEval(e, env, ErrorOccurred);

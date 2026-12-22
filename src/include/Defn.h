@@ -2594,6 +2594,7 @@ SEXP R_getProtectStackOverflowError(void);
 SEXP R_getExpressionStackOverflowError(void);
 SEXP R_getNodeStackOverflowError(void);
 void R_InitConditions(void);
+void R_init_c_handlers(void);
 
 R_size_t R_GetMaxVSize(void);
 Rboolean R_SetMaxVSize(R_size_t);

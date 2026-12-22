@@ -56,7 +56,8 @@ static const CCODE concurrent[] = {
     do_match, do_logic3, do_attributes, do_attributesgets, do_nargs, do_parentenv,
     do_usemethod, R_do_data_class, do_call, do_docall, do_ascall,
     do_colon2, do_colon3, do_getNSValue,
-    do_signalCondition, do_dfltWarn, do_dfltStop, do_addRestart, do_dotcall, do_External,
+    do_signalCondition, do_tryCatchHelper, do_dfltWarn, do_dfltStop, do_addRestart,
+    do_dotcall, do_External,
     do_getRegNS, do_getNSRegistry, do_nextmethod, do_unclass,
     do_asCharacterFactor, do_primitive, do_get, do_mget, do_pos2env,
     do_as_environment, do_assign, do_list2env, do_remove, do_sys, do_matchcall,
@@ -298,6 +299,7 @@ attribute_hidden void R_live_init_evaluator(void)
 {
     for (int i = 0; R_FunTab[i].name; i++)
         R_live_dispatch[i] = worker_entry(&R_FunTab[i]);
+    R_init_c_handlers();
     R_live_init_bytecode();
 }
 

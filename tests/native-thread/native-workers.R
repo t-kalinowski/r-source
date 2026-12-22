@@ -1,5 +1,27 @@
 options(threads = 3L, warn = 2)
 library(nativecompat)
+reg <- getDLLRegisteredRoutines("nativecompat")$.Call
+
+# Exercise first use from a worker, before any of these helpers run on
+# the host. The callback and the C catch must keep the caller's stack.
+handlers <- function(i) {
+    fail <- quote(stop("caught by R_tryEvalSilent"))
+    list(native_trycatch(function(x) { gc(); x + i }, 1L),
+         native_trycatch(function(x) stop("caught in C"), i),
+         native_calling_handler(),
+         .Call(reg$native_tryeval, fail, environment(), TRUE),
+         .Call(reg$native_tryeval, quote(2L * i), environment(), FALSE))
+}
+options(threads.native = list(reg$native_trycatch, reg$native_calling_handler,
+                              reg$native_tryeval))
+job <- background(handlers, 2L)
+stopifnot(identical(wait(job), list(3L, "caught", TRUE, NULL, 4L)),
+          thread_info(job)[["exclusive"]] == 0)
+before <- thread_info()$exclusive_jobs
+stopifnot(identical(mtlapply(1:12, handlers), lapply(1:12, handlers)),
+          thread_info()$exclusive_jobs == before)
+options(threads.native = "auto")
+
 # The DLL was built by stock R and initialized once by the session.
 current <- getDLLRegisteredRoutines("nativecompat")$.Call$native_context
 in_frame <- function(i) .Call(current, environment())

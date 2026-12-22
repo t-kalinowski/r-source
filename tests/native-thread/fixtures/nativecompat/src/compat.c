@@ -91,6 +91,12 @@ static SEXP native_calling_handler(void) {
     int seen = 0;
     return R_tryCatchError(calling_body, &seen, calling_catch, &seen);
 }
+static SEXP native_tryeval(SEXP expr, SEXP env, SEXP silent) {
+    int error;
+    SEXP value = Rf_asLogical(silent) ?
+        R_tryEvalSilent(expr, env, &error) : R_tryEval(expr, env, &error);
+    return error ? R_NilValue : value;
+}
 static int initialized = 0;
 static SEXP native_identity(SEXP x) { return x; }
 
@@ -237,6 +243,7 @@ static const R_CallMethodDef methods[] = {
     {"native_pointer", (DL_FUNC) &native_pointer, 0},
     {"native_trycatch", (DL_FUNC) &native_trycatch, 2},
     {"native_calling_handler", (DL_FUNC) &native_calling_handler, 0},
+    {"native_tryeval", (DL_FUNC) &native_tryeval, 3},
     {NULL, NULL, 0}
 };
 const R_ExternalMethodDef attribute_visible R_ThreadSharedExternalMethods_v1[] = {
