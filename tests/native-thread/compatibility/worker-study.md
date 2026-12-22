@@ -6,34 +6,41 @@ when run in the main session before starting a job or after joining one.
 The packaged preview at `e94a278795` matched 31 on a background worker.
 We reproduced all 169 first errors.
 
-**The preview still scores 31/200.** Temporary builds of R reached 157/200
-on individual calls with unchanged binaries. One of those calls selected
-the wrong column when two selections overlapped. The experiments below
-measure where the restrictions matter. They do not establish that a
-package is safe to use concurrently.
+**The preview still scores 31/200.** An experimental build of R reached
+157/200 on individual calls with unchanged package binaries. In a separate
+test of that build, `tidyselect` silently returned the wrong column when
+two selections overlapped. A match on a single call does not establish
+that a package is safe to use concurrently.
 
 [Per-package results](worker-study.csv) · [Package versions](packages.csv) ·
 [Original errors](results.csv)
 
 ## What stopped the first call
 
-Each row counts a different set of examples. We grouped `quadprog`'s
-`.Fortran` call with the other native interfaces. The original table
-counts it among the 67 unsupported operations.
+We grouped `quadprog`'s `.Fortran` call with the other native interfaces.
+The original table counts it among the 67 unsupported operations. The
+last three columns show what happened to each group in the experimental
+build. A native handoff means the main thread ran a native routine on
+the worker's behalf. Both groups of matches could still ask the session
+for other work, such as loading a namespace.
 
-| First restriction | Examples | Matched after all experimental changes |
-| --- | ---: | ---: |
-| Native routines | 82 | 70 |
-| File and process queries such as `file.exists()` and `Sys.getenv()` | 25 | 14 |
-| Other base R functions such as `topenv()`, `trunc()` and `range()` | 22 | 14 |
-| Unforced shared promises, including 10 uses of three datasets | 11 | 7 |
-| Connections, file creation and `system()` | 10 | 6 |
-| Loading a namespace | 7 | 6 |
-| S4 dispatch and slot access | 7 | 5 |
-| Date parsing with `strptime()` | 2 | 2 |
-| Writable access to a compact sequence | 2 | 2 |
-| Reading the session's `.Random.seed` | 1 | 0 |
-| **Initially blocked** | **169** | **126** |
+| First restriction | Initial errors | Matched without native handoffs | Matched with native handoffs | Still failed |
+| --- | ---: | ---: | ---: | ---: |
+| Native routines | 82 | 0 | 70 | 12 |
+| File and process queries such as `file.exists()` and `Sys.getenv()` | 25 | 6 | 8 | 11 |
+| Other base R functions such as `topenv()`, `trunc()` and `range()` | 22 | 7 | 7 | 8 |
+| Unforced shared promises, including 10 uses of three datasets | 11 | 4 | 3 | 4 |
+| Connections, file creation and `system()` | 10 | 5 | 1 | 4 |
+| Loading a namespace | 7 | 2 | 4 | 1 |
+| S4 dispatch and slot access | 7 | 4 | 1 | 2 |
+| Date parsing with `strptime()` | 2 | 0 | 2 | 0 |
+| Writable access to a compact sequence | 2 | 0 | 2 | 0 |
+| Reading the session's `.Random.seed` | 1 | 0 | 0 | 1 |
+| **Total** | **169** | **28** | **98** | **43** |
+
+Of the 98 examples that needed a native handoff to match, 28 first
+stopped somewhere else. For example, `stringr` first needed the
+`vctrs` namespace. After we loaded it, the worker reached a native call.
 
 Of the 82 first native calls, **42 came from another package or R itself**,
 36 from the package's own library, and four from the test programs
