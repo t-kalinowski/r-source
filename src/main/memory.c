@@ -707,6 +707,10 @@ static R_INLINE unsigned char *live_page_state(void *node)
 
 static atomic_int mixed_heaps;
 
+/* The session owns the joint trace. Keep its count of live worker
+   cells separate from the session's allocation cursor and thresholds. */
+static R_size_t joint_nodes, joint_vectors;
+
 /* Reserve one mark entry per possible node before expanding this heap.
    A joint collection cannot allocate or raise an error on the worker. */
 static void live_reserve(RLiveHeap *h, size_t extra)
@@ -1491,7 +1495,14 @@ static void live_mark_parked(RLiveJob *job, SEXP *list)
     if (job->interpreter) live_mark_roots(job->interpreter);
     else live_mark(job->result, h);
     live_trace(h);
-    for (size_t i = 0; i < h->used; ++i) UNMARK_NODE(h->work[i]);
+    joint_nodes += h->used;
+    for (size_t i = 0; i < h->used; ++i) {
+        SEXP x = h->work[i];
+        int cls = NODE_CLASS(x);
+        joint_vectors += cls == LARGE_NODE_CLASS ?
+            getVecSizeInVEC(x) : NodeClassSize[cls];
+        UNMARK_NODE(x);
+    }
     h->used = 0;
     h->forwarded = NULL;
 }
@@ -2496,6 +2507,7 @@ static int RunGenCollect(R_size_t size_needed)
 
     FORWARD_NODE(R_PreciousList);
 #ifdef R_LIVE_RUNTIME
+    joint_nodes = joint_vectors = 0;
     if (R_live_jobs) R_live_visit_roots(&forwarded_nodes);
 #endif
 
@@ -2805,7 +2817,7 @@ attribute_hidden SEXP do_gc(SEXP call, SEXP op, SEXP args, SEXP rho)
     SEXP value;
     checkArity(op, args);
     int reset_max = asLogical(CADR(args));
-    R_size_t used;
+    R_size_t used, vectors;
 #ifdef R_LIVE_RUNTIME
     if (R_private_heap()) {
         /* Private heaps have one generation and no session finalizers. */
@@ -2813,6 +2825,7 @@ attribute_hidden SEXP do_gc(SEXP call, SEXP op, SEXP args, SEXP rho)
             R_live_fail("verbose gc is not supported in a shared-heap worker");
         R_gc_internal(0);
         used = R_NodesInUse;
+        vectors = R_VSize - VHEAP_FREE();
     }
     else
 #endif
@@ -2828,16 +2841,23 @@ attribute_hidden SEXP do_gc(SEXP call, SEXP op, SEXP args, SEXP rho)
 
         gc_reporting = ogc;
         used = onsize - R_Collected;
+        vectors = R_VSize - VHEAP_FREE();
+#ifdef R_LIVE_RUNTIME
+        used += joint_nodes;
+        vectors += joint_vectors;
+        if (R_N_maxused < used) R_N_maxused = used;
+        if (R_V_maxused < vectors) R_V_maxused = vectors;
+#endif
     }
     /*- now return the [used , gc trigger size] for cells and heap */
     PROTECT(value = allocVector(REALSXP, 14));
     REAL(value)[0] = used;
-    REAL(value)[1] = R_VSize - VHEAP_FREE();
+    REAL(value)[1] = vectors;
     REAL(value)[4] = R_NSize;
     REAL(value)[5] = R_VSize;
     /* next four are in 0.1Mb, rounded up */
     REAL(value)[2] = 0.1*ceil(10. * used/Mega * sizeof(SEXPREC));
-    REAL(value)[3] = 0.1*ceil(10. * (R_VSize - VHEAP_FREE())/Mega * vsfac);
+    REAL(value)[3] = 0.1*ceil(10. * vectors/Mega * vsfac);
     REAL(value)[6] = 0.1*ceil(10. * R_NSize/Mega * sizeof(SEXPREC));
     REAL(value)[7] = 0.1*ceil(10. * R_VSize/Mega * vsfac);
     REAL(value)[8] = (R_MaxNSize < R_SIZE_T_MAX) ?
@@ -2846,7 +2866,7 @@ attribute_hidden SEXP do_gc(SEXP call, SEXP op, SEXP args, SEXP rho)
 	0.1*ceil(10. * R_MaxVSize/Mega * vsfac) : NA_REAL;
     if (reset_max){
 	    R_N_maxused = used;
-	    R_V_maxused = R_VSize - VHEAP_FREE();
+	    R_V_maxused = vectors;
     }
     REAL(value)[10] = R_N_maxused;
     REAL(value)[11] = R_V_maxused;
