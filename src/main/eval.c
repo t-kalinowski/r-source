@@ -5115,7 +5115,7 @@ static R_INLINE R_bcstack_t *bcStackScalarReal(R_bcstack_t *s, R_bcstack_t *v)
 	Builtin2(do_logic, opsym, rho);		\
     } while (0)
 
-static R_INLINE SEXP getPrimitive(SEXP symbol, SEXPTYPE type)
+static R_HOT_INLINE SEXP getPrimitive(SEXP symbol, SEXPTYPE type)
 {
     SEXP value;
 #ifdef R_LIVE_RUNTIME

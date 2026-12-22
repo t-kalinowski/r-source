@@ -62,8 +62,8 @@ SEXP do_log_builtin(SEXP call, SEXP op, SEXP args, SEXP env);
 
 /* for binary operations */
 /* adapted from Radford Neal's pqR */
-static R_INLINE SEXP R_allocOrReuseVector(SEXP s1, SEXP s2,
-					  SEXPTYPE type , R_xlen_t n)
+static R_HOT_INLINE SEXP R_allocOrReuseVector(SEXP s1, SEXP s2,
+					      SEXPTYPE type, R_xlen_t n)
 {
     R_xlen_t n1 = XLENGTH(s1);
     R_xlen_t n2 = XLENGTH(s2);

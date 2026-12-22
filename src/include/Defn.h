@@ -123,9 +123,13 @@ bool Rf_asBool2(SEXP x,SEXP call);
    switch to the session heap without switching interpreters. */
 # define R_running_worker() __builtin_expect(R_live != NULL, 0)
 # define R_private_heap() __builtin_expect(R_live_heap != NULL, 0)
+/* Worker slow paths put a few frequently used accessors over the
+   compiler's inlining limit. Keep their session checks in the caller. */
+# define R_HOT_INLINE R_INLINE __attribute__((always_inline))
 #else
 # define R_running_worker() false
 # define R_private_heap() false
+# define R_HOT_INLINE R_INLINE
 #endif
 
 /* Object flags used by the interpreter and the checked accessors. */

@@ -391,7 +391,7 @@ static R_INLINE int live_s4(SEXP x)
    allocator itself uses the field as an lvalue on its own nodes. */
 #ifndef COMPILING_MEMORY_C
 attribute_hidden SEXP R_live_attribute_cells(SEXP);
-static R_INLINE SEXP live_attrib(SEXP x)
+static R_HOT_INLINE SEXP live_attrib(SEXP x)
 {
     if (R_private_heap() && live_reference(x) && R_LIVE_FOREIGN(x))
         return R_live_attribute_cells(x);
