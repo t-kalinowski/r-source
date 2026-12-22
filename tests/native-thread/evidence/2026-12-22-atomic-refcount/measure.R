@@ -7,9 +7,14 @@ lane <- args[2L]
 runs <- as.integer(args[3L])
 out <- args[4L]
 home <- normalizePath(args[5L])
-stopifnot(lane %in% c("serial", "caller", as.character(1:5)), runs > 0L,
+stopifnot(lane %in% c("stock", "serial", "caller", as.character(1:5)), runs > 0L,
           identical(normalizePath(R.home()), home),
           any(endsWith(readLines("/proc/self/maps"), file.path(home, "lib/libR.so"))))
+stock <- lane == "stock"
+if (stock) {
+    stopifnot(!exists("thread_info", baseenv(), inherits = FALSE))
+    lane <- "serial"
+}
 load_cases <- function(script, ids) {
     expr <- parse(file.path(root, script), keep.source = FALSE)
     for (e in expr) {
@@ -70,7 +75,9 @@ results <- rbind(
     measure("allocate", map, rep(16384L, 60L), allocate)
 )
 close(answers)
-status <- thread_info()
-stopifnot(status$pending == 0L,
-          status$workers == if (lane %in% c("serial", "caller")) 0L else width)
+if (!stock) {
+    status <- thread_info()
+    stopifnot(status$pending == 0L,
+              status$workers == if (lane %in% c("serial", "caller")) 0L else width)
+}
 write.csv(results, out, row.names = FALSE)
