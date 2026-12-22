@@ -71,6 +71,31 @@ skip <- background(repeat {})
 invisible(cancel(skip))
 stopifnot(identical(wait(background(runif(5L))), first[[2L]]))
 
+# Packages select and restore generators with the ordinary three-argument
+# RNGkind() interface. The saved second Box-Muller variate is per task.
+change_kind <- function(i) {
+    set.seed(i, "Mersenne-Twister", "Inversion", "Rejection")
+    old <- RNGkind("L'Ecuyer-CMRG", "Box-Muller", "Rejection")
+    z <- rnorm(1L)
+    u <- runif(2L)
+    z2 <- rnorm(1L)
+    set.seed(i + 1L)
+    draw <- rnorm(3L)
+    kind <- do.call(RNGkind, as.list(old))
+    sample_method <- suppressWarnings(RNGkind(sample.kind = "Rounding"))
+    selected <- sample.int(23, 5L)
+    RNGkind(sample.kind = "Rejection")
+    list(old, kind, z, u, z2, draw, sample_method, selected, runif(2L))
+}
+expected <- lapply(1:16, change_kind)
+for (width in c(1L, 2L, 4L)) {
+    options(threads = width)
+    caller <- RNGkind()
+    stopifnot(identical(mtlapply(1:16, change_kind), expected),
+              identical(wait(background(change_kind, 1L)), expected[[1L]]),
+              identical(RNGkind(), caller))
+}
+
 # Errors in a serial map must restore the caller's generator, including
 # the saved second normal from Box-Muller.
 options(threads = 1L)
@@ -89,6 +114,14 @@ stopifnot(identical(failure, "stop map"), identical(rnorm(3L), next_draw))
 
 options(threads = 3L, threads.rng = "explicit")
 state <- .Random.seed
+after_error <- background({
+    set.seed(11L)
+    previous <- RNGkind()
+    failure <- tryCatch(set.seed(16L, "L'Ecuyer-CMRG", "user-supplied"),
+                        error = conditionMessage)
+    list(is.character(failure), identical(previous, RNGkind()))
+})
+stopifnot(identical(wait(after_error), list(TRUE, TRUE)))
 missing <- background(draw, 2L)
 err <- tryCatch(wait(missing), error = identity)
 stopifnot(inherits(err, "thread_error"), grepl("set.seed", conditionMessage(err)),

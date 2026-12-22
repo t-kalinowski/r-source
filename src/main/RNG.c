@@ -86,6 +86,9 @@ static R_CMRG_Jump jumps[8 * sizeof(R_xlen_t)];
 
 struct RLiveRNG {
     RNGtype kind, reset_kind;
+    N01type normal;
+    Sampletype sample;
+    double normal_keep;
     Int32 state[628];
     RRandomCache params;
 };
@@ -125,6 +128,9 @@ static struct RLiveRNG *start_stream(RNGtype kind)
     }
     s->rng = s->storage;
     s->rng->kind = s->rng->reset_kind = kind;
+    s->rng->normal = N01_DEFAULT;
+    s->rng->sample = Sample_DEFAULT;
+    s->rng->normal_keep = 0.0;
     s->rng->params = (RRandomCache) R_RANDOM_CACHE_INIT;
     return s->rng;
 }
@@ -203,15 +209,22 @@ static double fixup(double x)
 }
 
 
-/* Calls from Rmath in a loaded DLL enter the session copy of libR.
-   A direct invocation uses inversion even if the session has selected
-   a generator with a mutable cache or a user callback. */
+/* Rmath in a loaded DLL and R code share the calling task's generator,
+   including the second normal retained by Box-Muller. */
 attribute_hidden N01type R_thread_normal_kind(void)
 {
 #ifdef R_LIVE_RUNTIME
-    if (RNG_JOB) return N01_DEFAULT;
+    if (RNG_JOB) return STREAM_SEEDED ? R_live_streams->rng->normal : N01_DEFAULT;
 #endif
     return N01_kind;
+}
+
+attribute_hidden double *R_thread_normal_keep(void)
+{
+#ifdef R_LIVE_RUNTIME
+    if (RNG_JOB) return &R_live_streams->rng->normal_keep;
+#endif
+    return &BM_norm_keep;
 }
 
 static double CMRG_genrand(Int32 *state)
@@ -406,7 +419,7 @@ static void RNG_Init(RNGtype kind, Int32 seed)
 {
     int j;
 
-    if (!RNG_JOB) BM_norm_keep = 0.0; /* zap Box-Muller history */
+    *R_thread_normal_keep() = 0.0; /* zap Box-Muller history */
 
     /* Initial scrambling */
     for(j = 0; j < 50; j++)
@@ -642,6 +655,8 @@ static void RNGkind(RNGtype newkind)
  * Initialize its seed by calling the old RNG's unif_rand()
  */
     if (newkind == (RNGtype)-1) newkind = RNG_DEFAULT;
+    if (RNG_JOB && newkind != MERSENNE_TWISTER && newkind != LECUYER_CMRG)
+        error("use set.seed() or RNGkind() with Mersenne-Twister or L'Ecuyer-CMRG in a background job");
     switch(newkind) {
     case MARSAGLIA_MULTICARRY:
 	warning(_("RNGkind: Marsaglia-Multicarry has poor statistical properties"));
@@ -664,42 +679,73 @@ static void RNGkind(RNGtype newkind)
 	RNG_Init(newkind, TimeToSeed());
     } else
 	RNG_Init(newkind, (Int32) (u * UINT_MAX));
+#ifdef R_LIVE_RUNTIME
+    if (RNG_JOB) {
+        R_live_streams->rng->kind = R_live_streams->rng->reset_kind = newkind;
+        return;
+    }
+#endif
     RNG_kind = newkind;
     PutRNGstate();
 }
 
-static void Norm_kind(N01type kind)
+static N01type checked_normal_kind(N01type kind)
 {
     /* N01type is an enumeration type, so this will probably get
        mapped to an unsigned integer type. */
-    if (kind == KINDERMAN_RAMAGE && RNG_kind == MARSAGLIA_MULTICARRY) {
+    if (kind == KINDERMAN_RAMAGE && STREAM_KIND == MARSAGLIA_MULTICARRY) {
 	warning(_("RNGkind: severe deviations from normality for Kinderman-Ramage + Marsaglia-Multicarry"));
     }
-    if (kind == AHRENS_DIETER && RNG_kind == MARSAGLIA_MULTICARRY) {
+    if (kind == AHRENS_DIETER && STREAM_KIND == MARSAGLIA_MULTICARRY) {
 	warning(_("RNGkind: deviations from normality for Ahrens-Dieter + Marsaglia-Multicarry"));
     }
     if (kind == (N01type)-1) kind = N01_DEFAULT;
     if (kind > KINDERMAN_RAMAGE)
 	error(_("invalid Normal type in 'RNGkind'"));
     if (kind == USER_NORM) {
+        if (RNG_JOB) error("a background job cannot use a user-supplied normal generator");
 	User_norm_fun = R_FindSymbol("user_norm_rand", "", NULL);
 	if (!User_norm_fun) error(_("'user_norm_rand' not in load table"));
     }
+    return kind;
+}
+
+static void Norm_kind(N01type kind)
+{
+    kind = checked_normal_kind(kind);
     GetRNGstate(); /* might not be initialized */
     if (kind == BOX_MULLER)
-	BM_norm_keep = 0.0; /* zap Box-Muller history */
+	*R_thread_normal_keep() = 0.0; /* zap Box-Muller history */
+#ifdef R_LIVE_RUNTIME
+    if (RNG_JOB) {
+        R_live_streams->rng->normal = kind;
+        return;
+    }
+#endif
     N01_kind = kind;
     PutRNGstate();
 }
 
-static void Samp_kind(Sampletype kind)
+static Sampletype checked_sample_kind(Sampletype kind)
 {
     /* Sampletype is an enumeration type, so this will probably get
        mapped to an unsigned integer type. */
     if (kind == (Sampletype)-1) kind = Sample_DEFAULT;
     if (kind > REJECTION)
         error(_("invalid sample type in 'RNGkind'"));
+    return kind;
+}
+
+static void Samp_kind(Sampletype kind)
+{
+    kind = checked_sample_kind(kind);
     GetRNGstate(); /* might not be initialized */
+#ifdef R_LIVE_RUNTIME
+    if (RNG_JOB) {
+        R_live_streams->rng->sample = kind;
+        return;
+    }
+#endif
     Sample_kind = kind;
     PutRNGstate();
 }
@@ -715,18 +761,12 @@ attribute_hidden SEXP do_RNGkind (SEXP call, SEXP op, SEXP args, SEXP env)
     if (!RNG_JOB) GetRNGstate();
     PROTECT(ans = allocVector(INTSXP, 3));
     INTEGER(ans)[0] = STREAM_KIND;
-    INTEGER(ans)[1] = RNG_JOB ? N01_DEFAULT : N01_kind;
-    INTEGER(ans)[2] = RNG_JOB ? Sample_DEFAULT : Sample_kind;
+    INTEGER(ans)[1] = R_thread_normal_kind();
+    INTEGER(ans)[2] = R_sample_kind();
     rng = CAR(args);
     norm = CADR(args);
     sample = CADDR(args);
-    if (RNG_JOB) {
-	if (!isNull(rng) || !isNull(norm) || !isNull(sample))
-	    error("use set.seed() to select the background generator");
-	UNPROTECT(1);
-	return ans;
-    }
-    GetRNGkindFromVar();
+    if (!RNG_JOB) GetRNGkindFromVar();
     if(!isNull(rng)) { /* set a new RNG kind */
 	RNGkind((RNGtype) asInteger(rng));
     }
@@ -768,10 +808,15 @@ attribute_hidden SEXP do_setseed (SEXP call, SEXP op, SEXP args, SEXP env)
 	    R_live_streams->seed.kind;
 	if (!isNull(skind)) kind = asInteger(skind);
 	if (kind == -1) kind = RNG_DEFAULT;
-	if ((kind != MERSENNE_TWISTER && kind != LECUYER_CMRG) ||
-	    !isNull(nkind) || !isNull(sampkind))
-	    error("background set.seed() supports Mersenne-Twister and L'Ecuyer-CMRG with default normal and sample kinds");
-	start_stream((RNGtype)kind);
+	if (kind != MERSENNE_TWISTER && kind != LECUYER_CMRG)
+	    error("background set.seed() supports Mersenne-Twister and L'Ecuyer-CMRG");
+	N01type normal = isNull(nkind) ? R_thread_normal_kind() :
+	    checked_normal_kind((N01type) asInteger(nkind));
+	Sampletype sample = isNull(sampkind) ? R_sample_kind() :
+	    checked_sample_kind((Sampletype) asInteger(sampkind));
+	struct RLiveRNG *rng = start_stream((RNGtype)kind);
+	rng->normal = normal;
+	rng->sample = sample;
 	RNG_Init((RNGtype)kind, (Int32)seed);
 	return R_NilValue;
     }
@@ -1082,7 +1127,7 @@ static double R_unif_index_0(double dn)
 {
     double cut = INT_MAX;
 
-    switch(RNG_kind) {
+    switch(STREAM_KIND) {
     case KNUTH_TAOCP:
     case USER_UNIF:
     case KNUTH_TAOCP2:
@@ -1123,4 +1168,10 @@ double R_unif_index(double dn)
     return dv;
 }
 
-Sampletype R_sample_kind(void) { return RNG_JOB ? Sample_DEFAULT : Sample_kind; }
+Sampletype R_sample_kind(void)
+{
+#ifdef R_LIVE_RUNTIME
+    if (RNG_JOB) return STREAM_SEEDED ? R_live_streams->rng->sample : Sample_DEFAULT;
+#endif
+    return Sample_kind;
+}

@@ -48,6 +48,7 @@ typedef void * (*DL_FUNC)(void);
 extern DL_FUNC  User_norm_fun; /* declared and set in ../main/RNG.c */
 attribute_hidden double R_thread_user_norm_rand(void);
 attribute_hidden N01type R_thread_normal_kind(void);
+attribute_hidden double *R_thread_normal_keep(void);
 #endif
 
 /*
@@ -253,17 +254,23 @@ double norm_rand(void)
 	    if(fmax2(u2,u3) <= 0.805577924423817)
 		return (u2<u3) ? tt : -tt;
 	}
-    case BOX_MULLER:
-	if(BM_norm_keep != 0.0) { /* An exact test is intentional */
-	    s = BM_norm_keep;
-	    BM_norm_keep = 0.0;
+    case BOX_MULLER: {
+#ifdef MATHLIB_STANDALONE
+	double *keep = &BM_norm_keep;
+#else
+	double *keep = R_thread_normal_keep();
+#endif
+	if(*keep != 0.0) { /* An exact test is intentional */
+	    s = *keep;
+	    *keep = 0.0;
 	    return s;
 	} else {
 	    theta = 2 * M_PI * unif_rand();
 	    R = sqrt(-2 * log(unif_rand())) + 10*DBL_MIN; /* ensure non-zero */
-	    BM_norm_keep = R * sin(theta);
+	    *keep = R * sin(theta);
 	    return R * cos(theta);
 	}
+    }
 #ifndef MATHLIB_STANDALONE
     case USER_NORM:
 	return R_thread_user_norm_rand();
