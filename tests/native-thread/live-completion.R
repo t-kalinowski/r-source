@@ -37,3 +37,30 @@ mixed <- list(dropped, block, first)
 selector <- background(wait_any, mixed)
 stopifnot(identical(wait_any(mixed), 1), identical(wait(selector), 1))
 cat("Direct completion and cancellation are visible only after publication\n")
+
+# Force this worker to reuse its allocation area before the session
+# can publish any results. The pending closures and their environments
+# must remain roots through successive young and joint collections.
+make_closure <- compiler::cmpfun(function(i) function() i)
+before <- thread_info()
+block <- background(repeat {})
+while (thread_status(block) == "queued") {}
+jobs <- lapply(1:64, function(i) background(make_closure, i))
+last <- background(repeat {})
+withCallingHandlers(x[1:3] <- c(7, 8), warning = function(w) {
+    stopifnot(cancel(block))
+    while (is.na(thread_info(last)[["worker"]])) {}
+    for (i in 1:3) {
+        invisible(gc(full = FALSE))
+        invisible(gc())
+        stopifnot(!any(vapply(jobs, resolved, FALSE)))
+    }
+    stopifnot(cancel(last))
+    invokeRestart("muffleWarning")
+})
+closures <- lapply(jobs, wait)
+stopifnot(thread_info()$worker_pages - before$worker_pages < length(jobs))
+rm(jobs)
+invisible(gc())
+stopifnot(identical(lapply(closures, function(f) f()), as.list(1:64)))
+cat("Pending closures survive allocation and collection before publication\n")
