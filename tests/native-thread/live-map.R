@@ -287,12 +287,11 @@ invisible(gc())
 stopifnot(calls == 1L, identical(late[[1]](), e), identical(late[[13]](), e),
           calls == 1L)
 
-# The permission to force a dot does not extend to another closure's dots.
+# Captured dots refer to the original promise across every map position.
 make <- function(...) function(i, y) ..1 + y
-chose <- FALSE
-read <- make({ chose <<- TRUE; 1L })
-bad <- tryCatch(mtlapply(1:20, read, y = 1L), thread_error = identity)
-stopifnot(inherits(bad, "thread_error"), !chose)
+chose <- 0L
+read <- make({ chose <<- chose + 1L; 1L })
+stopifnot(identical(mtlapply(1:20, read, y = 1L), rep(list(2L), 20L)), chose == 1L)
 
 stopifnot(identical(mtlapply(1:20, `+`, 1L), as.list(2:21)))
 

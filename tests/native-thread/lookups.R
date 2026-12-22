@@ -30,13 +30,12 @@ apply_square <- function(square) do.call("square", list(3L))
 stopifnot(identical(wait(square_in(42L)), 9L),
           identical(wait(background(apply_square(42L))), 9L))
 
-# The worker can use a user promise after the caller forces it.
-touched <- FALSE
-delayedAssign("source_value", { touched <- TRUE; 99L })
+# Competing workers force a shared promise at most once.
+touched <- 0L
+delayedAssign("source_value", { touched <- touched + 1L; 99L })
 use <- function(i) get("source_value") + i
-blocked <- tryCatch(mtlapply(1:3, use), error = identity)
-stopifnot(inherits(blocked, "thread_error"), !touched, source_value == 99L, touched)
-stopifnot(identical(mtlapply(1:3, use), as.list(100:102)))
+stopifnot(identical(mtlapply(1:3, use), as.list(100:102)),
+          touched == 1L, identical(source_value, 99L))
 
 # Explicit environments, masked operators, quoted data and local bindings
 # do not request access to a same-named active binding on the caller.

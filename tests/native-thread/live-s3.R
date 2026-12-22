@@ -107,7 +107,7 @@ condition <- errorCondition("missing", index = 3L, class = "missing_value",
                             call = quote(check(x)))
 stopifnot(identical(wait(background(message, condition)), message(condition)))
 
-# Being in the base method table does not authorize forcing a new promise.
+# A user promise in the method table runs in the requesting interpreter.
 table <- baseenv()$.__S3MethodsTable__.
 called <- FALSE
 delayedAssign("conditionMessage.custom", {
@@ -115,8 +115,8 @@ delayedAssign("conditionMessage.custom", {
     function(c) "unexpected"
 }, assign.env = table)
 custom <- errorCondition("test", class = "custom")
-failure <- tryCatch(wait(background(conditionMessage, custom)), error = conditionMessage)
-stopifnot(grepl("cannot force shared promise", failure, fixed = TRUE), !called)
+stopifnot(identical(wait(background(conditionMessage, custom)), "unexpected"), called)
+called <- FALSE
 rm(conditionMessage.custom, envir = table)
 
 # A registered method may forward to a different name outside the
@@ -138,8 +138,8 @@ delayedAssign("describe", {
     called <<- TRUE
     identity
 }, assign.env = home)
-failure <- tryCatch(wait(background(summary, sample)), error = conditionMessage)
-stopifnot(grepl("cannot force shared promise", failure, fixed = TRUE), !called)
+stopifnot(identical(wait(background(summary, sample)), sample), called)
+called <- FALSE
 rm(describe, envir = home)
 makeActiveBinding("describe", function() { called <<- TRUE; identity }, home)
 failure <- tryCatch(wait(background(summary, sample)), error = conditionMessage)

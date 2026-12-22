@@ -1068,8 +1068,10 @@ static SEXP live_value(RLiveJob *job, SEXP env, SEXP value)
     if (TYPEOF(value) != PROMSXP) return value;
     if (PROMISE_IS_EVALUATED(value)) return PRVALUE(value);
     if (LEVELS(value) == PROMISE_LOADER_MASK) return eval(value, env);
-    job->failure = "cannot force shared promise";
-    return R_UnboundValue;
+    /* A user promise can run arbitrary code. Hand the promise to the
+       requesting interpreter, which will acquire the session first. */
+    job->mode = LIVE_FORCE;
+    return value;
 }
 
 /* Keep one root for the list. The worker can retain a single element
@@ -1107,7 +1109,7 @@ static SEXP live_frame_values(RLiveJob *job)
             continue;
         }
         value = live_value(job, env, value);
-        if (job->failure) break;
+        if (job->failure || job->mode == LIVE_FORCE) break;
         MARK_NOT_MUTABLE(value);
         SET_VECTOR_ELT(values, i, value);
     }
@@ -1593,10 +1595,10 @@ attribute_hidden void R_live_resolve(void *data)
     else if (job->mode == LIVE_ATTRIBUTE) value = getAttrib(job->env, symbol);
     else if (job->mode == LIVE_PROMISE) {
         if (!PROMISE_IS_EVALUATED(job->env)) {
-            job->failure = "cannot force shared promise";
-            return;
+            job->mode = LIVE_FORCE;
+            value = job->env;
         }
-        value = PRVALUE(job->env);
+        else value = PRVALUE(job->env);
     }
     else if (job->mode == LIVE_STRING)
         value = mkCharLenCE(job->text, job->length, job->encoding);
@@ -3338,12 +3340,12 @@ attribute_hidden SEXP do_mget(SEXP call, SEXP op, SEXP args, SEXP rho)
 	const char *name = translateChar(STRING_ELT(x, i));
 	SEXP value;
 #ifdef R_LIVE_RUNTIME
-	if (query) {
-	    if (!group) {
-		SETCADDR(query, ScalarInteger(i));
-		group = R_live_lookup(env, query, LIVE_MGET);
-		SETCADDDR(query, group);
-	    }
+	if (query && !group && R_live_heap) {
+	    SETCADDR(query, ScalarInteger(i));
+	    group = R_live_lookup(env, query, LIVE_MGET);
+	    if (group) SETCADDDR(query, group);
+	}
+	if (group) {
 	    value = VECTOR_ELT(group, i);
 	    if (value == R_UnboundValue && mget_needs_eval(nf)) group = NULL;
 	}
@@ -4103,8 +4105,20 @@ static SEXP environmentValues(SEXP env, int all, SEXP names)
 {
 #ifdef R_LIVE_RUNTIME
     if (R_borrowed(env)) {
-	SEXP shared = PROTECT(R_live_lookup(env, names, LIVE_FRAME_VALUES));
-	SEXP values = shallow_duplicate(shared);
+	SEXP shared = R_live_lookup(env, names, LIVE_FRAME_VALUES);
+	if (shared) {
+	    PROTECT(shared);
+	    SEXP values = shallow_duplicate(shared);
+	    UNPROTECT(1);
+	    return values;
+	}
+	/* A promise requires ordinary evaluation. Use the keys we already
+	   enumerated, even if a force changes the shape of the frame. */
+	SEXP values = PROTECT(allocVector(VECSXP, LENGTH(names)));
+	for (int i = 0; i < LENGTH(names); i++) {
+	    SEXP key = installTrChar(STRING_ELT(names, i));
+	    SET_VECTOR_ELT(values, i, lazy_duplicate(R_getVar(key, env, FALSE)));
+	}
 	UNPROTECT(1);
 	return values;
     }

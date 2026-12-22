@@ -21,14 +21,12 @@ for (compile in list(identity, compiler::cmpfun)) {
               identical(wait(compile(factory)(40L))(2L), 42L))
 }
 
-# A worker cannot force a user promise in its parent. A private dots
-# argument can be forced exactly once without touching the outer dots.
-seen <- FALSE
+# A shared dots promise is forced once. Multiple accessors see the same
+# value as the promise's original environment.
+seen <- 0L
 use_twice <- function(...) background(identical(..1, ...elt(1L)))
-job <- use_twice({ seen <<- TRUE; new.env() })
-failure <- tryCatch(wait(job), thread_error = identity)
-stopifnot(inherits(failure, "thread_error"),
-          grepl("shared promise", conditionMessage(failure)), !seen)
+job <- use_twice({ seen <<- seen + 1L; new.env() })
+stopifnot(wait(job), seen == 1L)
 check <- function(...) identical(..1, ...elt(1L))
 stopifnot(wait(background(check(new.env()))))
 inner <- function(...) background((function(...) ..1 + ...length())(2L))

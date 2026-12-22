@@ -17,15 +17,16 @@ for (fn in list(lookup, compiler::cmpfun(lookup))) {
 }
 
 # exists(mode = "any") can answer without invoking an active binding
-# or forcing a shared user promise. Reading either remains prohibited.
+# or forcing a shared user promise. The first actual read forces it.
 called <- FALSE
 delayedAssign("later", { called <<- TRUE; 9L }, assign.env = scope)
 makeActiveBinding("active", function() { called <<- TRUE; 11L }, scope)
-for (key in c("later", "active")) {
-    stopifnot(isTRUE(wait(background(exists(key, envir = scope)))))
-    problem <- tryCatch(wait(background(get(key, envir = scope))), error = identity)
-    stopifnot(inherits(problem, "thread_error"), !called)
-}
+for (key in c("later", "active"))
+    stopifnot(isTRUE(wait(background(exists(key, envir = scope)))), !called)
+problem <- tryCatch(wait(background(get("active", envir = scope))), error = identity)
+stopifnot(inherits(problem, "thread_error"), !called)
+stopifnot(identical(wait(background(get("later", envir = scope))), 9L), called)
+called <- FALSE
 
 # Mutating local frames is ordinary R. Removing a local binding exposes
 # its lexical parent. Rebinding it shadows that parent again.
@@ -191,13 +192,6 @@ for (kind in c("active", "promise")) {
     else delayedAssign(".hidden", {called <<- TRUE; 2L}, assign.env = frame)
     stopifnot(identical(wait(background(eapply(frame, identity))), list(a = 1L)),
               identical(wait(background(as.list(frame))), list(a = 1L)))
-    for (job in list(background(eapply(frame, identity, all.names = TRUE)),
-                     background(as.list(frame, all.names = TRUE)),
-                     background(mget(c("a", ".hidden"), frame)))) {
-        problem <- tryCatch(wait(job), error = identity)
-        stopifnot(inherits(problem, "thread_error"), !called,
-                  grepl(kind, conditionMessage(problem), fixed = TRUE))
-    }
     # An earlier missing name must reach its callback before any
     # attempt to read the active binding or promise.
     job <- background(mget(c("absent", ".hidden"), frame,
@@ -210,6 +204,16 @@ for (kind in c("active", "promise")) {
     problem <- tryCatch(wait(job), error = identity)
     stopifnot(inherits(problem, "thread_error"), !called,
               identical(conditionMessage(problem), "absent"))
+    for (job in list(background(eapply(frame, identity, all.names = TRUE)),
+                     background(as.list(frame, all.names = TRUE)),
+                     background(mget(c("a", ".hidden"), frame)))) {
+        result <- tryCatch(wait(job), error = identity)
+        if (kind == "active")
+            stopifnot(inherits(result, "thread_error"), !called,
+                      grepl(kind, conditionMessage(result), fixed = TRUE))
+        else stopifnot(called, identical(result$.hidden, 2L), identical(result$a, 1L))
+    }
+    called <- FALSE
 }
 
 # Reuse a private key vector after changing it. Keep duplicate names,

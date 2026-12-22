@@ -44,7 +44,7 @@ for test in live-lookup live-ownership live-boundaries live-conditions live-conc
             live-model-frame live-model-matrix live-cases live-sequences live-sort \
             live-radix live-dataframes live-groups live-time live-random rng-streams live-math \
             live-lapack live-character live-regex live-handlers live-warnings live-classes \
-            live-s3 live-dll live-references live-lazy live-stats live-regression \
+            live-s3 live-dll live-references live-lazy shared-promises live-stats live-regression \
             live-locale live-format live-sprintf width inline-bindings members thread-core \
             conditions warnings visibility completion scheduler lapply-compat map jit \
             expressions methods s3-lookup stats utils lazy lazy-list shared-payload compact \

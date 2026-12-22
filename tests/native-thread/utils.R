@@ -26,9 +26,7 @@ shadow <- function() {
     delayedAssign("head", function(x) x + 1L)
     background(head(4L))
 }
-answer <- tryCatch(wait(shadow()), error = identity)
-stopifnot(inherits(answer, "thread_error"),
-          grepl("cannot force shared promise 'head'", conditionMessage(answer), fixed = TRUE))
+stopifnot(identical(wait(shadow()), 5L))
 # A utility that opens an input file uses the ordinary connection table.
 path <- tempfile()
 write.csv(df, path, row.names = FALSE)

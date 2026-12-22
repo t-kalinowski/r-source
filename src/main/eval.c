@@ -1001,8 +1001,8 @@ static void forcePromise(SEXP e)
 }
 
 /* A shared dots list can contain promises even though ordinary shared
-   lookups return their evaluated values. Only the owning interpreter
-   may inspect a foreign promise's mutable state or box its value. */
+   lookups return their evaluated values. A first force needs exclusive
+   access to the promise, just as it does for a named argument. */
 static R_INLINE SEXP promiseValue(SEXP e)
 {
 #ifdef R_LIVE_RUNTIME

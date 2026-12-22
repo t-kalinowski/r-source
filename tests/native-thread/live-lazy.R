@@ -28,43 +28,43 @@ delayedAssign("conditionMessage.condition", {
     function(c) "unexpected"
 }, assign.env = baseenv())
 lockBinding("conditionMessage.condition", baseenv())
-problem <- tryCatch(wait(background(conditionMessage, errorCondition("test"))),
-                    error = identity)
+answer <- wait(background(conditionMessage, errorCondition("test")))
 unlockBinding("conditionMessage.condition", baseenv())
 assign("conditionMessage.condition", original, envir = baseenv())
 lockBinding("conditionMessage.condition", baseenv())
-stopifnot(inherits(problem, "thread_error"), !triggered,
-          grepl("cannot force shared promise", problem$message))
+stopifnot(identical(answer, "unexpected"), triggered)
 
-# A user promise does not become trusted just because it spells the
-# loader's name, or because its environment and binding are locked.
+# User promises run in the worker's interpreter, including in a locked
+# frame and with an expression that looks like a database fetch. Only
+# the real host interpreter can poll its own worker pool.
+triggered <- FALSE
 fake <- new.env()
-fake$lazyLoadDBfetch <- function(...) { triggered <<- TRUE; 42L }
+fake$lazyLoadDBfetch <- function(...) {
+    triggered <<- TRUE
+    tryCatch(thread_poll(), error = conditionMessage)
+}
 delayedAssign("f", lazyLoadDBfetch(key, datafile, compressed, envhook),
               eval.env = fake, assign.env = fake)
 lockEnvironment(fake, bindings = TRUE)
-problem <- tryCatch(wait(background(fake$f)), error = identity)
-stopifnot(inherits(problem, "thread_error"),
-          grepl("cannot force shared promise", conditionMessage(problem)),
-          !triggered, identical(fake$f, 42L), triggered)
+job <- background(fake$f)
+answer <- wait(job)
+stopifnot(triggered, grepl("threadPoll", answer), identical(fake$f, answer),
+          thread_info(job)[["exclusive"]] == 1)
 
-# A delayed replacement of a package binding is a user expression too.
+# Replacing a package or base binding does not confer loader privileges.
 ns <- asNamespace("nativecompat")
 triggered <- FALSE
 unlockBinding("cold_export", ns)
 delayedAssign("cold_export", { triggered <<- TRUE; identity }, assign.env = ns)
 lockBinding("cold_export", ns)
-problem <- tryCatch(wait(background(nativecompat::cold_export(2L))), error = identity)
-stopifnot(inherits(problem, "thread_error"), !triggered,
-          grepl("cannot force shared promise", conditionMessage(problem)))
+job <- background(nativecompat::cold_export(2L))
+stopifnot(identical(wait(job), 2L), triggered, thread_info(job)[["exclusive"]] == 1)
 
-# The same rule applies to base. The original loader's privilege must
-# not transfer with a name when the caller replaces its binding.
+triggered <- FALSE
 unlockBinding("abbreviate", baseenv())
 delayedAssign("abbreviate", { triggered <<- TRUE; identity }, assign.env = baseenv())
 lockBinding("abbreviate", baseenv())
-problem <- tryCatch(wait(background(base::abbreviate("x"))), error = identity)
-stopifnot(inherits(problem, "thread_error"), !triggered,
-          grepl("cannot force shared promise", conditionMessage(problem)))
+job <- background(base::abbreviate("x"))
+stopifnot(identical(wait(job), "x"), triggered, thread_info(job)[["exclusive"]] == 1)
 
-cat("Lazy package exports, private dependencies and untrusted promises passed\n")
+cat("Lazy package exports, private dependencies and user promises passed\n")

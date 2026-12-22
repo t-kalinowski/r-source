@@ -955,7 +955,19 @@ attribute_hidden SEXP R_live_lookup(SEXP env, SEXP symbol, RLiveLookup mode)
         R_live_fail("%s '%s' in a shared-heap worker", job->failure,
                         CHAR(PRINTNAME(symbol)));
     SEXP value = job->value;
+    bool force = job->mode == LIVE_FORCE;
+    if (force) R_live_exclusive();
     job->env = job->symbol = job->value = NULL;
+    if (force) {
+        /* A group must continue from its current key in ordinary R.
+           No later name can be read ahead of this promise's effects. */
+        if (mode == LIVE_MGET || mode == LIVE_FRAME_VALUES) return NULL;
+        PROTECT(value);
+        value = eval(value, R_GlobalEnv);
+        UNPROTECT(1);
+        if (mode == LIVE_FUNCTION && !isFunction(value) && value != R_MissingArg)
+            return findFun(symbol, env);
+    }
     return value;
 }
 
