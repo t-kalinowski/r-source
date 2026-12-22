@@ -188,6 +188,49 @@ Submitting the full map to a single worker already cost 6.53% extra.
 The [function counts](boot-functions.csv) include shared lookups and
 keeping borrowed objects alive.
 
+## Validation
+
+On Ubuntu 24.04 x86-64 the development build passed 125 checks and
+the extracted installer passed 123. All 122 R scripts passed under
+AddressSanitizer and again under ThreadSanitizer. Nine focused
+Memcheck runs reported zero errors. Concurrent readers and garbage
+collection ran through 17,920 shared binding replacements.
+
+Upstream `make check-all` passed offline with local repository
+indexes. All 29 packages reported `OK`. The test build and installer
+had identical `libR.so` executable sections. The run could not check
+live internet behavior or every optional documentation link.
+
+The extra `--enable-strict-barrier` build passed 120 of 122 scripts.
+Both exceptions [also occurred on the preview](../2026-12-22-8df4218898/README.md#validation).
+The bounds check in [the custom seed test](../../live-access.R)
+called the length method once instead of zero times. The debug
+collector made three full collections where [the generations test](../../live-generations.R)
+expected young collections. Both tests passed in the normal builds
+with their original assertions.
+
+The [package study](../../compatibility/README.md) used the extracted
+`4.6.2-0.1.3-pre.0a1e91c538` installer and a read-only library of
+unmodified packages built for R 4.6.0. All 2,218 results matched
+stock R 4.6.2 byte for byte. This covers one operation per package in
+five scenarios for all 200 packages, plus two and five simultaneous
+jobs for 174 packages. The [26 exclusions](../../compatibility/repeat-exclusions.csv)
+apply only to those repeated jobs. The `callr` and `sass` examples
+again warned about shared directories. Of the 200 individual worker
+jobs, 44 ran without exclusive access, 41 resumed after host calls and
+115 needed exclusive access to the session heap.
+
+All 2,949 routine registrations and 141 native file hashes matched.
+The installer retained all 1,258 stock exports. The internal
+`R_FunTab` array grew as in the preview. None of the 102 ranked
+native libraries imported it. Both minimal builds, with and without
+the thread backend, preserved all 42 installed headers and 1,256
+exports. Their debug ABI reports matched the corresponding preview
+reports after normalizing source locations.
+
+The installer SHA-256 was
+`6832ccfc26ae061a74fd794e2a086cc211d9dacbc4a9d7c21fbbe6df37979fa1`.
+
 ## Reproduce
 
 Use the [matched build settings](../2026-12-22-c6c8fefdf3/README.md#reproduce)

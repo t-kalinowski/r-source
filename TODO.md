@@ -41,9 +41,17 @@ preview and its downloads still describe `c6c8fefdf3`.
 - [x] Pass the updated guide at four screen widths and the homepage
   checks with the preview image. Record the [example timings](tests/native-thread/evidence/2026-12-22-0a1e91c538/README.md#website-examples-on-matched-builds).
   The five-worker bootstrap took 6.76% more instructions than width one.
-- [ ] Finish upstream checks, the installer and strict-barrier suites
-  and the delegated package comparison for `0a1e91c538`. Time the
-  installed builds once the host is idle.
+- [x] Isolate the [remaining costs](tests/native-thread/evidence/2026-12-22-0a1e91c538/README.md#what-remains).
+  Assuming session execution across 19 files brought closure and
+  allocation instruction counts within 1% of stock. Removing only
+  the promise writer check saved 0.7% of closure instructions.
+  A combined promise update would still need to check ownership
+  after evaluation, when a frame may have become shared.
+- [x] Finish [validation](tests/native-thread/evidence/2026-12-22-0a1e91c538/README.md#validation)
+  at `0a1e91c538`. All 29 upstream packages passed offline, the
+  installer passed 123 checks and all 2,218 package results matched.
+  The strict-barrier build reproduced both earlier exceptions.
+- [ ] Time the three installed builds on the idle host.
 
 Scratch data are in `unified/serial-study/`. Keep the serial-only
 diagnostic libraries separate from any threaded run.
