@@ -262,7 +262,7 @@ function performanceChart() {
     const max = Math.max(...widths.map(width => samples[width][metric]));
     $("workload").textContent = workloads[work] + (!selectable ? "" : jobs ?
         " Each call gets its own future. Even at width one, a worker runs the calls." :
-        " Width one uses serial lapply(). Larger widths use mtlapply() with a shared queue.");
+        " At width one, the caller runs the map. At larger widths, workers claim one input at a time.");
     $("bar-label").textContent = gc ? "GC pause" : "Speedup vs stock";
     $("parallel").innerHTML = widths.map(width => {
         const s = samples[width];
@@ -286,6 +286,9 @@ function performanceChart() {
             "Across jobs, these operations took " + fmt(four.request_ms) +
             " ms and " + fmt(four.collections) + " private collections took " + fmt(four.collection_ms) +
             " ms. These times can overlap.";
+    } else if (samples[5].elapsed_ms === samples[0].elapsed_ms) {
+        $("finding").textContent = "Stock R and five workers had the same median of " +
+            fmt(samples[0].elapsed_ms) + " ms. The 1 ms clock resolution limits what we can tell about short maps.";
     } else if (best > 1) {
         $("finding").textContent = "The shortest median time was " + fmt(samples[best].elapsed_ms) +
             " ms with " + best + " workers. At four workers the map took " + fmt(four.elapsed_ms) +

@@ -73,7 +73,7 @@ description: An interactive guide to the experimental Linux native-thread implem
 
 ### How the shared heap works
 
-1. **One object space.** All workers share the session's symbols, environments and object headers. The build compiles the evaluator twice inside one `libR`. The serial evaluator and existing packages keep their usual global variables. Worker code uses thread-local state for evaluation, protection, contexts, stack limits and error recovery.
+1. **One evaluator.** The session and workers share the same evaluator, bytecode and public C functions in `libR`. Each call uses the current interpreter's protection stack, handlers, random stream and allocation pages. The session keeps the usual exported globals. A package that reads those globals directly bypasses the thread-aware functions.
 2. **Independent evaluation.** Each worker runs R expressions or bytecode in private call frames. Workers look up ordinary bindings while the session runs R, without taking a lock per read. Once a search reaches `.GlobalEnv`, either the session or a worker can remember where it found the binding. All interpreters can reuse that location and read its current value. The session marks borrowed values as shared before a write or collection can remove their last binding. Workers intern new strings. The session handles new symbols and lazy loading.
 3. **Separate allocation pages.** A worker collects its own pages and stops tracing at shared objects. Shared values count as already referenced for copy-on-modify. For a shared assignment the session takes ownership of the value and updates the binding. It can collect young objects while workers run. Older generations and unaudited native writes require coordination.
 4. **Return by adoption.** The worker traces from its result. The caller takes ownership of surviving storage, links it into R's generation lists and releases temporary roots. Pointers to returned vectors and environments stay valid. No serialization, proxy header or ALTREP view is needed for this transfer.
@@ -243,6 +243,7 @@ A worker cannot submit another job. Create futures and continuations in the sess
     </details>
     <details>
       <summary>Serial overhead</summary>
+      <p>In the fork, the arithmetic loop, closures and allocation took 33–40% longer than in stock R before the pool even started. Those times changed by less than 1% when four workers were idle. Environment lookup was faster in the fork.</p>
       <p>Each workload ran in six fresh processes. We ran stock, the candidate with no pool and the candidate with four idle workers, then repeated in reverse order. The table gives the median of 14 warmed samples per mode, in milliseconds. Small differences can be noise.</p>
       <table class="serial">
         <caption class="visually-hidden">Serial performance in milliseconds</caption>
@@ -259,7 +260,7 @@ A worker cannot submit another job. Create futures and continuations in the sess
       <summary>How to reproduce the comparison</summary>
       <p>Set STOCK and BUILD to the stock and experimental build directories. Each process could use one hardware thread per physical core on an Intel i7-8700K. Each width ran in a fresh process, in ascending order. These timings describe this host and workload.</p>
       <pre><code>cd tests/native-thread
-export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+export TZ=UTC OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 python3 run-serial-comparison.py "$STOCK/bin/Rscript" &#92;
   "$BUILD/bin/Rscript" --idle-workers 4 --output serial
 python3 run-shared.py "$STOCK/bin/Rscript" &#92;
@@ -276,14 +277,14 @@ python3 run-shared.py "$STOCK/bin/Rscript" &#92;
 ```
 
 ::: {.reading}
-Use ordinary R values as inputs and results. Unsupported captures can fail at submission. Evaluation and result-transfer errors surface at `wait()`. Package binaries that work on the caller still need separate review before their native routines can run on workers.
+Use ordinary R values as inputs and results. Unsupported captures can fail at submission. Evaluation and result-transfer errors surface at `wait()`. Leave `threads.native = "auto"` in place when trying an existing package. Some operations pause the other workers.
 
 <details>
 <summary>Local writes and shared bindings</summary>
 
 A job runs in a fresh call frame over the closure's actual environment. Workers can create active and delayed bindings locally. They can inspect a shared active binding's function, but cannot invoke its getter or setter during concurrent evaluation. Forcing an unforced shared promise needs exclusive access. Workers support compact integer and double sequences, deferred numeric-to-string conversions and base attribute wrappers over supported storage. Other shared ALTREP methods require separate review.
 
-The worker executes supported bytecode for arithmetic, control flow, calls, indexing and replacement, including `<<-`. If the body contains other instructions, the worker chooses its stored R expression before executing the body. A failure never causes the body to be retried. The session defers automatic compilation while jobs are outstanding.
+Workers run the same compiled body as the session, including calls, indexing and replacement with `<<-`. A failure never causes the body to be retried. The session defers automatic compilation of uncompiled closures while jobs are outstanding.
 
 Workers can assign to ordinary bindings in shared environments, including `.GlobalEnv`. The session applies each assignment and removal separately. If two workers run `out$n <- out$n + 1L`, both can read the same old value. For independent results, give each worker a different name.
 
@@ -310,6 +311,8 @@ By default, each future and map position gets a separate random stream. Call `se
 
 <details>
 <summary>Packages, classes and native calls</summary>
+
+We tried one operation from each of 200 CRAN packages on Ubuntu 24.04 x86-64 using the binaries installed by stock R. All 200 returned the same values as stock R in the session and in a background job. Of the 200 individual jobs, 44 needed no exclusive access, 41 resumed after calls on the session thread and 115 held exclusive access through completion. Other calls in the same packages can behave differently.
 
 Workers can use functions from namespaces, S3 methods, data frames and matrices. For example, `stats::sd()`, `var()`, `cov()`, `cor()` and selected distribution functions run through registered routines in the session's stats library. A namespace requested through `::` can be loaded by the session. Loading it before submission keeps initialization out of the job.
 

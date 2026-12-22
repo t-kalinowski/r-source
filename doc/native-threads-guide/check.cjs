@@ -110,11 +110,16 @@ async function main() {
             await click("One map");
             await click("Tiny maps");
             await visible(/40 maps of 200/);
+            const tiny = await page.locator("#parallel tr").evaluateAll(rows =>
+                rows.map(row => row.cells[2].textContent));
+            if (tiny[0] === tiny[5])
+                await visible(/same median.*clock resolution/);
             await click("Explicit GC");
             await visible(/full collection/);
             await visible(/held them for [\d.]+ ms/);
             await click("R loops");
             await visible(/process CPU time/);
+            await visible(/At width one, the caller runs the map/);
             await page.getByText("CPU time and sample ranges", {exact: true}).click();
             await screenshot("timings-" + width);
             await page.getByText("Serial overhead", {exact: true}).click();
@@ -125,6 +130,7 @@ async function main() {
             await page.getByText("Local writes and shared bindings", {exact: true}).click();
             await visible("out$item3$square");
             await page.getByText("Packages, classes and native calls", {exact: true}).click();
+            await visible(/44 needed no exclusive access, 41 resumed/);
             await page.getByText("Sys.time()", {exact: true}).waitFor();
             await page.getByText("Shiny and Plumber", {exact: true}).click();
             await visible(/ExtendedTask/);
