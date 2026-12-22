@@ -734,9 +734,11 @@ static R_INLINE RLocalPage *live_page(void *node)
     return (RLocalPage *)(page + R_PAGE_SIZE);
 }
 
-/* The session owns the joint trace. Keep its count of live worker
-   cells separate from the session's allocation cursor and thresholds. */
-static R_size_t joint_nodes, joint_vectors;
+/* Only the collector writes this report. Accumulate worker cells while
+   tracing, then add the shared generations once. Never charge local
+   allocations against the session's allocation cursor or thresholds. */
+typedef struct { R_size_t nodes, vectors; } RHeapUsage;
+static RHeapUsage joint_usage;
 
 /* Reserve one mark entry per possible node before expanding this heap.
    A joint collection cannot allocate or raise an error on the worker. */
@@ -1448,11 +1450,11 @@ static void live_mark_parked(RLiveJob *job, SEXP *list)
     if (job->suspended) live_mark_roots(job->suspended);
     live_mark_roots(job->interpreter);
     live_trace(h);
-    joint_nodes += h->used;
+    joint_usage.nodes += h->used;
     for (size_t i = 0; i < h->used; ++i) {
         SEXP x = h->work[i];
         int cls = NODE_CLASS(x);
-        joint_vectors += cls == LARGE_NODE_CLASS ?
+        joint_usage.vectors += cls == LARGE_NODE_CLASS ?
             getVecSizeInVEC(x) : NodeClassSize[cls];
         UNMARK_NODE(x);
     }
@@ -2552,7 +2554,7 @@ static int RunGenCollect(R_size_t size_needed)
 
     FORWARD_NODE(R_PreciousList);
 #ifdef R_LIVE_RUNTIME
-    joint_nodes = joint_vectors = 0;
+    joint_usage.nodes = joint_usage.vectors = 0;
     if (R_live_jobs) R_live_visit_roots(&forwarded_nodes);
 #endif
 
@@ -2857,15 +2859,15 @@ attribute_hidden SEXP do_gc(SEXP call, SEXP op, SEXP args, SEXP rho)
     SEXP value;
     checkArity(op, args);
     int reset_max = asLogical(CADR(args));
-    R_size_t used, vectors;
+    R_size_t used;
 #ifdef R_LIVE_RUNTIME
+    RHeapUsage traced = {0};
     if (R_private_heap()) {
-        /* Private heaps have one generation and no session finalizers. */
+        /* Local collection does not run session finalizers. */
         if (asLogical(CAR(args)) == TRUE)
             R_live_fail("verbose gc is not supported in a shared-heap worker");
         R_gc_internal(0);
         used = R_NodesInUse;
-        vectors = R_VSize - VHEAP_FREE();
     }
     else
 #endif
@@ -2881,16 +2883,21 @@ attribute_hidden SEXP do_gc(SEXP call, SEXP op, SEXP args, SEXP rho)
 
         gc_reporting = ogc;
         used = onsize - R_Collected;
-        vectors = R_VSize - VHEAP_FREE();
 #ifdef R_LIVE_RUNTIME
-        used += joint_nodes;
-        vectors += joint_vectors;
-        if (R_N_maxused < used) R_N_maxused = used;
-        if (R_V_maxused < vectors) R_V_maxused = vectors;
+        traced = joint_usage;
 #endif
     }
     /*- now return the [used , gc trigger size] for cells and heap */
     PROTECT(value = allocVector(REALSXP, 14));
+    R_size_t vectors = R_VSize - VHEAP_FREE();
+#ifdef R_LIVE_RUNTIME
+    /* Keep both totals from the same joint trace, even if allocating
+       the report triggered another collection under gctorture(). */
+    if (traced.nodes) {
+        used = traced.nodes;
+        vectors = traced.vectors;
+    }
+#endif
     REAL(value)[0] = used;
     REAL(value)[1] = vectors;
     REAL(value)[4] = R_NSize;
@@ -4047,6 +4054,14 @@ static void R_gc_internal(R_size_t size_needed)
 	R_in_gc = TRUE;
 	gc_start_timing();
 	gens_collected = RunGenCollect(size_needed);
+#ifdef R_LIVE_RUNTIME
+        if (joint_usage.nodes) {
+            joint_usage.nodes += R_NodesInUse;
+            joint_usage.vectors += R_VSize - VHEAP_FREE();
+            R_N_maxused = R_MAX(R_N_maxused, joint_usage.nodes);
+            R_V_maxused = R_MAX(R_V_maxused, joint_usage.vectors);
+        }
+#endif
 	gc_end_timing();
 	R_in_gc = FALSE;
     } END_SUSPEND_INTERRUPTS;
@@ -4074,12 +4089,18 @@ static void R_gc_internal(R_size_t size_needed)
 
     if (gc_reporting) {
 	ncells = onsize - R_Collected;
+	vcells = R_VSize - VHEAP_FREE();
+#ifdef R_LIVE_RUNTIME
+        if (joint_usage.nodes) {
+            ncells = joint_usage.nodes;
+            vcells = joint_usage.vectors;
+        }
+#endif
 	nfrac = (100.0 * ncells) / R_NSize;
 	/* We try to make this consistent with the results returned by gc */
 	ncells = 0.1*ceil(10*ncells * sizeof(SEXPREC)/Mega);
 	REprintf("\n%.1f %s of cons cells used (%d%%)\n",
 		 ncells, "Mbytes", (int) (nfrac + 0.5));
-	vcells = R_VSize - VHEAP_FREE();
 	vfrac = (100.0 * vcells) / R_VSize;
 	vcells = 0.1*ceil(10*vcells * vsfac/Mega);
 	REprintf("%.1f %s of vectors used (%d%%)\n",

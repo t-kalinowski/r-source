@@ -21,7 +21,8 @@ while (!all(vapply(jobs, parked, FALSE))) {
     stopifnot(!any(vapply(jobs, resolved, FALSE)))
     thread_poll()
 }
-during <- gc()
+messages <- capture.output(during <- gc(verbose = TRUE), type = "message")
+stopifnot(all(startsWith(messages[2:3], sprintf("%.1f ", during[, 2L]))))
 extra <- during[, "used"] - initial
 stopifnot(extra[["Vcells"]] >= 2 * n, extra[["Vcells"]] < 3 * n,
           extra[["Ncells"]] >= 2 * 16384, all(during[, "max used"] >= during[, "used"]))
