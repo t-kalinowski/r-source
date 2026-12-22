@@ -1,6 +1,15 @@
 options(threads = 3L, warn = 2)
 invisible(loadNamespace("nativecompat"))
 
+# Lazy data has its own package environment, distinct from the namespace.
+# The first access is on a worker. The caller and qualified name see
+# the same object after collection.
+data_job <- background(mtcars)
+dataset <- wait(data_job)
+invisible(gc())
+stopifnot(identical(dataset, datasets::mtcars),
+          identical(wait(background(datasets::iris)), iris))
+
 # Only the namespace was loaded on the caller. Both the export and
 # its unexported helper are still promises when the calls are submitted.
 use <- function(i) nativecompat::offset_value(i)

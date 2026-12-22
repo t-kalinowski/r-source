@@ -111,14 +111,12 @@ attribute_hidden SEXP do_delayed(SEXP call, SEXP op, SEXP args, SEXP rho)
 }
 
 #ifdef R_LIVE_RUNTIME
-/* lazyLoad's local fun(db) installs a namespace's lazy bindings.
-   Check the actual enclosing activation. A matching expression in
-   delayedAssign or a direct call to makeLazy does not suffice. */
-static int namespace_loader(SEXP rho, SEXP target)
+/* lazyLoad's local fun(db) installs both code and data. A package's
+   lazy data lives in a separate environment without namespace metadata.
+   Check the actual loader activation, not the destination or the text
+   of a promise (which a delayedAssign could reproduce). */
+static int database_loader(SEXP rho)
 {
-    if (target == R_BaseEnv || target == R_BaseNamespace ||
-        R_GetBindingType(R_NamespaceEnvSymbol, target) != R_BindingTypeValue)
-        return 0;
     SEXP loader = SYMVALUE(install("lazyLoad"));
     if (TYPEOF(loader) == PROMSXP) loader = PRVALUE(loader);
     if (TYPEOF(loader) != CLOSXP) return 0;
@@ -148,7 +146,7 @@ attribute_hidden SEXP do_makelazy(SEXP call, SEXP op, SEXP args, SEXP rho)
     if (!isEnvironment(aenv)) error(_("invalid '%s' argument"), "assign.env");
 
 #ifdef R_LIVE_RUNTIME
-    int package = namespace_loader(rho, aenv);
+    int database = database_loader(rho);
 #endif
     for(i = 0; i < XLENGTH(names); i++) {
 	SEXP name = installTrChar(STRING_ELT(names, i));
@@ -157,7 +155,7 @@ attribute_hidden SEXP do_makelazy(SEXP call, SEXP op, SEXP args, SEXP rho)
 	SETCAR(CDR(expr0), val);
         SEXP promise = mkPROMISE(expr0, eenv);
 #ifdef R_LIVE_RUNTIME
-        if (package) SETLEVELS(promise, PROMISE_LOADER_MASK);
+        if (database) SETLEVELS(promise, PROMISE_LOADER_MASK);
 #endif
 	defineVar(name, promise, aenv);
 	UNPROTECT(2);
