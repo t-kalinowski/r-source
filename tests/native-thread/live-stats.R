@@ -29,15 +29,24 @@ bad <- tryCatch(wait(background(dnorm(f))), error = identity)
 stopifnot(inherits(bad, "simpleError"), identical(conditionMessage(bad),
           tryCatch(dnorm(f), error = conditionMessage)))
 
-# An approved generator cannot authorize another stats routine or a
-# different arity. Unseeded calls to approved routines are in live-random.
+# Other routines in the same DLL use the same registered signatures
+# with exclusive access. They share the active computation's RNG.
+sigma <- diag(2L)
+fit <- function(i) {
+    set.seed(i)
+    list(stats::rWishart(1L, 5L, sigma), stats::fft(1:10), stats::nextn(101))
+}
+job <- background(fit, 595L)
+stopifnot(identical(wait(job), fit(595L)), thread_info(job)[["exclusive"]] == 1,
+          identical(mtlapply(1:4, fit), lapply(1:4, fit)))
+
+# Both paths must still check arity before entering a DLL.
 options(threads.rng = "explicit")
 set.seed(52L)
 seed <- .Random.seed
 normal <- getDLLRegisteredRoutines("stats")$.Call$dnorm
 stopifnot(inherits(normal, "NativeSymbolInfo"))
-sigma <- diag(2L)
-for (job in list(background(stats::rWishart(1L, 5L, sigma)), background(stats::fft(1:10)),
+for (job in list(background(.Call(stats:::C_fft, 1:10)),
                  background(.Call(normal, 1L)))) {
     bad <- tryCatch(wait(job), error = identity)
     stopifnot(inherits(bad, "thread_error"), grepl(".Call", conditionMessage(bad), fixed = TRUE),

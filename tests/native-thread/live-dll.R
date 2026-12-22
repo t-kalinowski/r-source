@@ -72,16 +72,19 @@ for (i in 5:6) {
               grepl("console", conditionMessage(failed), fixed = TRUE))
 }
 
-# Only the registered record and its opt-in determine which code can run.
+# The actual registration determines arity, including for a renamed entry.
 other <- calls$native_pointer
 fake <- entry
 fake$address <- other$address
 for (job in list(background(.Call(entry)), background(.Call(entry, 1L, 2L)),
-                 background(.Call(other)), background(.Call(fake, 1L)))) {
+                 background(.Call(fake, 1L)))) {
     err <- tryCatch(wait(job), error = identity)
     stopifnot(inherits(err, "thread_error"), grepl(".Call", conditionMessage(err), fixed = TRUE),
               thread_info(job)[["native_calls"]] == 0)
 }
+ordinary <- background(.Call(other))
+stopifnot(typeof(wait(ordinary)) == "externalptr",
+          thread_info(ordinary)[["exclusive"]] == 1)
 # R_forceSymbols() must also apply to the ordinary name resolver.
 by_name <- function() .Call("native_identity", 1L)
 job <- background(by_name())

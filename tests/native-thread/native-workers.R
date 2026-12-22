@@ -29,10 +29,11 @@ for (job in jobs)
 failure <- tryCatch(wait(background(native_error())), error = identity)
 stopifnot(inherits(failure, "thread_error"),
           identical(conditionMessage(failure), "native expected condition"))
-# Registration alone does not authorize a worker to enter a routine.
-unsafe <- tryCatch(wait(background(native_pointer())), error = identity)
-stopifnot(inherits(unsafe, "thread_error"),
-          grepl("registered shared routine", conditionMessage(unsafe), fixed = TRUE))
+# A package can declare only part of its API concurrent.
+ordinary <- background(native_pointer())
+stopifnot(typeof(wait(ordinary)) == "externalptr",
+          thread_info(ordinary)[["exclusive"]] == 1,
+          thread_info(ordinary)[["native_calls"]] == 1)
 symbol <- getDLLRegisteredRoutines("nativecompat")$.Call$native_apply
 stopifnot(identical(wait(background(.Call(symbol, identity, 123L))), 123L))
 wrong <- function() .Call(symbol, 1L)

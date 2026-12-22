@@ -20,8 +20,8 @@ stopifnot(identical(wait(f), stats::dnorm(z)), identical(wait(g), stats::pnorm(z
           thread_info(f)[["native_calls"]] > 0, thread_info(g)[["native_calls"]] > 0)
 
 options(threads.rng = "explicit")
-# Neither an unaudited routine nor the wrong arity is callable, including
-# through the bytecode evaluator's direct DOTCALL opcode.
+# Explicit mode requires a seed before an unreviewed native entry. Bad
+# arities also fail through the bytecode evaluator's direct DOTCALL opcode.
 for (bad in list(function() stats::rnorm(10),
                  function() stats::fft(1:10),
                  function() .Call(stats:::C_dnorm, 1),

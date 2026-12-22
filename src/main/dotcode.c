@@ -207,7 +207,7 @@ static DL_FUNC live_native_fn(SEXP op, int nargs, RLiveLookup mode, const char *
     job->env = NULL;
     if (job->failure) R_live_fail("%s", job->failure);
     if (!job->routine && !job->needs_exclusive)
-        R_live_fail("'%s' requires a registered shared routine with matching arity", entry);
+        R_live_fail("'%s' does not match the registered routine's interface or arity", entry);
     if (job->needs_exclusive) {
         R_live_exclusive();
         if (job->routine) R_live_check_native_rng();
@@ -845,7 +845,7 @@ static DL_FUNC thread_method(const R_CallMethodDef *calls,
     return NULL;
 }
 
-enum { SHARED_CALL = 1, SHARED_EXTERNAL = 2, SHARED_EXTERNAL2 = 4, DECLARED = 8 };
+enum { SHARED_CALL = 1, SHARED_EXTERNAL = 2, SHARED_EXTERNAL2 = 4, EXTERNAL_ABI = 8 };
 
 /* Match the package's opt-in table when R registers its routines.
    Workers can then check the record without calling the loader. */
@@ -856,7 +856,7 @@ static void register_shared(DllInfo *dll, const char *table, unsigned mode,
     const R_CallMethodDef *methods = thread_methods(dll->handle, table);
     if (!methods) return;
     for (int i = 0; i < n; i++) {
-        calls[i].thread_modes |= DECLARED;
+        if (mode != SHARED_CALL) calls[i].thread_modes |= EXTERNAL_ABI;
         if (thread_method(methods, calls[i].name, calls[i].numArgs) == calls[i].fun)
             calls[i].thread_modes |= mode;
     }
@@ -872,13 +872,13 @@ attribute_hidden void R_live_register_methods(DllInfo *dll)
                     dll->ExternalSymbols, dll->numExternalSymbols);
 }
 
-/* Both .External conventions share the same registration type.
-   A method table specifies the exact convention, including omissions. */
+/* .Call registration already identifies the interface. A missing opt-in
+   means exclusive access. The two .External conventions share a single
+   registration type, so respect a DLL's explicit choice of ABI. */
 static bool permits_call(Rf_DotCallSymbol *call, RLiveLookup kind)
 {
-    unsigned mode = kind == LIVE_NATIVE ? SHARED_CALL :
-        kind == LIVE_EXTERNAL ? SHARED_EXTERNAL : SHARED_EXTERNAL2;
-    return !(call->thread_modes & DECLARED) || (call->thread_modes & mode);
+    if (!(call->thread_modes & EXTERNAL_ABI)) return true;
+    return call->thread_modes & (kind == LIVE_EXTERNAL ? SHARED_EXTERNAL : SHARED_EXTERNAL2);
 }
 
 /* The loader is quiescent while this worker holds exclusive access. */
@@ -889,8 +889,8 @@ static void resolved_native_call(R_RegisteredNativeSymbol *record, RLiveLookup k
     Rf_DotCallSymbol *call = kind == LIVE_NATIVE ?
         record->symbol.call : record->symbol.external;
     if (call && !permits_call(call, kind))
-        R_live_fail("'%s' requires a registered shared routine with matching arity", entry);
-    if (!call || !(call->thread_modes & DECLARED)) R_live_check_native_rng();
+        R_live_fail("'%s' does not match the registered calling convention", entry);
+    if (!call || !call->thread_modes) R_live_check_native_rng();
     job->routine = routine;
     job->length = nargs;
 }
@@ -913,7 +913,7 @@ attribute_hidden void R_live_authorize_call(RLiveJob *job)
     if (!dll->handle || !call || !call->fun ||
         (call->numArgs >= 0 && call->numArgs != job->length) ||
         !permits_call(call, job->mode)) return;
-    job->needs_exclusive = !(call->thread_modes & DECLARED);
+    job->needs_exclusive = !call->thread_modes;
     R_live_retain_dll(job, dll);
     job->routine = call->fun;
 }
