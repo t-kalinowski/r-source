@@ -3,8 +3,7 @@
 The Ubuntu x86-64 preview at `e94a278795` includes the runtime changes
 through `3a21228d94`. After warmup the 12-draw bootstrap with four
 workers needs 24 session requests, one for each shared cache write
-and option change. The scoring-only run
-needs zero. These counts come from
+and option change. The scoring-only run needs zero. These counts come from
 [`coordination.R`](tests/native-thread/evidence/examples/coordination.R)
 on Linux x86-64. The latest grouped-read build passed all 119 native
 thread checks. These results do not establish general thread safety.
@@ -58,7 +57,7 @@ thread checks. These results do not establish general thread safety.
 - [x] Rerun the [200-package comparison](tests/native-thread/compatibility/README.md)
   against the packaged build. The same binaries matched stock R for all
   200 ordinary operations before and after a job.
-- [ ] Refresh the guide's longer loops with matching stock and threaded
+- [x] Refresh the guide's longer loops with matching stock and threaded
   builds, including the serial control with four idle workers.
 
 ## Before announcing a release

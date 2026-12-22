@@ -41,8 +41,8 @@ The packaged fork provided all 1,258 symbols exported by Posit's stock
 registrations. Among 42 installed headers only the version macros in
 `Rversion.h` differed from the Posit build.
 
-A [second comparison](../tests/native-thread/evidence/2026-12-20-bd8c3c0f12/README.md#binary-interfaces)
-used the earlier fork at `bd8c3c0f12` and stock R, with matching version
+A [second comparison](../tests/native-thread/evidence/2026-12-22-e94a278795/README.md#binary-interfaces)
+used the fork at `e94a278795` and stock R, with matching version
 macros, compiler settings and configure options. All 42 installed headers
 were byte-identical and both builds exported the same 1,256 symbols.
 The internal object header and native registration record use previously
@@ -95,12 +95,12 @@ ran five independent stock R processes on separate physical cores.
 Each took 7–12% longer than one process alone. The difference depends
 on the workload.
 
-The [matching builds](../tests/native-thread/evidence/2026-12-20-bd8c3c0f12/README.md)
-at `bd8c3c0f12` use longer loops and include serial overhead with
-and without an idle pool. A compiled loop of 60 calls with 131,072
-additions each took 164 ms on stock R, 121 ms on the fork at width
-one and 30 ms with five workers. The serial arithmetic test took
-about 7% less time on the fork with or without a pool.
+The [matching builds](../tests/native-thread/evidence/2026-12-22-e94a278795/README.md)
+use longer loops and include serial overhead with and without an
+idle pool. A compiled loop of 60 calls with 131,072 additions each
+took 164 ms on stock R, 135 ms on the fork at width one and 29 ms
+with five workers. With four idle workers, serial medians ranged from
+0.5% lower to 1.2% higher than the fork before starting the pool.
 
 ## Runtime checks
 

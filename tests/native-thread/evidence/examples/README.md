@@ -27,7 +27,7 @@ Speedup is the serial median divided by the elapsed median. The
 `stock*.csv` files contain a separate stock R 4.6.2 baseline using
 the same inputs. Compiler settings can differ across packages.
 For an independent comparison with the same compiler and configuration,
-see the [longer loops in the guide](../2026-12-20-bd8c3c0f12/README.md).
+see the [longer loops in the guide](../2026-12-22-e94a278795/README.md).
 
 The earlier [shared lookup study](long-maps/shared-lookup.md) compares
 `1564cc5917` with `bd8c3c0f12`. The instruction counts and wakeup
