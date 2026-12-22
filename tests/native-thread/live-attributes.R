@@ -77,4 +77,30 @@ for (i in 1:100) {
 invisible(gc())
 done <- TRUE
 for (job in jobs) stopifnot(wait(job))
+
+# A native routine can put the original names or metadata back on a
+# borrowed vector. These calls have different return values in stock R.
+library(threadpolicy)
+named <- structure(list(a = 1L, b = 2L), units = list("days"))
+shaped <- matrix(1:4, 2L, dimnames = list(c("x", "y"), NULL))
+for (policy in c("auto", "concurrent")) {
+    options(threads.native = policy)
+    apply_attr <- function(x, key, value)
+        wait(background(native_set_attribute, x, key, value))
+    stopifnot(identical(apply_attr(named, quote(names), names(named)), named),
+              identical(apply_attr(named, quote(units), attr(named, "units")), list("days")))
+    # Reassigning the same dimensions would still remove dimnames.
+    reject <- function(x, key, value) {
+        error <- tryCatch(apply_attr(x, key, value), error = identity)
+        stopifnot(inherits(error, "error"),
+                  grepl("cannot change attributes of a shared object",
+                        conditionMessage(error), fixed = TRUE))
+    }
+    reject(shaped, quote(dim), dim(shaped))
+    reject(named, quote(names), c("b", "a"))
+    reject(named, quote(units), NULL)
+    reject(named, quote(label), 1L)
+    stopifnot(identical(rownames(shaped), c("x", "y")),
+              identical(named, structure(list(a = 1L, b = 2L), units = list("days"))))
+}
 cat("Attribute lookup, reshaping and isolated replacement passed\n")

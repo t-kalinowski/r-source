@@ -155,6 +155,10 @@ static SEXP native_shared_elements(SEXP x) {
     return flags;
 }
 
+static SEXP native_set_attribute(SEXP x, SEXP name, SEXP value) {
+    return Rf_setAttrib(x, name, value);
+}
+
 static SEXP native_materialized(SEXP x) {
     return Rf_ScalarLogical(DATAPTR_OR_NULL(x) != NULL);
 }
@@ -476,6 +480,7 @@ static const R_CallMethodDef methods[] = {
     {"native_replace_strings", (DL_FUNC) &native_replace_strings, 1},
     {"native_clear_first", (DL_FUNC) &native_clear_first, 1},
     {"native_shared_elements", (DL_FUNC) &native_shared_elements, 1},
+    {"native_set_attribute", (DL_FUNC) &native_set_attribute, 3},
     {"native_materialized", (DL_FUNC) &native_materialized, 1},
     {"native_callback", (DL_FUNC) &native_callback, 1},
     {"native_compute", (DL_FUNC) &native_compute, 3},
