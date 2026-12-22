@@ -1,0 +1,36 @@
+--- a/src/include/Defn.h
++++ b/src/include/Defn.h
+@@ -304,4 +304,11 @@
+ extern attribute_hidden int rc_locked;
+
++extern int rc_record;
++extern unsigned long rc_counts[2][4];
++# define RECORD(i) do { \
++    if (__atomic_load_n(&rc_record, __ATOMIC_RELAXED)) \
++        __atomic_fetch_add(&rc_counts[R_running_worker()][i], 1UL, __ATOMIC_RELAXED); \
++} while (0)
++
+ # ifdef R_LIVE_RUNTIME
+ #  define REFCNT(x) (R_borrowed(x) ? REFCNTMAX : RC_READ(x))
+@@ -336,10 +343,12 @@
+         unsigned short next = count + delta;
+         if (!__atomic_load_n(&rc_locked, __ATOMIC_RELAXED)) {
+-            RC_STORE(x, next);
++            RECORD(0); RC_STORE(x, next);
+             return;
+         }
++        RECORD(delta > 0 ? 1 : 2);
+         if (__atomic_compare_exchange_n(&REFCNT_FIELD(x), &count, next, true,
+                                         __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+             return;
++        RECORD(3);
+     }
+ }
+--- a/src/main/threads.c
++++ b/src/main/threads.c
+@@ -2116,2 +2116,5 @@
+ UNAVAILABLE(do_thread_events)
+ #endif
++
++attribute_visible int rc_record;
++attribute_visible unsigned long rc_counts[2][4];

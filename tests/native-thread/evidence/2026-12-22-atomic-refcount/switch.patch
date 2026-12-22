@@ -1,0 +1,56 @@
+--- a/src/include/Defn.h
++++ b/src/include/Defn.h
+@@ -302,4 +302,5 @@
+ #define RC_READ(x) __atomic_load_n(&REFCNT_FIELD(x), __ATOMIC_RELAXED)
+ #define RC_STORE(x,v) __atomic_store_n(&REFCNT_FIELD(x), (v), __ATOMIC_RELAXED)
++extern attribute_hidden int rc_locked;
+
+ # ifdef R_LIVE_RUNTIME
+@@ -334,5 +335,8 @@
+     while (count != REFCNTMAX && (delta > 0 || count)) {
+         unsigned short next = count + delta;
+-
++        if (!__atomic_load_n(&rc_locked, __ATOMIC_RELAXED)) {
++            RC_STORE(x, next);
++            return;
++        }
+         if (__atomic_compare_exchange_n(&REFCNT_FIELD(x), &count, next, true,
+                                         __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+--- a/src/main/threads.c
++++ b/src/main/threads.c
+@@ -128,4 +128,19 @@
+    a reader. Never hold pool_mutex over a call into the R evaluator. */
+ attribute_hidden int R_live_jobs;
++
++/* The same instructions and addresses for all three modes. Only the
++   session switches the flag, before dispatch and after final adoption. */
++_Alignas(64) attribute_hidden int rc_locked;
++static int rc_idle, rc_busy = 1;
++
++__attribute__((constructor)) static void rc_init(void)
++{
++    const char *mode = getenv("R_REFCOUNT_STUDY");
++    if (!mode || !strcmp(mode, "auto")) return;
++    if (!strcmp(mode, "on")) rc_locked = rc_idle = 1;
++    else if (!strcmp(mode, "off")) rc_busy = 0;
++    else abort();
++}
++
+ static int live_readers, servicing, pause_depth, any_waiters;
+ static atomic_int session_waiting, tables_closed, table_waiters;
+@@ -433,5 +448,6 @@
+     completed_requests += job->requests;
+     completed_session_requests += job->session_requests;
+-    --R_live_jobs;
++    if (--R_live_jobs == 0)
++        __atomic_store_n(&rc_locked, rc_idle, __ATOMIC_RELAXED);
+     pthread_mutex_lock(&pool_mutex);
+     finish_task_locked(task);
+@@ -1461,5 +1477,6 @@
+         if (map->slot == map->submitted) ++map->submitted;
+     } else R_SetExternalPtrAddr(future, task);
+-    ++R_live_jobs;
++    if (++R_live_jobs == 1)
++        __atomic_store_n(&rc_locked, rc_busy, __ATOMIC_RELAXED);
+     /* The outer native scope may have started with no jobs.
+        Close admission before queueing its first one. */

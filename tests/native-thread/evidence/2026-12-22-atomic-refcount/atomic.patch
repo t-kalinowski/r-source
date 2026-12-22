@@ -1,0 +1,76 @@
+--- a/src/include/Defn.h
++++ b/src/include/Defn.h
+@@ -180,5 +180,5 @@
+     unsigned int gccls :  3;  /* node class */
+     unsigned char      :  0;
+-    unsigned int named : NAMED_BITS;
++    unsigned short named;
+ #ifdef R_NATIVE_THREADS
+     /* The immediate binding and promise tags use only the low byte of
+@@ -293,11 +293,21 @@
+ #if defined(COMPUTE_REFCNT_VALUES)
+ # define REFCNT_FIELD(x) ((x)->sxpinfo.named)
++
++/* Atomicity only. Object publication and heap ownership are unchanged. */
++_Static_assert(sizeof(struct sxpinfo_struct) == 8 &&
++               __builtin_offsetof(struct sxpinfo_struct, named) == 4 &&
++               sizeof(unsigned short) == 2, "unexpected SEXP header");
++_Static_assert(__atomic_always_lock_free(2, 0), "need native 16-bit atomics");
++
++#define RC_READ(x) __atomic_load_n(&REFCNT_FIELD(x), __ATOMIC_RELAXED)
++#define RC_STORE(x,v) __atomic_store_n(&REFCNT_FIELD(x), (v), __ATOMIC_RELAXED)
++
+ # ifdef R_LIVE_RUNTIME
+-#  define REFCNT(x) (R_borrowed(x) ? REFCNTMAX : REFCNT_FIELD(x))
++#  define REFCNT(x) (R_borrowed(x) ? REFCNTMAX : RC_READ(x))
+ /* The spare bit shares a memory location with the generation and mark
+    bits. A worker never consults that byte on a session node. */
+ #  define TRACKREFS(x) (R_borrowed(x) || TYPEOF(x) == CLOSXP || !(x)->sxpinfo.spare)
+ # else
+-#  define REFCNT(x) REFCNT_FIELD(x)
++#  define REFCNT(x) RC_READ(x)
+ #  define TRACKREFS(x) (TYPEOF(x) == CLOSXP ? TRUE : ! (x)->sxpinfo.spare)
+ # endif
+@@ -309,7 +319,7 @@
+ #if defined(COMPUTE_REFCNT_VALUES)
+ # ifdef R_LIVE_RUNTIME
+-#  define SET_REFCNT(x,v) do { if (!R_borrowed(x)) REFCNT_FIELD(x) = (v); } while (0)
++#  define SET_REFCNT(x,v) do { if (!R_borrowed(x)) RC_STORE(x,v); } while (0)
+ # else
+-#  define SET_REFCNT(x,v) (REFCNT(x) = (v))
++#  define SET_REFCNT(x,v) RC_STORE(x,v)
+ # endif
+ # if defined(EXTRA_REFCNT_FIELDS)
+@@ -318,18 +328,18 @@
+ #  define SET_TRACKREFS(x,v) ((x)->sxpinfo.spare = ! (v))
+ # endif
+-/* A borrowed object reads as REFCNTMAX. A lower count is writable
+-   until we re-enter R, so a single ownership check covers the update. */
+-# define DECREMENT_REFCNT(x) do {				\
+-	SEXP drc__x__ = (x);					\
+-	unsigned int drc__n__ = REFCNT(drc__x__);		\
+-	if (drc__n__ > 0 && drc__n__ < REFCNTMAX)		\
+-	    REFCNT_FIELD(drc__x__) = drc__n__ - 1;		\
+-    } while (0)
+-# define INCREMENT_REFCNT(x) do {				\
+-	SEXP irc__x__ = (x);					\
+-	unsigned int irc__n__ = REFCNT(irc__x__);		\
+-	if (irc__n__ < REFCNTMAX)				\
+-	    REFCNT_FIELD(irc__x__) = irc__n__ + 1;		\
+-    } while (0)
++
++static R_INLINE __attribute__((always_inline)) void rc_change(SEXP x, int delta)
++{
++    unsigned short count = REFCNT(x);
++    while (count != REFCNTMAX && (delta > 0 || count)) {
++        unsigned short next = count + delta;
++
++        if (__atomic_compare_exchange_n(&REFCNT_FIELD(x), &count, next, true,
++                                        __ATOMIC_RELAXED, __ATOMIC_RELAXED))
++            return;
++    }
++}
++# define DECREMENT_REFCNT(x) rc_change((x), -1)
++# define INCREMENT_REFCNT(x) rc_change((x), 1)
+ #else
+ # define SET_REFCNT(x,v) do {} while(0)
