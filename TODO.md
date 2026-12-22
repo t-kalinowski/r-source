@@ -51,7 +51,13 @@ preview and its downloads still describe `c6c8fefdf3`.
   at `0a1e91c538`. All 29 upstream packages passed offline, the
   installer passed 123 checks and all 2,218 package results matched.
   The strict-barrier build reproduced both earlier exceptions.
-- [ ] Time the three installed builds on the idle host.
+- [x] Time the [three installations](tests/native-thread/evidence/2026-12-22-0a1e91c538/README.md#extracted-ubuntu-installers)
+  in forward and reverse order, then in all six orders on CPU 3.
+  All 840 answers matched. The optimized installer took 24–28%
+  less time than the preview on the three original slow cases.
+  The pinned vector test took 5.4% longer than stock. The math
+  library and `Rsqrt` accounted for much of the sampled time
+  difference despite nearly identical instruction counts.
 
 Scratch data are in `unified/serial-study/`. Keep the serial-only
 diagnostic libraries separate from any threaded run.

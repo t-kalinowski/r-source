@@ -25,15 +25,94 @@ run from the same measurement session. See the
 [preview measurements](../2026-12-22-c6c8fefdf3/README.md) for
 `c6c8fefdf3`. Small differences can be noise.
 
+## Extracted Ubuntu installers
+
+We also compared the two `.deb` builds with packaged stock R 4.6.2.
+The stock package uses system BLAS and LAPACK. Both builds of the
+fork include their own copies. Use the matched source builds above
+to isolate the effect of the runtime changes.
+
+| Workload | Stock ms | Preview ms | Now ms | Preview vs stock | Now vs stock |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Arithmetic loop | 309 | 416.5 | 314.5 | +34.8% | +1.8% |
+| Closures | 254 | 379.5 | 287 | +49.4% | +13.0% |
+| Allocations | 197.5 | 304.5 | 220 | +54.2% | +11.4% |
+| Vector arithmetic | 225 | 225 | 230 | +0.0% | +2.2% |
+| Environment lookup | 229.5 | 196.5 | 169 | −14.4% | −26.4% |
+
+The [210 measurements](installed.csv) used the same offline Ubuntu
+image and CPUs 0–5. We mounted each installation read-only at its
+configured path and checked the loaded `libR.so` and R version.
+We ran [baseline.R](../../baseline.R) without arguments in stock,
+preview and optimized order, then in reverse. Each process measured
+seven warmed calls per workload with no workers. All results matched.
+The two optimized arithmetic medians were 311 and 328 ms.
+
+To check the effect of scheduling and run order, we repeated the
+comparison on CPU 3 alone in all six orders of the three builds.
+Each median below covers 42 calls across six processes. All
+[630 answers](pinned.csv) matched.
+
+| Workload on CPU 3 | Stock ms | Preview ms | Now ms | Preview vs stock | Now vs stock |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Arithmetic loop | 303 | 416.5 | 312 | +37.5% | +3.0% |
+| Closures | 254 | 379 | 287 | +49.2% | +13.0% |
+| Allocations | 195.5 | 302 | 219 | +54.5% | +12.0% |
+| Vector arithmetic | 224 | 225.5 | 236 | +0.7% | +5.4% |
+| Environment lookup | 231.5 | 196 | 170 | −15.3% | −26.6% |
+
+The optimized installer took 24–28% less time than the preview
+on the first three workloads. Arithmetic medians across the six
+processes ranged from 302 to 308 ms in stock R, 412 to 426 ms in
+the preview and 310 to 317 ms now. Vector math went from a small
+advantage on the matched builds to a small loss in both installer
+comparisons.
+
+### Why did vector arithmetic change direction?
+
+The [instruction counts](builds.csv) for the optimized installer
+fell by 15.6%, 10.8% and 10.7% relative to the preview on the first
+three workloads. On vector arithmetic the three installers ran
+within 0.1% of one another. The optimized fork used 2.114 billion
+instructions for `sum(sin(x) * cos(x) + sqrt(x))`, including creation
+of the five-million-element input. Stock used 2.116 billion.
+
+In a [separate sampling run](vector-sampling.csv), the optimized
+installer averaged 235.7 ms per call against 227.0 ms in stock R.
+We estimate 90.4 vs 86.6 ms in the system math library and 40.7 vs
+38.2 ms in R's `Rsqrt`. Using unrounded times, those two differences
+account for 6.4 ms of the 8.6 ms gap. All three installers had the
+same instruction sequence in `Rsqrt` apart from addresses. The profile
+locates the difference but does not establish why the same work took
+longer.
+
 ## Where did the time go?
 
 The [original profile](../2026-12-22-c6c8fefdf3/serial-profile/README.md)
 and the [comparison of adjacent revisions](../2026-12-22-8df4218898/history.md)
 trace the initial regression. The session paid for selecting its
-stack and accessing thread-local state on every iteration. In the
-preview, user and system CPU time accounted for the full elapsed
-time of the three slower workloads. Event polling and worker service
-together accounted for less than 0.01% of the instructions.
+stack and accessing thread-local state on every iteration. Consider
+the arithmetic benchmark.
+
+```r
+arithmetic_loop <- function() {
+  s <- 0
+  for (i in seq_len(3000000L)) s <- s + (i %% 97L)
+  s
+}
+```
+
+In a separate run changing only `libR.so`, making the execution
+context and protection stack depend on the caller took this loop
+from 291 to 346 ms. Sharing the evaluator and allocator across
+interpreters raised it to 387.5 ms. By the preview, checking for
+pending garbage collection while constructing arguments for `%%`
+and allocating vectors called the thread-local address resolver
+nine million times.
+
+In the preview, user and system CPU time accounted for the full
+elapsed time of the three slower workloads. Event polling and worker
+service together accounted for less than 0.01% of the instructions.
 
 [Callgrind](instructions.csv) counted the following millions of
 instructions for one warmed invocation of each R workload.
@@ -63,6 +142,13 @@ million instructions and the dynamic thread-local resolver fell from
 108 million to zero. Overall this loop ran 15.7% fewer instructions
 than the preview and 9.2% more than stock. Elapsed time depends on
 how the processor executes those instructions.
+
+In the allocation benchmark the resolver went from 79.2 million
+instructions to 2.4 million, or 0.10% of the new total. Callgrind's
+caller report attributed 200,001 of its 200,002 calls to the
+[duplication counter](../../../../src/main/duplicate.c) in
+`Rf_shallow_duplicate`. That counter still uses the ordinary
+thread-local storage model.
 
 We also repeated the [native sampling experiment](../2026-12-22-c6c8fefdf3/serial-profile/README.md#native-sampling).
 Multiplying each [sample share](samples.csv) by the
@@ -107,6 +193,14 @@ execution in the evaluator and context code saved 190.5 million
 counts came within 1% of stock. The assumptions overlap and change
 inlining, so the [function counts](residual-functions.csv) and
 savings are specific to each build.
+
+Stock `libR.so` exports `R_PPStackTop`, `R_BCNodeStackTop` and
+`R_Visible` as ordinary data symbols. Changing them to thread-local
+symbols would change the binary interface. The [interpreter state
+selector](../../../../src/include/Rlive.h) keeps the original session
+storage and points workers at their own fields. The bytecode change
+shows where that choice can move out of a loop. The address stays
+valid for one activation even as calls change the value stored there.
 
 One next experiment is to finish a forced promise in one operation.
 Its value, flags and environment could share an ownership check while
@@ -231,6 +325,10 @@ the thread backend, preserved all 42 installed headers and 1,256
 exports. Their debug ABI reports matched the corresponding preview
 reports after normalizing source locations.
 
+Both installers already require static thread-local storage in
+`libR.so`. Its size stayed at 31,640 bytes in the two builds
+(`readelf -lW`, TLS memory size `0x7b98`).
+
 The installer SHA-256 was
 `6832ccfc26ae061a74fd794e2a086cc211d9dacbc4a9d7c21fbbe6df37979fa1`.
 
@@ -254,10 +352,39 @@ taskset -c 0-5 "$fork/bin/Rscript" --vanilla \
     ../../doc/native-threads-site/compare.R fork.csv
 ```
 
+For the installer comparison, run
+`taskset -c 0-5 "$prefix/bin/Rscript" --vanilla baseline.R` once
+per installation in each order given above. Use the configured
+prefix in a clean container with the corresponding installation
+mounted at `/opt/R/4.6.2` for stock or `/opt/R/4.6.2-threads` for
+either fork. The `after` rows denote the optimized installer.
+For the six orders, use `taskset -c 3` and run each permutation of
+stock, preview and optimized once.
+
+We profiled the extracted binaries separately on the Ubuntu host,
+setting `R_HOME` to `$prefix/lib/R` and using that tree's `bin/exec/R`
+and `lib` directory. The [native sampling method](../2026-12-22-c6c8fefdf3/serial-profile/README.md#native-sampling)
+used two processes per build and 13 timed vector calls per process
+on CPU 3. The second pass reversed the first. For each process we
+multiplied each function's sample fraction by the mean call duration,
+then averaged those estimates across processes. We used the process
+memory map to identify `libm.so.6` and the original symbol tables
+from builds with byte-identical `.text` sections to identify
+functions in the stripped fork installers.
+
+Callgrind reported its `brk` segment limit in all six vector profiles.
+The calls completed with matching results. We used these runs for
+instruction counts only. The timing and sampling runs used native
+executables outside Valgrind.
+
 The [raw CSVs](serial/) retain the timing rows from each log before
 the session information. For instruction counts follow the
 [Callgrind instructions](../2026-12-22-c6c8fefdf3/serial-profile/README.md#repeat-the-instruction-profile)
-for each revision using the same `baseline.R`.
+for each revision using the same `baseline.R`. To see where the
+thread-local resolver calls originate, run
+`callgrind_annotate --tree=caller --auto=no --threshold=100`
+on the corresponding Callgrind file.
+
 For the website examples we ran three batches, rotating the last
 build to the front after each batch. The starting order was stock,
 preview and optimized. In the combined CSV, `before` is the preview,
