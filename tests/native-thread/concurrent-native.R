@@ -66,6 +66,15 @@ stopifnot(is.null(wait(background(.Call(store, token)))))
 invisible(gc())
 stopifnot(identical(.Call(stored, token), 43L))
 
+# A package can keep a mutable call in an external pointer and fill in a
+# fresh, unprotected argument using SETCADR.
+update <- reg$.Call$native_set_call
+expr <- call("identity", NULL)
+token <- .Call(reg$.Call$native_hold, expr)
+invisible(wait(background(.Call(update, token, list(1:10, 42L)))))
+invisible(gc())
+stopifnot(identical(eval(expr), list(1:10, 42L)))
+
 options(threads.native = "invalid")
 problem <- tryCatch(background(1L), error = identity)
 stopifnot(inherits(problem, "error"), grepl("threads.native", conditionMessage(problem)))

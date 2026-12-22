@@ -214,6 +214,16 @@ static SEXP native_stored(SEXP token) {
     return R_ExternalPtrProtected(token);
 }
 
+static SEXP native_hold(SEXP x) {
+    return R_MakeExternalPtr(NULL, R_NilValue, x);
+}
+
+static SEXP native_set_call(SEXP token, SEXP x) {
+    SEXP call = R_ExternalPtrProtected(token);
+    SETCADR(call, Rf_duplicate(x));
+    return R_NilValue;
+}
+
 static SEXP native_roundtrip(SEXP caller, SEXP f, SEXP value) {
     if (R_GetCurrentEnv() != caller)
         Rf_error("lost the calling frame");
@@ -386,6 +396,8 @@ static const R_CallMethodDef methods[] = {
     {"native_with_finalizer", (DL_FUNC) &native_with_finalizer, 1},
     {"native_store", (DL_FUNC) &native_store, 1},
     {"native_stored", (DL_FUNC) &native_stored, 1},
+    {"native_set_call", (DL_FUNC) &native_set_call, 2},
+    {"native_hold", (DL_FUNC) &native_hold, 1},
     {"native_roundtrip", (DL_FUNC) &native_roundtrip, 3},
     {"native_custom_vector", (DL_FUNC) &native_custom_vector, 2},
     {"native_custom_connection", (DL_FUNC) &native_custom_connection, 0},

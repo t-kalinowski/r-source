@@ -125,9 +125,12 @@ for (job in list(background(.External(frame)), background(.External2(count)),
 # Use the original initialized DLL with an ordinary stock C API.
 language <- calls$native_language
 expr <- quote(list(a, b, c, d))
+# Public pairlist setters acquire the session before touching shared
+# cells. The eighth case traverses a private head into a shared tail.
 for (i in 1:8) {
-    err <- tryCatch(wait(background(.Call(language, expr, i))), error = identity)
-    stopifnot(inherits(err, "thread_error"), grepl("shared", conditionMessage(err)))
+    job <- background(.Call(language, expr, i))
+    stopifnot(identical(wait(job), .Call(language, expr, i)),
+              thread_info(job)[["exclusive"]] == 1)
 }
 construct <- function(x) {
     gctorture(TRUE)
@@ -138,6 +141,7 @@ out <- wait(job)
 invisible(gc())
 stopifnot(identical(out, .Call(language, expr, 0L)),
           identical(expr, quote(list(a, b, c, d))),
+          thread_info(job)[["exclusive"]] == 0,
           thread_info(job)[["adopted_bytes"]] > 0)
 
 invisible(native_worker)

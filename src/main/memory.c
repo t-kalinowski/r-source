@@ -5404,9 +5404,7 @@ attribute_hidden int (MISSING)(SEXP x) { return MISSING(CHKCONS(x)); }
 
 void (SET_TAG)(SEXP x, SEXP v)
 {
-#ifdef R_LIVE_RUNTIME
-    if (R_borrowed(x)) R_live_fail("cannot modify a shared pairlist");
-#endif
+    prepare_store(x, v);
     if (CHKCONS(x) == NULL || x == R_NilValue)
 	error(_("bad value"));
     FIX_REFCNT(x, TAG(x), v);
@@ -5416,9 +5414,7 @@ void (SET_TAG)(SEXP x, SEXP v)
 
 SEXP (SETCAR)(SEXP x, SEXP y)
 {
-#ifdef R_LIVE_RUNTIME
-    if (R_borrowed(x)) R_live_fail("cannot modify a shared pairlist");
-#endif
+    prepare_store(x, y);
     if (CHKCONS(x) == NULL || x == R_NilValue)
 	error(_("bad value"));
     CLEAR_BNDCELL_TAG(x);
@@ -5432,9 +5428,7 @@ SEXP (SETCAR)(SEXP x, SEXP y)
 
 SEXP (SETCDR)(SEXP x, SEXP y)
 {
-#ifdef R_LIVE_RUNTIME
-    if (R_borrowed(x)) R_live_fail("cannot modify a shared pairlist");
-#endif
+    prepare_store(x, y);
     if (CHKCONS(x) == NULL || x == R_NilValue)
 	error(_("bad value"));
     FIX_REFCNT(x, CDR(x), y);
@@ -5451,9 +5445,7 @@ SEXP (SETCDR)(SEXP x, SEXP y)
 /* Check the actual destination. A private call may share its tail. */
 static R_INLINE SEXP set_argument(SEXP cell, SEXP y)
 {
-#ifdef R_LIVE_RUNTIME
-    if (R_borrowed(cell)) R_live_fail("cannot modify a shared pairlist");
-#endif
+    prepare_store(cell, y);
     CLEAR_BNDCELL_TAG(cell);
     FIX_REFCNT(cell, CAR(cell), y);
     CHECK_OLD_TO_NEW(cell, y);
