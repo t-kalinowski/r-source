@@ -107,6 +107,12 @@ the fork's serial arithmetic, closure and allocation benchmarks took
 33–40% longer than stock. With four idle workers the five serial
 medians changed by −0.6% to +2.9% relative to the fork with no pool.
 
+In a [follow-up profile](../tests/native-thread/evidence/2026-12-22-8df4218898/README.md)
+we traced the slowdown to interpreter state selection, allocation and
+reference checks. At `8df4218898` the gaps were 4.7% for arithmetic,
+14.7% for closures and 12.8% for allocation. The release measurements
+above use the earlier build.
+
 **Where did the time go?** Across 15 warm five-worker runs of the
 small bootstrap, each map counted 11,805 operations on shared data
 and zero requests to the session. The [instruction profile](../tests/native-thread/evidence/examples/README.md#instruction-counts)

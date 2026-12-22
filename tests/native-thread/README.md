@@ -164,6 +164,12 @@ middle. Each starts a direct job on every worker, waits for them all
 and checks that the pool is idle before beginning the same serial work.
 The runner checks results against stock R across all modes.
 
+The [serial profile](evidence/2026-12-22-8df4218898/README.md) compares
+stock R with the fork before and after reducing interpreter overhead.
+It links the raw elapsed times, native samples and instruction counts.
+Use the [Callgrind instructions](evidence/2026-12-22-c6c8fefdf3/serial-profile/README.md#repeat-the-instruction-profile)
+to measure one warmed workload with `baseline.R --callgrind`.
+
 To profile the homepage bootstrap, run
 `Rscript --vanilla tests/native-thread/bootstrap-benchmark.R 5 7` for seven
 timed maps at five workers. Repeat with 0 for `lapply` and with 1 through

@@ -1,0 +1,105 @@
+# Serial R before and after the interpreter changes
+
+The overhead was present in the instructions executed by the session.
+The [original profile](../2026-12-22-c6c8fefdf3/serial-profile/README.md)
+shows how often a single arithmetic loop selected interpreter state,
+looked up a thread-local counter and built argument lists. The cost was
+there even in a fresh process with no workers. Compiling out the backend
+brought the three slow cases close to stock.
+
+## Elapsed time
+
+| Workload | Stock ms | Before ms | After ms | Four idle workers ms | Before vs stock | After vs stock |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Arithmetic loop | 307.5 | 418.5 | 322 | 328 | +36.1% | +4.7% |
+| Closures | 266 | 348.5 | 305 | 308 | +31.0% | +14.7% |
+| Allocations | 200 | 279 | 225.5 | 226.5 | +39.5% | +12.8% |
+| Vector arithmetic | 226 | 218 | 224 | 231 | −3.5% | −0.9% |
+| Environment lookup | 219 | 193 | 172 | 171 | −11.9% | −21.5% |
+
+Each cell is the median of [14 warmed calls](serial.csv) across two fresh
+processes. Stock is R 4.6.2 at `e85781e32c`, before is `c6c8fefdf3` and
+after is `8df4218898`. Only the last timing column starts a pool. All
+280 results matched. This run closed 87% of the arithmetic time gap,
+53% of the closure gap and 68% of the allocation gap. Small changes can
+be noise. The vector workload varied by a few milliseconds and remained
+close to stock.
+
+## Where the extra instructions went
+
+[Callgrind](instructions.csv) counted a single warmed call per workload
+and build, separately from the elapsed times. The arithmetic loop fell
+from 4.765 to 4.115 billion instructions. Stock took 3.678 billion.
+Closures fell from 3.903 to 3.584 billion and allocations from 2.816
+to 2.576 billion. These counts measure work. They exclude time spent waiting.
+
+The [intermediate profiles](stages.csv) follow the commits in order.
+The session and workers still run the same evaluator.
+
+| Stage | Revision | Change |
+| --- | --- | --- |
+| before | `c6c8fefdf3` | Original unified interpreter |
+| state | `5cd2a10f03` | Keep the common session path together. Access the pending GC and evaluator counters at fixed offsets in thread-local storage. |
+| stack | `8147056777` | Select the address of the bytecode stack top once on evaluator entry. Continue to read and write the live top across callbacks. |
+| frame | `31f5cdfb98` | Reuse the ordinary frame search once the caller has handled shared and global frames. All binding lookups remain dynamic. |
+| references | `1e1280ceb5` | Check ownership once for an immediate reference count update. Borrowed values still read as maximally shared. |
+| after | `8df4218898` | Keep primitive lookup, attribute access and vector reuse inline even with the additional worker paths. |
+
+* In the arithmetic loop, the bytecode evaluator went from 1,788 to
+  1,515 million instructions. Selecting the stack address once saved
+  192 million instructions across the call.
+* The dynamic thread-local resolver went from 108 million instructions
+  to 36 in arithmetic and from 102 million to 60 in closures. Allocations
+  went from 79 million to 2.4 million in the resolver.
+* The frame change saved 117 million instructions in the closure workload
+  and 80 million in the allocation workload. The reference count change
+  alone increased total instructions by 0.4–0.7% in these three workloads.
+  Individual changes interact with compiler inlining and code layout.
+* The event and worker service functions together accounted for less
+  than 0.01% of each of these three workloads. The two pthread mutex
+  functions took 78 instructions combined in each build.
+
+## What remains
+
+In the arithmetic loop, `i %% 97L` builds six million argument cells.
+`CONS_NR` still takes 354 million instructions against 216 million in
+stock R. In the closure test, `SETCAR` costs 62 million more instructions,
+`Rf_eval` costs 48 million more and `SET_PRVALUE` costs 38 million more.
+They still have to select the right heap, update references or account
+for changes to shared promises.
+
+The [function counts](functions.csv) are exclusive. They include inlined
+work and group small functions into `other`. Compiler choices move costs
+between rows. For example, the local frame search now appears in
+`R_findVar` and `Rf_findFun3`. Use whole-call totals to compare builds.
+
+## Repeat the measurements
+
+Use the [matched build instructions](../2026-12-22-c6c8fefdf3/README.md#reproduce)
+for each revision. These measurements used GCC 13.3 with `-g -O2` and
+the bundled BLAS and LAPACK on Ubuntu 24.04 x86-64, with one logical
+CPU per physical core of an i7-8700K. Run from `tests/native-thread` in
+the optimized tree on an otherwise idle host. Set the three variables
+to absolute build directories.
+
+```sh
+export TZ=UTC OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+measure_serial() {
+    build=$1
+    shift
+    taskset -c 0-5 "$build/bin/Rscript" --vanilla baseline.R "$@"
+}
+measure_serial "$stock"   > stock-1.log
+measure_serial "$before"  > before-1.log
+measure_serial "$after"   > after-1.log
+measure_serial "$after" 4 > idle-1.log
+measure_serial "$after" 4 > idle-2.log
+measure_serial "$after"   > after-2.log
+measure_serial "$before"  > before-2.log
+measure_serial "$stock"   > stock-2.log
+```
+
+Each log starts with CSV records in seconds. The combined file gives
+milliseconds. For the [instruction profile](../2026-12-22-c6c8fefdf3/serial-profile/README.md#repeat-the-instruction-profile),
+use the same driver for every revision. The intermediate profiles use
+each revision's `libR.so` with the original fork's unchanged R library.
