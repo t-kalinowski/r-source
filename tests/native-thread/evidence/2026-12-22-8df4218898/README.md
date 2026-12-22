@@ -25,6 +25,10 @@ after is `8df4218898`. Only the last timing column starts a pool. All
 be noise. The vector workload varied by a few milliseconds and remained
 close to stock.
 
+Before the changes, the median process CPU times for arithmetic,
+closures and allocation were 418.5, 348.5 and 279 ms. These matched
+the corresponding elapsed medians to the millisecond.
+
 ## Where the extra instructions went
 
 [Callgrind](instructions.csv) counted a single warmed call per workload
@@ -72,6 +76,36 @@ The [function counts](functions.csv) are exclusive. They include inlined
 work and group small functions into `other`. Compiler choices move costs
 between rows. For example, the local frame search now appears in
 `R_findVar` and `Rf_findFun3`. Use whole-call totals to compare builds.
+
+## Isolating the remaining overhead
+
+In a separate [diagnostic comparison](controls.csv), the compiler
+could assume session execution in selected source files. Those builds
+were only used for serial profiling. They cannot run workers safely.
+
+| Files with the session assumption | Arithmetic, millions | Closures, millions | Allocation, millions |
+| --- | ---: | ---: | ---: |
+| None, optimized fork | 4,115 | 3,584 | 2,576 |
+| `memory.c` | 3,935 | 3,393 | 2,431 |
+| `eval.c` and `context.c` | 3,824 | 3,394 | 2,477 |
+| All 19 files below | 3,551 | 3,080 | 2,259 |
+| Stock R | 3,678 | 2,985 | 2,209 |
+
+The allocator and setters in `memory.c` account for about 191 million
+instructions in the remaining closure gap. The evaluator and context
+files account for another 191 million in a separate comparison. The
+[function counts](controls-functions.csv) include changes to inlining,
+so the savings need not add up. With the assumption across all 19
+files, the counts are within 3.5% of stock on all three workloads.
+
+For each control we recompiled the selected files from `8df4218898`
+with `R_live` and `R_live_heap` treated as constant null pointers and
+relinked with the remaining objects unchanged. We used the same
+profiling driver as above. The broadest control covered `eval`, `memory`,
+`inlined`, `envir`, `context`, `arithmetic`, `apply`, `attrib`, `coerce`,
+`match`, `builtin`, `summary`, `duplicate`, `seq`, `subset`, `util`,
+`objects`, `altclasses` and `array` in `src/main`. The `off` column
+comes from the earlier build with threading disabled altogether.
 
 ## Effect on a parallel bootstrap
 
