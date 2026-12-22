@@ -9,10 +9,11 @@ didn't rebuild any package.
 [Results by package](results.csv) · [Worker counts](workers.csv) ·
 [Operations tested](probes.R) · [Versions and archive checksums](packages.csv)
 
-The [replay at `2005a248a3`](../evidence/2026-12-22-2005a248a3/validation.md#package-behavior)
-matched all 2,218 original comparisons and all 200 worker calls after
-the same operation ran in the session. The linked probes now check
-that `watcher` shuts down. That stronger check ran separately.
+The [shared heap replay at `6a0df430f3`](../evidence/2026-12-22-6a0df430f3/validation.md#package-results)
+matched all 2,218 comparisons and all 200 worker calls after the same
+operation ran in the session. It included the stronger check that
+`watcher` shuts down. The [previous replay](../evidence/2026-12-22-2005a248a3/validation.md#package-behavior)
+ran that check separately.
 
 ## What matched stock R?
 
