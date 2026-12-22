@@ -211,11 +211,26 @@ probes <- alist(
     reformulas = reformulas::findbars(y ~ x + (1 | g)),
     QuickJSR = QuickJSR::qjs_eval("6*7"),
     watcher = {
-        w <- watcher::watcher(getwd(), callback = function(...) NULL)
-        w$start()
-        running <- w$is_running()
-        w$stop()
-        running
+        tasks <- function() list.files("/proc/self/task")
+        seen <- FALSE
+        receive <- function(paths)
+            if (any(startsWith(basename(paths), "marker"))) seen <<- TRUE
+        w <- watcher::watcher(getwd(), callback = receive, latency = 0.01)
+        # Initialize later's helper before identifying the monitor thread.
+        later::later(function() NULL)
+        later::run_now()
+        before <- tasks()
+        stopifnot(w$start(), w$is_running())
+        monitor <- setdiff(tasks(), before)
+        stopifnot(length(monitor) == 1L)
+        # Only an observed event establishes readiness.
+        while (!seen) {
+            stopifnot(file.create(tempfile("marker")))
+            later::run_now(timeoutSecs = 0.01)
+        }
+        stopifnot(w$stop(), !w$is_running())
+        while (monitor %in% tasks()) {}
+        seen
     },
     forecast = as.numeric(forecast::ses(1:12, h = 3, alpha = 0.4)$mean),
     reshape2 = reshape2::melt(matrix(1:4, 2)),

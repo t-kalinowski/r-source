@@ -33,6 +33,14 @@ stock references. All fresh references matched the ones saved for
 `091949aa6e`. The [recovery test](recovery.R) also checked `renv` and
 `lubridate` during a job and after cancellation and `wait()`.
 
+The original `watcher` probe read `is_running()` immediately after
+`start()`. It could return a matching
+answer even when `stop()` failed and the process aborted at shutdown.
+This happened on both stock R and the fork. The [current Linux probe](probes.R)
+waits for a callback on a file in the session's temporary directory,
+checks that `stop()` succeeded and waits for the monitor thread to exit.
+The process must also exit successfully.
+
 The [26 exclusions](repeat-exclusions.csv) apply only to the batches
 of two and five. These operations can interfere by writing the same
 file, temporarily changing an option, sharing a selection context or
