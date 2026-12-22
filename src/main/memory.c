@@ -271,11 +271,20 @@ static void R_gc_lite(void);
 static void mem_err_heap(R_size_t size);
 static void mem_err_malloc(R_size_t size);
 
-static SEXPREC UnmarkedNodeTemplate;
-#ifdef R_LIVE_RUNTIME
-static SEXPREC WorkerNodeTemplate = { .sxpinfo.worker = 1 };
-#define UnmarkedNodeTemplate (*(R_private_heap() ? &WorkerNodeTemplate : &UnmarkedNodeTemplate))
+/* Fresh nodes start unmarked with a zero reference count. Build the
+   complete header before storing it, including the private heap tag. */
+static R_INLINE struct sxpinfo_struct fresh_header(SEXPTYPE type, bool track)
+{
+    struct sxpinfo_struct info = { .type = type };
+#ifdef COMPUTE_REFCNT_VALUES
+    info.spare = !track;
 #endif
+#ifdef R_LIVE_RUNTIME
+    info.worker = R_private_heap();
+#endif
+    return info;
+}
+
 #define NODE_IS_MARKED(s) (MARK(s)==1)
 #define MARK_NODE(s) (MARK(s)=1)
 #define UNMARK_NODE(s) (MARK(s)=0)
@@ -1051,17 +1060,6 @@ static void DEBUG_RELEASE_PRINT(int rel_pages, int maxrel_pages, int i)
 #define DEBUG_RELEASE_PRINT(rel_pages, maxrel_pages, i)
 #endif /* DEBUG_RELEASE_MEM */
 
-#ifdef COMPUTE_REFCNT_VALUES
-/* Only used on freshly allocated nodes owned by the current heap. */
-#define INIT_REFCNT(x) do {			\
-	SEXP __x__ = (x);			\
-	REFCNT_FIELD(__x__) = 0;		\
-	SET_TRACKREFS(__x__, TRUE);		\
-    } while (0)
-#else
-#define INIT_REFCNT(x) do {} while (0)
-#endif
-
 /* Page Allocation and Release. */
 
 static void GetNewPage(int node_class)
@@ -1129,8 +1127,7 @@ static void GetNewPage(int node_class)
 	if (NodeClassSize[node_class] > 0)
 	    VALGRIND_MAKE_MEM_NOACCESS(STDVEC_DATAPTR(s), NodeClassSize[node_class]*sizeof(VECREC));
 #endif
-	s->sxpinfo = UnmarkedNodeTemplate.sxpinfo;
-	INIT_REFCNT(s);
+	s->sxpinfo = fresh_header(NILSXP, true);
 	SET_NODE_CLASS(s, node_class);
 #ifdef PROTECTCHECK
 	SET_TYPEOF(s, NEWSXP);
@@ -2940,8 +2937,6 @@ attribute_hidden void InitMemory(void)
     R_VSize = (R_VSize + 1)/vsfac;
     if (R_MaxVSize < R_SIZE_T_MAX) R_MaxVSize = (R_MaxVSize + 1)/vsfac;
 
-    UNMARK_NODE(&UnmarkedNodeTemplate);
-
     for (i = 0; i < NUM_NODE_CLASSES; i++) {
       for (gen = 0; gen < NUM_OLD_GENERATIONS; gen++) {
 	R_GenHeap[i].Old[gen] = &R_GenHeap[i].OldPeg[gen];
@@ -2964,7 +2959,6 @@ attribute_hidden void InitMemory(void)
     for (i = 0; i < NUM_NODE_CLASSES; i++)
 	R_GenHeap[i].Free = NEXT_NODE(R_GenHeap[i].New);
 
-    SET_NODE_CLASS(&UnmarkedNodeTemplate, 0);
     orig_R_NSize = R_NSize;
     orig_R_VSize = R_VSize;
 
@@ -2975,10 +2969,8 @@ attribute_hidden void InitMemory(void)
        since the write barrier prevents assignments to R_NilValue's fields.
        because of checks for nil */
     GET_FREE_NODE(R_NilValue);
-    R_NilValue->sxpinfo = UnmarkedNodeTemplate.sxpinfo;
-    INIT_REFCNT(R_NilValue);
+    R_NilValue->sxpinfo = fresh_header(NILSXP, true);
     SET_REFCNT(R_NilValue, REFCNTMAX);
-    SET_TYPEOF(R_NilValue, NILSXP);
     CAR0(R_NilValue) = R_NilValue;
     CDR(R_NilValue) = R_NilValue;
     TAG(R_NilValue) = R_NilValue;
@@ -3176,9 +3168,7 @@ SEXP allocSExp(SEXPTYPE t)
 	    mem_err_cons();
     }
     GET_FREE_NODE(s);
-    s->sxpinfo = UnmarkedNodeTemplate.sxpinfo;
-    INIT_REFCNT(s);
-    SET_TYPEOF(s, t);
+    s->sxpinfo = fresh_header(t, true);
     CAR0(s) = R_NilValue;
     CDR(s) = R_NilValue;
     TAG(s) = R_NilValue;
@@ -3195,9 +3185,7 @@ static SEXP allocSExpNonCons(SEXPTYPE t)
 	    mem_err_cons();
     }
     GET_FREE_NODE(s);
-    s->sxpinfo = UnmarkedNodeTemplate.sxpinfo;
-    INIT_REFCNT(s);
-    SET_TYPEOF(s, t);
+    s->sxpinfo = fresh_header(t, true);
     TAG(s) = R_NilValue;
     ATTRIB(s) = R_NilValue;
     return s;
@@ -3226,9 +3214,7 @@ SEXP cons(SEXP car, SEXP cdr)
     else
 	QUICK_GET_FREE_NODE(s);
 
-    s->sxpinfo = UnmarkedNodeTemplate.sxpinfo;
-    INIT_REFCNT(s);
-    SET_TYPEOF(s, LISTSXP);
+    s->sxpinfo = fresh_header(LISTSXP, true);
     CAR0(s) = CHK(car); if (car) INCREMENT_REFCNT(car);
     CDR(s) = CHK(cdr); if (cdr) INCREMENT_REFCNT(cdr);
     TAG(s) = R_NilValue;
@@ -3257,10 +3243,7 @@ attribute_hidden SEXP CONS_NR(SEXP car, SEXP cdr)
     else
 	QUICK_GET_FREE_NODE(s);
 
-    s->sxpinfo = UnmarkedNodeTemplate.sxpinfo;
-    INIT_REFCNT(s);
-    DISABLE_REFCNT(s);
-    SET_TYPEOF(s, LISTSXP);
+    s->sxpinfo = fresh_header(LISTSXP, false);
     CAR0(s) = CHK(car);
     CDR(s) = CHK(cdr);
     TAG(s) = R_NilValue;
@@ -3310,9 +3293,7 @@ SEXP NewEnvironment(SEXP namelist, SEXP valuelist, SEXP rho)
     else
 	QUICK_GET_FREE_NODE(newrho);
 
-    newrho->sxpinfo = UnmarkedNodeTemplate.sxpinfo;
-    INIT_REFCNT(newrho);
-    SET_TYPEOF(newrho, ENVSXP);
+    newrho->sxpinfo = fresh_header(ENVSXP, true);
     FRAME(newrho) = valuelist; INCREMENT_REFCNT(valuelist);
     ENCLOS(newrho) = CHK(rho); if (rho != NULL) INCREMENT_REFCNT(rho);
     HASHTAB(newrho) = R_NilValue;
@@ -3355,13 +3336,10 @@ attribute_hidden SEXP mkPROMISE(SEXP expr, SEXP rho)
        substitute() and the like */
     ENSURE_NAMEDMAX(expr);
 
-    s->sxpinfo = UnmarkedNodeTemplate.sxpinfo;
-    INIT_REFCNT(s);
-    SET_TYPEOF(s, PROMSXP);
+    s->sxpinfo = fresh_header(PROMSXP, true);
     PRCODE(s) = CHK(expr); INCREMENT_REFCNT(expr);
     PRENV(s) = CHK(rho); INCREMENT_REFCNT(rho);
     PRVALUE0(s) = R_UnboundValue;
-    /* UnmarkedNodeTemplate has already cleared PRSEEN. */
     ATTRIB(s) = R_NilValue;
     return s;
 }
@@ -3482,17 +3460,15 @@ SEXP allocVector3(SEXPTYPE type, R_xlen_t length, R_allocator_t *allocator)
 	    }
 	    VALGRIND_MAKE_MEM_UNDEFINED(STDVEC_DATAPTR(s), actual_size);
 #endif
-	    s->sxpinfo = UnmarkedNodeTemplate.sxpinfo;
+	    s->sxpinfo = fresh_header(type, true);
 	    SETSCALAR(s, 1);
 	    SET_NODE_CLASS(s, node_class);
 	    R_SmallVallocSize += alloc_size;
 	    /* Note that we do not include the header size into VallocSize,
 	       but it is counted into memory usage via R_NodesInUse. */
 	    ATTRIB(s) = R_NilValue;
-	    SET_TYPEOF(s, type);
 	    SET_STDVEC_LENGTH(s, (R_len_t) length); // is 1
 	    SET_STDVEC_TRUELENGTH(s, 0);
-	    INIT_REFCNT(s);
 	    return(s);
 	}
     }
@@ -3635,8 +3611,7 @@ SEXP allocVector3(SEXPTYPE type, R_xlen_t length, R_allocator_t *allocator)
 #if VALGRIND_LEVEL > 1
 	    VALGRIND_MAKE_MEM_UNDEFINED(STDVEC_DATAPTR(s), actual_size);
 #endif
-	    s->sxpinfo = UnmarkedNodeTemplate.sxpinfo;
-	    INIT_REFCNT(s);
+	    s->sxpinfo = fresh_header(type, true);
 	    SET_NODE_CLASS(s, node_class);
 	    R_SmallVallocSize += alloc_size;
 	    SET_STDVEC_LENGTH(s, (R_len_t) length);
@@ -3693,8 +3668,7 @@ SEXP allocVector3(SEXPTYPE type, R_xlen_t length, R_allocator_t *allocator)
 			      _("cannot allocate vector of size %0.f %s"),
 			      dsize, "Kb");
 	    }
-	    s->sxpinfo = UnmarkedNodeTemplate.sxpinfo;
-	    INIT_REFCNT(s);
+	    s->sxpinfo = fresh_header(type, true);
 	    SET_NODE_CLASS(s, node_class);
 	    if (!allocator) R_LargeVallocSize += size;
 	    R_GenHeap[node_class].AllocCount++;
@@ -3702,7 +3676,6 @@ SEXP allocVector3(SEXPTYPE type, R_xlen_t length, R_allocator_t *allocator)
 	    SNAP_NODE(s, R_GenHeap[node_class].New);
 	}
 	ATTRIB(s) = R_NilValue;
-	SET_TYPEOF(s, type);
     }
     else {
 	GC_PROT(s = allocSExpNonCons(type));
@@ -3710,7 +3683,6 @@ SEXP allocVector3(SEXPTYPE type, R_xlen_t length, R_allocator_t *allocator)
     }
     SETALTREP(s, 0);
     SET_STDVEC_TRUELENGTH(s, 0);
-    INIT_REFCNT(s);
 
     /* The following prevents disaster in the case */
     /* that an uninitialised string vector is marked */
