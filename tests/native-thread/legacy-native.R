@@ -10,7 +10,9 @@ call <- function(i) {
     }, local)
     list(result[[1L]], result[[2L]], local)
 }
-expected <- function(i) list(FALSE, rep(i + i, 50L), rep(i, 50L))
+# The default supports DLLs tied to the OS thread on which R loaded
+# them. The callback must still see the worker's calling environment.
+expected <- function(i) list(TRUE, rep(i + i, 50L), rep(i, 50L))
 stopifnot(isTRUE(call(1L)[[1L]]))
 
 for (fn in list(call, compiler::cmpfun(call))) {
@@ -33,6 +35,31 @@ stopifnot(inherits(err, "thread_error"), conditionMessage(err) == "inside callba
           identical(wait(background(tryCatch(test(3L), error = conditionMessage))),
                     "inside callback"),
           identical(wait(background(10L + 1L)), 11L))
+
+# Unwind the native callback on the host, then resume unwinding on its
+# caller's stack. Each cleanup must run exactly once in the right order.
+recover <- function(restart) {
+    e <- new.env()
+    e$log <- character()
+    log <- function(x) e$log <- c(e$log, x)
+    inner <- function() {
+        on.exit(log("inner"))
+        gc()
+        if (restart) invokeRestart("recover", 42L)
+        stop("from R")
+    }
+    outer <- function() {
+        on.exit(log("outer"))
+        native_callback(inner)
+    }
+    result <- tryCatch(withRestarts(outer(), recover = identity),
+                       error = conditionMessage)
+    list(result, e$log)
+}
+for (fn in list(recover, compiler::cmpfun(recover))) {
+    stopifnot(identical(wait(background(fn, FALSE)), list("from R", c("inner", "outer"))),
+              identical(wait(background(fn, TRUE)), list(42L, c("inner", "outer"))))
+}
 
 # An unsupported operation can escape past a promise that was first
 # forced inside a native callback. The session must be able to retry it.

@@ -30,7 +30,7 @@ typedef struct {
     uintptr_t start, cstack, oldlimit;
     Rboolean visible, suspended;
     bool warned_sequence;
-    jmp_buf escape;
+    jmp_buf *escape; /* always on the currently executing C stack */
 } RLiveInterpreter;
 
 attribute_hidden void R_live_fail(const char *, ...) __attribute__((noreturn));

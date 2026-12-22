@@ -13,6 +13,7 @@
 #ifdef HAVE_CONFIG_H
 # include <config.h>
 #endif
+#define R_USE_SIGNALS 1
 #include <Defn.h>
 #include <Internal.h>
 #include <Rthread.h>
@@ -538,8 +539,70 @@ static int defer_wait(RLiveJob *job)
     return defer;
 }
 
+/* An ordinary DLL can depend on the OS thread and stack that initialized
+   it. Lend the calling interpreter to the host for just the operation.
+   The caller and every other worker stay parked. */
+typedef struct RLiveHostCall {
+    SEXP (*invoke)(void *);
+    void *data;
+    RLiveStreams *streams;
+    SEXP value;
+    RCNTXT *target;
+    int mask;
+    bool failed;
+} RLiveHostCall;
+
+/* Stop a nonlocal exit at the C stack boundary. As in R_UnwindProtect,
+   remember the continuation and finish unwinding on the caller's stack.
+   Installing this boundary must not allocate before a foreign call. */
+static void host_boundary(RLiveHostCall *call)
+{
+    RCNTXT boundary;
+    begincontext(&boundary, CTXT_UNWIND, R_NilValue, R_GlobalEnv,
+                 R_BaseEnv, R_NilValue, R_NilValue);
+    if (SETJMP(boundary.cjmpbuf)) {
+        call->target = boundary.jumptarget;
+        call->mask = boundary.jumpmask;
+        call->value = R_ReturnedValue;
+        boundary.jumptarget = NULL;
+    }
+    else call->value = call->invoke(call->data);
+    endcontext(&boundary);
+}
+
+static void serve_host_call(RLiveJob *job)
+{
+    RLiveHostCall *call = job->host_call;
+    RLiveInterpreter *c = job->interpreter;
+    uintptr_t start = c->start, limit = c->cstack, old = c->oldlimit;
+    RLiveStreams *streams = R_live_streams;
+    R_thread_native_scope *parent = R_thread_native_parent;
+    jmp_buf *previous = c->escape, escape;
+
+    c->start = R_CStackStart;
+    c->cstack = R_CStackLimit;
+    c->oldlimit = 0;
+    c->escape = &escape;
+    R_thread_native_parent = NULL;
+    R_live_streams = call->streams;
+    R_live = c;
+    if (setjmp(escape)) call->failed = true;
+    else host_boundary(call);
+    R_live = NULL;
+    R_live_streams = streams;
+    R_thread_native_parent = parent;
+    c->escape = previous;
+    c->start = start;
+    c->cstack = limit;
+    c->oldlimit = old;
+}
+
 static void serve_request(RLiveJob *job)
 {
+    if (job->mode == LIVE_HOST_CALL) {
+        serve_host_call(job);
+        return;
+    }
     /* Namespace initialization can register methods and initialize
        native libraries. Keep these hooks on the host thread. */
     if (job->mode == LIVE_NAMESPACE) R_live_pause(LIVE_PAUSE_NATIVE);
@@ -548,10 +611,9 @@ static void serve_request(RLiveJob *job)
     if (job->mode == LIVE_NAMESPACE) R_live_resume();
 }
 
-/* An ordinary DLL can keep pointers, call back into R and collect at
-   any point. Give its caller the session heap without moving the call
-   to another thread. Other interpreters stay parked through the end of
-   this invocation. A map yields after the current input. */
+/* A DLL can keep pointers, call back into R and collect at any point.
+   Give its caller the session heap and park other interpreters through
+   the end of this invocation. A map yields after the current input. */
 static void grant_exclusive(RLiveJob *job)
 {
     RLiveInterpreter session;
@@ -810,6 +872,24 @@ attribute_hidden void R_live_exclusive(void)
     R_live_heap = NULL;
 }
 
+attribute_hidden SEXP R_live_host_call(SEXP (*invoke)(void *), void *data)
+{
+    if (R_live_on_host()) return invoke(data);
+    R_live_exclusive();
+    RLiveHostCall call = { .invoke = invoke, .data = data,
+                           .streams = R_live_streams };
+    RLiveJob *job = R_live->job;
+    job->mode = LIVE_HOST_CALL;
+    job->host_call = &call;
+    ++job->requests;
+    session_request(job);
+    job->host_call = NULL;
+    if (call.failed) longjmp(*R_live->escape, 1);
+    if (call.target) R_jumpctxt(call.target, call.mask, call.value);
+    checkpoint(job);
+    return call.value;
+}
+
 static void dispatch_request(RLiveJob *job, int read_attempted)
 {
     if (job->exclusive) {
@@ -817,7 +897,8 @@ static void dispatch_request(RLiveJob *job, int read_attempted)
             job->mode != LIVE_STATUS && job->mode != LIVE_RESOLVED)
             R_live_fail("cannot request session work during exclusive execution");
         ++job->requests;
-        session_request(job);
+        if (R_live_on_host()) job->value = R_live_future_value(job);
+        else session_request(job);
         checkpoint(job);
         return;
     }

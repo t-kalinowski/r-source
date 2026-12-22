@@ -890,7 +890,8 @@ static void resolved_native_call(R_RegisteredNativeSymbol *record, RLiveLookup k
         record->symbol.call : record->symbol.external;
     if (call && !permits_call(call, kind))
         R_live_fail("'%s' does not match the registered calling convention", entry);
-    if (!call || !call->thread_modes) R_live_check_native_rng();
+    job->ordinary_native = !call || !call->thread_modes;
+    if (job->ordinary_native) R_live_check_native_rng();
     job->routine = routine;
     job->length = nargs;
 }
@@ -933,6 +934,18 @@ attribute_hidden void R_live_retain_dll(RLiveJob *job, DllInfo *dll)
         libs[job->library_count++] = dll;
     }
 }
+
+typedef struct {
+    DL_FUNC fun;
+    int nargs;
+    SEXP *args, call;
+} HostDotCall;
+
+static SEXP host_dotcall(void *data)
+{
+    HostDotCall *op = data;
+    return R_doDotCall(op->fun, op->nargs, op->args, op->call);
+}
 #endif
 
 attribute_hidden SEXP R_doDotCall(DL_FUNC fun, int nargs, SEXP *cargs,
@@ -941,10 +954,15 @@ attribute_hidden SEXP R_doDotCall(DL_FUNC fun, int nargs, SEXP *cargs,
     R_thread_native_scope thread_scope;
 #ifdef R_LIVE_RUNTIME
     if (R_live) {
-        if (!fun || fun != R_live->job->routine || nargs != R_live->job->length)
+        RLiveJob *job = R_live->job;
+        if (!fun || fun != job->routine || nargs != job->length)
             R_live_fail("unauthorized worker '.Call'");
-        R_live->job->routine = NULL;
-        ++R_live->job->native_calls;
+        if (job->ordinary_native && !job->concurrent_native && !R_live_on_host()) {
+            HostDotCall op = { fun, nargs, cargs, call };
+            return R_live_host_call(host_dotcall, &op);
+        }
+        job->routine = NULL;
+        ++job->native_calls;
     }
     else
 #endif

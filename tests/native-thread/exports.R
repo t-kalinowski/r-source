@@ -13,7 +13,10 @@ stopifnot(identical(wait(first), 42L),
 # first requested by a worker with exclusive access.
 roundtrip <- getDLLRegisteredRoutines("threadpolicy")$.Call$native_roundtrip
 same_thread <- function() .Call(roundtrip, environment(), identity, NULL)[[1L]]
-stopifnot(same_thread(), !wait(background(same_thread())))
+stopifnot(same_thread(), wait(background(same_thread())))
+options(threads.native = "concurrent")
+stopifnot(!wait(background(same_thread())))
+options(threads.native = "auto")
 # Load and resolve on the submitting thread, including a non-exported
 # dependency. The package contains both ordinary R and native routines.
 stopifnot(identical(nativecompat::offset_value(10L), 21L))

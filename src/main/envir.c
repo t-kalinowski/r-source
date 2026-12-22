@@ -5192,7 +5192,7 @@ attribute_hidden SEXP R_getNSValue(SEXP call, SEXP ns, SEXP name, int exported)
 	SEXP pkg = checkNSname(call, ns);
 	ns = R_findVarInFrame(R_NamespaceRegistry, pkg);
 #ifdef R_LIVE_RUNTIME
-        if (R_live && ns == R_UnboundValue) {
+        if (R_live && ns == R_UnboundValue && !R_live_on_host()) {
             ns = PROTECT(R_live_lookup(R_NamespaceRegistry, pkg, LIVE_NAMESPACE));
             if (inherits(ns, "error")) R_signalErrorCondition(ns, call);
             UNPROTECT(1);

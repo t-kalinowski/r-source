@@ -175,7 +175,7 @@ attribute_hidden void R_live_vfail(const char *fmt, va_list ap)
        even a newly forced promise may be visible to the caller. */
     if (job->exclusive) R_unwindPromises(NULL);
     R_live_unwind(NULL);
-    longjmp(R_live->escape, 1);
+    longjmp(*R_live->escape, 1);
 }
 
 attribute_hidden void R_live_fail(const char *fmt, ...)
@@ -472,7 +472,9 @@ static SEXP invoke_call(RLiveJob *job)
 
 static void evaluate_job(RLiveJob *job, RLiveStacks *stacks)
 {
-    if (!setjmp(R_live->escape)) run_call(job, stacks);
+    jmp_buf escape;
+    R_live->escape = &escape;
+    if (!setjmp(escape)) run_call(job, stacks);
 }
 
 attribute_hidden int R_live_execute(RLiveJob *job, RLiveStacks *stacks)
