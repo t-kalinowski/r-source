@@ -59,6 +59,36 @@ counts just the operations sent to the session. On first use, loading a
 function from a package database or installing a new symbol can require
 the session even if all the user's code does is read.
 
+## Which collections pause other interpreters?
+
+If a worker runs out of space, it traces its own stacks and private
+objects. It stops at pointers into the session heap. It can reuse the
+space left by temporary lists while other workers keep computing.
+Returning a result or assigning it to a shared binding transfers the
+surviving private objects to the session before another interpreter can
+use them. A local collection depends on this rule. Another interpreter
+must never have an untracked pointer into the pages being reclaimed.
+
+Suppose a worker reads `x`, then the caller removes `x` while the worker
+is still using the value. The reference count tells R to copy before
+modifying the value. It cannot tell the collector when the last reader
+is done. The session records the handoff separately.
+
+- A **young collection** can use these records to keep the values alive
+  and promote them. It closes shared tables to readers while it runs.
+  Workers doing local computation can continue.
+- A **joint collection** pauses workers and traces their live stacks.
+  This lets the session reclaim older objects that workers no longer
+  hold. A full `gc()` takes this path when jobs are active. So can
+  the next young collection after native code has had exclusive access.
+  A native write could have removed the only recorded path to a value
+  a worker still holds.
+
+Compare `thread_info()` before and after the work. The changes in
+`young_collections` and `joint_collections` count session passes with
+jobs outstanding. After `wait(job)`, `thread_info(job)[["collections"]]`
+counts that job's private collections, excluding its final result scan.
+
 ## Writing a shared binding
 
 A worker can assign to a binding in an ordinary environment,
