@@ -1,5 +1,27 @@
 # Native threads follow-up
 
+## Unified interpreter and existing package binaries
+
+- [x] Compile the evaluator and public C API once. Select the calling
+  interpreter's protection stack, allocator, handlers and execution state
+  inside libR. Preserve the stock exported symbols.
+- [x] Give each map position and future its own random stream. Exercise
+  draws made in R, in a stock-built DLL and across callbacks.
+- [x] Support ordinary registered calls, named routines, .C, .Fortran
+  and cold namespace loads without replaying an expression.
+- [ ] Exercise simultaneous calls through the public C API in unmodified
+  DLLs. Track which probes need exclusive access separately from matches.
+- [ ] Check thread-affine libraries, process state and nonlocal exits from
+  nested native callbacks.
+- [ ] Repeat the 200-package comparison using the installer and the same
+  stock-built binaries, both in the session and inside background().
+- [ ] Check clean builds with and without threads, the ABI, GC stress,
+  sanitizers, the R suite and scaling from one to five workers.
+- [ ] Refresh the guide, website, draft email and validation evidence
+  using the measurements from this build.
+
+## Previous preview
+
 The Ubuntu x86-64 preview at `e94a278795` includes the runtime changes
 through `3a21228d94`. After warmup the 12-draw bootstrap with four
 workers needs 24 session requests, one for each shared cache write
