@@ -51,7 +51,7 @@ for test in live-lookup live-ownership live-boundaries live-conditions live-conc
             text characters matrices lapack reductions radix grouping tables random \
             random-overflow distributions regression models glm optimization local-scope \
             lookups dots environment-attributes gc-torture nativecompat native-workers legacy-native \
-            concurrent-native legacy-runtime exports threadpolicy policy queued events event-sets event-load scalar-lists \
+            concurrent-native native-dots legacy-runtime exports threadpolicy policy queued events event-sets event-load scalar-lists \
             times custom-resource-gates; do
   timeout 90 "$thread_rscript" --vanilla "$thread_tests/$test.R" \
     > "$thread_results/$test.log" 2>&1

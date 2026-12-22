@@ -882,18 +882,14 @@ static R_INLINE SEXP findGlobalVarLoc(SEXP symbol, bool shared)
 */
 
 /* Unwrap nested promises to the innermost one.
-   Sets `*forced` to TRUE if the innermost promise has been evaluated.
    Uses Floyd's cycle detection to guard against promise loops. */
-static SEXP promiseUnwrap(SEXP x, Rboolean *forced)
+static SEXP promiseUnwrap(SEXP x)
 {
     SEXP slow = x;
     Rboolean advance_slow = FALSE;
     while (TRUE) {
 	SEXP code = PRCODE(x);
-	if (TYPEOF(code) != PROMSXP) {
-	    if (forced) *forced = PROMISE_IS_EVALUATED(x);
-	    return x;
-	}
+	if (TYPEOF(code) != PROMSXP) return x;
 
 	x = code;
 	if (x == slow)
@@ -924,7 +920,7 @@ static R_BindingType_t binding_type(SEXP cell, SEXP *promise)
         return R_BindingTypeMissing;
     if (TYPEOF(value) != PROMSXP)
         return R_BindingTypeValue;
-    *promise = promiseUnwrap(value, NULL);
+    *promise = promiseUnwrap(value);
     return R_BindingTypeDelayed;
 }
 
@@ -940,9 +936,38 @@ static SEXP lookup_frame_location(SEXP, SEXP, Rboolean *);
 
 typedef enum { BIND_TYPE, BIND_EXPR, BIND_ENV, BIND_FUN } BindingField;
 
+/* Forcing clears the promise's environment. Inspect both fields inside
+   the same read, whether the promise came from a named binding or dots. */
+static SEXP promise_field(SEXP p, BindingField field,
+                          R_BindingType_t *type)
+{
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(p) && !R_live_watch_promise(R_live->job, p)) return NULL;
+#endif
+    *type = PROMISE_IS_EVALUATED(p) ? R_BindingTypeForced : R_BindingTypeDelayed;
+    SEXP value = field == BIND_ENV ? PRENV(p) :
+        field == BIND_EXPR ? R_PromiseExpr(p) : R_NilValue;
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(p)) R_live_leave_promise(R_live->job);
+#endif
+    return value;
+}
+
+static SEXP promise_info(SEXP p, BindingField field, R_BindingType_t *type)
+{
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(p)) {
+        R_live->job->length = field;
+        SEXP value = R_live_lookup(p, R_NilValue, LIVE_PROMISE_INFO);
+        *type = R_live->job->binding_type;
+        return value;
+    }
+#endif
+    return promise_field(p, field, type);
+}
+
 /* Keep the location inside the read. Return only the requested object,
-   never a mutable cell. Inspect the promise's state and environment in
-   the same read, as forcing it clears the environment. */
+   never a mutable cell. */
 static SEXP binding_field(SEXP env, SEXP sym, BindingField field,
                           R_BindingType_t *type)
 {
@@ -952,15 +977,10 @@ static SEXP binding_field(SEXP env, SEXP sym, BindingField field,
         return TYPEOF(cell) == SYMSXP ? SYMVALUE(cell) : CAR(cell);
     if (!p) return R_NilValue;
 #ifdef R_LIVE_RUNTIME
-    if (R_borrowed(p) && !R_live_watch_promise(R_live->job, p)) return NULL;
+    /* A private frame can forward a promise from a shared frame. */
+    if (!R_borrowed(env)) return promise_info(p, field, type);
 #endif
-    if (PROMISE_IS_EVALUATED(p)) *type = R_BindingTypeForced;
-    SEXP value = field == BIND_ENV ? PRENV(p) :
-        field == BIND_EXPR ? R_PromiseExpr(p) : R_NilValue;
-#ifdef R_LIVE_RUNTIME
-    if (R_borrowed(p)) R_live_leave_promise(R_live->job);
-#endif
-    return value;
+    return promise_field(p, field, type);
 }
 
 static SEXP binding_info(SEXP sym, SEXP env, BindingField field,
@@ -1352,6 +1372,10 @@ attribute_hidden int R_live_try_read(RLiveJob *job, RLiveJob **unmarked)
         value = live_binding_info(job);
         if (!value) return 0;
         break;
+    case LIVE_PROMISE_INFO:
+        value = promise_field(env, job->length, &job->binding_type);
+        if (!value) return 0;
+        break;
     case LIVE_BINDING_ACTIVE: case LIVE_BINDING_LOCKED: case LIVE_EXISTS:
         if (database_frame(env)) return 0;
         value = binding_flag(env, job->symbol, job->mode);
@@ -1590,6 +1614,8 @@ attribute_hidden void R_live_resolve(void *data)
     }
     else if (job->mode == LIVE_ENV_LOCKED)
         value = R_EnvironmentIsLocked(job->env) ? R_TrueValue : R_FalseValue;
+    else if (job->mode == LIVE_PROMISE_INFO)
+        value = promise_field(job->env, job->length, &job->binding_type);
     else if (job->mode == LIVE_BINDING_INFO) {
         if (IS_USER_DATABASE(job->env)) {
             job->failure = "cannot access user database binding";
@@ -2441,62 +2467,39 @@ attribute_hidden SEXP do_dotsNames(SEXP call, SEXP op, SEXP args, SEXP env)
 R_DotType_t R_GetDotType(int i, SEXP env)
 {
     SEXP value = ddfindInFrame(i, env);
+    if (value == R_MissingArg) return R_DotTypeMissing;
+    if (TYPEOF(value) != PROMSXP) return R_DotTypeValue;
 
-    if (value == R_MissingArg)
-	return R_DotTypeMissing;
+    R_BindingType_t type;
+    promise_info(promiseUnwrap(value), BIND_TYPE, &type);
+    return type == R_BindingTypeForced ? R_DotTypeForced : R_DotTypeDelayed;
+}
 
+static SEXP dot_field(int i, SEXP env, BindingField field, R_BindingType_t expected)
+{
+    SEXP value = ddfindInFrame(i, env);
     if (TYPEOF(value) == PROMSXP) {
-	Rboolean forced;
-	promiseUnwrap(value, &forced);
-	if (forced)
-	    return R_DotTypeForced;
-	else
-	    return R_DotTypeDelayed;
+        R_BindingType_t type;
+        SEXP result = promise_info(promiseUnwrap(value), field, &type);
+        if (type == expected) return result;
     }
-
-    return R_DotTypeValue;
+    if (expected == R_BindingTypeForced) error(_("not a forced ... element"));
+    error(_("not a delayed ... element"));
 }
 
 SEXP R_DotDelayedExpression(int i, SEXP env)
 {
-    SEXP value = ddfindInFrame(i, env);
-    if (TYPEOF(value) != PROMSXP)
-	error(_("not a delayed ... element"));
-
-    Rboolean forced;
-    SEXP inner = promiseUnwrap(value, &forced);
-    if (forced)
-	error(_("not a delayed ... element"));
-
-    return R_PromiseExpr(inner);
+    return dot_field(i, env, BIND_EXPR, R_BindingTypeDelayed);
 }
 
 SEXP R_DotDelayedEnvironment(int i, SEXP env)
 {
-    SEXP value = ddfindInFrame(i, env);
-    if (TYPEOF(value) != PROMSXP)
-	error(_("not a delayed ... element"));
-
-    Rboolean forced;
-    SEXP inner = promiseUnwrap(value, &forced);
-    if (forced)
-	error(_("not a delayed ... element"));
-
-    return PRENV(inner);
+    return dot_field(i, env, BIND_ENV, R_BindingTypeDelayed);
 }
 
 SEXP R_DotForcedExpression(int i, SEXP env)
 {
-    SEXP value = ddfindInFrame(i, env);
-    if (TYPEOF(value) != PROMSXP)
-	error(_("not a forced ... element"));
-
-    Rboolean forced;
-    SEXP inner = promiseUnwrap(value, &forced);
-    if (!forced)
-	error(_("not a forced ... element"));
-
-    return R_PromiseExpr(inner);
+    return dot_field(i, env, BIND_EXPR, R_BindingTypeForced);
 }
 
 attribute_hidden SEXP do_dotType(SEXP call, SEXP op, SEXP args, SEXP rho)
