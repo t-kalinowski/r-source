@@ -115,6 +115,28 @@ bool Rf_asBool2(SEXP x,SEXP call);
    code should be re-installed when this changes */
 #define R_INTERNALS_UUID "2fdf6c18-697a-4ba7-b8ef-11c0d92f1327"
 
+#if defined(R_CORE_EXECUTION) && !defined(__MAIN__) && defined(R_NATIVE_THREADS)
+# define R_LIVE_RUNTIME 1
+# include <Rlive.h>
+# define R_running_worker() (R_live != NULL)
+# define R_private_heap() (R_live_heap != NULL)
+#else
+# define R_running_worker() false
+# define R_private_heap() false
+#endif
+
+/* Object flags used by the interpreter and the checked accessors. */
+#define S4_OBJECT_MASK ((unsigned short)(1<<4))
+#define GROWABLE_MASK ((unsigned short)(1<<5))
+/* The session distinguishes a lazy database fetch from an S3
+   forwarding promise. Forcing consumes the mark. Neither mark can
+   be restored from an RDS file or a saved workspace. */
+#define PROMISE_LOADER_MASK (1 << 5)
+#define PROMISE_METHOD_MASK (1 << 6)
+#define PROMISE_LOCAL_MASK (PROMISE_LOADER_MASK | PROMISE_METHOD_MASK)
+#define SAVED_LEVELS(type, levels) \
+    ((levels) & ((type) == PROMSXP ? ~PROMISE_LOCAL_MASK : -1))
+
 // ======================= USE_RINTERNALS section
 #ifdef USE_RINTERNALS
 /* This is intended for use only within R itself.
@@ -261,16 +283,6 @@ typedef union { VECTOR_SEXPREC s; double align; } SEXPREC_ALIGN;
 #define SETSCALAR(x, v) (((x)->sxpinfo.scalar) = (v))
 #define ANY_ATTRIB(x) (ATTRIB(x) != R_NilValue)
 
-#if defined(R_CORE_EXECUTION) && !defined(__MAIN__) && defined(R_NATIVE_THREADS)
-# define R_LIVE_RUNTIME 1
-# include <Rlive.h>
-# define R_running_worker() (R_live != NULL)
-# define R_private_heap() (R_live_heap != NULL)
-#else
-# define R_running_worker() false
-# define R_private_heap() false
-#endif
-
 #if defined(COMPUTE_REFCNT_VALUES)
 # ifdef R_LIVE_RUNTIME
 #  define REFCNT(x) (R_borrowed(x) ? REFCNTMAX : (x)->sxpinfo.named)
@@ -405,7 +417,6 @@ typedef union { VECTOR_SEXPREC s; double align; } SEXPREC_ALIGN;
 #endif
 
 /* S4 object bit, set by R_do_new_object for all new() calls */
-#define S4_OBJECT_MASK ((unsigned short)(1<<4))
 #define IS_S4_OBJECT(x) ((x)->sxpinfo.gp & S4_OBJECT_MASK)
 #define SET_S4_OBJECT(x) (((x)->sxpinfo.gp) |= S4_OBJECT_MASK)
 #define UNSET_S4_OBJECT(x) (((x)->sxpinfo.gp) &= ~S4_OBJECT_MASK)
@@ -420,7 +431,6 @@ typedef union { VECTOR_SEXPREC s; double align; } SEXPREC_ALIGN;
 #define UNSET_MAYBEJIT(x) (((x)->sxpinfo.gp) &= ~MAYBEJIT_MASK)
 
 /* Growable vector support */
-#define GROWABLE_MASK ((unsigned short)(1<<5))
 #define GROWABLE_BIT_SET(x) ((x)->sxpinfo.gp & GROWABLE_MASK)
 #define SET_GROWABLE_BIT(x) (((x)->sxpinfo.gp) |= GROWABLE_MASK)
 #define IS_GROWABLE(x) (GROWABLE_BIT_SET(x) && XLENGTH(x) < XTRUELENGTH(x))
@@ -727,6 +737,9 @@ int LOGICAL_IS_SORTED(SEXP x);
 /* List Access Functions */
 SEXP (CAR0)(SEXP e);
 void (SET_MISSING)(SEXP x, int v);
+#ifndef USE_RINTERNALS
+void (INIT_MISSING)(SEXP x, int v);
+#endif
 SEXP CONS_NR(SEXP a, SEXP b);
 int  (MISSING)(SEXP x);
 
@@ -1333,16 +1346,8 @@ typedef struct {
 /* Promise Access Macros */
 #define PRCODE(x)	((x)->u.promsxp.expr)
 #define PRENV(x)	((x)->u.promsxp.env)
-/* The session distinguishes a lazy database fetch from an S3
-   forwarding promise. Forcing consumes the mark. Neither mark can
-   be restored from an RDS file or a saved workspace. */
-#define PROMISE_LOADER_MASK (1 << 5)
-#define PROMISE_METHOD_MASK (1 << 6)
-#define PROMISE_LOCAL_MASK (PROMISE_LOADER_MASK | PROMISE_METHOD_MASK)
 #define PRSEEN(x)	((x)->sxpinfo.gp & ~PROMISE_LOCAL_MASK)
 #define SET_PRSEEN(x,v) R_PROMISE_UPDATE(x, (x)->sxpinfo.gp = (v))
-#define SAVED_LEVELS(type, levels) \
-    ((levels) & ((type) == PROMSXP ? ~PROMISE_LOCAL_MASK : -1))
 #ifdef IMMEDIATE_PROMISE_VALUES
 # define PRVALUE0(x) ((x)->u.promsxp.value)
 # define PRVALUE(x) \
@@ -2474,7 +2479,6 @@ int R_nchar(SEXP string, nchar_type type_,
 	    Rboolean allowNA, Rboolean keepNA, const char* msg_name);
 SEXP R_NewHashedEnv(SEXP, int);
 extern int R_Newhashpjw(const char *);
-#ifdef USE_RINTERNALS
 /* A newly installed symbol can use a CHARSXP already being compared
    by a worker. HASHASH and the encoding flags share the gp field. */
 static R_INLINE void R_cacheSymbolHash(SEXP s, int hash)
@@ -2493,7 +2497,6 @@ static R_INLINE int R_symbolHash(SEXP s)
     R_cacheSymbolHash(s, hash);
     return hash;
 }
-#endif
 FILE* R_OpenLibraryFile(const char *);
 SEXP R_Primitive(const char *);
 void R_RestoreGlobalEnv(void);
@@ -2691,6 +2694,7 @@ int Rasprintf_malloc(char **str, const char *fmt, ...)
 
 SEXP fixup_NaRm(SEXP args); /* summary.c */
 void invalidate_cached_recodings(void);  /* from sysutils.c */
+void R_init_collation(void);
 void resetICUcollator(bool disable); /* from util.c */
 void dt_invalidate_locale(void); /* from Rstrptime.h */
 extern int R_OutputCon; /* from connections.c */

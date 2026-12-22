@@ -103,12 +103,22 @@ attribute_hidden int R_live_dll_busy(DllInfo *);
 attribute_hidden SEXP R_live_native_policy(void);
 attribute_hidden void R_live_retain_dll(RLiveJob *, DllInfo *);
 attribute_hidden void R_live_lapack(RLiveJob *);
-attribute_hidden void R_init_collation(void);
 attribute_hidden bool R_live_permanent_primitive(SEXP);
 attribute_hidden SEXP R_live_search_binding(RLiveJob *, SEXP, SEXP, RLiveLookup, RLiveJob **);
 attribute_hidden int R_live_try_read(RLiveJob *, RLiveJob **);
 attribute_hidden SEXP R_live_find_symbol(const char *);
 attribute_hidden SEXP R_live_new_string(R_len_t);
+attribute_hidden SEXP R_live_immediate(SEXP);
+#ifdef USE_RINTERNALS
+# define R_live_hash_count() (&STDVEC_TRUELENGTH(R_StringHash))
+/* Initialization before publication need not exclude existing readers. */
+# define R_live_init_object(x) ((x)->sxpinfo.obj = 1)
+# define R_live_init_symbol(x, v) do { SYMVALUE(x) = (v); INCREMENT_REFCNT(v); } while (0)
+#else
+attribute_hidden R_xlen_t *R_live_hash_count(void);
+attribute_hidden void R_live_init_object(SEXP);
+attribute_hidden void R_live_init_symbol(SEXP, SEXP);
+#endif
 attribute_hidden void R_live_stage_group(RLiveJob *, SEXP);
 attribute_hidden void R_live_adopt_pending(RLiveJob *);
 attribute_hidden SEXP R_live_find_tr_symbol(SEXP);
@@ -251,6 +261,8 @@ attribute_hidden void R_live_free(void *);
 #define OutDec R_EXEC_STATE(OutDec, decimal)
 #define R_BrowseLines R_EXEC_STATE(R_BrowseLines, browse)
 
+attribute_hidden int R_live_ddval(SEXP);
+#ifdef USE_RINTERNALS
 /* The debugger belongs to the session. In particular, the session writes
    the debug flag on its calling frame at the end of every loop. */
 #undef RDEBUG
@@ -271,9 +283,9 @@ attribute_hidden void R_live_free(void *);
 #undef IS_SPECIAL_SYMBOL
 #undef DDVAL
 #define IS_SPECIAL_SYMBOL(x) (!R_live && ((x)->sxpinfo.gp & SPECIAL_SYMBOL_MASK))
-attribute_hidden int R_live_ddval(SEXP);
 #define DDVAL(x) (R_live ? (CHAR(PRINTNAME(x))[0] == '.' && R_live_ddval(PRINTNAME(x))) \
                        : ((x)->sxpinfo.gp & DDVAL_MASK))
+#endif
 
 #undef PRIMFUN
 extern attribute_hidden CCODE R_live_dispatch[];
@@ -383,8 +395,10 @@ static R_INLINE SEXP live_attrib(SEXP x)
 
 /* Only ordinary vectors carry the scalar bit. After IS_SCALAR there
    cannot be a reference object's mutable attribute list to inspect. */
+#ifdef USE_RINTERNALS
 #undef IS_SIMPLE_SCALAR
 #define IS_SIMPLE_SCALAR(x, type) (IS_SCALAR(x, type) && (x)->attrib == R_NilValue)
+#endif
 #endif
 
 #endif

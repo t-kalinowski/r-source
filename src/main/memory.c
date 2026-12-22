@@ -3918,6 +3918,9 @@ static void gc_end_timing(void)
 #   include <pthread.h>
 attribute_hidden void R_check_thread(const char *s)
 {
+#ifdef R_LIVE_RUNTIME
+    if (R_live) return;  /* an interpreter created by R's scheduler */
+#endif
     static Rboolean main_thread_inited = FALSE;
     static pthread_t main_thread;
     if (! main_thread_inited) {
@@ -5297,6 +5300,42 @@ void SET_BNDCELL(SEXP cell, SEXP val)
     R_end_table_update(outer);
 }
 
+#ifdef R_LIVE_RUNTIME
+/* Bytecode stores numbers and logicals inline. Box a copy in the
+   reading interpreter without changing the session's binding. */
+attribute_hidden SEXP R_live_immediate(SEXP cell)
+{
+#if !BOXED_BINDING_CELLS
+    double d;
+    switch (BNDCELL_TAG(cell)) {
+    case REALSXP:
+        __atomic_load(&BNDCELL_DVAL(cell), &d, __ATOMIC_RELAXED);
+        return ScalarReal(d);
+    case INTSXP:
+        return ScalarInteger(__atomic_load_n(&BNDCELL_IVAL(cell), __ATOMIC_RELAXED));
+    case LGLSXP:
+        return ScalarLogical(__atomic_load_n(&BNDCELL_LVAL(cell), __ATOMIC_RELAXED));
+    }
+#endif
+    return NULL;
+}
+
+#ifdef TESTING_WRITE_BARRIER
+attribute_hidden bool R_LIVE_PRIVATE(SEXP x)
+{
+    if (!x) error("invalid object in ownership check");
+    return __atomic_load_n(&x->sxpinfo.worker, __ATOMIC_RELAXED);
+}
+
+attribute_hidden R_xlen_t *(R_live_hash_count)(void) { return R_live_hash_count(); }
+attribute_hidden void (R_live_init_object)(SEXP x) { R_live_init_object(CHK(x)); }
+attribute_hidden void (R_live_init_symbol)(SEXP x, SEXP v)
+{
+    R_live_init_symbol(CHK(x), CHK(v));
+}
+#endif
+#endif
+
 attribute_hidden void R_expand_binding_value(SEXP b)
 {
 #if BOXED_BINDING_CELLS
@@ -5501,6 +5540,10 @@ SEXP (EXTPTR_TAG)(SEXP x) { CHKEXTPTRSXP(x); return EXTPTR_TAG(CHK(x)); }
 attribute_hidden
 void *(EXTPTR_PTR)(SEXP x) { CHKEXTPTRSXP(x); return EXTPTR_PTR(CHK(x)); }
 
+#ifdef TESTING_WRITE_BARRIER
+attribute_hidden
+void (INIT_MISSING)(SEXP x, int v) { INIT_MISSING(CHKCONS(x), v); }
+#endif
 attribute_hidden
 void (SET_MISSING)(SEXP x, int v) { SET_MISSING(CHKCONS(x), v); }
 

@@ -1296,9 +1296,7 @@ static SEXP new_future(void)
 {
     SEXP klass = PROTECT(mkString("thread_future"));
     SEXP future = PROTECT(R_MakeExternalPtr(NULL, future_tag, R_NilValue));
-    /* This pointer has never escaped. Initialize the class bit before
-       classgets so creating a handle need not park existing readers. */
-    future->sxpinfo.obj = 1;
+    R_live_init_object(future);
     classgets(future, klass);
     R_RegisterCFinalizerEx(future, future_finalizer, TRUE);
     UNPROTECT(2);

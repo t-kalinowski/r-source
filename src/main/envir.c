@@ -988,25 +988,6 @@ static SEXP live_binding(RLiveJob *job, SEXP env, SEXP symbol)
     return R_UnboundValue;
 }
 
-/* Bytecode stores numbers and logicals inline. Box a copy in the
-   reading interpreter without changing the session's binding. */
-static SEXP read_immediate(SEXP cell)
-{
-#if !BOXED_BINDING_CELLS
-    double d;
-    switch (BNDCELL_TAG(cell)) {
-    case REALSXP:
-        __atomic_load(&BNDCELL_DVAL(cell), &d, __ATOMIC_RELAXED);
-        return ScalarReal(d);
-    case INTSXP:
-        return ScalarInteger(__atomic_load_n(&BNDCELL_IVAL(cell), __ATOMIC_RELAXED));
-    case LGLSXP:
-        return ScalarLogical(__atomic_load_n(&BNDCELL_LVAL(cell), __ATOMIC_RELAXED));
-    }
-#endif
-    return NULL;
-}
-
 /* A package managing the actual seed binding also expects RNG calls to
    use it. No lookup is redirected, and a lexical shadow is unrelated. */
 static R_INLINE void note_seed(SEXP env, SEXP symbol)
@@ -1043,7 +1024,7 @@ static R_INLINE SEXP read_binding(SEXP env, SEXP symbol, bool inherit)
         return IS_ACTIVE_BINDING(symbol) ? NULL : SYMVALUE(symbol);
     if (cell == R_NilValue) return R_UnboundValue;
     if (IS_ACTIVE_BINDING(cell)) return NULL;
-    if (BNDCELL_TAG(cell)) return R_live ? read_immediate(cell) : NULL;
+    if (BNDCELL_TAG(cell)) return R_live ? R_live_immediate(cell) : NULL;
     return CAR0(cell);
 }
 
@@ -1221,8 +1202,8 @@ static SEXP read_promise(RLiveJob *job, SEXP p, bool method)
         if (!value || TYPEOF(value) != PROMSXP) return value;
         return read_promise(job, value, false);
     }
-    SEXP value = PROMISE_TAG(p) ? read_immediate(p) :
-        PROMISE_IS_EVALUATED(p) ? PRVALUE0(p) : NULL;
+    SEXP value = PROMISE_TAG(p) ? R_live_immediate(p) :
+        PROMISE_IS_EVALUATED(p) ? PRVALUE(p) : NULL;
     R_live_leave_promise(job);
     return value;
 }
@@ -1334,7 +1315,7 @@ attribute_hidden int R_live_try_read(RLiveJob *job, RLiveJob **unmarked)
         break;
     case LIVE_S4:
         if (TYPEOF(env) == PROMSXP && !R_live_watch_promise(job, env)) return 0;
-        value = (env->sxpinfo.gp & S4_OBJECT_MASK) ? R_TrueValue : R_FalseValue;
+        value = (LEVELS(env) & S4_OBJECT_MASK) ? R_TrueValue : R_FalseValue;
         if (TYPEOF(env) == PROMSXP) R_live_leave_promise(job);
         break;
     case LIVE_ENV_LOCKED:
@@ -1376,7 +1357,7 @@ attribute_hidden int R_live_try_read(RLiveJob *job, RLiveJob **unmarked)
     case LIVE_ATTRIBUTE_CELLS: {
         /* Keep a stable list for raw traversals, lending the values
            individually so a later replacement can drop the old cells. */
-        SEXP a = env->attrib;
+        SEXP a = (ATTRIB)(env);
         job->value = allocVector(LISTSXP, length(a));
         for (SEXP dst = job->value; a != R_NilValue; a = CDR(a), dst = CDR(dst)) {
             if (!record_root(job, CAR0(a), unmarked)) {
@@ -1391,7 +1372,7 @@ attribute_hidden int R_live_try_read(RLiveJob *job, RLiveJob **unmarked)
     }
     case LIVE_ATTRIBUTE:
         value = R_NilValue;
-        for (SEXP a = env->attrib; a != R_NilValue; a = CDR(a))
+        for (SEXP a = (ATTRIB)(env); a != R_NilValue; a = CDR(a))
             if (TAG(a) == job->symbol) {
                 /* getAttrib may expand compact row names or signal an
                    error for obsolete dimnames. Keep those on the session. */
@@ -5612,7 +5593,7 @@ static R_INLINE SEXP *string_bucket(unsigned int i)
 
 static bool string_hash_full(void)
 {
-    R_xlen_t used = __atomic_load_n(&STDVEC_TRUELENGTH(R_StringHash), __ATOMIC_RELAXED);
+    R_xlen_t used = __atomic_load_n(R_live_hash_count(), __ATOMIC_RELAXED);
     return char_hash_size < 1073741824 && used > 0.85 * char_hash_size;
 }
 
@@ -5629,7 +5610,7 @@ static SEXP publish_string(SEXP value, SEXP *bucket, SEXP head,
         if (__atomic_compare_exchange_n(bucket, &head, value, false,
                                        __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
             if (head == R_NilValue)
-                __atomic_fetch_add(&STDVEC_TRUELENGTH(R_StringHash), 1, __ATOMIC_RELAXED);
+                __atomic_fetch_add(R_live_hash_count(), 1, __ATOMIC_RELAXED);
             return value;
         }
         SEXP other = find_string(head, name, len, encoding);

@@ -51,7 +51,11 @@ extern attribute_hidden _Thread_local RLiveHeap *R_live_heap
    Publication clears this byte before any other worker can see the value.
    Load just this byte. Otherwise GCC can combine a test of TYPEOF and
    ownership into a single word load spanning the session's refcount. */
-#define R_LIVE_PRIVATE(x) __atomic_load_n(&(x)->sxpinfo.worker, __ATOMIC_RELAXED)
+#ifndef TESTING_WRITE_BARRIER
+# define R_LIVE_PRIVATE(x) __atomic_load_n(&(x)->sxpinfo.worker, __ATOMIC_RELAXED)
+#else
+attribute_hidden bool R_LIVE_PRIVATE(SEXP);
+#endif
 #define R_LIVE_FOREIGN(x) (!R_LIVE_PRIVATE(x))
 
 #define R_borrowed(x) (R_live_heap && R_LIVE_FOREIGN(x))

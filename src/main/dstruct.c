@@ -172,9 +172,7 @@ attribute_hidden SEXP mkSYMSXP(SEXP name, SEXP value)
     c = allocSExp(SYMSXP);
     SET_PRINTNAME(c, name);
 #ifdef R_LIVE_RUNTIME
-    /* This symbol is new and not yet in its bucket. */
-    SYMVALUE(c) = value;
-    INCREMENT_REFCNT(value);
+    R_live_init_symbol(c, value);
 #else
     SET_SYMVALUE(c, value);
 #endif
