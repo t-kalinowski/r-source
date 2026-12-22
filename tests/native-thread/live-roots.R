@@ -1,6 +1,25 @@
 library(threadpolicy)
 options(threads = 1L, warn = 2)
 
+# Reading a child in another interpreter makes it shared in both. A
+# sibling that nobody read should still be eligible for in-place updates.
+box <- list(rep(7, 32L), raw(32L), list(42L), rep("abc", 32L))
+stopifnot(!any(native_shared_elements(box)))
+read_one <- function(x) {
+    held <- x[[1L]]
+    length(held)
+}
+stopifnot(wait(background(read_one, box)) == 32L,
+          identical(native_shared_elements(box), c(TRUE, FALSE, FALSE, FALSE)))
+
+# A stock-built extension can encounter the other children directly.
+options(threads = 3L, threads.native = "concurrent")
+probe <- function(i, x) native_shared_elements(x)
+stopifnot(identical(mtlapply(1:12, probe, box), rep(list(rep(TRUE, 4L)), 12L)))
+invisible(gc())
+stopifnot(all(native_shared_elements(box)))
+options(threads = 1L, threads.native = "auto")
+
 # The registry holds only weak references to these environments.
 finalized <- character()
 record <- function(x) finalized <<- c(finalized, x$id)

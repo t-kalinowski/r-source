@@ -1,6 +1,7 @@
 native_mutate <- function(x, value) .Call(C_native_mutate, x, as.double(value))
 native_replace_strings <- function(x) .Call(C_native_replace_strings, x)
 native_clear_first <- function(x) invisible(.Call(C_native_clear_first, x))
+native_shared_elements <- function(x) .Call(C_native_shared_elements, x)
 native_materialized <- function(x) .Call(C_native_materialized, x)
 native_callback <- function(f) .Call(C_native_callback, f)
 native_readable <- function(fd) .Call(C_native_readable, fd)

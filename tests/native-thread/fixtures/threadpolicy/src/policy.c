@@ -145,6 +145,16 @@ static SEXP native_clear_first(SEXP x) {
     return R_NilValue;
 }
 
+/* Inspect children without creating another reference to each in R. */
+static SEXP native_shared_elements(SEXP x) {
+    R_xlen_t n = XLENGTH(x);
+    SEXP flags = PROTECT(Rf_allocVector(LGLSXP, n));
+    for (R_xlen_t i = 0; i < n; i++)
+        LOGICAL(flags)[i] = MAYBE_SHARED(VECTOR_ELT(x, i));
+    UNPROTECT(1);
+    return flags;
+}
+
 static SEXP native_materialized(SEXP x) {
     return Rf_ScalarLogical(DATAPTR_OR_NULL(x) != NULL);
 }
@@ -465,6 +475,7 @@ static const R_CallMethodDef methods[] = {
     {"native_mutate", (DL_FUNC) &native_mutate, 2},
     {"native_replace_strings", (DL_FUNC) &native_replace_strings, 1},
     {"native_clear_first", (DL_FUNC) &native_clear_first, 1},
+    {"native_shared_elements", (DL_FUNC) &native_shared_elements, 1},
     {"native_materialized", (DL_FUNC) &native_materialized, 1},
     {"native_callback", (DL_FUNC) &native_callback, 1},
     {"native_compute", (DL_FUNC) &native_compute, 3},
