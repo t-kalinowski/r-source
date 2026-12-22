@@ -36,7 +36,9 @@ The session closes reads before it changes a shared binding or relinks
 a hash table. It waits for readers to finish and marks borrowed objects
 as shared. The same coordination protects collection. Workers can
 intern strings in the shared table. A new symbol or lazy package load
-can still require the session. Shared active bindings are unsupported.
+can still require the session. Looking up an active
+binding's function is a metadata read. Invoking the getter implicitly
+during a concurrent lookup remains unsupported.
 
 To tell the two kinds of work apart, compare `thread_info()` before and
 after a map. The increase in `requests` counts operations involving
@@ -71,9 +73,10 @@ vector that `x` referred to when the list was made.
 
 Use `assign()` or `[[<-` for a computed name. A superassignment (`<<-`)
 searches enclosing frames as usual. A later `rm()` removes the binding.
-Ordinary frame and binding locks still apply. A worker cannot run shared
-active bindings, change the session's `.Random.seed`, or write through a
-user database.
+Ordinary frame and binding locks still apply. Concurrent writes
+through an active binding or a user database are unsupported. Direct
+access to the session's `.Random.seed` selects the session generator for
+subsequent draws in that invocation. See [random streams](native-thread-rng.md).
 
 Each lookup resolves the name again. A reader racing an assignment can
 see either value. Two workers doing `out$n <- out$n + 1L` can both read
@@ -107,6 +110,28 @@ affect every worker and the session.
 
 ## Calling native code
 
+### Default execution
+
+The main interpreter and workers use one copy of the evaluator and
+public C functions in `libR`. The calling thread selects the active
+protection stack, allocation pages, handlers, random generator and
+interpreter state. Reading an exported data symbol directly can still
+reach session storage.
+
+An unreviewed routine may retain pointers, mutate state in another
+library or depend on the thread that initialized it. With the default
+policy, R pauses peers, links the worker's reachable allocations into
+the session heap without moving them, and runs that routine on the
+session thread. R lends it the job's evaluation state. A nonlocal exit
+stops at the C stack boundary and continues on the originating thread.
+A collection traces both suspended and active stacks.
+
+The job keeps exclusive access through its current invocation. A map
+yields at that input boundary so other workers can take later inputs.
+This can limit speedup even if the native call is short. Check
+`thread_info(job)[["exclusive"]]` after waiting or compare the pool's
+`exclusive_jobs` counter across a map.
+
 ### Opt in a native routine
 
 Start with the [package examples](../tests/native-thread/integration/packages/README.md).
@@ -122,10 +147,12 @@ pointers before an interrupt check or callback. A worker has its own
 protection stack and error handlers. A pthread started by a package
 has neither.
 
-Serializing native calls alone would still let one of them modify a
-vector that another worker is reading in ordinary R code. Run calls
-that need the session in the caller. Avoid retrying failed worker code
-there, since it may already have produced side effects.
+For a reviewed registration in an existing binary, the caller can
+[select just that routine](native-threads.md#existing-package-binaries).
+The broader `"concurrent"` setting can expose data races in package
+code. R cannot intercept a write to a static buffer or through a raw
+pointer. Never retry a failed expression automatically. It may already
+have produced side effects.
 
 ### Reading and writing bindings from C
 
@@ -156,5 +183,7 @@ run
 ### File paths
 
 `file.path()` joins strings using the ordinary base primitive. It neither
-reads nor changes the working directory. Keep calls to `setwd()` in
-the session.
+reads nor changes the working directory. A worker calling `setwd()`
+changes the process directory under exclusive access. That change
+remains visible after the call. Use absolute paths when other jobs
+might also change directories.

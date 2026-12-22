@@ -146,51 +146,100 @@ avoided 400 session requests from the workers. Other readers may see
 individual writes as the caller fills the environment.
 
 `getOption()` and `options()` use session settings, including `warn`.
-Use `file.path()` to join strings. Change the working directory in
-the session. See [native calls and shared state](native-thread-effects.md)
-for examples with closures, computed names and the C API.
+`setwd()`, `Sys.setenv()` and locale changes also affect the process.
+Changing the character locale while jobs are active is unsupported.
+See [native calls and shared state](native-thread-effects.md) for
+examples with closures, computed names and the C API.
 
 ### Random numbers
 
-Seed each parallel invocation before drawing. The stream belongs to
-the invocation and does not carry over to the next input on that worker.
-Seeding from the input index gives the same result across schedules.
+Set the seed once before the map. Each position gets its own
+L'Ecuyer-CMRG stream, including when a single worker handles multiple
+inputs or the map runs in the calling session.
 
 ```r
-minutes <- faithful$waiting
-resample <- function(i) {
-    set.seed(i)
-    mean(sample(minutes, replace = TRUE))
+bootstrap <- function(n) {
+    old <- options(threads = n)
+    on.exit(options(old))
+    minutes <- faithful$waiting
+    set.seed(42)
+    mtlapply(1:200, function(i) mean(sample(minutes, replace = TRUE)))
 }
-means <- mtlapply(1:200, resample)
-stopifnot(identical(means, lapply(1:200, resample)))
+stopifnot(identical(bootstrap(1L), bootstrap(4L)))
 ```
 
-Workers support Mersenne-Twister and L'Ecuyer-CMRG with the default
-normal and sample kinds. Explicit integer seeds are convenient for
-examples. They provide no guarantee of disjoint streams. Width one
-uses the session's RNG. See the [proposal for automatic streams](native-thread-rng.md)
-for a possible extension.
+By default each nonempty map, future or continuation consumes six
+uniform draws from the caller at submission. This also applies if the
+job never draws or is cancelled. Automatic streams support a
+Mersenne-Twister or L'Ecuyer-CMRG parent. `set.seed(i)` inside the job
+resets its own stream, so repeating the same seed repeats the sequence.
+An ordinary `lapply()` uses one sequential stream and generally gives
+different results.
+
+Use `options(threads.rng = "explicit")` to skip the reservation and
+require a local seed before a draw or an unreviewed worker native call.
+Code that explicitly reads or changes the global `.Random.seed` binding
+switches subsequent draws in that invocation to the session generator.
+See [random numbers in threaded R](native-thread-rng.md) for details.
 
 ## Worker limits
 
-Workers support a subset of base R, including closures, bytecode,
-condition handlers, lists, matrices, data frames and selected S3
-methods. They support private active and delayed bindings. A worker
-cannot run a shared active binding or force an arbitrary unforced
-promise in a shared environment. Supported shared ALTREP objects
-include compact sequences, deferred numeric strings and base attribute
-wrappers over supported storage.
+A worker runs the same evaluator and bytecode as the session. It has
+its own protection stack, handlers, evaluation frames and allocation
+pages. Ordinary R code can run on several cores. Shared writes and some
+collections require coordination. Loading a namespace requested by
+`::` takes place in the session. Preloading keeps that work out of the
+first call.
 
-Load packages before submitting work. The session can fetch lazy
-bindings in a loaded namespace. A package that runs in the session can
-still fail on a worker. Native routines require explicit review and
-registration. A worker error can follow a visible side effect, so the
-runtime never automatically retries the call in the session.
+During concurrent execution a worker can read metadata for an active
+binding, but cannot trigger a shared getter or setter. It can force an
+ordinary shared promise with exclusive access. Supported shared ALTREP
+objects include compact sequences, deferred numeric strings and base
+attribute wrappers over supported storage.
 
 Use a fresh process for experiments. Live custom connections and
-custom-allocated vectors prevent submission. The pool cannot be reused
-after a fork. Some native calls and garbage collections pause workers.
+custom-allocated vectors prevent submission. A worker cannot submit
+more jobs or unload a DLL. A pool cannot be reused after a fork.
+
+### Existing package binaries
+
+Leave `options(threads.native = "auto")` at its default to try an
+installed package. An unreviewed native routine runs on the session's
+operating system thread. It still sees the calling job's environment,
+handlers and random stream. Once exclusive access starts, the other
+interpreters stay parked through the end of that future or map input.
+The operation runs once. Completed effects survive errors.
+
+Check `thread_info(job)[["exclusive"]]` after `wait(job)`. A value of
+one means the job needed exclusive access at some point. A zero alone
+does not establish simultaneous execution. Compare
+`thread_info()$exclusive_jobs` before and after a map with no other work
+in flight. See the [package study](../tests/native-thread/compatibility/README.md).
+
+If you have reviewed a routine and its dependencies for concurrent use,
+you can select the existing registration without rebuilding the package.
+For example, the [test DLL](../tests/native-thread/fixtures/threadpolicy)
+registers a callback that evaluates a zero-argument R function.
+
+```r
+library(threadpolicy)
+calls <- getDLLRegisteredRoutines("threadpolicy")$.Call
+old <- options(threads.native = list(calls$native_callback))
+job <- background(native_callback(function() 6L * 7L))
+options(old)
+stopifnot(identical(wait(job), 42L), thread_info(job)[["exclusive"]] == 0)
+```
+
+R checks the registration and DLL, so matching a routine name is
+insufficient. The list extends the default policy for registered
+`.Call` and `.External` routines. R captures the option at submission.
+Raw addresses, `.C` and `.Fortran` still run on the session thread.
+
+**Do not use `threads.native = "concurrent"` for general package work.**
+It permits all registered calls through these interfaces. An extension
+can use the public R API correctly and still have a shared scratch
+buffer, a process-wide cache or a dependency on its initialization
+thread. The result can be silently wrong or the process can crash.
 
 ### Package author opt-in
 
@@ -209,12 +258,11 @@ following constant arrays with default visibility.
 | `.External2` | `R_ExternalMethodDef` | `R_ThreadSharedExternal2Methods_v1` |
 
 Each entry must match the normal registration by name, address and
-arity. Only the external conventions allow variadic registration
-with `-1`. End each table with `{NULL, NULL, 0}` and pass the registered
-symbol. The session pins the DLL from authorization until the job's
+arity. End each table with `{NULL, NULL, 0}`. Calls by name and by
+registration handle use the same lookup rules. The session pins the DLL from authorization until the job's
 result or cancellation is published. The package author certifies
 that the routine and its dependencies are reentrant in the same DLL.
-The supported R API is deliberately small.
+The following operations have direct coverage in the public API tests.
 
 * Use `PROTECT`, `UNPROTECT`, `PROTECT_WITH_INDEX`, `REPROTECT`,
   `Rf_allocVector`, `Rf_allocMatrix`, `Rf_mkNamed`, `Rf_duplicate`,
@@ -233,7 +281,9 @@ The supported R API is deliberately small.
   writes through an existing C pointer.
 * Use `R_getVar`, `R_getVarEx` and `R_existsVarInFrame` for lookups.
   Use `Rf_defineVar`, `Rf_setVar` and `R_removeVarFromFrame` to change
-  bindings. A shared assignment publishes the whole value, including
+  bindings. `R_GetBindingType`, `R_ActiveBindingFunction` and the delayed
+  and forced expression accessors inspect bindings without evaluating
+  them. A shared assignment publishes the whole value, including
   its attributes and nested objects. Finish writing it before the call.
 * Pass a symbol to `Rf_GetOption1` to read an option. Treat values
   borrowed from the session as read-only.
@@ -252,13 +302,17 @@ The supported R API is deliberately small.
   `CAR` and `CDR`. The first element identifies the routine.
   Construct calls and pairlists with `Rf_cons`, `Rf_lang3` and
   `Rf_allocList`. Use `SET_TAG`, `SETCAR`, `SETCDR` and `SETCADR`
-  through `SETCAD4R` only on private cells. A private head can still
+  through `SETCAD4R` on private cells. Updating a shared pairlist or
+  external pointer takes exclusive access. A private head can still
   have a shared tail.
-  Direct writes to the session's console through `Rprintf` and
-  `REprintf` terminate the job. Use a condition or return a value.
-* `Rf_eval` re-enters the same worker. Keep arguments and intermediate
-  results protected across the call. R errors and cancellation can
-  unwind the native routine. Worker restrictions apply to callbacks.
+* `Rf_eval` re-enters the calling interpreter. `R_tryCatchError`,
+  `R_withCallingErrorHandler`, `R_tryEval` and `R_tryEvalSilent` use its
+  handler stack. `R_ParseVector` needs exclusive access to the parser.
+  `Rprintf` and `REprintf` use the session's console and sinks.
+* `R_PreserveObject` and `R_ReleaseObject` can protect a private value
+  across collection. Outstanding references transfer to the session
+  when the worker publishes a value. `R_Calloc` storage belongs to its
+  caller until `R_Free`. Registering a finalizer requires exclusive access.
 
 The bundled `stats` library opts in vectorized density, distribution and
 quantile calls except the signed-rank and Wilcoxon families, which
@@ -275,8 +329,7 @@ call-local state, including when the caller uses the same formula.
 the worker.
 A returned `lm` fit keeps its formula environment. Later predictions
 can see a rebinding of a transformation function in that environment.
-After `set.seed()` in the job, the registered generators draw from a
-private stream. This includes normal, uniform, Poisson, binomial,
+The registered generators use the invocation's stream. This includes normal, uniform, Poisson, binomial,
 gamma and multinomial draws. `GetRNGstate`, `unif_rand`, `norm_rand` and
 `PutRNGstate` use that stream. See
 [the registration table](../src/library/stats/src/init.c).
@@ -289,17 +342,14 @@ factorization during concurrent evaluation to protect shared reflectors.
 These tests used the bundled BLAS and LAPACK. Check reentrancy and
 thread counts separately when linking other implementations.
 
-Audit the entire call tree. Unlisted functions may still use session
-state. Do not retain R pointers beyond the call, hold a borrowed data
-pointer across a checkpoint, write to inputs or use mutable exported
-globals. Cancellation can exit a routine directly.
-See `native_worker` and `native_make` in the stock-built `nativecompat`
-fixture. Registration requires trusting the package's native code.
+Audit the entire call tree. Never write through borrowed pointers,
+share private R objects through a DLL global or rely on mutable exported
+globals being thread-local. A pthread created by a package has no R
+interpreter. Cancellation can leave a native routine directly.
 
-See the [stock-built fixture](../tests/native-thread/fixtures/nativecompat/src/compat.c)
-and [option reader](../tests/native-thread/integration/option/workeroption.c).
-The fork dispatches supported public C functions to the interpreter that
-entered the routine. A thread created by a package has no such interpreter.
+See the [stock-built fixture](../tests/native-thread/fixtures/nativecompat/src/compat.c),
+[concurrent calls](../tests/native-thread/concurrent-native.R) and
+[option reader](../tests/native-thread/integration/option/workeroption.c).
 
 ### Event notification
 
