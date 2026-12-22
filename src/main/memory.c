@@ -1052,9 +1052,10 @@ static void DEBUG_RELEASE_PRINT(int rel_pages, int maxrel_pages, int i)
 #endif /* DEBUG_RELEASE_MEM */
 
 #ifdef COMPUTE_REFCNT_VALUES
+/* Only used on freshly allocated nodes owned by the current heap. */
 #define INIT_REFCNT(x) do {			\
 	SEXP __x__ = (x);			\
-	SET_REFCNT(__x__, 0);			\
+	REFCNT_FIELD(__x__) = 0;		\
 	SET_TRACKREFS(__x__, TRUE);		\
     } while (0)
 #else

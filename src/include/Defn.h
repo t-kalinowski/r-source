@@ -287,13 +287,14 @@ typedef union { VECTOR_SEXPREC s; double align; } SEXPREC_ALIGN;
 #define ANY_ATTRIB(x) (ATTRIB(x) != R_NilValue)
 
 #if defined(COMPUTE_REFCNT_VALUES)
+# define REFCNT_FIELD(x) ((x)->sxpinfo.named)
 # ifdef R_LIVE_RUNTIME
-#  define REFCNT(x) (R_borrowed(x) ? REFCNTMAX : (x)->sxpinfo.named)
+#  define REFCNT(x) (R_borrowed(x) ? REFCNTMAX : REFCNT_FIELD(x))
 /* The spare bit shares a memory location with the generation and mark
    bits. A worker never consults that byte on a session node. */
 #  define TRACKREFS(x) (R_borrowed(x) || TYPEOF(x) == CLOSXP || !(x)->sxpinfo.spare)
 # else
-#  define REFCNT(x) ((x)->sxpinfo.named)
+#  define REFCNT(x) REFCNT_FIELD(x)
 #  define TRACKREFS(x) (TYPEOF(x) == CLOSXP ? TRUE : ! (x)->sxpinfo.spare)
 # endif
 #else
@@ -303,7 +304,7 @@ typedef union { VECTOR_SEXPREC s; double align; } SEXPREC_ALIGN;
 
 #if defined(COMPUTE_REFCNT_VALUES)
 # ifdef R_LIVE_RUNTIME
-#  define SET_REFCNT(x,v) do { if (!R_borrowed(x)) (x)->sxpinfo.named = (v); } while (0)
+#  define SET_REFCNT(x,v) do { if (!R_borrowed(x)) REFCNT_FIELD(x) = (v); } while (0)
 # else
 #  define SET_REFCNT(x,v) (REFCNT(x) = (v))
 # endif
@@ -312,15 +313,19 @@ typedef union { VECTOR_SEXPREC s; double align; } SEXPREC_ALIGN;
 # else
 #  define SET_TRACKREFS(x,v) ((x)->sxpinfo.spare = ! (v))
 # endif
-# define DECREMENT_REFCNT(x) do {					\
-	SEXP drc__x__ = (x);						\
-	if (REFCNT(drc__x__) > 0 && REFCNT(drc__x__) < REFCNTMAX)	\
-	    SET_REFCNT(drc__x__, REFCNT(drc__x__) - 1);			\
+/* A borrowed object reads as REFCNTMAX. A lower count is writable
+   until we re-enter R, so a single ownership check covers the update. */
+# define DECREMENT_REFCNT(x) do {				\
+	SEXP drc__x__ = (x);					\
+	unsigned int drc__n__ = REFCNT(drc__x__);		\
+	if (drc__n__ > 0 && drc__n__ < REFCNTMAX)		\
+	    REFCNT_FIELD(drc__x__) = drc__n__ - 1;		\
     } while (0)
-# define INCREMENT_REFCNT(x) do {			      \
-	SEXP irc__x__ = (x);				      \
-	if (REFCNT(irc__x__) < REFCNTMAX)		      \
-	    SET_REFCNT(irc__x__, REFCNT(irc__x__) + 1);	      \
+# define INCREMENT_REFCNT(x) do {				\
+	SEXP irc__x__ = (x);					\
+	unsigned int irc__n__ = REFCNT(irc__x__);		\
+	if (irc__n__ < REFCNTMAX)				\
+	    REFCNT_FIELD(irc__x__) = irc__n__ + 1;		\
     } while (0)
 #else
 # define SET_REFCNT(x,v) do {} while(0)
