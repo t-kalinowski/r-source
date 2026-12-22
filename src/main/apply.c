@@ -127,6 +127,7 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 	if (map || serial) {
 	    R_live_streams->index = at + 1;
 	    R_live_streams->rng = NULL;
+	    R_live_streams->session_rng = false;
 	}
 #endif
 	tmp = R_forceAndCall(R_fcall, 1, rho);

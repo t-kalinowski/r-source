@@ -135,12 +135,23 @@ static struct RLiveRNG *start_stream(RNGtype kind)
     return s->rng;
 }
 
+/* Reading the global seed is an ordinary binding read. Packages that
+   explicitly save, swap and restore it expect their draws to advance
+   that very binding. Acquire the session on RNG use, not on inspection. */
+static R_INLINE bool task_rng(void)
+{
+    if (!R_live_streams) return false;
+    if (!R_live_streams->session_rng) return true;
+    if (R_live_heap) R_live_exclusive();
+    return false;
+}
+
 /* An error during a third-party draw can unwind past native resources
    that its caller still expects to release. Enforce the explicit policy
    before entering unreviewed code, including code that draws indirectly. */
 attribute_hidden void R_live_check_native_rng(void)
 {
-    if (!R_live_streams->seed.word[0] && !R_live_streams->rng)
+    if (!R_live_streams->seed.word[0] && !R_live_streams->rng && task_rng())
         error("call set.seed() before entering an unreviewed native routine with threads.rng = 'explicit'");
 }
 #endif
@@ -149,7 +160,7 @@ attribute_hidden RRandomCache *R_random_cache(void)
 {
     static RRandomCache cache = R_RANDOM_CACHE_INIT;
 #ifdef R_LIVE_RUNTIME
-    if (R_live_streams) {
+    if (task_rng()) {
 	if (!R_live_streams->rng) GetRNGstate();
 	return &R_live_streams->rng->params;
     }
@@ -158,7 +169,7 @@ attribute_hidden RRandomCache *R_random_cache(void)
 }
 
 #ifdef R_LIVE_RUNTIME
-#define RNG_JOB (R_live_streams != NULL)
+#define RNG_JOB task_rng()
 #define STREAM_SEEDED (R_live_streams->rng != NULL)
 #define INITIAL_KIND (R_live_streams->seed.word[0] ? LECUYER_CMRG : RNG_DEFAULT)
 #define STREAM_KIND (RNG_JOB ? (STREAM_SEEDED ? R_live_streams->rng->kind : INITIAL_KIND) : RNG_kind)

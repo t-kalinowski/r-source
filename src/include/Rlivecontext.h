@@ -15,6 +15,7 @@ typedef struct {
 typedef struct RLiveStreams {
     RLiveSeed seed;
     R_xlen_t index;
+    bool session_rng;
     struct RLiveRNG *rng, *storage;
     struct RLiveStreams *previous;
 } RLiveStreams;
@@ -178,8 +179,7 @@ static R_INLINE SEXP R_live_read_binding(RLiveJob *job, SEXP env, SEXP symbol,
 {
     if (mode == LIVE_FUNCTION &&
         (env == R_BaseEnv || env == R_BaseNamespace ||
-         (env == R_GlobalEnv && symbol != R_SeedsSymbol &&
-          R_GetGlobalCacheLoc(symbol) == symbol)) &&
+         (env == R_GlobalEnv && R_GetGlobalCacheLoc(symbol) == symbol)) &&
         !IS_ACTIVE_BINDING(symbol)) {
         SEXP value = SYMVALUE(symbol);
         if (isPrimitive(value) && R_live_permanent_primitive(value)) {

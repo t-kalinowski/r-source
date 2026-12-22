@@ -96,6 +96,52 @@ for (width in c(1L, 2L, 4L)) {
               identical(RNGkind(), caller))
 }
 
+# Code that explicitly saves and restores the global RNG uses the real
+# binding. A plain read can still complete without taking the session.
+rewind <- function() {
+    saved <- .GlobalEnv$.Random.seed
+    on.exit(.GlobalEnv$.Random.seed <- saved)
+    first <- runif(4L)
+    advanced <- !identical(saved, .GlobalEnv$.Random.seed)
+    .GlobalEnv$.Random.seed <- saved
+    c(advanced, identical(first, runif(4L)))
+}
+swap <- function(seed) {
+    saved <- get(".Random.seed", globalenv())
+    on.exit(assign(".Random.seed", saved, globalenv()))
+    assign(".Random.seed", seed, globalenv())
+    draw <- sample(256L, 4L, replace = TRUE)
+    list(draw, .GlobalEnv$.Random.seed)
+}
+for (kind in c("Mersenne-Twister", "L'Ecuyer-CMRG")) {
+    set.seed(123L, kind)
+    private <- .Random.seed
+    expected <- swap(private)
+    set.seed(17L, kind)
+    invisible(runif(6L))
+    after <- .Random.seed
+    set.seed(17L, kind)
+    job <- background(.Random.seed)
+    stopifnot(identical(wait(job), after), thread_info(job)[["exclusive"]] == 0)
+    set.seed(17L, kind)
+    stopifnot(identical(wait(background(swap, private)), expected),
+              identical(.Random.seed, after))
+    # Each package swaps in a different state, advances it, then restores
+    # the caller's seed. No task leaves a change for its successor.
+    states <- lapply(1:12, function(i) { set.seed(i, kind); .Random.seed })
+    advances <- lapply(states, swap)
+    set.seed(17L, kind)
+    options(threads = 4L)
+    stopifnot(identical(mtlapply(states, swap), advances), identical(.Random.seed, after))
+    for (fn in list(rewind, compiler::cmpfun(rewind))) {
+        stopifnot(identical(wait(background(fn())), c(TRUE, TRUE)))
+        for (width in c(1L, 3L)) {
+            options(threads = width)
+            stopifnot(identical(mtlapply(1:6, function(i) fn()), rep(list(c(TRUE, TRUE)), 6L)))
+        }
+    }
+}
+
 # Errors in a serial map must restore the caller's generator, including
 # the saved second normal from Box-Muller.
 options(threads = 1L)

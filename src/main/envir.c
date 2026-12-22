@@ -1007,11 +1007,35 @@ static SEXP read_immediate(SEXP cell)
     return NULL;
 }
 
+/* A package managing the actual seed binding also expects RNG calls to
+   use it. No lookup is redirected, and a lexical shadow is unrelated. */
+static R_INLINE void note_seed(SEXP env, SEXP symbol)
+{
+    if (symbol == R_SeedsSymbol && env == R_GlobalEnv && R_live_streams)
+        R_live_streams->session_rng = true;
+}
+
+/* A package may swap in a private seed and restore the old one on
+   exit. Acquire ownership at the store, before any other task can
+   observe the intermediate binding or advance the wrong generator. */
+static R_INLINE void write_seed(SEXP env, SEXP symbol, SEXP value)
+{
+    if (symbol == R_SeedsSymbol && env == R_GlobalEnv && R_live_streams) {
+        R_live_streams->session_rng = true;
+        if (R_live_heap) {
+            PROTECT(value);
+            R_live_exclusive();
+            UNPROTECT(1);
+        }
+    }
+}
+
 /* NULL means the session must handle the operation. A missing name
    is an ordinary read and returns R_UnboundValue. */
 static R_INLINE SEXP read_binding(SEXP env, SEXP symbol, bool inherit)
 {
     if (database_frame(env)) return NULL;
+    note_seed(env, symbol);
     SEXP cell = env == R_GlobalEnv && inherit ? findGlobalVarLoc(symbol, true)
                                             : lookup_frame_location(env, symbol, NULL);
     if (!cell) return NULL;
@@ -1894,6 +1918,7 @@ void R_SetVarLocValue(R_varloc_t vl, SEXP value)
 SEXP findVarInFrame3(SEXP rho, SEXP symbol, Rboolean doGet)
 {
 #ifdef R_LIVE_RUNTIME
+    if (doGet) note_seed(rho, symbol);
     if (R_borrowed(rho)) return R_live_lookup(rho, symbol, LIVE_FRAME);
 #endif
 
@@ -2081,6 +2106,9 @@ static SEXP searchGlobalVarLoc(SEXP symbol, bool shared)
 
 static R_INLINE SEXP findGlobalVar(SEXP symbol)
 {
+#ifdef R_LIVE_RUNTIME
+    note_seed(R_GlobalEnv, symbol);
+#endif
     SEXP loc = findGlobalVarLoc(symbol, false);
     if (loc == symbol) return SYMBOL_BINDING_VALUE(symbol);
     if (loc == R_NilValue) return R_UnboundValue;
@@ -2660,6 +2688,7 @@ SEXP findFun(SEXP symbol, SEXP rho)
 void defineVar(SEXP symbol, SEXP value, SEXP rho)
 {
 #ifdef R_LIVE_RUNTIME
+    write_seed(rho, symbol, value);
     if (R_borrowed(rho)) {
         R_live->job->value = value;
         R_live_lookup(rho, symbol, LIVE_DEFINE);
@@ -2869,6 +2898,7 @@ void setVar(SEXP symbol, SEXP value, SEXP rho)
     SEXP vl;
     while (rho != R_EmptyEnv) {
 #ifdef R_LIVE_RUNTIME
+        write_seed(rho, symbol, value);
         if (R_borrowed(rho)) {
             R_live->job->value = value;
             R_live_lookup(rho, symbol, LIVE_SET);
@@ -2997,6 +3027,7 @@ static int RemoveVariable(SEXP name, int hashcode, SEXP env)
     SEXP list;
 
 #ifdef R_LIVE_RUNTIME
+    write_seed(env, name, R_NilValue);
     if (R_borrowed(env))
         return R_live_lookup(env, name, LIVE_REMOVE) == R_TrueValue;
 #endif
@@ -3097,6 +3128,7 @@ void R_removeVarFromFrame(SEXP name, SEXP env)
 	error(_("not a symbol"));
 
 #ifdef R_LIVE_RUNTIME
+    write_seed(env, name, R_NilValue);
     if (R_borrowed(env)) {
         R_live_lookup(env, name, LIVE_REMOVE);
         return;
