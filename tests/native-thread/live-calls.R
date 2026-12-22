@@ -126,7 +126,7 @@ old <- getOption("digits")
 previous <- wait(background(do.call(base::options, list(digits = 4L))))
 absent <- tryCatch(wait(background(unloadedThreadPackage::run())), error = conditionMessage)
 stopifnot(identical(previous, list(digits = old)), identical(getOption("digits"), 4L),
-          grepl("namespace", absent, fixed = TRUE),
+          identical(absent, tryCatch(unloadedThreadPackage::run(), error = conditionMessage)),
           !"unloadedThreadPackage" %in% loadedNamespaces())
 options(previous)
 registry <- function() list(isNamespaceLoaded("stats"),

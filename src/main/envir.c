@@ -1455,7 +1455,15 @@ static SEXP live_options(void *data)
     return result;
 }
 
-static SEXP live_option_error(SEXP condition, void *data)
+static SEXP callR1(SEXP, SEXP);
+
+static SEXP live_namespace(void *data)
+{
+    RLiveJob *job = data;
+    return callR1(R_namespace_symbols.load, job->symbol);
+}
+
+static SEXP live_call_error(SEXP condition, void *data)
 {
     return condition;
 }
@@ -1466,11 +1474,13 @@ attribute_hidden void R_live_resolve(void *data)
 {
     RLiveJob *job = data;
     SEXP symbol = job->symbol, value = R_UnboundValue;
-    if (job->mode == LIVE_OPTIONS) {
-        R_live_share(job);
-        PROTECT(job->value);
+    if (job->mode == LIVE_OPTIONS || job->mode == LIVE_NAMESPACE) {
+        bool options = job->mode == LIVE_OPTIONS;
+        if (options) R_live_share(job);
+        PROTECT(options ? job->value : R_NilValue);
         Rboolean visible = R_Visible;
-        value = PROTECT(R_tryCatchError(live_options, job, live_option_error, NULL));
+        value = PROTECT(R_tryCatchError(options ? live_options : live_namespace,
+                                        job, live_call_error, NULL));
         R_Visible = visible;
         borrow_value(job, value);
         job->value = value;
@@ -5182,9 +5192,11 @@ attribute_hidden SEXP R_getNSValue(SEXP call, SEXP ns, SEXP name, int exported)
 	SEXP pkg = checkNSname(call, ns);
 	ns = R_findVarInFrame(R_NamespaceRegistry, pkg);
 #ifdef R_LIVE_RUNTIME
-        if (R_live && ns == R_UnboundValue)
-            R_live_fail("cannot load namespace '%s' in a shared-heap worker",
-                        CHAR(PRINTNAME(pkg)));
+        if (R_live && ns == R_UnboundValue) {
+            ns = PROTECT(R_live_lookup(R_NamespaceRegistry, pkg, LIVE_NAMESPACE));
+            if (inherits(ns, "error")) R_signalErrorCondition(ns, call);
+            UNPROTECT(1);
+        }
 #endif
 	if (ns == R_UnboundValue)
 	    ns = callR1(R_namespace_symbols.load, pkg);

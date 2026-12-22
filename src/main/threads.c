@@ -538,6 +538,16 @@ static int defer_wait(RLiveJob *job)
     return defer;
 }
 
+static void serve_request(RLiveJob *job)
+{
+    /* Namespace initialization can register methods and initialize
+       native libraries. Keep these hooks on the host thread. */
+    if (job->mode == LIVE_NAMESPACE) R_live_pause(LIVE_PAUSE_NATIVE);
+    if (!R_ToplevelExec(R_live_resolve, job))
+        job->failure = "session could not resolve";
+    if (job->mode == LIVE_NAMESPACE) R_live_resume();
+}
+
 /* An ordinary DLL can keep pointers, call back into R and collect at
    any point. Give its caller the session heap without moving the call
    to another thread. Other interpreters stay parked through the end of
@@ -552,8 +562,17 @@ static void grant_exclusive(RLiveJob *job)
     ++exclusive_jobs;
     job->pending = LIVE_IDLE;
     pthread_cond_broadcast(&live_wake);
-    while (job->task->state == RT_RUNNING)
-        pthread_cond_wait(&main_wake, &pool_mutex);
+    while (job->task->state == RT_RUNNING) {
+        if (job->pending == LIVE_REQUEST) {
+            /* The worker has yielded with its roots still on its stack.
+               The host can service the request without releasing peers. */
+            pthread_mutex_unlock(&pool_mutex);
+            serve_request(job);
+            pthread_mutex_lock(&pool_mutex);
+            job->pending = LIVE_IDLE;
+            pthread_cond_broadcast(&live_wake);
+        } else pthread_cond_wait(&main_wake, &pool_mutex);
+    }
     pthread_mutex_unlock(&pool_mutex);
     job->suspended = NULL;
     R_live_resume();
@@ -585,8 +604,7 @@ attribute_hidden void R_live_service(void)
             continue;
         }
         if (job->mode == LIVE_WAIT && defer_wait(job)) continue;
-        if (!R_ToplevelExec(R_live_resolve, job))
-            job->failure = "session could not resolve";
+        serve_request(job);
         /* The producer may still hold individual nodes of a published
            graph even after a subsequent write removes the binding. */
         if (job->mode == LIVE_DEFINE || job->mode == LIVE_SET ||
@@ -774,7 +792,8 @@ static void session_request(RLiveJob *job)
     pthread_mutex_lock(&pool_mutex);
     if (!shutting_down && !atomic_load(&task->cancel)) {
         ++job->session_requests;
-        enqueue_request_locked(job);
+        if (job->exclusive) job->pending = LIVE_REQUEST;
+        else enqueue_request_locked(job);
         park_locked(job, 0);
     }
     pthread_mutex_unlock(&pool_mutex);
@@ -793,8 +812,15 @@ attribute_hidden void R_live_exclusive(void)
 
 static void dispatch_request(RLiveJob *job, int read_attempted)
 {
-    if (job->exclusive)
-        R_live_fail("cannot request session work during exclusive execution");
+    if (job->exclusive) {
+        if (job->mode != LIVE_NAMESPACE && job->mode != LIVE_WAIT &&
+            job->mode != LIVE_STATUS && job->mode != LIVE_RESOLVED)
+            R_live_fail("cannot request session work during exclusive execution");
+        ++job->requests;
+        session_request(job);
+        checkpoint(job);
+        return;
+    }
     RTWorker *worker = job->task->worker;
     /* Only futures expose per-job durations. Maps report counts. */
     double start = job->map ? 0 : R_live_time();

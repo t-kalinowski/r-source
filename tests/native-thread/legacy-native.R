@@ -71,4 +71,19 @@ for (fn in list(interfaces, compiler::cmpfun(interfaces))) {
               thread_info(job)[["native_calls"]] == 8L)
     stopifnot(identical(mtlapply(1:4, fn), lapply(1:4, fn)))
 }
+# A completed future remains usable in a native callback. A worker with
+# exclusive access cannot wait for an interpreter it has parked.
+ready <- background(13L)
+stopifnot(identical(wait(ready), 13L))
+read <- function() native_callback(function() {
+    list(resolved(ready), thread_status(ready), wait(ready), wait_any(list(ready)))
+})
+stopifnot(identical(wait(background(read())), read()))
+busy <- background(repeat {})
+while (thread_status(busy) == "queued") {}
+for (read in list(function() wait(busy), function() wait_any(list(busy)))) {
+    err <- tryCatch(wait(background(native_callback(read))), error = identity)
+    stopifnot(inherits(err, "thread_error"), grepl("unresolved", conditionMessage(err)))
+}
+stopifnot(cancel(busy))
 cat("Stock native interfaces, calling thread, nested GC and errors passed\n")

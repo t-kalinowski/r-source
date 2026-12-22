@@ -1,4 +1,19 @@
 options(threads = 1L, warn = 2)
+# The first two calls need different unloaded namespaces, one from a
+# concurrent worker and one after an operation on the session heap.
+stopifnot(!any(c("nativecompat", "threadpolicy") %in% loadedNamespaces()))
+stopifnot(identical(wait(background(nativecompat::offset_value(10L))), 21L))
+first <- background({
+    getwd()
+    threadpolicy::native_callback(function() 42L)
+})
+stopifnot(identical(wait(first), 42L),
+          all(c("nativecompat", "threadpolicy") %in% loadedNamespaces()))
+# DLL initialization remains on the session thread, even for a namespace
+# first requested by a worker with exclusive access.
+roundtrip <- getDLLRegisteredRoutines("threadpolicy")$.Call$native_roundtrip
+same_thread <- function() .Call(roundtrip, environment(), identity, NULL)[[1L]]
+stopifnot(same_thread(), !wait(background(same_thread())))
 # Load and resolve on the submitting thread, including a non-exported
 # dependency. The package contains both ordinary R and native routines.
 stopifnot(identical(nativecompat::offset_value(10L), 21L))
@@ -24,6 +39,7 @@ absent <- tryCatch(wait(background(no_such_thread_package::foo())), error = iden
 stopifnot(inherits(hidden, "thread_error"),
           grepl("not an exported object", conditionMessage(hidden), fixed = TRUE),
           inherits(absent, "thread_error"),
-          grepl("cannot load namespace", conditionMessage(absent), fixed = TRUE),
+          identical(conditionMessage(absent),
+                    tryCatch(no_such_thread_package::foo(), error = conditionMessage)),
           identical(wait(background(20L + 22L)), 42L))
 cat("Dynamic and lazy exports from loaded namespaces passed\n")
