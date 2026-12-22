@@ -899,8 +899,7 @@ void InitS3DefaultTypes(void)
 attribute_hidden SEXP R_data_class2 (SEXP obj)
 {
 #ifdef R_LIVE_RUNTIME
-    if (R_live && IS_S4_OBJECT(obj))
-        R_live_fail("cannot use class definitions in a shared-heap worker");
+    if (R_live_heap && IS_S4_OBJECT(obj)) R_live_exclusive();
 #endif
     SEXP klass = getAttrib(obj, R_ClassSymbol);
     if(length(klass) > 0) {

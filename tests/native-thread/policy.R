@@ -28,7 +28,7 @@ cases <- list(
     function() eval(quote(setwd("/"))),
     function() do.call("setwd", list("/")),
     function() Sys.setenv(THREAD_TEST_VALUE = "hello"),
-    function() file("unused", "r"),
+    function() system("true"),
     function() dyn.load("unavailable")
 )
 for (f in cases) for (fun in list(f, compiler::cmpfun(f))) {

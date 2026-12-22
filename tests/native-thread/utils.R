@@ -23,10 +23,10 @@ shadow <- function() {
 answer <- tryCatch(wait(shadow()), error = identity)
 stopifnot(inherits(answer, "thread_error"),
           grepl("cannot force shared promise 'head'", conditionMessage(answer), fixed = TRUE))
-# Loading utility functions grants no file access.
-bad <- tryCatch(wait(background(utils::read.csv("unused.csv"))), error = identity)
-msg <- "'file' is not supported in a shared-heap worker"
-stopifnot(inherits(bad, "thread_error"),
-          grepl(msg, conditionMessage(bad), fixed = TRUE),
+# A utility that opens an input file uses the ordinary connection table.
+path <- tempfile()
+write.csv(df, path, row.names = FALSE)
+stopifnot(identical(wait(background(utils::read.csv(path))), utils::read.csv(path)),
           identical(wait(background(utils::tail(1:4, 2L))), 3:4))
+unlink(path)
 cat("Utility functions, lazy bindings and S3 method tables passed\n")

@@ -33,16 +33,15 @@ read <- function(e) list(attr(e, "meta"), attr(e, "meta", exact = TRUE),
                           attr(which = "metadata", x = e), names(e))
 stopifnot(identical(wait(background(read, e)), read(e)))
 
-# Different primitives can use the same implementation. The gate should
-# identify the exact operation, even through an alias or compiled code.
+# Updating the internal class cache is reserved for the session.
 cache <- .Primitive(".cache_class")
+err <- tryCatch(wait(background(cache, "item", "item")), error = identity)
+stopifnot(inherits(err, "thread_error"), grepl(".cache_class", conditionMessage(err), fixed = TRUE))
+# Compiled slot replacement uses the same S4 checks as the caller.
 mutate_slots <- function(x) { x@foo <- 1L; x }
-denied <- list(.cache_class = background(cache, "item", "item"),
-               `@<-` = background(compiler::cmpfun(mutate_slots), 9L))
-for (op in names(denied)) {
-    err <- tryCatch(wait(denied[[op]]), error = identity)
-    stopifnot(inherits(err, "thread_error"), grepl(op, conditionMessage(err), fixed = TRUE))
-}
+err <- tryCatch(wait(background(compiler::cmpfun(mutate_slots), 9L)), error = identity)
+stopifnot(inherits(err, "thread_error"),
+          identical(conditionMessage(err), tryCatch(mutate_slots(9L), error = conditionMessage)))
 
 mutate <- function(x) { attr(x, "metadata") <- 9L; x }
 change_class <- function(x) { class(x) <- "other"; x }

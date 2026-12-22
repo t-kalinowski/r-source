@@ -209,7 +209,7 @@ static SEXP live_sleep(SEXP call, SEXP op, SEXP args, SEXP rho)
 
 static SEXP unsupported(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
-    R_live_fail("'%s' is not supported in a shared-heap worker", PRIMNAME(op));
+    errorcall(call, "'%s' is not supported in a shared-heap worker", PRIMNAME(op));
 }
 
 /* Keep the original arguments, evaluation context and C stack. Once a
@@ -230,7 +230,21 @@ static SEXP live_events(SEXP, SEXP, SEXP, SEXP);
 static CCODE worker_entry(const FUNTAB *op)
 {
     CCODE f = op->cfun;
-    if (f == do_lazyLoadDBfetch || f == do_dotCode) return exclusive;
+    /* These control the process, host UI, loader or scheduler itself.
+       Owning the session heap does not make a worker the host thread. */
+    static const CCODE host[] = {
+        do_quit, do_browser, do_sysbrowser, do_debug, do_trace, do_traceOnOff,
+        do_readln, do_fileshow, do_filechoose, do_recordGraphics, do_Externalgr,
+        do_dotcallgr, do_system, do_pipe, do_setwd, do_setenv, do_unsetenv,
+        do_setlocale, do_ICUset, do_readEnviron, do_bindtextdomain, do_sysumask,
+        do_setTimeLimit, do_setSessionTimeLimit, do_dynload, do_dynunload,
+        do_attach, do_detach, do_addGlobHands, do_resetCondHands, do_sink,
+        do_bcprofstart, do_bcprofstop, do_enablejit, do_compilepkgs,
+        do_setnumthreads, do_setmaxnumthreads, do_thread_prepare,
+        do_thread_background, do_thread_then, do_thread_cancel, do_thread_info
+    };
+    for (size_t i = 0; i < sizeof(host) / sizeof(*host); i++)
+        if (f == host[i]) return unsupported;
     for (size_t i = 0; i < sizeof(concurrent) / sizeof(*concurrent); i++) {
         if (f != concurrent[i]) continue;
         if (f == do_syssleep) return live_sleep;
@@ -240,16 +254,16 @@ static CCODE worker_entry(const FUNTAB *op)
         if (f == do_thread_wait_any) return live_wait_any;
         if (f == do_thread_status) return live_status;
         if (f == do_thread_events) return op->code == 3 ? live_events : unsupported;
-        if (f == do_attrgets && op->code != 0) return unsupported; /* @<- */
+        if (f == do_attrgets && op->code != 0) return exclusive; /* @<- */
         if (f == R_do_data_class && op->code == 1) return unsupported; /* .cache_class */
         /* Rank distributions keep process-wide work tables. Only the
            Bessel functions need the three-argument entry point here. */
-        if (f == do_math2 && op->code >= 21 && op->code <= 23) return unsupported;
-        if (f == do_math3 && op->code != 43 && op->code != 44) return unsupported;
-        if (f == do_lapack && op->code >= 1000) return unsupported; /* library probes */
+        if (f == do_math2 && op->code >= 21 && op->code <= 23) return exclusive;
+        if (f == do_math3 && op->code != 43 && op->code != 44) return exclusive;
+        if (f == do_lapack && op->code >= 1000) return exclusive; /* library probes */
         return f;
     }
-    return unsupported;
+    return exclusive;
 }
 
 attribute_hidden void R_live_init_evaluator(void)

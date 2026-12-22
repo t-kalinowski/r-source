@@ -17,8 +17,10 @@ stopifnot(identical(mtlapply(1:8, part), lapply(1:8, part)))
 stamp <- wait(background(Sys.time()))
 stopifnot(identical(class(stamp), c("POSIXct", "POSIXt")),
           is.finite(as.numeric(stamp)))
-# Calendar conversions may modify the process time zone. Keep them outside
-# the worker even when the underlying instant is readable.
-error <- tryCatch(wait(background(as.POSIXlt(stamps, tz = "UTC"))), error = identity)
-stopifnot(inherits(error, "thread_error"))
+# Calendar conversions can temporarily modify the process time zone.
+zone <- Sys.getenv("TZ", unset = NA_character_)
+job <- background(as.POSIXlt(stamps, tz = "UTC"))
+stopifnot(identical(wait(job), as.POSIXlt(stamps, tz = "UTC")),
+          thread_info(job)[["exclusive"]] == 1,
+          identical(Sys.getenv("TZ", unset = NA_character_), zone))
 cat("Worker clocks and time-valued columns preserve zones and units\n")

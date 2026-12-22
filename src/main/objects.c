@@ -1085,10 +1085,8 @@ attribute_hidden SEXP do_inherits(SEXP call, SEXP op, SEXP args, SEXP env)
     SEXP which = CADDR(args);
 
 #ifdef R_LIVE_RUNTIME
-    if (R_live_heap) {
-        if (IS_S4_OBJECT(x) || (OBJECT(what) && TYPEOF(what) != STRSXP))
-            R_live_fail("cannot use class definitions in a shared-heap worker");
-    }
+    if (R_live_heap && (IS_S4_OBJECT(x) || (OBJECT(what) && TYPEOF(what) != STRSXP)))
+        R_live_exclusive();
 #endif
     if (OBJECT(what) && TYPEOF(what) != STRSXP) {
 	SEXP name = nameOfClass(what, env);
@@ -1623,6 +1621,10 @@ attribute_hidden SEXP
 R_possible_dispatch(SEXP call, SEXP op, SEXP args, SEXP rho,
 		    Rboolean promisedArgs)
 {
+#ifdef R_LIVE_RUNTIME
+    /* The methods package can replace primitive method tables on demand. */
+    if (R_live_heap) R_live_exclusive();
+#endif
     SEXP fundef, value, mlist=R_NilValue, s, a, b, suppliedvars;
     int offset;
     prim_methods_t current;
