@@ -622,8 +622,12 @@ static void grant_exclusive(RLiveJob *job)
     pthread_mutex_lock(&pool_mutex);
     job->exclusive = true;
     ++exclusive_jobs;
-    job->pending = LIVE_IDLE;
-    pthread_cond_broadcast(&live_wake);
+    /* A host call already has a request to serve. Keep the caller
+       asleep until the operation finishes. */
+    if (job->mode == LIVE_EXCLUSIVE) {
+        job->pending = LIVE_IDLE;
+        pthread_cond_broadcast(&live_wake);
+    }
     while (job->task->state == RT_RUNNING) {
         if (job->pending == LIVE_REQUEST) {
             /* The worker has yielded with its roots still on its stack.
@@ -661,7 +665,7 @@ attribute_hidden void R_live_service(void)
     while (list) {
         RLiveJob *job = list;
         list = job->next;
-        if (job->mode == LIVE_EXCLUSIVE) {
+        if (job->mode == LIVE_EXCLUSIVE || job->mode == LIVE_HOST_CALL) {
             grant_exclusive(job);
             continue;
         }
@@ -879,7 +883,6 @@ attribute_hidden void R_live_exclusive(void)
 attribute_hidden SEXP R_live_host_call(SEXP (*invoke)(void *), void *data)
 {
     if (R_live_on_host()) return invoke(data);
-    R_live_exclusive();
     RLiveHostCall call = { .invoke = invoke, .data = data,
                            .streams = R_live_streams };
     RLiveJob *job = R_live->job;
@@ -888,6 +891,8 @@ attribute_hidden SEXP R_live_host_call(SEXP (*invoke)(void *), void *data)
     ++job->requests;
     session_request(job);
     job->host_call = NULL;
+    if (!job->exclusive) R_live_fail("background computation cancelled");
+    R_live_heap = NULL;
     if (call.failed) longjmp(*R_live->escape, 1);
     if (call.target) R_jumpctxt(call.target, call.mask, call.value);
     checkpoint(job);

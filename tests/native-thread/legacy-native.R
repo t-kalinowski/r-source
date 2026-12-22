@@ -88,6 +88,16 @@ on_host <- function() {
 }
 stopifnot(identical(wait(background(on_host())), list(1L, 1L, TRUE, TRUE)))
 
+# A first call that needs the host can transfer ownership and run the
+# routine in one request. Warm up the wrapper before counting requests.
+host <- reg$.External$native_external_thread
+check_host <- compiler::cmpfun(function(i) .External(host))
+expected <- rep(list(TRUE), 24L)
+stopifnot(identical(mtlapply(1:24, check_host), expected))
+before <- thread_info()$session_requests
+stopifnot(identical(mtlapply(1:24, check_host), expected),
+          thread_info()$session_requests - before == 24)
+
 # Each of the first calls hands control to the host. A replacement
 # runner must be able to grow its output when the remaining calls stay
 # on workers, retaining both the answers and their original positions.
