@@ -1,0 +1,124 @@
+# First-borrow marking and atomic reference updates in R
+
+For the π simulation at five workers, 60 futures went from 39.60 to
+30.29 ms. The same calculation as a single map stayed near 32 ms.
+A loop that repeatedly creates small lists took 7.4% longer in serial
+R and 4.4% longer at five workers. Returning large lists improved
+when the session stopped scanning the references a second time.
+
+The [counter study](../2026-12-22-bb17e60372/README.md) explains why
+the owner uses compare-and-swap. The owner can have an increment in
+flight when a worker first marks the object shared. We recorded zero
+failed updates in 171,280,067 attempts in the warmed examples. Even a
+successful atomic update costs time. The [same-binary comparison](../2026-12-22-atomic-refcount/README.md#switching-atomic-updates-on-and-off-in-the-same-binary)
+put that cost below 1% in the compiled addition and free-variable loops
+and around 4–5% in the list allocation loop.
+
+## Before and after the runtime changes
+
+We compared the threaded fork at `cc33ee15e1` with `2005a248a3` on
+the same machine. Both used the existing heap and scheduler. The new
+build marks a borrowed value shared immediately and skips further
+updates to its count. It also removes two scans for shared values,
+one after reading and one when returning a result. These timings
+include all the changes between builds and any differences in compiler
+output.
+
+[Changes in median elapsed time](summary.csv) compare the same workload
+and width. Positive values mean the new build took longer.
+
+| Workload | Serial | Map at 1 | 1 | 2 | 3 | 4 | 5 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| π, map | −3.2% | +0.3% | +0.2% | −0.7% | −0.1% | +0.2% | −0.1% |
+| π, 60 futures | — | — | −2.0% | −12.4% | −14.6% | −19.7% | −23.5% |
+| Bootstrap | +1.2% | +1.4% | −2.3% | −2.5% | −1.3% | −1.7% | −0.6% |
+| Argument loop | −7.2% | −6.5% | −9.9% | −9.7% | −9.6% | −9.7% | −9.1% |
+| Free variable | −2.2% | −2.2% | −3.7% | −0.8% | −0.5% | −0.8% | −0.9% |
+| Uneven work | −7.0% | −6.5% | −9.5% | −9.2% | −9.2% | −9.4% | −9.3% |
+| Tiny maps | +6.5% | +6.6% | +4.2% | +4.0% | +1.3% | +2.5% | +2.1% |
+| List allocation | +7.4% | +8.5% | +2.3% | +4.3% | +4.3% | +4.3% | +4.4% |
+
+- **Serial** runs `lapply()` in a fresh process with no worker pool.
+- **Map at 1** runs `mtlapply()` with one thread. It runs in the caller.
+- **1** runs a complete `lapply()` on one worker via
+  `wait(background(lapply, ...))`. **2–5** run `mtlapply()`.
+- **π, 60 futures** submits a future for every call at every width.
+
+Each cell pools 30 samples from six fresh processes per build. The next
+table gives milliseconds and counts how often the median of five samples
+at width five was slower than the paired run of the earlier build.
+The [summary](summary.csv) includes the smallest and largest change
+across process pairs for every width.
+
+| Workload | Serial before | Serial now | 5 before | 5 now | Slower pairs at 5 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| π, map | 148.324 | 143.554 | 32.014 | 31.977 | 2/6 |
+| π, 60 futures | — | — | 39.601 | 30.295 | 0/6 |
+| Bootstrap | 4.300 | 4.352 | 1.369 | 1.362 | 1/6 |
+| Argument loop | 63.272 | 58.719 | 14.852 | 13.498 | 0/6 |
+| Free variable | 230.972 | 225.947 | 36.662 | 36.343 | 0/6 |
+| Uneven work | 66.358 | 61.734 | 15.577 | 14.127 | 0/6 |
+| Tiny maps | 3.609 | 3.845 | 3.299 | 3.367 | 4/6 |
+| List allocation | 186.011 | 199.827 | 49.545 | 51.706 | 6/6 |
+
+Both the list slowdown and the π futures improvement appeared in
+all six pairs at five workers. The bootstrap moved by 0.007 ms.
+The argument loop got faster even in the serial case. The earlier
+[same-binary measurements](../2026-12-22-atomic-refcount/README.md)
+show little effect from the atomic instruction on that loop. We
+cannot attribute its speedup to the instruction itself.
+
+## Scaling in the new build
+
+Each speedup divides the serial time shown by the time at that width.
+The π workloads share one serial reference. The work stays fixed.
+These ratios include task submission and retrieval.
+
+| Workload | Serial ms | 1 | 2 | 3 | 4 | 5 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| π, map | 143.554 | 1.09× | 2.08× | 2.96× | 3.80× | 4.49× |
+| π, 60 futures | 143.554 | 1.07× | 2.07× | 3.02× | 4.03× | 4.74× |
+| Bootstrap | 4.352 | 0.74× | 1.52× | 2.13× | 2.73× | 3.20× |
+| Argument loop | 58.719 | 0.96× | 1.85× | 2.71× | 3.56× | 4.35× |
+| Free variable | 225.947 | 0.85× | 2.61× | 3.82× | 5.04× | 6.22× |
+| Uneven work | 61.734 | 0.95× | 1.85× | 2.70× | 3.56× | 4.37× |
+| Tiny maps | 3.845 | 0.54× | 0.93× | 1.11× | 1.18× | 1.14× |
+| List allocation | 199.827 | 0.59× | 1.67× | 2.43× | 3.18× | 3.86× |
+
+The free-variable example reaches 6.22× against serial `lapply()`.
+The serial and parallel paths have different per-iteration costs.
+The figure compares two ways of doing the work and cannot be read
+as an estimate of physical core scaling.
+
+## Other R workloads
+
+These [smaller versions](../2026-12-22-atomic-refcount/split.R) of
+the serial kernels use 60 equal calls. Changes compare the two threaded
+builds as above, with four pairs of processes and five samples per
+process.
+
+| Workload | Serial | 1 | 2 | 3 | 4 | 5 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Arithmetic loop | +3.7% | −1.6% | −0.4% | −0.6% | +0.1% | −0.1% |
+| Closures | +7.3% | +2.7% | +5.2% | +4.8% | +4.5% | +4.7% |
+| Vector allocation in a loop | +5.2% | +2.2% | +1.3% | +0.7% | +1.0% | +2.3% |
+| Vector arithmetic | +0.2% | −1.8% | −0.8% | −0.8% | −1.4% | −1.0% |
+| Environment lookup | −0.5% | −2.7% | −2.8% | −2.9% | −2.6% | −2.7% |
+
+## Isolating the return of large lists
+
+[Five futures](lists.R) each return a list with 524,288 references to
+the same vector. The table compares `bb17e60372` and `0989f693af`.
+Both have atomic counts. The second build skips the session's second pass
+over references already handled by the worker. [Thirty samples per
+cell](lists.csv) include construction, submission and retrieval.
+
+| Workers | Before ms | After ms | Change | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 29.766 | 27.989 | −6.0% | 6/6 |
+| 5 | 12.563 | 6.493 | −48.3% | 6/6 |
+
+For a single such list, [Callgrind](../2026-12-22-bb17e60372/README.md#returning-a-result)
+counted 10,097,048 session instructions before removing that pass and
+135,506 afterwards. The worker still has to build the list and trace
+its own result.
