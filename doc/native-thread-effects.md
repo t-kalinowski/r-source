@@ -1,10 +1,11 @@
 # Native calls and shared state
 
-Workers can evaluate R in parallel because the session owns shared
-bindings and each job owns its evaluation state and allocations. R's
-copy-on-modify rules let a worker keep using an ordinary vector after the
-session changes its binding. Environments have reference semantics. A
-native routine can also bypass copy-on-modify by writing through a pointer.
+Workers share one heap. Each thread in the pool has its own allocation
+area and each job has its own evaluation state. The session owns shared
+bindings. R's copy-on-modify rules let a worker keep using an ordinary
+vector after the session changes its binding. Environments have reference
+semantics. A native routine can also bypass copy-on-modify by writing
+through a pointer.
 
 ## Reading a shared binding
 
@@ -61,13 +62,19 @@ the session even if all the user's code does is read.
 
 ## Which collections pause other interpreters?
 
-If a worker runs out of space, it traces its own stacks and private
-objects. It stops at pointers into the session heap. It can reuse the
-space left by temporary lists while other workers keep computing.
-Returning a result or assigning it to a shared binding transfers the
-surviving private objects to the session before another interpreter can
-use them. A local collection depends on this rule. Another interpreter
-must never have an untracked pointer into the pages being reclaimed.
+When the local area fills, the worker traces its own stacks and private
+objects. It stops at shared objects. It can reuse the slots left by
+temporary lists while the other workers keep computing. This works
+because no other interpreter can use a private object concurrently.
+
+For example, suppose a worker returns a closure over a local variable.
+It traces the closure, its frame and everything reachable from that
+frame until it meets shared objects. It detaches the surviving slots
+from its allocation lists and queues them with the result. The worker
+can start another job on the same pages immediately. The session links
+the queued slots into its generations before exposing the closure or
+tracing it in a joint collection. An assignment to a shared binding
+publishes the reachable objects before updating the binding.
 
 Suppose a worker reads `x`, then the caller removes `x` while the worker
 is still using the value. The reference count tells R to copy before
@@ -82,12 +89,15 @@ is done. The session records the handoff separately.
   hold. A full `gc()` takes this path when jobs are active. So can
   the next young collection after native code has had exclusive access.
   A native write could have removed the only recorded path to a value
-  a worker still holds.
+  a worker still holds. A full collection also returns dead slots to
+  idle workers and moves excess pages to the session's allocator.
 
 Compare `thread_info()` before and after the work. The changes in
 `young_collections` and `joint_collections` count session passes with
-jobs outstanding. After `wait(job)`, `thread_info(job)[["collections"]]`
-counts that job's private collections, excluding its final result scan.
+jobs outstanding. The changes in `worker_collections` and `worker_pages`
+count local collections and newly allocated small-object pages across
+completed jobs. After `wait(job)`, `thread_info(job)[["collections"]]`
+counts that job's local collections, excluding its final result scan.
 
 ## Writing a shared binding
 
@@ -156,28 +166,28 @@ affect every worker and the session.
 
 The main interpreter and workers use one copy of the evaluator and
 public C functions in `libR`. The calling thread selects the active
-protection stack, allocation pages, handlers, random generator and
+protection stack, allocation area, handlers, random generator and
 interpreter state. Reading an exported data symbol directly can still
 reach session storage.
 
 An unreviewed routine may retain pointers, mutate state in another
 library or depend on the thread that initialized it. With the default
 policy, R pauses peers and runs that routine on the session thread.
-R lends it the job's evaluation state and private allocation pages.
+R lends it the job's evaluation state and local allocation area.
 Objects retained with `R_PreserveObject` become shared before the call
 returns, including objects held only in the DLL's static storage.
-A nonlocal exit
-stops at the C stack boundary and continues on the originating thread.
+A nonlocal exit stops at the C stack boundary and continues on the
+originating thread.
 A collection traces both suspended and active stacks.
 
 After an ordinary native call returns, the workers resume together.
-If the routine reaches an operation that needs the session heap, R
+If the routine reaches an operation that needs the session allocator, R
 transfers reachable allocations without moving objects. That job then
 keeps exclusive access through its current invocation. A map yields at
 that input boundary so other workers can take later inputs.
 
 After waiting, `thread_info(job)[["host_calls"]]` counts handoffs to the
-session thread. `promoted` is one if the job switched to the session heap.
+session thread. `promoted` is one if the job switched to the session allocator.
 `exclusive` is one for either kind of pause. The corresponding pool
 counters are `host_calls`, `promoted_jobs` and `exclusive_jobs`.
 
