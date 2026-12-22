@@ -503,6 +503,36 @@ operations to the session, while a caller looping over `resolved()` and
 `thread_poll()` sent all 2,002. In the current build both runs sent zero.
 Neither run assigned to the variable.
 
+### Which change removed the requests?
+
+We rebuilt each intermediate interpreter and reran the same script with
+four workers. The [request counts](coordination-stages.csv) cover 15
+runs per variant per build. The table shows medians for the classed
+cache, a plain environment and the read-only score. Calling
+`mean.default()` directly for the score needed zero session requests
+throughout.
+
+| Through commit | Change | Classed | Plain | `mean()` |
+| --- | --- | ---: | ---: | ---: |
+| `63aab4ed51` | Original bootstrap | 1,105 | 449 | 156 |
+| `6e08c8d093` | Evaluate supplied arguments before dispatch | 1,090 | 448 | 150 |
+| `162763c25e` | Read environment metadata during S3 dispatch | 176 | 183 | 0 |
+| `9448642ace` | Read options on workers | 125 | 115 | 0 |
+| `14bf18636c` | Expand paths on workers | 95 | 94 | 0 |
+| `7a5630af36` | Coordinate shared table changes at the writer | 36 | 36 | 0 |
+| `36d92c5a72` | Through local boxing of scalar bindings | 36 | 36 | 0 |
+| `2fe10ad153` | Intern strings on workers | 24 | 24 | 0 |
+| `3a21228d94` | Read groups of bindings on workers | 24 | 24 | 0 |
+
+The first change moved the explicit collection outside the map.
+Reading metadata on the worker made the largest difference for the
+classed cache. Polling the read-only future stopped sending lookups
+to the session at `7a5630af36`. The six intervening builds up to
+`36d92c5a72` all recorded 36 requests for either cache. The final
+rebuild matched the executable section of the packaged `libR.so`
+byte for byte. Scheduling affects the early counts, so small changes
+between adjacent builds may be noise.
+
 ## Reproduce
 
 Run from the source root. Set `candidate` and `stock` to the two
