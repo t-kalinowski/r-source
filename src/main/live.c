@@ -435,7 +435,7 @@ static void run_call(RLiveJob *job, RLiveStacks *stacks)
     c->bcbase = stacks->bytecode;
     c->bctop = c->bcprotect = c->bccommitted = c->bcbase;
     c->bcend = c->bcbase + R_BCNODESTACKSIZE;
-    R_live_heap = c->heap = job->heap = R_live_create_heap();
+    R_live_heap = c->heap = job->heap = R_live_begin_job(stacks->worker_index);
 
     /* Ordinary errors unwind R contexts, including intermediate on.exit
        actions. The outer C escape remains for cancellation and runtime
@@ -464,7 +464,6 @@ static void run_call(RLiveJob *job, RLiveStacks *stacks)
         job->has_warnings = TRUE;
         UNPROTECT(1);
     }
-    if (R_live_heap) R_live_finish_heap(value);
     job->result = value;
     UNPROTECT(1);
 }
@@ -519,7 +518,7 @@ attribute_hidden int R_live_execute(RLiveJob *job, RLiveStacks *stacks)
         .character.defaultSize = MAXELTSIZE, .string.defaultSize = MAXELTSIZE
     };
     RLiveInterpreter interpreter = {
-        .job = job, .reserve = &stacks->reserve, .printing = &printing,
+        .job = job, .printing = &printing,
         .decimal = job->outdec, .buffers = &buffers
     };
     job->interpreter = R_live = &interpreter;
@@ -535,6 +534,8 @@ attribute_hidden int R_live_execute(RLiveJob *job, RLiveStacks *stacks)
     R_FreeStringBuffer(&buffers.string);
     invalidate_cached_recodings();
     R_thread_native_parent = NULL;
+    /* Also rewind the cursor after a nonlocal exit or cancellation. */
+    if (job->heap) R_live_finish_job(job);
     job->interpreter = NULL;
     R_live_heap = NULL;
     R_live = NULL;

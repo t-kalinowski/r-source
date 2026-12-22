@@ -2,6 +2,8 @@
 #ifndef R_THREAD_INTERNAL_H
 #define R_THREAD_INTERNAL_H
 
+#define RT_MAX_WORKERS 8
+
 struct RCNTXT;
 #ifdef R_NATIVE_THREADS
 # define R_THREAD_LOCAL _Thread_local

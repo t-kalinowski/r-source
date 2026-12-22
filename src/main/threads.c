@@ -3,9 +3,8 @@
  * Copyright (C) 2026
  * Distributed under the same GPL-2-or-3 terms as R.
  *
- * Workers share the session's object space. Each task owns its
- * evaluation state and allocation pages until the session adopts
- * its result. A continuation holds a reference to its predecessor.
+ * Workers use thread-local allocation areas in the shared heap. Each
+ * task owns its evaluation state and retains its predecessor.
  */
 #ifndef _GNU_SOURCE
 # define _GNU_SOURCE 1
@@ -30,8 +29,6 @@ attribute_hidden bool R_thread_is_worker(void)
     return R_live != NULL;
 }
 #endif
-
-#define RT_MAX_WORKERS 8
 
 attribute_hidden int R_thread_width(void)
 {
@@ -408,8 +405,10 @@ attribute_hidden int R_live_dll_busy(DllInfo *dll)
 static void publish_live(RTTask *task)
 {
     RLiveJob *job = &task->job;
-    R_live_adopt(job, job->box ? job->result : NULL);
-    job->heap = NULL;
+    R_live_adopt(job);
+    for (SEXP p = job->forcing; p != R_NilValue; p = CDR(p))
+        if (PRSEEN(CAR(p)) == 1) SET_PRSEEN(CAR(p), 2);
+    job->forcing = R_NilValue;
     if (job->box) {
         if (job->has_warnings) {
             SET_VECTOR_ELT(job->box, 1, CDR(job->result));
@@ -1118,6 +1117,10 @@ attribute_hidden int R_live_prepare_gc(int old_generations)
         if (task->job.pending_nodes) R_live_adopt_pending(&task->job);
     if (!old_generations && !pause_depth && !joint_required) return 0;
     R_live_pause(LIVE_PAUSE_GC);
+    /* A worker may already be on its next invocation. Attach completed
+       results before the collector follows any of their links. */
+    for (RTTask *task = all_tasks; task; task = task->next)
+        if (task->job.call && task->job.preserved) R_live_adopt(&task->job);
     joint_required = 0;
     return 1;
 }
@@ -1198,7 +1201,6 @@ static void *worker_main(void *data)
         pthread_mutex_lock(&pool_mutex);
     }
     pthread_mutex_unlock(&pool_mutex);
-    R_live_release_pages(&worker->stacks->reserve);
     free(worker->stacks);
     return NULL;
 }
@@ -1230,7 +1232,7 @@ static void grow_pool(int count)
             break;
         }
         worker->stacks->start = 0;
-        worker->stacks->reserve = (RLivePages) {0};
+        worker->stacks->worker_index = worker_count;
         status = pthread_cond_init(&worker->wake, NULL);
         if (!status) {
             status = pthread_create(&worker->thread, &attr, worker_main, worker);

@@ -13,7 +13,6 @@ typedef struct {
     int stack_top, stack_size;
     RLiveHeap *heap;
     RLiveJob *job;
-    struct RLivePages *reserve;
     struct RCNTXT *global, *session, *exit;
     /* Qualify the lvalue selected by R_EXEC_STATE. Otherwise GCC can
        hoist a load of the session's top-level context out of a worker's
@@ -40,9 +39,8 @@ typedef struct {
 attribute_hidden void R_live_fail(const char *, ...) __attribute__((noreturn));
 extern attribute_hidden _Thread_local RLiveInterpreter *R_live
     __attribute__((tls_model("initial-exec")));
-/* A worker keeps its interpreter for the whole invocation. It can give
-   up its private pages to continue on the session heap with exclusive
-   access. In that case the C stack, protections and handlers stay put. */
+/* A worker can switch from its own allocation area to the session's
+   cursor under exclusive access. The evaluation stacks stay put. */
 extern attribute_hidden _Thread_local RLiveHeap *R_live_heap
     __attribute__((tls_model("initial-exec")));
 

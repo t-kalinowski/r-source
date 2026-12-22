@@ -125,6 +125,13 @@ attribute_hidden SEXP R_live_find_tr_symbol(SEXP);
 attribute_hidden SEXP R_live_option(SEXP);
 attribute_hidden void R_live_share(RLiveJob *);
 
+/* A worker detaches the escaping slots from its allocation lists. Only
+   the session splices these runs into the shared generations. */
+typedef struct {
+    SEXP first, last;
+    size_t count;
+} RLiveRun;
+
 struct RLiveJob {
     RTTask *task;
     RLiveSeed seed;
@@ -139,6 +146,9 @@ struct RLiveJob {
     _Atomic bool promoted; /* session heap for the rest of this invocation */
     SEXP *borrowed;
     SEXP pending_nodes; /* awaiting the session's generation lists */
+    RLiveRun result_nodes[8]; /* indexed by R's three-bit node class */
+    size_t result_vectors;
+    SEXP preserved;
     size_t count, slots;
     /* thread_info() may sample these three while the worker is running. */
     _Atomic size_t lookups, peak_roots, native_calls;
@@ -198,13 +208,6 @@ static R_INLINE SEXP R_live_read_binding(RLiveJob *job, SEXP env, SEXP symbol,
     }
     return R_live_search_binding(job, env, symbol, mode);
 }
-
-/* Only wholly unused pages. Bound idle storage to 1 MiB per worker. */
-typedef struct RLivePages {
-    union PAGE_HEADER *pages[8]; /* indexed by the three-bit node class */
-    size_t count;
-} RLivePages;
-attribute_hidden void R_live_release_pages(RLivePages *);
 
 attribute_hidden void *R_live_track(void *, void (*)(void *));
 attribute_hidden void R_live_untrack(const void *);
@@ -295,8 +298,8 @@ extern attribute_hidden CCODE R_live_dispatch[];
                                       : R_FunTab[PRIMOFFSET(x)].cfun)
 attribute_hidden SEXP R_live_radixsort(SEXP, SEXP, SEXP, SEXP);
 
-attribute_hidden RLiveHeap *R_live_create_heap(void);
-attribute_hidden void R_live_adopt(RLiveJob *, SEXP);
+attribute_hidden RLiveHeap *R_live_begin_job(int);
+attribute_hidden void R_live_adopt(RLiveJob *);
 attribute_hidden void R_live_promote(RLiveJob *, RLiveInterpreter *);
 attribute_hidden void R_live_publish_preserved(RLiveJob *);
 attribute_hidden void R_live_exclusive(void);
@@ -312,7 +315,7 @@ attribute_hidden void R_live_visit_roots(SEXP *);
 attribute_hidden void R_live_init_evaluator(void);
 attribute_hidden void R_live_init_bytecode(void);
 attribute_hidden void R_live_collect(void);
-attribute_hidden void R_live_finish_heap(SEXP);
+attribute_hidden void R_live_finish_job(RLiveJob *);
 attribute_hidden void R_live_checkpoint(void);
 attribute_hidden void R_live_service(void);
 typedef enum { LIVE_PAUSE_NATIVE, LIVE_PAUSE_GC, LIVE_PAUSE_MUTATION } RLivePause;
@@ -344,7 +347,7 @@ attribute_hidden SEXP R_live_future_value(RLiveJob *);
 #define RT_ERROR_SIZE 4096
 typedef struct {
     uintptr_t start, limit;
-    RLivePages reserve;
+    int worker_index;
     char error[RT_ERROR_SIZE];
     SEXP protect[R_PPSSIZE];
     R_bcstack_t bytecode[R_BCNODESTACKSIZE];
