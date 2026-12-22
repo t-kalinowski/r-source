@@ -891,7 +891,7 @@ static SEXP promiseUnwrap(SEXP x, Rboolean *forced)
     while (TRUE) {
 	SEXP code = PRCODE(x);
 	if (TYPEOF(code) != PROMSXP) {
-	    *forced = PROMISE_IS_EVALUATED(x);
+	    if (forced) *forced = PROMISE_IS_EVALUATED(x);
 	    return x;
 	}
 
@@ -905,81 +905,61 @@ static SEXP promiseUnwrap(SEXP x, Rboolean *forced)
     }
 }
 
-static R_BindingType_t BINDING_TYPE(SEXP cell)
+/* Inspect the location itself. No getter or expansion of an immediate
+   scalar is needed. Only the final promise can be changing independently
+   of the frame's writer protocol. */
+static R_BindingType_t binding_type(SEXP cell, SEXP *promise)
 {
-    if (BNDCELL_TAG(cell))
-	// avoid expanding immediate values
+    if (!cell || cell == R_UnboundValue || cell == R_NilValue)
+        return R_BindingTypeUnbound;
+    bool base = TYPEOF(cell) == SYMSXP;
+    if (!base && BNDCELL_TAG(cell))
         return R_BindingTypeValue;
-    else if (IS_ACTIVE_BINDING(cell))
-        return R_BindingTypeActive;
-    else {
-	SEXP value = CAR(cell);
-	if (value == R_MissingArg)
-	    return R_BindingTypeMissing;
-	else if (TYPEOF(value) == PROMSXP) {
-	    Rboolean forced;
-	    promiseUnwrap(value, &forced);
-	    if (forced)
-		return R_BindingTypeForced;
-	    else
-		return R_BindingTypeDelayed;
-	}
-	else
-	    return R_BindingTypeValue;
-    }
-}
-
-static R_BindingType_t SYMBOL_BINDING_TYPE(SEXP cell)
-{
     if (IS_ACTIVE_BINDING(cell))
         return R_BindingTypeActive;
-
-    SEXP value = SYMVALUE(cell);
+    SEXP value = base ? SYMVALUE(cell) : CAR(cell);
     if (value == R_UnboundValue)
-	return R_BindingTypeUnbound;
-
-    /* Shouldn't happen but for completeness */
+        return R_BindingTypeUnbound;
     if (value == R_MissingArg)
-	return R_BindingTypeMissing;
-
-    /* There really shouldn't be any promise chains here but we unwrap
-       for consistency with BINDING_TYPE */
-    if (TYPEOF(value) == PROMSXP) {
-	Rboolean forced;
-	promiseUnwrap(value, &forced);
-	if (forced)
-	    return R_BindingTypeForced;
-	else
-	    return R_BindingTypeDelayed;
-    }
-
-    return R_BindingTypeValue;
+        return R_BindingTypeMissing;
+    if (TYPEOF(value) != PROMSXP)
+        return R_BindingTypeValue;
+    *promise = promiseUnwrap(value, NULL);
+    return R_BindingTypeDelayed;
 }
 
 attribute_hidden
 R_BindingType_t R_GetVarLocType(R_varloc_t vl)
 {
-    SEXP cell = vl.cell;
-    if (cell == NULL || cell == R_UnboundValue)
-        return R_BindingTypeUnbound;
-    else if (TYPEOF(cell) == SYMSXP)
-	return SYMBOL_BINDING_TYPE(cell);
-    else
-	return BINDING_TYPE(cell);
+    SEXP p = NULL;
+    R_BindingType_t kind = binding_type(vl.cell, &p);
+    return p && PROMISE_IS_EVALUATED(p) ? R_BindingTypeForced : kind;
+}
+
+static void check_binding(SEXP env, SEXP sym)
+{
+    if (TYPEOF(sym) != SYMSXP)
+        error(_("not a symbol"));
+    if (TYPEOF(env) != ENVSXP)
+        error(_("not an environment"));
 }
 
 static R_varloc_t R_findVarLocInFrameCheck(SEXP env, SEXP sym)
 {
-    if (TYPEOF(sym) != SYMSXP)
-	error(_("not a symbol"));
-    if (TYPEOF(env) != ENVSXP)
-	error(_("not an environment"));
+    check_binding(env, sym);
     return R_findVarLocInFrame(env, sym);
 }
 
-R_BindingType_t R_GetBindingType(SEXP sym, SEXP env) {
-    R_varloc_t loc = R_findVarLocInFrameCheck(env, sym);
-    return R_GetVarLocType(loc);
+R_BindingType_t R_GetBindingType(SEXP sym, SEXP env)
+{
+    check_binding(env, sym);
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(env)) {
+        R_live_lookup(env, sym, LIVE_BINDING_TYPE);
+        return (R_BindingType_t) R_live->job->length;
+    }
+#endif
+    return R_GetVarLocType(R_findVarLocInFrame(env, sym));
 }
 
 #ifdef R_LIVE_RUNTIME
@@ -1342,6 +1322,18 @@ attribute_hidden int R_live_try_read(RLiveJob *job, RLiveJob **unmarked)
     case LIVE_ENV_LOCKED:
         value = FRAME_IS_LOCKED(env) ? R_TrueValue : R_FalseValue;
         break;
+    case LIVE_BINDING_TYPE: {
+        if (database_frame(env)) return 0;
+        SEXP cell = lookup_frame_location(env, job->symbol, NULL), p = NULL;
+        job->length = binding_type(cell, &p);
+        if (p) {
+            if (!R_live_watch_promise(job, p)) return 0;
+            if (PROMISE_IS_EVALUATED(p)) job->length = R_BindingTypeForced;
+            R_live_leave_promise(job);
+        }
+        value = R_NilValue;
+        break;
+    }
     case LIVE_BINDING_ACTIVE: case LIVE_BINDING_LOCKED: case LIVE_EXISTS:
         if (database_frame(env)) return 0;
         value = binding_flag(env, job->symbol, job->mode);
@@ -1579,6 +1571,14 @@ attribute_hidden void R_live_resolve(void *data)
     }
     else if (job->mode == LIVE_ENV_LOCKED)
         value = R_EnvironmentIsLocked(job->env) ? R_TrueValue : R_FalseValue;
+    else if (job->mode == LIVE_BINDING_TYPE) {
+        if (IS_USER_DATABASE(job->env)) {
+            job->failure = "cannot access user database binding";
+            return;
+        }
+        job->length = R_GetBindingType(symbol, job->env);
+        value = R_NilValue;
+    }
     else if (job->mode == LIVE_EXISTS || job->mode == LIVE_BINDING_LOCKED ||
              job->mode == LIVE_BINDING_ACTIVE) {
         /* Metadata queries never invoke a binding. */

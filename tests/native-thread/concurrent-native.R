@@ -75,6 +75,31 @@ invisible(wait(background(.Call(update, token, list(1:10, 42L)))))
 invisible(gc())
 stopifnot(identical(eval(expr), list(1:10, 42L)))
 
+# Inspecting a binding must not force it, execute an active getter or
+# promote the worker. Compare all binding kinds against the caller.
+kind <- reg$.Call$native_binding_type
+inspect <- function(env) {
+    list(.Call(kind, quote(absent), env), .Call(kind, quote(x), env),
+         .Call(kind, quote(get), env), .Call(kind, quote(later), env),
+         .Call(kind, quote(list), baseenv()), .Call(kind, quote(x), emptyenv()))
+}
+for (hash in c(TRUE, FALSE)) {
+    env <- new.env(hash = hash)
+    env$x <- 1L
+    makeActiveBinding("get", function() stop("unexpected read"), env)
+    delayedAssign("later", 42L, assign.env = env)
+    before <- inspect(env)
+    job <- background(inspect, env)
+    stopifnot(identical(wait(job), before), thread_info(job)[["exclusive"]] == 0,
+              identical(inspect(env), before), identical(env$later, 42L))
+    after <- inspect(env)
+    stopifnot(!identical(after, before))
+    invisible(mtlapply(list(env, env), inspect))
+    requests <- thread_info()$session_requests
+    stopifnot(identical(mtlapply(list(env, env), inspect), list(after, after)),
+              thread_info()$session_requests == requests)
+}
+
 options(threads.native = "invalid")
 problem <- tryCatch(background(1L), error = identity)
 stopifnot(inherits(problem, "error"), grepl("threads.native", conditionMessage(problem)))
