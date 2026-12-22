@@ -354,6 +354,12 @@ static SEXP native_integer_view(SEXP x, SEXP on_length) {
 static SEXP native_nargs(SEXP args) {
     return Rf_ScalarInteger(Rf_length(CDR(args)));
 }
+static void native_thread(int *x) {
+    *x = pthread_equal(initializing_thread, pthread_self()) != 0;
+}
+static SEXP native_external_thread(SEXP args) {
+    return Rf_ScalarLogical(pthread_equal(initializing_thread, pthread_self()) != 0);
+}
 static void native_increment(int *x) { ++*x; }
 static SEXP native_uniform(void) {
     /* The public draw can be reached without a preceding GetRNGstate,
@@ -370,14 +376,17 @@ static SEXP native_uniform(void) {
 }
 
 static const R_CMethodDef c_methods[] = {
+    {"native_cthread", (DL_FUNC) &native_thread, 1, NULL},
     {"native_increment", (DL_FUNC) &native_increment, 1, NULL},
     {NULL, NULL, 0, NULL}
 };
 static const R_FortranMethodDef fortran_methods[] = {
+    {"native_fthread", (DL_FUNC) &native_thread, 1, NULL},
     {"native_inc", (DL_FUNC) &native_increment, 1, NULL},
     {NULL, NULL, 0, NULL}
 };
 static const R_ExternalMethodDef external_methods[] = {
+    {"native_external_thread", (DL_FUNC) &native_external_thread, 0},
     {"native_nargs", (DL_FUNC) &native_nargs, -1},
     {NULL, NULL, 0}
 };

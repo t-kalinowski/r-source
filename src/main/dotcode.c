@@ -587,6 +587,19 @@ static SEXP check_retval(SEXP call, SEXP val)
     return val;
 }
 
+typedef struct {
+    DL_FUNC fun;
+    SEXP call, op, args, env;
+} ExternalCall;
+
+static SEXP invoke_external(void *data)
+{
+    ExternalCall *p = data;
+    if (PRIMVAL(p->op) == 1)
+        return ((R_ExternalRoutine2) p->fun)(p->call, p->op, p->args, p->env);
+    return ((R_ExternalRoutine) p->fun)(p->args);
+}
+
 attribute_hidden SEXP do_External(SEXP call, SEXP op, SEXP args, SEXP env)
 {
     DL_FUNC ofun = NULL;
@@ -636,13 +649,13 @@ attribute_hidden SEXP do_External(SEXP call, SEXP op, SEXP args, SEXP env)
     if (!R_live)
 #endif
         R_thread_enter_native(&thread_scope);
-    if (PRIMVAL(op) == 1) {
-	R_ExternalRoutine2 fun = (R_ExternalRoutine2) ofun;
-	retval = fun(call, op, args, env);
-    } else {
-	R_ExternalRoutine fun = (R_ExternalRoutine) ofun;
-	retval = fun(args);
-    }
+    ExternalCall entry = { ofun, call, op, args, env };
+#ifdef R_LIVE_RUNTIME
+    if (R_live && R_live->job->ordinary_native && !R_live->job->concurrent_native)
+        retval = R_live_host_call(invoke_external, &entry);
+    else
+#endif
+        retval = invoke_external(&entry);
 #ifdef R_LIVE_RUNTIME
     if (!R_live)
 #endif

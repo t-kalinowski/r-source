@@ -81,6 +81,12 @@ stopifnot(inherits(err, "thread_error"), grepl("setwd", conditionMessage(err)),
 # metadata for dispatch, including when the routine is already resolved.
 raw_address <- getNativeSymbolInfo("native_callback", "threadpolicy")$address
 reg <- getDLLRegisteredRoutines("threadpolicy")
+on_host <- function() {
+    list(.C(reg$.C$native_cthread, 0L)[[1L]], .Fortran(reg$.Fortran$native_fthread, 0L)[[1L]],
+         .External(reg$.External$native_external_thread),
+         .External("native_external_thread", PACKAGE = "threadpolicy"))
+}
+stopifnot(identical(wait(background(on_host())), list(1L, 1L, TRUE, TRUE)))
 interfaces <- function(i) {
     list(.Call("native_callback", function() i, PACKAGE = "threadpolicy"),
          .Call(raw_address, function() i * 2L),

@@ -220,6 +220,22 @@ static SEXP exclusive(SEXP call, SEXP op, SEXP args, SEXP rho)
     return R_FunTab[PRIMOFFSET(op)].cfun(call, op, args, rho);
 }
 
+typedef struct {
+    SEXP call, op, args, env;
+} HostPrimitive;
+
+static SEXP invoke_primitive(void *data)
+{
+    HostPrimitive *p = data;
+    return R_FunTab[PRIMOFFSET(p->op)].cfun(p->call, p->op, p->args, p->env);
+}
+
+static SEXP on_host(SEXP call, SEXP op, SEXP args, SEXP rho)
+{
+    HostPrimitive p = { call, op, args, rho };
+    return R_live_host_call(invoke_primitive, &p);
+}
+
 static SEXP live_wait(SEXP, SEXP, SEXP, SEXP);
 static SEXP live_wait_any(SEXP, SEXP, SEXP, SEXP);
 static SEXP live_status(SEXP, SEXP, SEXP, SEXP);
@@ -230,6 +246,7 @@ static SEXP live_events(SEXP, SEXP, SEXP, SEXP);
 static CCODE worker_entry(const FUNTAB *op)
 {
     CCODE f = op->cfun;
+    if (f == do_dotCode) return on_host;
     /* These control the process, host UI, loader or scheduler itself.
        Owning the session heap does not make a worker the host thread. */
     static const CCODE host[] = {
