@@ -86,6 +86,22 @@ async function main() {
             await click("R assignment");
             await click("2 Share");
             await visible(/One header/);
+            const slots = page.getByRole("list", {name: "Six slots on one page"});
+            const stages = [
+                ["Build a", ["a Local", "tmp Local", "tmp Local"]],
+                ["Return a", ["a Shared"]],
+                ["Build b", ["a Shared", "b Local", "tmp Local", "tmp Local"]],
+                ["Local GC", ["a Shared", "b Local"]],
+                ["Full GC", ["Free", "b Shared"]]
+            ];
+            for (const [stage, used] of stages) {
+                await click(stage);
+                const items = await slots.getByRole("listitem").allInnerTexts();
+                const expected = used.concat(Array(6 - used.length).fill("Free"));
+                assert.deepEqual(items.map(s => s.replace(/\s+/g, " ")), expected);
+                assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+                if (stage === "Build b") await screenshot("reuse-" + width);
+            }
             await click("One worker");
             await click("Parent fails");
             await visible(/thread_dependency_error/);

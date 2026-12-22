@@ -98,6 +98,22 @@ pre { margin:0; tab-size:4; line-height:1.58; white-space:pre-wrap; overflow-wra
   text-align:center; line-height:1.45; min-height:64px }
 .payload b { font-size:14px; line-height:1.4 }
 .payload code { display:inline; margin:0; white-space:nowrap; font-weight:600 }
+.page-demo { border-block:1px solid var(--line); margin:1.6rem 0; padding-block:1.25rem }
+.page-demo .process-label span:last-child { text-transform:none }
+.page-demo .switch { display:flex; flex-wrap:wrap }
+.page-demo button { flex:auto }
+#slots { display:grid; grid-template-columns:repeat(6, 1fr); gap:5px; margin:1.2rem 0; padding:0; list-style:none }
+#slots li { background:var(--bg); color:var(--color); border:1px solid; display:flex;
+  flex-direction:column; align-items:center; justify-content:center; border-radius:6px;
+  min-height:76px; font-size:14px; line-height:1.6 }
+#slots li[data-tone=idle] { border:1px dashed #93a7af }
+#slots b { font:650 18px/1.45 var(--mono) }
+#slot-note { min-height:3.24em; margin-bottom:.4em }
+.page-demo .note { margin-bottom:0 }
+@media(max-width:540px) {
+  #slots { grid-template-columns:repeat(3, 1fr) }
+  #slot-note { min-height:4.86em }
+}
 #memory-state,#schedule-state { margin-top:22px; font-size:15px; line-height:1.52; letter-spacing:-.005em }
 #memory-state strong,#schedule-state strong { display:block; color:var(--ink); font-size:17px; letter-spacing:-.017em; margin-bottom:.2em }
 .lab-code { background:var(--night); color:var(--light); display:flex; flex-direction:column; gap:19px }

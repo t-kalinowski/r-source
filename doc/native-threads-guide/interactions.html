@@ -2,7 +2,7 @@
 "use strict";
 {
 const $ = id => document.getElementById(id);
-const state = { api: "direct", timing: "queued", mode: "r", step: "2", workers: "2", outcome: "ok", dependency: "direct", workload: "argument", submission: "map", gcwidth: "5" };
+const state = { api: "direct", timing: "queued", mode: "r", step: "2", slots: "next", workers: "2", outcome: "ok", dependency: "direct", workload: "argument", submission: "map", gcwidth: "5" };
 const data = JSON.parse($("measurements").textContent);
 const fmt = n => n.toLocaleString("en-US", {maximumFractionDigits: 1});
 const escape = text => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
@@ -308,6 +308,25 @@ function performanceChart() {
     $("gc-note").hidden = !jobs;
 }
 
+function slots() {
+    const stages = {
+        start: [["a", "tmp", "tmp"], [], "The first call creates <code>a</code> and two temporary objects. Only this worker can reach them."],
+        publish: [["a"], ["a"], "The caller keeps <code>a</code>. The worker can reuse the two temporary slots as soon as the call ends."],
+        next: [["a", "b", "tmp", "tmp"], ["a"], "The second call builds <code>b</code> on the same page while the caller still holds <code>a</code>."],
+        local: [["a", "b"], ["a"], "The worker still needs <code>b</code>. Its local collector reclaims the two temporaries and leaves the shared result <code>a</code> alone."],
+        full: [[null, "b"], ["b"], "The caller has received <code>b</code> and dropped the last reference to <code>a</code>. A full collection can now recycle the slot that held <code>a</code>."]
+    };
+    const [values, shared, note] = stages[state.slots];
+    $("slots").innerHTML = Array.from({length: 6}, (_, i) => {
+        const name = values[i];
+        if (!name) return '<li data-tone="idle">Free</li>';
+        const visible = shared.includes(name);
+        return '<li data-tone="' + (visible ? "main" : "worker") + '"><b>' + name +
+            '</b> ' + (visible ? "Shared" : "Local") + '</li>';
+    }).join("");
+    $("slot-note").innerHTML = note;
+}
+
 function collections() {
     const names = {pi: "π simulation", bootstrap: "Bootstrap", allocate: "List loop",
                    both: "List loop + caller", return: "Return vectors"};
@@ -370,7 +389,7 @@ function download() {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-const render = {api: runtime, timing: runtime, mode: memory, step: memory, workers: scheduling, outcome: scheduling, dependency: scheduling, workload: performanceChart, submission: performanceChart, gcwidth: collections};
+const render = {api: runtime, timing: runtime, mode: memory, step: memory, slots, workers: scheduling, outcome: scheduling, dependency: scheduling, workload: performanceChart, submission: performanceChart, gcwidth: collections};
 for (const group of document.querySelectorAll("[data-controls]")) {
     const key = group.dataset.controls;
     group.addEventListener("click", event => {
@@ -401,6 +420,7 @@ for (const link of document.querySelectorAll('a[href="#glossary"]'))
 
 runtime();
 memory();
+slots();
 scheduling();
 evidence();
 collections();
