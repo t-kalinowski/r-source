@@ -103,7 +103,7 @@ attribute_hidden int R_live_dll_busy(DllInfo *);
 attribute_hidden SEXP R_live_native_policy(void);
 attribute_hidden void R_live_retain_dll(RLiveJob *, DllInfo *);
 attribute_hidden void R_live_lapack(RLiveJob *);
-attribute_hidden void R_live_collation(RLiveJob *, bool);
+attribute_hidden void R_init_collation(void);
 attribute_hidden bool R_live_permanent_primitive(SEXP);
 attribute_hidden SEXP R_live_search_binding(RLiveJob *, SEXP, SEXP, RLiveLookup, RLiveJob **);
 attribute_hidden int R_live_try_read(RLiveJob *, RLiveJob **);
@@ -147,8 +147,6 @@ struct RLiveJob {
     MATPROD_TYPE matprod;
     int pcre_limit;
     char outdec[11];
-    const void *collator;
-    int collation;
 
     /* One outstanding request. For assignment the session takes ownership
        of the value while the worker is parked. */

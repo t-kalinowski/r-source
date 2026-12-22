@@ -1513,7 +1513,7 @@ attribute_hidden void R_live_resolve(void *data)
     }
 #ifdef USE_ICU
     if (job->mode == LIVE_COLLATION) {
-        R_live_collation(job, true);
+        R_init_collation();
         job->value = R_TrueValue;
         return;
     }

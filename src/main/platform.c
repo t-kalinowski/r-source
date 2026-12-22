@@ -2234,14 +2234,25 @@ attribute_hidden SEXP do_setlocale(SEXP call, SEXP op, SEXP args, SEXP rho)
     cat = asInteger(CAR(args));
     if (cat == NA_INTEGER || cat < 0)
 	error(_("invalid '%s' argument"), "category");
-#ifdef R_LIVE_RUNTIME
-    /* LC_ALL, LC_COLLATE and LC_CTYPE can invalidate a collator or
-       conversion handle still held by a parked interpreter. */
-    if (R_live_jobs && (cat <= 3 || !R_live || !R_live_on_host()))
-        error("cannot change locale while shared-heap jobs are active");
-#endif
     if (!isString(locale) || LENGTH(locale) != 1)
 	error(_("invalid '%s' argument"), "locale");
+#ifdef R_LIVE_RUNTIME
+    R_thread_native_scope scope;
+    R_thread_enter_native(&scope);
+    if (R_live_jobs && (cat == 1 || cat == 3)) {
+        /* A parked conversion can still hold an iconv descriptor.
+           Resolve even "" through libc without changing the process. */
+        locale_t requested = newlocale(LC_CTYPE_MASK,
+                                       CHAR(STRING_ELT(locale, 0)), NULL);
+        if (requested) {
+            const char *name = nl_langinfo_l(NL_LOCALE_NAME(LC_CTYPE), requested);
+            bool changes = strcmp(name, setlocale(LC_CTYPE, NULL)) != 0;
+            freelocale(requested);
+            if (changes)
+                error("cannot change the character locale while shared-heap jobs are active");
+        }
+    }
+#endif
     switch(cat) {
     case 1:
     {
@@ -2350,6 +2361,9 @@ attribute_hidden SEXP do_setlocale(SEXP call, SEXP op, SEXP args, SEXP rho)
     }
 #endif
     invalidate_cached_recodings();
+#ifdef R_LIVE_RUNTIME
+    R_thread_leave_native(&scope);
+#endif
     UNPROTECT(1);
     return ans;
 }

@@ -2554,7 +2554,8 @@ static const char *getLocale(void)
 attribute_hidden SEXP do_ICUset(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
 #ifdef R_LIVE_RUNTIME
-    if (R_live_jobs) error("cannot change ICU locale while shared-heap jobs are active");
+    R_thread_native_scope scope;
+    R_thread_enter_native(&scope);
 #endif
     SEXP x;
     UErrorCode  status = U_ZERO_ERROR;
@@ -2621,6 +2622,9 @@ attribute_hidden SEXP do_ICUset(SEXP call, SEXP op, SEXP args, SEXP rho)
 	}
     }
 
+#ifdef R_LIVE_RUNTIME
+    R_thread_leave_native(&scope);
+#endif
     return R_NilValue;
 }
 
@@ -2645,10 +2649,14 @@ attribute_hidden SEXP do_ICUget(SEXP call, SEXP op, SEXP args, SEXP rho)
     return mkString(ans);
 }
 
-static void init_collation(void)
+attribute_hidden void R_init_collation(void)
 {
     if (!collationLocaleSet) {
 	int errsv = errno;      /* OSX may set errno in the operations below. */
+#ifdef R_LIVE_RUNTIME
+        R_thread_native_scope scope;
+        R_thread_enter_native(&scope);
+#endif
 	collationLocaleSet = 1;
 
 	/* A lot of code depends on that setting LC_ALL or LC_COLLATE to "C"
@@ -2691,56 +2699,45 @@ static void init_collation(void)
 		error("failed to open ICU collator (%d)", status);
 	    }
 	}
+#ifdef R_LIVE_RUNTIME
+        R_thread_leave_native(&scope);
+#endif
 	errno = errsv;
     }
 }
-
-#ifdef R_LIVE_RUNTIME
-attribute_hidden void R_live_collation(RLiveJob *job, bool initialize)
-{
-    if (initialize) init_collation();
-    job->collator = collator;
-    job->collation = collationLocaleSet;
-}
-#endif
 
 /* Caller has to manage the R_alloc stack */
 /* NB: strings can have equal collation weight without being identical */
 attribute_hidden
 int Scollate(SEXP a, SEXP b)
 {
-    const UCollator *current;
-    int mode;
+    const char *as, *bs;
+    bool utf8;
+    do {
 #ifdef R_LIVE_RUNTIME
-    if (R_live_heap) {
-        if (!R_live->job->collation) {
+        while (R_live_heap && !collationLocaleSet) {
             int saved = errno;
             R_live_lookup(R_BaseEnv, R_NilValue, LIVE_COLLATION);
             errno = saved;
         }
-        current = R_live->job->collator;
-        mode = R_live->job->collation;
-    }
-    else
 #endif
-    {
-        init_collation();
-        current = collator;
-        mode = collationLocaleSet;
-    }
-    // translation may use escapes, but that is OK here
-    if (current == NULL)
-	return mode == 2 ?
-	    strcmp(translateChar(a), translateChar(b)) :
-	    strcoll(translateChar(a), translateChar(b));
+        R_init_collation();
+        /* Translation may allocate and park this interpreter. Do not
+           retain a collator across that point. Translate again only if
+           the session switched the required encoding in the meantime. */
+        utf8 = collator != NULL;
+        as = utf8 ? translateCharUTF8(a) : translateChar(a);
+        bs = utf8 ? translateCharUTF8(b) : translateChar(b);
+    } while (!collationLocaleSet || utf8 != (collator != NULL));
+    if (!utf8)
+        return collationLocaleSet == 2 ? strcmp(as, bs) : strcoll(as, bs);
 
     UCharIterator aIter, bIter;
-    const char *as = translateCharUTF8(a), *bs = translateCharUTF8(b);
     int len1 = (int) strlen(as), len2 = (int) strlen(bs);
     uiter_setUTF8(&aIter, as, len1);
     uiter_setUTF8(&bIter, bs, len2);
     UErrorCode status = U_ZERO_ERROR;
-    int result = ucol_strcollIter(current, &aIter, &bIter, &status);
+    int result = ucol_strcollIter(collator, &aIter, &bIter, &status);
     if (U_FAILURE(status)) error("could not collate using ICU");
     return result;
 }

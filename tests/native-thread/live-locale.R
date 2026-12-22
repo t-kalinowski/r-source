@@ -26,17 +26,49 @@ stopifnot(identical(wait(background(Sys.setlocale("LC_TIME", "C"))), "C"),
           identical(Sys.getlocale("LC_TIME"), "C"))
 invisible(Sys.setlocale("LC_TIME", old_time))
 
-# A running job can still use libc's locale or the current ICU collator.
+# Change the collation while the same job is comparing strings. Each
+# round must use the current settings, including after ICU is reset.
 old <- Sys.getlocale("LC_COLLATE")
+gate <- new.env()
+gate$round <- 0L
+gate$seen <- 0L
+job <- background({
+    for (i in 1:12) {
+        while (gate$round != i) compare(x, y)
+        gate$answer <- compare(x, y)
+        gate$seen <- i
+    }
+    TRUE
+})
+for (i in 1:12) {
+    stopifnot(Sys.setlocale("LC_TIME", old_time) == old_time)
+    if (i %% 2L) {
+        stopifnot(Sys.setlocale("LC_COLLATE", "C") == "C")
+    } else {
+        stopifnot(Sys.setlocale("LC_COLLATE", old) == old)
+        if (capabilities("ICU")) icuSetCollate(locale = "en_US")
+    }
+    expected <- compare(x, y)
+    gate$round <- i
+    while (gate$seen != i && !resolved(job)) thread_poll()
+    stopifnot(identical(gate$answer, expected))
+}
+stopifnot(isTRUE(wait(job)), thread_info(job)[["exclusive"]] == 0)
+
+# Reapplying the current character locale is safe. Changing it could
+# invalidate a converter that a parked interpreter will resume using.
+ctype <- Sys.getlocale("LC_CTYPE")
 job <- background(repeat {})
 while (thread_status(job) == "queued") {}
 blocked <- function(expr) {
     err <- tryCatch(expr, error = identity)
     stopifnot(inherits(err, "error"), grepl("locale", conditionMessage(err)))
 }
-blocked(Sys.setlocale("LC_COLLATE", "C"))
-if (capabilities("ICU")) blocked(icuSetCollate(locale = "default"))
-stopifnot(identical(Sys.getlocale("LC_COLLATE"), old), cancel(job))
+stopifnot(Sys.setlocale("LC_CTYPE", ctype) == ctype)
+other <- if (ctype == "C") "C.UTF-8" else "C"
+blocked(Sys.setlocale("LC_CTYPE", other))
+blocked(Sys.setlocale("LC_ALL", other))
+stopifnot(identical(Sys.getlocale("LC_CTYPE"), ctype), cancel(job))
 invisible(tryCatch(wait(job), error = identity))
 stopifnot(Sys.setlocale("LC_COLLATE", "C") == "C")
 check(x, y)
