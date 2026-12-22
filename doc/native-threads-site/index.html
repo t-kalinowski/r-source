@@ -211,6 +211,25 @@ counts() - before</code></pre>
           </div>
         </details>
         <details>
+          <summary>What changes when workers write?</summary>
+          <p>In a separate example, each of 12 draws saves its score in a shared environment and sets a progress option. The last two rows compute the same scores without writing to shared state.</p>
+          <div class="row">
+            <div class="choices" role="group" aria-label="Compare 12 draws" id="draw-metric">
+              <button aria-pressed="true">Session requests</button><button>Time</button>
+            </div>
+            <strong id="request-width"></strong>
+          </div>
+          <div id="draw-requests">
+@SESSION_REQUESTS@
+          </div>
+          <div id="draw-times" hidden>
+@DRAW_TIMES@
+          </div>
+          <p id="request-note" role="status"></p>
+          <p>Both cache examples include a call to <code>gc()</code>. It still takes time even though the caller now runs it before dispatch. The table shows medians of 15 runs after warmup, before and after moving ordinary reads onto workers.</p>
+          <p><a href="coordination.R" download>Download coordination.R</a> · <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/@EXAMPLES@/README.md#bootstrap-coordination-before-and-after">See the measurements</a></p>
+        </details>
+        <details>
           <summary>How much extra work do the threads do?</summary>
           <p>Before the shared lookup cache, we used Callgrind to count CPU instructions across the whole process for 200 resamples of 272 values. The last column compares each run with the session doing all the work.</p>
           <table class="instructions" aria-label="Instructions for 200 resamples of 272 values">
@@ -305,8 +324,9 @@ now      2    3    4    5</pre>
             <thead><tr><th scope="col">Stage</th><th scope="col">Elapsed</th><th scope="col">Share</th></tr></thead>
 @PHASES@
           </table>
+          <p id="phase-note" role="status" aria-label="Session work during the map"></p>
           <p>Start includes waking the pool. The loop time is the average across workers. Spread is the extra time from starting and finishing at different times. Finish includes returning results to the session.</p>
-          <p>These stages come from the middle run by elapsed time out of 15 in a diagnostic build before the shared lookup cache. <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/@EXAMPLES@/README.md#what-do-the-workers-have-to-coordinate">How workers coordinate</a></p>
+          <p>These stages come from the middle run by elapsed time out of 15 in a separate build with timers. <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/@EXAMPLES@/README.md#what-do-the-workers-have-to-coordinate">How workers coordinate</a></p>
         </details>
       </div>
     </div>

@@ -35,6 +35,12 @@ function explainScaling(n) {
 choices("#workers button, .timings button", value => {
     const n = Number(value);
     explainScaling(n);
+    for (const rows of document.querySelectorAll("tbody[data-threads]"))
+        rows.hidden = rows.dataset.threads !== value;
+    get("request-width").textContent = n === 1 ? "1 thread" : n + " threads";
+    get("request-note").textContent = n === 1 ?
+        "Everything runs in the caller. Select two or more threads to see which operations need the session." :
+        "The 12 cache writes and 12 option changes still go to the session. Workers now handle ordinary lookups, S3 dispatch and string interning directly.";
     for (const label of document.querySelectorAll(".count")) label.textContent = value;
     const selected = mapRows.find(row => row.cells[0].textContent === value);
     get("duration").textContent = selected.cells[1].textContent;
@@ -86,6 +92,11 @@ choices("#metric button", value => {
     get("speedup").hidden = value !== "Speedup";
 });
 
+choices("#draw-metric button", value => {
+    get("draw-requests").hidden = value === "Time";
+    get("draw-times").hidden = value !== "Time";
+});
+
 // Use the speedups displayed in the timing tables, including hidden rows.
 const profile = get("finding").dataset;
 const curves = {
@@ -97,7 +108,7 @@ const curves = {
     "Estimate π": {
         a: ["One map", "#pi-map table"],
         b: ["60 futures", "#pi-futures table"],
-        note: `Both runs draw three million points. A map shares setup across calls. The session stays busy submitting and collecting separate futures. We counted a median of ${profile.visits} requests to the session for 60 futures and zero for the map at five threads.`
+        note: `Both runs draw three million points. At five threads we counted a median of ${profile.visits} requests to the session in each case. The caller still submits and collects 60 futures individually. A map shares that setup across calls.`
     },
     "R loops": {
         a: ["Lookup", "#speedup", 2],
@@ -145,8 +156,10 @@ choices("#curves button", name => {
 
 const phaseCase = get("phase-case");
 phaseCase.onchange = () => {
-    for (const body of document.querySelectorAll("[data-case]"))
+    for (const body of document.querySelectorAll("[data-case]")) {
         body.hidden = body.dataset.case !== phaseCase.value;
+        if (!body.hidden) get("phase-note").textContent = body.dataset.detail;
+    }
 };
 phaseCase.onchange();
 

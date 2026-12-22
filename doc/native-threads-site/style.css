@@ -119,6 +119,7 @@ pre b { color: #9be3ca; font-weight: 650 }
 #coordination tr:last-child { font-weight: 620 }
 #coordination tr:last-child i { background: var(--ink) }
 #metric { margin-bottom: 14px }
+#draw-metric { margin-top: 12px }
 table { border-collapse: collapse; width: 100%; color: var(--ink); font-variant-numeric: tabular-nums }
 caption { text-align: left; font-size: 20px; font-weight: 630; letter-spacing: -.025em }
 th, td { padding: 12px 6px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line) }

@@ -151,6 +151,52 @@ async function main() {
             assert.equal(values.length, 15);
             return values.sort((a,b) => a-b)[7];
         };
+        const breakdown = page.getByText("Where does one map spend its time?", {exact: true});
+        assert.equal(await breakdown.count(), 1);
+        await breakdown.click();
+        const workload = page.getByRole("combobox", { name: "Five-worker map" });
+        assert.equal(await workload.inputValue(), "bootstrap");
+        const waitNote = page.getByRole("status", { name: "Session work during the map" });
+        assert.equal(await waitNote.count(), 1);
+        assert.match(await waitNote.innerText(), /0 session requests/);
+        await workload.selectOption("writes");
+        assert.match(await waitNote.innerText(), /400 session requests/);
+        await breakdown.click();
+        const writes = page.getByText("What changes when workers write?", {exact: true});
+        assert.equal(await writes.count(), 1);
+        await writes.click();
+        const record = await samples("coordination.csv");
+        const requests = table("Requests sent to the session");
+        const costToggle = page.getByRole("group", { name: "Compare 12 draws" });
+        assert.equal(await costToggle.count(), 1);
+        const durations = table("Elapsed time for 12 draws");
+        assert.deepEqual(await requests.getByRole("rowheader").allTextContents(),
+                         ["Classed cache", "Plain cache", "mean()", "mean.default()"]);
+        for (const n of widths.map(Number)) {
+            await row(bootstrap, n).getByRole("button").click();
+            const cells = (field, format) => ["classed", "plain", "generic", "direct"].flatMap(test =>
+                ["63aab4ed51", "e94a278795"].map(build => format(middle(record.filter(s =>
+                    s.case === test && s.build === build && s.workers === n)
+                    .map(s => s[field])))));
+            assert.deepEqual(await requests.getByRole("cell").allTextContents(),
+                             cells("session_requests", value => value.toLocaleString("en-US")));
+            const text = await writes.locator("..").innerText();
+            assert.ok(text.includes(n === 1 ? "in the caller" : "12 cache writes"));
+            await costToggle.getByRole("button", { name: "Time" }).click();
+            assert.deepEqual(await durations.getByRole("cell").allTextContents(),
+                             cells("ms", value => value.toFixed(2) + " ms"));
+            assert.equal(await requests.isVisible(), false);
+            await costToggle.getByRole("button", { name: "Session requests" }).click();
+            assert.equal(await durations.isVisible(), false);
+        }
+        assert.equal(await link("See the measurements").getAttribute("href"),
+                     data + "#bootstrap-coordination-before-and-after");
+        const coordinationDownload = page.waitForEvent("download");
+        await link("Download coordination.R").click();
+        const script = await readFile(await (await coordinationDownload).path());
+        const resultLog = run(script);
+        assert.match(resultLog, /Classed cache\s+[\d.]+\s+\d+\s+24\s/);
+        assert.match(resultLog, /poll\s+2002\s+0\s/);
         const outside = work => middle(phases.filter(o => o.name === work && o.threads === 5)
             .map(o => 100 * (o.start + o.finish) / o.total)).toFixed(1) + "%";
         const visits = middle(jobs.filter(o => o.name === "pi" && o.mode === "futures").map(o => o.session));
@@ -185,17 +231,16 @@ async function main() {
             }
         }
         assert.equal(await link("Read the profile").getAttribute("href"), data + "#why-isnt-speedup-linear");
-        const breakdown = page.getByText("Where does one map spend its time?", {exact: true});
-        assert.equal(await breakdown.count(), 1);
         await breakdown.click();
-        const workload = page.getByRole("combobox", { name: "Five-worker map" });
-        assert.equal(await workload.inputValue(), "bootstrap");
         const phaseTable = table("Elapsed time inside one map");
         for (const name of new Set(phases.map(r => r.name))) {
             await workload.selectOption(name);
             const runs = phases.filter(r => r.name === name && r.threads === 5).sort((a,b) => a.total - b.total);
             assert.equal(runs.length, 15);
             const observed = runs[7];
+            const note = await waitNote.innerText();
+            assert.ok(note.includes(observed.session_requests + " session requests"));
+            assert.ok(note.includes(observed.session_ms.toFixed(3) + " ms"));
             assert.deepEqual(await phaseTable.getByRole("rowheader").allTextContents(),
                 ["Start", "Worker loop", "Spread", "Finish", "Total"]);
             assert.deepEqual(await phaseTable.getByRole("cell").allTextContents(),

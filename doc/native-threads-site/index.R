@@ -56,6 +56,27 @@ warm <- subset(scaling, n == 200L & size == 272L & workers == 5L)
 reads <- unique(warm$requests)
 stopifnot(nrow(warm) == 15L, length(reads) == 1L, all(warm$session_requests == 0L))
 page <- gsub("@BOOT_READS@", format(reads, big.mark = ","), page, fixed = TRUE)
+coordination <- read.csv(file.path(examples, "coordination.csv"))
+variants <- c(classed = "Classed cache", plain = "Plain cache",
+              generic = "mean()", direct = "mean.default()")
+stopifnot(all(with(coordination, table(case, build, workers)) == 15L))
+drawTable <- function(field, label, display) {
+    medians <- with(coordination, tapply(field, list(case, build, workers), median))
+    groups <- vapply(widths[-1L], function(n) {
+        values <- medians[names(variants), c("63aab4ed51", "e94a278795"), as.character(n)]
+        rows <- sprintf('<tr><th scope="row">%s</th><td>%s</td><td>%s</td></tr>',
+                        variants, display(values[, 1L]), display(values[, 2L]))
+        paste(c(sprintf('<tbody data-threads="%d" hidden>', n), rows, '</tbody>'),
+              collapse = "\n")
+    }, "")
+    paste(c(sprintf('<table class="instructions" aria-label="%s">', label),
+        '<thead><tr><th scope="col">12 draws</th><th scope="col">Earlier</th><th scope="col">Now</th></tr></thead>',
+        groups, '</table>'), collapse = "\n")
+}
+page[page == "@SESSION_REQUESTS@"] <- drawTable(coordination$session_requests,
+    "Requests sent to the session", function(x) format(x, trim = TRUE, big.mark = ","))
+page[page == "@DRAW_TIMES@"] <- drawTable(coordination$ms,
+    "Elapsed time for 12 draws", function(x) sprintf("%.2f ms", x))
 work <- subset(read.csv(file.path(examples, "instructions.csv")), name == "boot")
 executions <- c("1", "worker", as.character(2:5))
 stopifnot(setequal(work$mode, executions), all(table(work$mode) == 3L))
@@ -86,7 +107,8 @@ stock <- do.call(rbind, lapply(files, read.csv))
 stopifnot(nrow(stock) == 15L, all(stock$threads == 0L))
 # The profile is a separate five-runner experiment on the same inputs.
 phases <- read.csv(file.path(examples, "phases.csv"))
-cases <- c(bootstrap = "200 resamples × 272 values", more = "2,000 resamples × 272 values",
+cases <- c(bootstrap = "200 resamples × 272 values", writes = "Same draws with shared writes",
+           more = "2,000 resamples × 272 values",
            larger = "200 resamples × 17,408 values", pi = "Estimate π",
            argument = "Add an argument", lookup = "Look up a free variable",
            uneven = "Long calls first", tiny = "200 increments")
@@ -103,7 +125,13 @@ phaseTable <- function(work) {
     cells <- sprintf(paste0('<tr><th scope="row">%s</th>',
         '<td><span class="elapsed"><i style="--length:%.2f%%"></i>%.3f ms</span></td>',
         '<td>%.1f%%</td></tr>'), labels, pct, ms, pct)
-    paste(c(sprintf('<tbody data-case="%s"%s>', work,
+    detail <- sprintf(paste0("Workers sent %d session requests. Per worker, the loop included ",
+                             "%.3f ms requesting and waiting for replies, %.3f ms waiting ",
+                             "to read shared tables and %.3f ms collecting private objects."),
+                      row$session_requests, row$session_ms, row$gate_ms, row$gc_ms)
+    if (work == "writes")
+        detail <- paste("Each draw saves its mean in an environment and updates a progress option.", detail)
+    paste(c(sprintf('<tbody data-case="%s" data-detail="%s"%s>', work, detail,
                     if (work == "bootstrap") "" else " hidden"), cells, '</tbody>'),
           collapse = "\n")
 }
@@ -116,7 +144,8 @@ outside <- function(work) {
 cost <- read.csv(file.path(examples, "cost.csv"))
 jobs <- subset(cost, name == "pi" & mode == "futures")
 maps <- subset(cost, name == "pi" & mode == "map")
-stopifnot(nrow(jobs) == 15L, nrow(maps) == 15L, all(maps$session == 0L))
+stopifnot(nrow(jobs) == 15L, nrow(maps) == 15L, all(maps$session == 0L),
+          median(jobs$session) == median(maps$session))
 page <- gsub("@SMALL_OVERHEAD@", outside("bootstrap"), page, fixed = TRUE)
 page <- gsub("@LARGE_OVERHEAD@", outside("larger"), page, fixed = TRUE)
 page <- gsub("@FUTURE_VISITS@", median(jobs$session), page, fixed = TRUE)

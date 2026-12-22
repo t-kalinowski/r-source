@@ -13,9 +13,10 @@ The site build reads the [example times](../../tests/native-thread/evidence/exam
 and [package results](../../tests/native-thread/compatibility/README.md).
 It reads the package expressions without evaluating them. Chromium checks
 the worker counts, both ways to run the simulation, all four bootstrap
-sample sizes, package selector, downloads and
+sample sizes, session requests and times with shared writes, the
+package selector, downloads and
 [interactive guide](../../doc/native-threads-guide/README.md).
-The browser test runs the copied examples and both downloaded timing scripts
+The browser test runs the copied examples and all three downloaded timing scripts
 in the image. It checks the answers and output format. The displayed
 times always come from the recorded measurements.
 
