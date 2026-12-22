@@ -182,12 +182,33 @@ Code that explicitly reads or changes the global `.Random.seed` binding
 switches subsequent draws in that invocation to the session generator.
 See [random numbers in threaded R](native-thread-rng.md) for details.
 
-## Worker limits
+## One heap and local collection
 
 A worker runs the same evaluator and bytecode as the session. It has
-its own protection stack, handlers, evaluation frames and allocation
-pages. Ordinary R code can run on several cores. Shared writes and some
-collections require coordination. Loading a namespace requested by
+its own protection stack, handlers and evaluation frames. Each thread
+in the pool keeps an allocation area in R's heap across calls. Getting
+a small object usually means advancing a local pointer. When the area
+fills, that worker traces its own roots and stops at shared objects.
+Other workers can keep computing.
+
+A worker traces the objects reachable from a result or shared assignment.
+The session links those objects into R's shared generations without
+moving them. A returned closure can keep its frame alive on a page
+where the next call allocates a temporary list. Large vectors keep
+their separate allocations.
+
+A young session collection briefly closes reads of shared tables.
+An older-generation collection pauses active workers to trace their
+stacks. A full collection also redistributes free slots on mixed pages.
+In the session, `gc()` reports live cells across the heap. A worker's
+`gc()` normally reports only its own area. Compare `thread_info()`
+before and after a call to see new pages (`worker_pages`), local
+collections (`worker_collections`) and session passes with active jobs
+(`young_collections` and `joint_collections`).
+
+## Worker limits
+
+Shared writes require coordination. Loading a namespace requested by
 `::` takes place in the session. Preloading keeps that work out of the
 first call.
 
@@ -206,16 +227,16 @@ more jobs or unload a DLL. A pool cannot be reused after a fork.
 Leave `options(threads.native = "auto")` at its default to try an
 installed package. An unreviewed native routine runs on the session's
 operating system thread. It still sees the calling job's environment,
-handlers, random stream and private allocation pages. The other
+handlers, random stream and local allocation area. The other
 interpreters resume after that call. If an operation needs the session
-heap, R transfers reachable objects and keeps peers parked through the
+allocator, R publishes reachable objects and keeps peers parked through the
 end of that future or map input. The operation runs once. Completed
 effects survive errors.
 
 Check `thread_info(job)[["exclusive"]]` after `wait(job)`. A value of
 one means the job needed exclusive access at some point. `host_calls`
 counts handoffs that ran on the session thread. `promoted` is one if the
-job needed the session heap for the remainder of its invocation. The
+job needed the session allocator for the remainder of its invocation. The
 pool reports `exclusive_jobs`, `host_calls` and `promoted_jobs`. These
 counters alone do not establish simultaneous execution. See the
 [package study](../tests/native-thread/compatibility/README.md).

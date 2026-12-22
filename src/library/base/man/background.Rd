@@ -159,8 +159,8 @@ With the default \code{options(threads.native = "auto")}, ordinary
 package binaries can use \code{.Call}, \code{.External}, \code{.C}
 and \code{.Fortran}. By default R runs unreviewed routines on the
 session's operating system thread with exclusive access, using the
-job's evaluation context and allocation pages. Other workers resume
-after that call returns. If an operation needs the session heap, peers
+job's evaluation context and allocation area. Other workers resume
+after that call returns. If an operation needs the session allocator, peers
 stay parked through the end of that future or map input.
 After waiting, \code{thread_info(job)[["host_calls"]]} counts handoffs to
 the session thread. \code{promoted} is one if the job switched to the
@@ -188,9 +188,7 @@ unsupported runtime operations terminate evaluation directly.
 The worker can format numeric and complex values and deparse ordinary
 expressions. It leaves messages untranslated by default. Calls to
 \code{Sys.time()} read the wall clock. \code{proc.time()} reports
-process-wide CPU usage and elapsed time since R started. On a private heap,
-\code{gc()} collects its single generation and reports its usage.
-With exclusive access the job uses the session heap. While jobs are
+process-wide CPU usage and elapsed time since R started. While jobs are
 active the character locale (\code{LC_CTYPE}) cannot change. Other
 locale and ICU changes are coordinated with the session.
 Indexing a compact range does not expand it in the session. An operation
@@ -209,6 +207,21 @@ During in-place replacement a coercion method or handler cannot
 submit work or block on an unfinished job. Live custom connections and
 custom-allocated vectors prevent submission. The pool cannot be reused
 after a fork.
+}
+\section{Memory and collection}{
+All interpreters use one heap. Each pool thread has its own allocation
+area and normally collects its temporary objects independently. When a
+worker returns an object or stores it in a shared binding, the object
+joins the shared generations at its original address. The worker can
+reuse other slots on the same page for later calls.
+
+On a worker, \code{gc()} normally collects and reports that worker's
+local area. After switching to the session allocator with exclusive
+access, it runs a session collection. In the session, a young collection
+can run while workers compute. A full \code{gc()} pauses active workers
+and reports live cells across the heap, counting shared objects once.
+The session's collection thresholds apply to its own allocations and
+published objects. Local allocations have independent thresholds.
 }
 \section{Event loops}{
 \code{thread_event_fd(future)} returns a borrowed integer file descriptor.
@@ -296,7 +309,7 @@ objects. \code{bytecode} counts entries into the worker bytecode evaluator.
 \code{native_calls} counts calls through the native interfaces.
 \code{exclusive} is 1 if the job took exclusive access.
 \code{host_calls} counts handoffs to the session thread.
-\code{promoted} is 1 if the job transferred to the session heap and
+\code{promoted} is 1 if the job switched to the session allocator and
 retained exclusive access through the end of its invocation.
 \code{thread_info()$exclusive_jobs} is the cumulative count of such
 jobs, including map workers. A zero flag alone cannot establish that
@@ -310,15 +323,17 @@ counters across completed jobs, including \code{mtlapply} workers.
 \code{request_seconds} totals elapsed time for all requests, including
 scheduling delays. \code{collection_seconds} totals time in private
 collections. These times for different jobs can overlap.
-After a successful call, \code{adopted_pages} counts small-object pages
-retained by the session and \code{adopted_bytes} includes these pages and
-the separate allocations for large vectors, including their headers.
-For a finished call, \code{peak_heap_bytes} measures the maximum
-private heap size in the same units, including temporary objects. It
-excludes stacks, collector metadata and native library allocations.
-Each worker can keep up to 1 MiB of empty pages for reuse. These pages
-count toward a job's private heap only when it uses them. Borrowed
-objects contribute zero bytes.
+After a successful call, \code{adopted_pages} counts distinct pages on
+which the job published small objects. \code{adopted_bytes} includes
+these pages and separate allocations for large vectors, including their
+headers. Two calls can publish objects on the same page, so adding these
+figures can count a page more than once.
+
+\code{peak_heap_bytes} estimates the job's peak local allocation from
+its Ncells and Vcells in the same units as \code{gc()}. It includes
+temporaries and excludes unused slots, borrowed objects, stacks,
+collector metadata and native library allocations. Each worker can keep
+up to 1 MiB of empty pages between calls.
 }
 \examples{
 \dontrun{
