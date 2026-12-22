@@ -157,3 +157,125 @@ Build that tree with the same settings, then run
 only `threads.c`, linked the diagnostic `libR.so` with the existing
 objects and ran the matching `bin/exec/R`. The ordinary build has
 no switch.
+
+## Comparisons with stock R 4.6.2
+
+Stock R here is `e85781e32c`. These [serial measurements](serial/serial-comparison.json)
+use the full [serial workloads](../../baseline.R), with 14 warmed
+samples in two processes per configuration. We ran stock, the fork
+with no pool and the fork with four idle workers, then reversed the
+order. All 210 results matched.
+
+| Workload | Stock ms | No pool ms | Four idle ms | No pool vs stock |
+| --- | ---: | ---: | ---: | ---: |
+| Arithmetic loop | 308.0 | 328.0 | 326.0 | +6.5% |
+| Closures | 269.0 | 315.0 | 318.0 | +17.1% |
+| Vector allocation in a loop | 201.0 | 240.0 | 239.0 | +19.4% |
+| Vector arithmetic | 226.5 | 232.0 | 228.5 | +2.4% |
+| Environment lookup | 220.0 | 170.0 | 172.0 | −22.7% |
+
+The [parallel comparison](parallel/) uses the longer loops in
+[shared-benchmark.R](../../shared-benchmark.R). Each column shows
+a median of five samples in milliseconds. Stock runs `lapply()`.
+The one-thread map runs in the caller. The 345 samples also cover
+futures, job submission, forced collection and large vectors.
+
+| Workload | Stock ms | Map at 1 ms | Map at 2 ms | Map at 3 ms | Map at 4 ms | Map at 5 ms | 5 vs stock |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Argument loop | 164 | 145 | 80 | 54 | 40 | 33 | 4.97× |
+| Free variable | 613 | 561 | 216 | 148 | 112 | 90 | 6.81× |
+| List allocation | 176 | 205 | 119 | 82 | 63 | 52 | 3.38× |
+| Tiny maps | 3 | 4 | 4 | 3 | 3 | 3 | 1.00× |
+
+The stock comparisons include the earlier changes to the evaluator
+and allocator. For example, the 19.4% serial gap for vector allocation
+includes overhead already present before this change. The [earlier
+same-binary experiment](../2026-12-22-atomic-refcount/README.md#the-earlier-serial-workloads)
+measured 3.8% for switching those reference updates to atomic ones.
+
+## When did workers have to stop for GC?
+
+We ran [66,000 futures](collections.csv) across one to five workers,
+without calling `gc()`. The list loop alone triggered 9,000 private
+collections and no joint passes. With both the session and workers
+allocating, the list loop still triggered 9,000 private collections.
+The session also ran 135 young and 15 joint passes while jobs were
+outstanding.
+
+| Workload | Futures | Private | Young | Joint | Parked ms | Parked share |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| π | 9,000 | 0 | 0 | 0 | 0.00 | 0.00% |
+| Bootstrap | 30,000 | 0 | 15 | 0 | 0.00 | 0.00% |
+| List loop | 9,000 | 9,000 | 0 | 0 | 0.00 | 0.00% |
+| List loop + session allocations | 9,000 | 9,000 | 135 | 15 | 207.59 | 0.79% |
+| Returning 1 MiB per job | 9,000 | 0 | 0 | 1 | 1.13 | 0.06% |
+
+[Each batch](collections.R) submitted 60 futures, or 200 for the
+bootstrap. We ran 10 consecutive batches after one warmup, in three
+fresh processes per workload and width. Each result matched
+`lapply()`. In the list loop the worker builds 16,384 two-element
+lists and returns a number. In the next row, the caller also allocates
+and discards 60 integer vectors of 1 MiB each while the jobs are
+outstanding. In the last row each job returns a new 1 MiB vector.
+
+At **five workers** the list loop with caller allocations made 1,800
+private collections, 27 young passes and three joint passes. Those
+three passes held workers for 12.1 to 14.0 ms each, or 39.46 ms
+in 2,608 ms of batch time (1.51%). The separate benchmark that
+explicitly calls `gc()` with five active readers held them for a
+median of 14.95 ms. That forced case is outside this table.
+
+- **Private** sums each future's local collections. It excludes
+  the worker's final scan of its result.
+- **Young** and **joint** count session passes while jobs were
+  outstanding. A young pass closes shared table reads. Workers can
+  continue local computation. A joint pass also traces worker stacks.
+  One collection can involve several passes.
+- **Parked share** divides total `gc_pause_seconds` by total time
+  between submission and retrieval, including the caller's own work
+  in the fourth row. It excludes time spent reaching checkpoints,
+  waiting for shared table reads and collecting between batches.
+  These runs recorded no native pauses or promotions.
+
+[The collector's rules](../../../../doc/native-thread-effects.md#which-collections-pause-other-interpreters)
+explain why pressure on a worker's private pages can stay local.
+This study covers independent R computations. More writes to shared
+state, different object lifetimes or native calls could change the
+frequency of joint collection.
+
+## Reproduction
+
+The host ran Ubuntu 24.04.5 x86-64 on a six-core Intel Core i7-8700K.
+We used CPUs 0–5, one per physical core. The builds used GCC 13.3,
+`-g -O2`, the bundled BLAS and the [same configure options](../2026-12-22-atomic-refcount/build.sh).
+The [validation report](validation.md) covers separate builds,
+the Ubuntu installer and stock-built package tests.
+
+Run from the repository root with absolute build directories. Set
+`OLD` to `cc33ee15e1`, `NEW` to `2005a248a3`, `STOCK` to `e85781e32c`,
+`SCAN` to `bb17e60372` and `ADOPT` to `0989f693af`.
+
+```sh
+export TZ=UTC OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+t=tests/native-thread
+e=$t/evidence
+d=$e/2026-12-22-2005a248a3
+out=$(mktemp -d)
+"$NEW/bin/Rscript" --vanilla "$e/2026-12-22-bb17e60372/compare.R" "$OLD" "$NEW" "$out"
+"$NEW/bin/Rscript" --vanilla "$d/summary.R" "$out"
+bash "$d/lists.sh" "$SCAN" "$ADOPT" > "$out/lists.csv"
+taskset -c 0-5 python3 "$t/run-serial-comparison.py" "$STOCK/bin/Rscript" \
+    "$NEW/bin/Rscript" --idle-workers 4 --output "$out/serial"
+taskset -c 0-5 python3 "$t/run-shared.py" "$STOCK/bin/Rscript" \
+    "$NEW/bin/Rscript" "$out/parallel"
+bash "$d/collections.sh" "$NEW/bin/Rscript" > "$out/collections.csv"
+```
+
+The [paired runner](../2026-12-22-bb17e60372/compare.R) alternates
+the order of builds and widths. It checks the serialized answers
+of the [examples](examples.csv) across processes and the results of
+the [small kernels](split.csv) across builds and widths. The timed
+examples use one warmup and a full collection before each sample,
+outside the timer. The separate automatic collection study never
+calls `gc()`. The [serial CSVs](serial/) contain the rows from each
+log before the session details.
