@@ -54,15 +54,26 @@ overlap[two_cpu$package] <- paste0(
            sprintf("Observed in %d of 3 runs at two workers and ", two_cpu$observed)),
     sprintf("%d of 3%s at five.", five_cpu$observed,
             ifelse(two_cpu$observed == 0L, " runs", "")))
+for (i in which(replay$observed != cpu$observed)) {
+    pkg <- replay$package[i]
+    overlap[pkg] <- sprintf("%s Repeat measurements showed overlap in %d of 3 runs at %s workers.",
+                            overlap[pkg], replay$observed[i], if (replay$width[i] == 5L) "five" else "two")
+}
 options <- with(results, sprintf(
     '<option value="%s" data-call="%s" data-path="%s" data-repeat="%s" data-cpu="%s">%s %s</option>',
     package, escape(calls), escape(path), escape(repeated), overlap, package, version))
 page <- readLines("doc/native-threads-site/index.html")
 page <- gsub("@VERSION@", version, page, fixed = TRUE)
 page <- gsub("@REPEATED@", sum(tested), page, fixed = TRUE)
-page <- gsub("@NO_PAUSE@", sum(single$exclusive == 0L), page, fixed = TRUE)
-page <- gsub("@RESUMED@", sum(single$exclusive - single$promoted), page, fixed = TRUE)
-page <- gsub("@PROMOTED@", sum(single$promoted), page, fixed = TRUE)
+access <- with(subset(workers, status == "match"),
+               rowsum(cbind(matches - exclusive, exclusive - promoted, promoted, matches), width))
+stopifnot(identical(rownames(access), c("1", "2", "5")), all(access >= 0L))
+labels <- c("No exclusive access", "Resumed after host calls", "Exclusive to the end", "Total jobs")
+page[page == "@ACCESS@"] <- paste(vapply(seq_along(labels), function(i) {
+    counts <- access[, i]
+    cells <- sprintf('<td style="--share:%.1f%%">%d</td>', 100 * counts / access[, 4L], counts)
+    sprintf('<tr><th scope="row">%s</th>%s</tr>', labels[i], paste(cells, collapse = ""))
+}, ""), collapse = "\n")
 page <- gsub("@TWO_CPU@", sum(two_cpu$observed), page, fixed = TRUE)
 page <- gsub("@FIVE_CPU@", sum(five_cpu$observed), page, fixed = TRUE)
 page <- gsub("@REPLAY_CPU@", sum(replay$observed), page, fixed = TRUE)

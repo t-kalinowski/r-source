@@ -48,6 +48,14 @@ async function main() {
         assert.match(evidence, /82 of 96.*magrittr/);
         await overlap.click();
         const table = name => page.getByRole("table", { name, exact: true });
+        const access = table("Which jobs needed exclusive access?");
+        assert.equal(await access.count(), 1);
+        assert.deepEqual(await access.getByRole("columnheader").allTextContents(),
+            ["Batch size", "1", "2", "5"]);
+        assert.deepEqual(await access.getByRole("rowheader").allTextContents(),
+            ["No exclusive access", "Resumed after host calls", "Exclusive to the end", "Total jobs"]);
+        assert.deepEqual(await access.getByRole("cell").allTextContents(),
+            ["44", "82", "205", "41", "78", "190", "115", "188", "475", "200", "348", "870"]);
         const map = table("Estimate π with mtlapply");
         const futures = table("Estimate π with 60 futures");
         const bootstrap = table("Bootstrap 200 means");
@@ -380,6 +388,8 @@ async function main() {
         const cpu = result.getByText("CPU overlap", { exact: true });
         assert.equal(await packages.inputValue(), "vctrs");
         assert.match(await cpu.locator("..").innerText(), /Inconclusive at two workers\. Observed in 3 of 3 runs at five\./);
+        await packages.selectOption("magrittr");
+        assert.match(await cpu.locator("..").innerText(), /Repeat.*1 of 3.*five/);
         await packages.selectOption("numDeriv");
         assert.match(await cpu.locator("..").innerText(), /Observed in 3 of 3 runs at two workers and 3 of 3 at five\./);
         const both = /Matched at 2 and 5 workers/;
