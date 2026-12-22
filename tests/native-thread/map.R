@@ -86,6 +86,7 @@ stopifnot(inherits(failed, "thread_error"), conditionMessage(failed) == "map sto
 # Leave one worker to handle every input. A generator chosen by FUN
 # belongs to this invocation, even if the same worker runs the next one.
 options(threads = 2L)
+options(threads.rng = "explicit")
 nested <- function(i) {
     set.seed(i)
     lapply(1:3, function(j) sample.int(10L))

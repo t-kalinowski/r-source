@@ -473,13 +473,15 @@ attribute_hidden int R_live_execute(RLiveJob *job, RLiveStacks *stacks)
         .decimal = job->outdec, .buffers = &buffers
     };
     job->interpreter = R_live = &interpreter;
+    RLiveStreams streams = { .seed = job->seed, .index = 1 };
+    R_live_streams = &streams;
     job->message = stacks->error;
     job->capacity = sizeof(stacks->error);
     evaluate_job(job, stacks);
     R_FreeStringBuffer(&buffers.bind);
     R_FreeStringBuffer(&buffers.paste);
     R_FreeStringBuffer(&buffers.character);
-    free(interpreter.rng_storage);
+    R_live_end_streams(&streams);
     R_FreeStringBuffer(&buffers.string);
     invalidate_cached_recodings();
     R_thread_native_parent = NULL;

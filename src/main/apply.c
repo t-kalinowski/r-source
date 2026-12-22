@@ -21,6 +21,7 @@
 #include <config.h>
 #endif
 
+#define R_USE_SIGNALS 1
 #include <Defn.h>
 #include <Internal.h>
 #include "duplicate.h"
@@ -53,6 +54,20 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 
 #ifdef R_LIVE_RUNTIME
     RLiveMap *map = R_live && PRIMVAL(op) ? R_live->job->map : NULL;
+    /* At width one keep the caller's frame and side effects, but use
+       the same per-position streams and restore them on nonlocal exits. */
+    bool serial = !R_live && PRIMVAL(op) && n;
+    RCNTXT scope;
+    RLiveStreams streams;
+    if (serial) {
+        streams = (RLiveStreams) { .seed = R_live_reserve_rng(),
+                                   .previous = R_live_streams };
+        begincontext(&scope, CTXT_CCODE, R_NilValue, R_BaseEnv, R_BaseEnv,
+                     R_NilValue, R_NilValue);
+        scope.cend = R_live_end_streams;
+        scope.cenddata = &streams;
+        R_live_streams = &streams;
+    }
     R_xlen_t limit = n;
     PROTECT_INDEX aidx, indices;
     SEXP positions = R_NilValue;
@@ -107,11 +122,14 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 	if (i == n) break;
 	if (realIndx) REAL(ind)[0] = (double)(at + 1);
 	else INTEGER(ind)[0] = (int)(at + 1);
-	tmp = R_forceAndCall(R_fcall, 1, rho);
 #ifdef R_LIVE_RUNTIME
 	/* An ordinary lapply inside FUN keeps drawing from the same stream. */
-	if (map) R_live->rng = NULL;
+	if (map || serial) {
+	    R_live_streams->index = at + 1;
+	    R_live_streams->rng = NULL;
+	}
 #endif
+	tmp = R_forceAndCall(R_fcall, 1, rho);
 	if (MAYBE_REFERENCED(tmp)) tmp = lazy_duplicate(tmp);
 	SET_VECTOR_ELT(ans, i, tmp);
 	if (ind != R_GetVarLocValue(loc) || MAYBE_SHARED(ind)) {
@@ -125,6 +143,10 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
     }
 
 #ifdef R_LIVE_RUNTIME
+    if (serial) {
+        R_live_end_streams(&streams);
+        endcontext(&scope);
+    }
     if (map) {
 	/* The collector in the receiving heap needs the full allocation
 	   even if this worker claimed fewer inputs than expected. */

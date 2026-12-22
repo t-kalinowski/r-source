@@ -1,0 +1,104 @@
+options(threads = 3L, warn = 2)
+library(threadpolicy)
+native <- getDLLRegisteredRoutines("threadpolicy")$.Call$native_uniform
+draw <- function(i) c(.Call(native), runif(i %% 5L + 1L))
+set.seed(51L)
+job <- background(draw, 9L)
+first <- wait(job)
+set.seed(51L)
+stopifnot(identical(first, wait(background(runif(7L)))))
+
+# Use parallel's public jump as an independent reference for every
+# element, including powers of two and both sides of each power.
+reference <- function(n) {
+    m <- rep(c(4294967087, 4294944443), each = 3L)
+    word <- 1 + floor(runif(6L) * (m - 1))
+    word[word >= 2^31] <- word[word >= 2^31] - 2^32
+    word[word == -2^31] <- NA_integer_
+    parent <- .Random.seed
+    on.exit(assign(".Random.seed", parent, globalenv()))
+    state <- c(10407L, as.integer(word))
+    lapply(seq_len(n), function(i) {
+        state <<- parallel::nextRNGStream(state)
+        assign(".Random.seed", state, globalenv())
+        runif(i %% 5L + 3L)
+    })
+}
+n <- 33L
+for (kind in c("Mersenne-Twister", "L'Ecuyer-CMRG")) {
+    set.seed(47L, kind)
+    expected <- reference(n)
+    more <- reference(n)
+    after <- runif(3L)
+    for (width in c(1L, 2L, 4L)) {
+        options(threads = width)
+        set.seed(47L, kind)
+        stopifnot(identical(mtlapply(seq_len(n), draw), expected),
+                  identical(mtlapply(seq_len(n), draw), more),
+                  identical(runif(3L), after))
+    }
+}
+
+# Waiting order, reseeding the caller and cancelling a job after
+# submission do not change another computation's assigned stream.
+submit <- function() {
+    set.seed(93L)
+    a <- background(runif(5L))
+    b <- background(runif(5L))
+    c <- then(a, function(x) runif(5L))
+    set.seed(12L)
+    list(wait(c), wait(b), wait(a), wait(b))
+}
+first <- submit()
+stopifnot(identical(first, submit()), length(unique(first)) == 3L)
+set.seed(93L)
+invisible(mtlapply(integer(), identity))
+skip <- background(repeat {})
+invisible(cancel(skip))
+stopifnot(identical(wait(background(runif(5L))), first[[2L]]))
+
+# Errors in a serial map must restore the caller's generator, including
+# the saved second normal from Box-Muller.
+options(threads = 1L)
+set.seed(71L, "Mersenne-Twister", "Box-Muller")
+invisible(rnorm(1L))
+invisible(runif(6L))
+next_draw <- rnorm(3L)
+set.seed(71L)
+invisible(rnorm(1L))
+failure <- tryCatch(mtlapply(1:2, function(i) {
+    set.seed(i)
+    rnorm(7L)
+    stop("stop map")
+}), error = conditionMessage)
+stopifnot(identical(failure, "stop map"), identical(rnorm(3L), next_draw))
+
+options(threads = 3L, threads.rng = "explicit")
+state <- .Random.seed
+missing <- background(draw, 2L)
+err <- tryCatch(wait(missing), error = identity)
+stopifnot(inherits(err, "thread_error"), grepl("set.seed", conditionMessage(err)),
+          thread_info(missing)[["native_calls"]] == 0,
+          identical(state, .Random.seed))
+retry <- function() {
+    tryCatch(draw(2L), error = function(e) set.seed(11L))
+    .Call("native_uniform", PACKAGE = "threadpolicy")
+}
+set.seed(11L)
+expected <- runif(2L)
+stopifnot(identical(wait(background(retry())), expected))
+
+# R_unif_index and R_sample_kind must agree with each task's RNGkind,
+# even if the caller is using the pre-3.6.0 sampling method.
+sample_local <- function(i) {
+    set.seed(i)
+    sample.int(127L, 17L)
+}
+expected <- lapply(1:4, sample_local)
+suppressWarnings(RNGkind(sample.kind = "Rounding"))
+stopifnot(identical(mtlapply(1:4, sample_local), expected))
+
+options(threads.rng = "unknown")
+err <- tryCatch(background(1L), error = identity)
+stopifnot(inherits(err, "error"), grepl("threads.rng", conditionMessage(err), fixed = TRUE))
+cat("Independent task streams across widths, native draws and cleanup passed\n")

@@ -6,6 +6,22 @@
 #include <stdarg.h>
 #include <stdatomic.h>
 
+/* Word zero is nonzero for automatic reservations. Each invocation
+   starts at its own stream and creates the generator on first use. */
+typedef struct { unsigned int word[6]; } RLiveSeed;
+typedef struct RLiveStreams {
+    RLiveSeed seed;
+    R_xlen_t index;
+    struct RLiveRNG *rng, *storage;
+    struct RLiveStreams *previous;
+} RLiveStreams;
+
+extern attribute_hidden _Thread_local RLiveStreams *R_live_streams
+    __attribute__((tls_model("initial-exec")));
+attribute_hidden RLiveSeed R_live_reserve_rng(void);
+attribute_hidden void R_live_end_streams(void *);
+attribute_hidden void R_live_check_native_rng(void);
+
 /* Workers claim one input at a time. Only the session changes refs.
    The cursor can outlive the call until cancellation reaches its workers. */
 typedef struct RLiveMap {
@@ -96,6 +112,7 @@ attribute_hidden void R_live_share(RLiveJob *);
 
 struct RLiveJob {
     RTTask *task;
+    RLiveSeed seed;
     SEXP call, box, result, parent_box, dots, forcing;
     Rboolean visible, failed, has_warnings;
     RLiveHeap *heap;

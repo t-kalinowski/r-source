@@ -1,4 +1,4 @@
-options(threads = 3L, warn = 2)
+options(threads.rng = "explicit", threads = 3L, warn = 2)
 draw <- function(i, kind = "Mersenne-Twister") {
     set.seed(i, kind = kind)
     list(RNGkind(), stats::runif(20), stats::rnorm(50), stats::rpois(15, 3),

@@ -13,7 +13,6 @@ typedef struct {
     int stack_top, stack_size;
     RLiveHeap *heap;
     RLiveJob *job;
-    struct RLiveRNG *rng; /* active only after set.seed() in this invocation */
     struct RLivePages *reserve;
     struct RCNTXT *global, *toplevel, *session, *exit;
     struct RPRSTACK *pending;
@@ -25,7 +24,6 @@ typedef struct {
     void *latin1, *utf8, *ucsmb, *ucsutf8, *latin1_wide, *utf8_wide;
     struct R_PrintData *printing;
     struct RLiveBuffers *buffers;
-    struct RLiveRNG *rng_storage;
     struct RLiveResource *resources;
     char *decimal;
     int browse;

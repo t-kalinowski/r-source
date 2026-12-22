@@ -208,7 +208,10 @@ static DL_FUNC live_native_fn(SEXP op, int nargs, RLiveLookup mode, const char *
     if (job->failure) R_live_fail("%s", job->failure);
     if (!job->routine && !job->needs_exclusive)
         R_live_fail("'%s' requires a registered shared routine with matching arity", entry);
-    if (job->needs_exclusive) R_live_exclusive();
+    if (job->needs_exclusive) {
+        R_live_exclusive();
+        if (job->routine) R_live_check_native_rng();
+    }
     return job->routine;
 }
 #endif
@@ -618,7 +621,10 @@ attribute_hidden SEXP do_External(SEXP call, SEXP op, SEXP args, SEXP env)
 #endif
     }
 #ifdef R_LIVE_RUNTIME
-    if (R_live) R_live->job->routine = NULL;
+    if (R_live) {
+        R_live->job->routine = NULL;
+        ++R_live->job->native_calls;
+    }
 #endif
 
     /* args is escaping into user C code and might get captured, so
@@ -884,7 +890,7 @@ static void resolved_native_call(R_RegisteredNativeSymbol *record, RLiveLookup k
         record->symbol.call : record->symbol.external;
     if (call && !permits_call(call, kind))
         R_live_fail("'%s' requires a registered shared routine with matching arity", entry);
-    ++job->native_calls;
+    if (!call || !(call->thread_modes & DECLARED)) R_live_check_native_rng();
     job->routine = routine;
     job->length = nargs;
 }
@@ -926,7 +932,6 @@ attribute_hidden void R_live_retain_dll(RLiveJob *job, DllInfo *dll)
         job->libraries = libs;
         libs[job->library_count++] = dll;
     }
-    ++job->native_calls;
 }
 #endif
 
@@ -939,6 +944,7 @@ attribute_hidden SEXP R_doDotCall(DL_FUNC fun, int nargs, SEXP *cargs,
         if (!fun || fun != R_live->job->routine || nargs != R_live->job->length)
             R_live_fail("unauthorized worker '.Call'");
         R_live->job->routine = NULL;
+        ++R_live->job->native_calls;
     }
     else
 #endif
@@ -1623,8 +1629,11 @@ attribute_hidden SEXP do_dotcall(SEXP call, SEXP op, SEXP args, SEXP env)
     check1arg2(args, call, ".NAME");
 
 #ifdef R_LIVE_RUNTIME
-    if (R_live && direct_native_args(args))
-        ofun = R_dotCallFn(CAR(args), call, length(args) - 1);
+    if (R_live) {
+        R_live->job->routine = NULL;
+        if (direct_native_args(args))
+            ofun = R_dotCallFn(CAR(args), call, length(args) - 1);
+    }
 #endif
     if (!ofun) {
 #ifdef R_LIVE_RUNTIME
@@ -2174,7 +2183,10 @@ attribute_hidden SEXP do_dotCode(SEXP call, SEXP op, SEXP args, SEXP env)
     R_thread_native_scope thread_scope;
     R_thread_enter_native(&thread_scope);
 #ifdef R_LIVE_RUNTIME
-    if (R_live) ++R_live->job->native_calls;
+    if (R_live) {
+        R_live_check_native_rng();
+        ++R_live->job->native_calls;
+    }
 #endif
     /* FIXME: Calling a function via an incompatible function pointer is
        undefined behavior. */ 

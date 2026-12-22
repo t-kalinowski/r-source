@@ -1,4 +1,4 @@
-options(threads = 3L, warn = 2)
+options(threads.rng = "explicit", threads = 3L, warn = 2)
 
 # Exercise the vectorized Rmath entry points at each supported arity.
 prob <- rep(c(.05, .4, .95), 100L)

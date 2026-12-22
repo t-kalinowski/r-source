@@ -78,33 +78,85 @@ typedef struct {
 
 static Int32 dummy[628]; // allow for optimizing compilers to read over bound
 
-/* A direct call gets a stream only on explicit seeding. The table below
-   still supplies the generator lengths. Only MT and CMRG are admitted. */
 #ifdef R_LIVE_RUNTIME
+#include "../library/parallel/src/rngstream.h"
+
+attribute_hidden _Thread_local RLiveStreams *R_live_streams;
+static R_CMRG_Jump jumps[8 * sizeof(R_xlen_t)];
+
 struct RLiveRNG {
     RNGtype kind;
     Int32 state[628];
     RRandomCache params;
 };
+
+/* Square the stream jump once per index bit at first submission. A position
+   then costs one matrix-vector product for each bit set in the index,
+   regardless of which worker claimed the previous position. */
+static void init_jumps(void)
+{
+    jumps[0] = cmrg_stream;
+    for (int i = 1; i < 8 * sizeof(R_xlen_t); i++) {
+        const R_CMRG_Jump *prev = &jumps[i - 1];
+        for (int col = 0; col < 3; col++) {
+            unsigned int v[6];
+            for (int j = 0; j < 6; j++)
+                v[j] = (unsigned int)prev->a[j/3][j%3][col];
+            cmrg_jump(prev, v);
+            for (int j = 0; j < 6; j++)
+                jumps[i].a[j/3][j%3][col] = v[j];
+        }
+    }
+}
+
+attribute_hidden void R_live_end_streams(void *data)
+{
+    RLiveStreams *streams = data;
+    R_live_streams = streams->previous;
+    free(streams->storage);
+}
+
+static struct RLiveRNG *start_stream(RNGtype kind)
+{
+    RLiveStreams *s = R_live_streams;
+    if (!s->storage) {
+        s->storage = malloc(sizeof(*s->storage));
+        if (!s->storage) error("cannot allocate random stream");
+    }
+    s->rng = s->storage;
+    s->rng->kind = kind;
+    s->rng->params = (RRandomCache) R_RANDOM_CACHE_INIT;
+    return s->rng;
+}
+
+/* An error during a third-party draw can unwind past native resources
+   that its caller still expects to release. Enforce the explicit policy
+   before entering unreviewed code, including code that draws indirectly. */
+attribute_hidden void R_live_check_native_rng(void)
+{
+    if (!R_live_streams->seed.word[0] && !R_live_streams->rng)
+        error("call set.seed() before entering an unreviewed native routine with threads.rng = 'explicit'");
+}
 #endif
 
 attribute_hidden RRandomCache *R_random_cache(void)
 {
     static RRandomCache cache = R_RANDOM_CACHE_INIT;
 #ifdef R_LIVE_RUNTIME
-    if (R_live) {
-	if (!R_live->rng) GetRNGstate();
-	return &R_live->rng->params;
+    if (R_live_streams) {
+	if (!R_live_streams->rng) GetRNGstate();
+	return &R_live_streams->rng->params;
     }
 #endif
     return &cache;
 }
 
 #ifdef R_LIVE_RUNTIME
-#define RNG_JOB (R_live != NULL)
-#define STREAM_SEEDED (R_live->rng != NULL)
-#define STREAM_KIND (RNG_JOB ? (STREAM_SEEDED ? R_live->rng->kind : RNG_DEFAULT) : RNG_kind)
-#define STREAM_STATE(kind) (RNG_JOB ? R_live->rng->state : RNG_Table[kind].i_seed)
+#define RNG_JOB (R_live_streams != NULL)
+#define STREAM_SEEDED (R_live_streams->rng != NULL)
+#define INITIAL_KIND (R_live_streams->seed.word[0] ? LECUYER_CMRG : RNG_DEFAULT)
+#define STREAM_KIND (RNG_JOB ? (STREAM_SEEDED ? R_live_streams->rng->kind : INITIAL_KIND) : RNG_kind)
+#define STREAM_STATE(kind) (RNG_JOB ? R_live_streams->rng->state : RNG_Table[kind].i_seed)
 #else
 #define RNG_JOB false
 #define STREAM_SEEDED false
@@ -157,7 +209,7 @@ static double fixup(double x)
 attribute_hidden N01type R_thread_normal_kind(void)
 {
 #ifdef R_LIVE_RUNTIME
-    if (R_live) return N01_DEFAULT;
+    if (RNG_JOB) return N01_DEFAULT;
 #endif
     return N01_kind;
 }
@@ -252,8 +304,8 @@ double unif_rand(void)
        same job stream here and in worker calls such as sample.int().
        do_setseed admits only these two generators on a worker. */
     if (RNG_JOB) {
-	struct RLiveRNG *rng = R_live->rng;
-	if (!rng) GetRNGstate(); /* signals the missing seed */
+	if (!STREAM_SEEDED) GetRNGstate();
+	struct RLiveRNG *rng = R_live_streams->rng;
 	if (rng->kind == LECUYER_CMRG) return CMRG_genrand(rng->state);
 	mt = rng->state;
     }
@@ -503,11 +555,20 @@ static void copy_seeds_in(Int32 *i_seed, SEXP seeds, int len_seed)
 
 void GetRNGstate(void)
 {
+#ifdef R_LIVE_RUNTIME
     if (RNG_JOB) {
-	if (!STREAM_SEEDED)
-	    error("call set.seed() in this background job before drawing random numbers");
-	return;
+        if (STREAM_SEEDED) return;
+        RLiveStreams *s = R_live_streams;
+        if (!s->seed.word[0])
+            error("call set.seed() in this background job before drawing random numbers");
+        struct RLiveRNG *rng = start_stream(LECUYER_CMRG);
+        memcpy(rng->state, s->seed.word, sizeof(s->seed.word));
+        R_xlen_t n = s->index;
+        for (int bit = 0; n; n >>= 1, bit++)
+            if (n & 1) cmrg_jump(&jumps[bit], rng->state);
+        return;
     }
+#endif
     /* An ALTREP method can remove .Random.seed while we read it. */
     SEXP seeds = PROTECT(GetSeedsFromVar());
     if (seeds == R_UnboundValue)
@@ -680,7 +741,7 @@ attribute_hidden SEXP do_setseed (SEXP call, SEXP op, SEXP args, SEXP env)
 
     checkArity(op, args);
 #ifdef R_LIVE_RUNTIME
-    if (R_live && isNull(CAR(args)))
+    if (RNG_JOB && isNull(CAR(args)))
 	error("set.seed() requires an explicit seed in a background job");
 #endif
     if(!isNull(CAR(args))) {
@@ -692,24 +753,13 @@ attribute_hidden SEXP do_setseed (SEXP call, SEXP op, SEXP args, SEXP env)
     nkind = CADDR(args);
     sampkind = CADDDR(args);
 #ifdef R_LIVE_RUNTIME
-    if (R_live) {
+    if (RNG_JOB) {
 	int kind = isNull(skind) ? (int)STREAM_KIND : asInteger(skind);
 	if (kind == -1) kind = RNG_DEFAULT;
 	if ((kind != MERSENNE_TWISTER && kind != LECUYER_CMRG) ||
 	    !isNull(nkind) || !isNull(sampkind))
 	    error("background set.seed() supports Mersenne-Twister and L'Ecuyer-CMRG with default normal and sample kinds");
-	if (!R_live->rng) {
-	    /* Each map input starts unseeded. Reuse only the allocation,
-	       initializing the stream and distribution parameters anew. */
-	    RLiveInterpreter *ctx = R_live;
-	    if (!ctx->rng_storage) {
-		ctx->rng_storage = malloc(sizeof(struct RLiveRNG));
-		if (!ctx->rng_storage) R_live_fail("cannot allocate random stream");
-	    }
-	    R_live->rng = ctx->rng_storage;
-	    R_live->rng->params = (RRandomCache) R_RANDOM_CACHE_INIT;
-	}
-	R_live->rng->kind = (RNGtype)kind;
+	start_stream((RNGtype)kind);
 	RNG_Init((RNGtype)kind, (Int32)seed);
 	return R_NilValue;
     }
@@ -723,6 +773,37 @@ attribute_hidden SEXP do_setseed (SEXP call, SEXP op, SEXP args, SEXP env)
     return R_NilValue;
 }
 
+
+#ifdef R_LIVE_RUNTIME
+/* Reserve once at submission. Even with a CMRG parent, use six fresh
+   outputs as the root: jumping from nearby parent states would give
+   successive submissions overlapping sequences. */
+attribute_hidden RLiveSeed R_live_reserve_rng(void)
+{
+    RLiveSeed seed = {0};
+    SEXP opt = GetOption1(install("threads.rng"));
+    if (!isNull(opt)) {
+        const char *policy = isString(opt) && XLENGTH(opt) == 1 ?
+            CHAR(STRING_ELT(opt, 0)) : "";
+        if (!strcmp(policy, "explicit")) return seed;
+        if (strcmp(policy, "auto"))
+            error("options(threads.rng=) must be 'auto' or 'explicit'");
+    }
+    GetRNGstate();
+    if (STREAM_KIND != MERSENNE_TWISTER && STREAM_KIND != LECUYER_CMRG)
+        error("use Mersenne-Twister, L'Ecuyer-CMRG or options(threads.rng='explicit')");
+    /* Only the session creates reservations, even at width one. */
+    static bool ready = false;
+    if (!ready) {
+        init_jumps();
+        ready = true;
+    }
+    for (int i = 0; i < 6; i++)
+        seed.word[i] = 1 + (unsigned int)(unif_rand() * (cmrg_modulus[i / 3] - 1));
+    PutRNGstate();
+    return seed;
+}
+#endif
 
 /* S COMPATIBILITY */
 
@@ -1017,7 +1098,7 @@ static double rbits(int bits)
 
 double R_unif_index(double dn)
 {
-    if (Sample_kind == ROUNDING)
+    if (R_sample_kind() == ROUNDING)
 	return R_unif_index_0(dn);
 
     // rejection sampling from integers below the next larger power of two
@@ -1029,4 +1110,4 @@ double R_unif_index(double dn)
     return dv;
 }
 
-Sampletype R_sample_kind(void) { return Sample_kind; }
+Sampletype R_sample_kind(void) { return RNG_JOB ? Sample_DEFAULT : Sample_kind; }

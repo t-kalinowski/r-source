@@ -75,6 +75,7 @@ fn <- function(x) { options(digits = 1L); x }
 result <- wait(background(stats::optimize(fn, 1:2)))
 stopifnot(is.numeric(result$minimum), identical(getOption("digits"), 1L))
 options(digits = old)
+options(threads.rng = "explicit")
 stochastic <- function() stats::optim(c(1, 2), sum, method = "SANN",
                                      control = list(maxit = 5L))
 problem <- tryCatch(wait(background(stochastic())), error = identity)

@@ -130,7 +130,7 @@ qsort.o: $(srcdir)/qsort-body.c
 split.o: $(srcdir)/split-incl.c
 bind.o character.o live.o paste.o: $(srcdir)/RBufferUtils.h
 apply.o array.o bind.o duplicate.o summary.o: $(srcdir)/duplicate.h
-RNG.o: $(top_srcdir)/src/nmath/rngcache.h
+RNG.o: $(top_srcdir)/src/nmath/rngcache.h $(top_srcdir)/src/library/parallel/src/rngstream.h
 endif
 
 Makefile: $(srcdir)/Makefile.in \

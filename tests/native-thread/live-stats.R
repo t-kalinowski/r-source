@@ -31,6 +31,7 @@ stopifnot(inherits(bad, "simpleError"), identical(conditionMessage(bad),
 
 # An approved generator cannot authorize another stats routine or a
 # different arity. Unseeded calls to approved routines are in live-random.
+options(threads.rng = "explicit")
 set.seed(52L)
 seed <- .Random.seed
 normal <- getDLLRegisteredRoutines("stats")$.Call$dnorm

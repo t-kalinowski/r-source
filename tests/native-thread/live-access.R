@@ -105,6 +105,7 @@ stopifnot(cancel(block), identical(wait(background(echo, target)), target))
 # A length method can lend the seed after the RNG has decided to reuse
 # it. Reseeding only needs the kind of the previous generator. Drawing
 # from the stream also reads its length and must preserve the lent seed.
+options(threads.rng = "explicit")
 old <- compiler::enableJIT(0)
 capture_seed <- function() {
     if (is.null(saved)) saved <<- background(echo, .Random.seed)

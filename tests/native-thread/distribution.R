@@ -45,7 +45,7 @@ options(previous)
 
 minutes <- faithful$waiting
 resample <- function(i) {
-    set.seed(i)
+    set.seed(i, "Mersenne-Twister")
     mean(sample(minutes, replace = TRUE))
 }
 means <- mtlapply(1:200, resample)

@@ -1,4 +1,4 @@
-options(threads = 4L, warn = 2)
+options(threads.rng = "explicit", threads = 4L, warn = 2)
 
 # Two calls to the registered stats routine per input. The worker
 # should be able to check its registration while the caller waits.

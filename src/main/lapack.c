@@ -84,6 +84,7 @@ do_lapack(SEXP call, SEXP op, SEXP args, SEXP env)
             if (job->failure) R_live_fail("%s", job->failure);
         }
         routine = job->lapack;
+        ++job->native_calls;
         concurrent = true;
     }
     else

@@ -8,6 +8,7 @@
 #include <R_ext/Altrep.h>
 #include <R_ext/Rallocators.h>
 #include <R_ext/Connections.h>
+#include <R_ext/Random.h>
 #include <stdlib.h>
 #include <stdint.h>
 #include <poll.h>
@@ -283,6 +284,19 @@ static SEXP native_nargs(SEXP args) {
     return Rf_ScalarInteger(Rf_length(CDR(args)));
 }
 static void native_increment(int *x) { ++*x; }
+static SEXP native_uniform(void) {
+    /* The public draw can be reached without a preceding GetRNGstate,
+       e.g. from a library's RNG callback. */
+    double first = unif_rand();
+    GetRNGstate();
+    double second = unif_rand();
+    PutRNGstate();
+    SEXP out = PROTECT(Rf_allocVector(REALSXP, 2));
+    REAL(out)[0] = first;
+    REAL(out)[1] = second;
+    UNPROTECT(1);
+    return out;
+}
 
 static const R_CMethodDef c_methods[] = {
     {"native_increment", (DL_FUNC) &native_increment, 1, NULL},
@@ -297,6 +311,7 @@ static const R_ExternalMethodDef external_methods[] = {
     {NULL, NULL, 0}
 };
 static const R_CallMethodDef methods[] = {
+    {"native_uniform", (DL_FUNC) &native_uniform, 0},
     {"native_unspecified", (DL_FUNC) &native_callback, -1},
     {"native_lazy_list", (DL_FUNC) &native_lazy_list, 2},
     {"native_lazy_strings", (DL_FUNC) &native_lazy_strings, 2},
