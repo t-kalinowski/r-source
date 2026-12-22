@@ -1502,7 +1502,7 @@ attribute_hidden void R_live_mark_job(RLiveJob *job, SEXP *list, int joint)
     ForwardThreadRoot(job->native_policy, list);
     ForwardThreadRoot(job->forcing, list);
     if (joint && job->heap) live_mark_parked(job, list);
-    else if (job->exclusive) ForwardThreadRoot(job->result, list);
+    else if (job->promoted) ForwardThreadRoot(job->result, list);
     if (job->count) {
         if (!joint)
             for (size_t i = 0; i < job->slots; i++)
@@ -1616,6 +1616,14 @@ static void transfer_marked(RLiveJob *job)
     }
     if (R_VSize < R_SmallVallocSize + R_LargeVallocSize)
         R_VSize = R_SmallVallocSize + R_LargeVallocSize;
+}
+
+/* An ordinary DLL can make a preserved object visible through static
+   C storage as soon as its call returns. Publish these roots before
+   another native call can obtain a pointer into this private heap. */
+attribute_hidden void R_live_publish_preserved(RLiveJob *job)
+{
+    if (job->heap->preserved != R_NilValue) transfer_marked(job);
 }
 
 /* The session is about to sleep. A collection on the worker must also

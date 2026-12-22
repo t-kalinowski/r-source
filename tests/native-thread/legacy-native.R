@@ -15,6 +15,49 @@ call <- function(i) {
 expected <- function(i) list(TRUE, rep(i + i, 50L), rep(i, 50L))
 stopifnot(isTRUE(call(1L)[[1L]]))
 
+# An unmodified native routine can need the host OS thread for just the
+# call. Once it returns, let another worker finish before this one exits.
+gate <- new.env(parent = emptyenv())
+other <- background({
+    gate$ready <- TRUE
+    while (is.null(gate$value)) {}
+    gate$value
+})
+while (!isTRUE(gate$ready)) {}
+job <- background({
+    answer <- call(10L)
+    gate$value <- answer
+    wait(other)
+})
+stopifnot(identical(wait(job), expected(10L)),
+          thread_info(job)[["exclusive"]] == 1,
+          thread_info(job)[["promoted"]] == 0)
+
+# A DLL may preserve a value in its own static storage. Another call can
+# reach it before the first worker finishes, without any R assignment
+# publishing the object. Both invocations must use the same environment.
+save <- getDLLRegisteredRoutines("threadpolicy")$.Call$native_saved
+has_saved <- getDLLRegisteredRoutines("threadpolicy")$.Call$native_has_saved
+gate <- new.env(parent = emptyenv())
+owner <- background({
+    e <- new.env(parent = emptyenv())
+    e$x <- 42L
+    .Call(save, e)
+    while (!isTRUE(gate$done)) {}
+    e$x
+})
+while (!.Call(has_saved)) {}
+job <- background({
+    e <- .Call(save, NULL)
+    gc()
+    e$x <- e$x + 1L
+    gate$done <- TRUE
+    e
+})
+value <- wait(job)
+stopifnot(identical(wait(owner), 43L), identical(value$x, 43L),
+          thread_info(job)[["promoted"]] == 0)
+
 for (fn in list(call, compiler::cmpfun(call))) {
     job <- background(fn, 10L)
     stopifnot(identical(wait(job), expected(10L)),

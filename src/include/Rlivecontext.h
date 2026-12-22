@@ -135,7 +135,8 @@ struct RLiveJob {
     RLiveInterpreter *suspended; /* session roots during exclusive execution */
     struct RLiveHostCall *host_call;
     SEXP native_policy;
-    bool exclusive;
+    size_t host_calls;
+    _Atomic bool promoted; /* session heap for the rest of this invocation */
     SEXP *borrowed;
     SEXP pending_nodes; /* awaiting the session's generation lists */
     RLiveJob *unmarked_next;
@@ -296,8 +297,10 @@ attribute_hidden SEXP R_live_radixsort(SEXP, SEXP, SEXP, SEXP);
 attribute_hidden RLiveHeap *R_live_create_heap(void);
 attribute_hidden void R_live_adopt(RLiveJob *, SEXP);
 attribute_hidden void R_live_promote(RLiveJob *, RLiveInterpreter *);
+attribute_hidden void R_live_publish_preserved(RLiveJob *);
 attribute_hidden void R_live_exclusive(void);
 attribute_hidden SEXP R_live_host_call(SEXP (*)(void *), void *);
+attribute_hidden SEXP R_live_host_native(SEXP (*)(void *), void *);
 static R_INLINE bool R_live_on_host(void)
 {
     return R_live->job->host_call != NULL;

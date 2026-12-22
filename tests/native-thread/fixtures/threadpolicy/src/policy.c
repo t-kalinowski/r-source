@@ -249,6 +249,21 @@ static SEXP native_binding_type(SEXP sym, SEXP env) {
     return Rf_ScalarInteger(R_GetBindingType(sym, env));
 }
 
+static SEXP saved_value;
+static SEXP native_saved(SEXP value) {
+    if (value != R_NilValue) {
+        if (saved_value) R_ReleaseObject(saved_value);
+        R_PreserveObject(value);
+        saved_value = value;
+        return R_NilValue;
+    }
+    return saved_value ? saved_value : R_NilValue;
+}
+
+static SEXP native_has_saved(void) {
+    return Rf_ScalarLogical(saved_value != NULL);
+}
+
 static SEXP native_dot_field(SEXP env, SEXP field) {
     switch (Rf_asInteger(field)) {
     case 0: return Rf_ScalarInteger(R_GetDotType(1, env));
@@ -462,6 +477,8 @@ static const R_CallMethodDef methods[] = {
     {"native_parse", (DL_FUNC) &native_parse, 1},
     {"native_take", (DL_FUNC) &native_take, 1},
     {"native_binding_type", (DL_FUNC) &native_binding_type, 2},
+    {"native_saved", (DL_FUNC) &native_saved, 1},
+    {"native_has_saved", (DL_FUNC) &native_has_saved, 0},
     {"native_dot_field", (DL_FUNC) &native_dot_field, 2},
     {"native_binding_field", (DL_FUNC) &native_binding_field, 3},
     {"native_roundtrip", (DL_FUNC) &native_roundtrip, 3},

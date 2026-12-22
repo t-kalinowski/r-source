@@ -618,7 +618,7 @@ attribute_hidden SEXP do_External(SEXP call, SEXP op, SEXP args, SEXP env)
     ExternalCall entry = { ofun, call, op, args, env };
 #ifdef R_LIVE_RUNTIME
     if (host)
-        retval = R_live_host_call(invoke_external, &entry);
+        retval = R_live_host_native(invoke_external, &entry);
     else
 #endif
         retval = invoke_external(&entry);
@@ -950,7 +950,7 @@ attribute_hidden SEXP R_doDotCall(R_DotCall entry, int nargs, SEXP *cargs,
 #ifdef R_LIVE_RUNTIME
     if (entry.host) {
         HostDotCall op = { fun, nargs, cargs, call };
-        return R_live_host_call(host_dotcall, &op);
+        return R_live_host_native(host_dotcall, &op);
     }
     if (R_live) ++R_live->job->native_calls;
     else

@@ -134,6 +134,7 @@ static pthread_cond_t readers_done = PTHREAD_COND_INITIALIZER;
 static int joint_required;
 static size_t young_collections, joint_collections, table_updates;
 static size_t completed_requests, completed_session_requests, exclusive_jobs;
+static size_t host_calls, promoted_jobs;
 static RLivePause pause_reason;
 static double parked_at, park_seconds, gc_pause_seconds, native_pause_seconds;
 static atomic_int live_paused, requests_pending, publication_pending;
@@ -545,7 +546,9 @@ static int defer_wait(RLiveJob *job)
 typedef struct RLiveHostCall {
     SEXP (*invoke)(void *);
     void *data;
-    RLiveStreams *streams;
+    RLiveStreams *streams, *session_streams;
+    RLiveInterpreter *session;
+    bool native;
     SEXP value;
     RCNTXT *target;
     int mask;
@@ -570,12 +573,16 @@ static void host_boundary(RLiveHostCall *call)
     endcontext(&boundary);
 }
 
+static void mark_borrowed(void);
+
 static void serve_host_call(RLiveJob *job)
 {
     RLiveHostCall *call = job->host_call;
     RLiveInterpreter *c = job->interpreter;
     uintptr_t start = c->start, limit = c->cstack, old = c->oldlimit;
-    RLiveStreams *streams = R_live_streams;
+    call->session_streams = R_live_streams;
+    ++job->host_calls;
+    ++host_calls;
     R_thread_native_scope *parent = R_thread_native_parent;
     jmp_buf *previous = c->escape, escape;
 
@@ -586,10 +593,14 @@ static void serve_host_call(RLiveJob *job)
     R_thread_native_parent = NULL;
     R_live_streams = call->streams;
     R_live = c;
+    R_live_heap = job->promoted ? NULL : c->heap;
     if (setjmp(escape)) call->failed = true;
     else host_boundary(call);
+    R_live_heap = NULL;
     R_live = NULL;
-    R_live_streams = streams;
+    R_live_streams = call->session_streams;
+    mark_borrowed();
+    if (!job->promoted) R_live_publish_preserved(job);
     R_thread_native_parent = parent;
     c->escape = previous;
     c->start = start;
@@ -611,24 +622,33 @@ static void serve_request(RLiveJob *job)
     if (job->mode == LIVE_NAMESPACE) R_live_resume();
 }
 
-/* A DLL can keep pointers, call back into R and collect at any point.
-   Give its caller the session heap and park other interpreters through
-   the end of this invocation. A map yields after the current input. */
+/* The host can run ordinary package code with the caller's private
+   pages. Transfer ownership only when an operation needs the session
+   heap, including one reached inside the foreign call. */
+static void promote(RLiveJob *job, RLiveInterpreter *session)
+{
+    R_live_promote(job, session);
+    job->promoted = true;
+    ++promoted_jobs;
+}
+
 static void grant_exclusive(RLiveJob *job)
 {
     RLiveInterpreter session;
     R_live_pause(LIVE_PAUSE_NATIVE);
-    R_live_promote(job, &session);
-    pthread_mutex_lock(&pool_mutex);
-    job->exclusive = true;
-    ++exclusive_jobs;
-    /* A host call already has a request to serve. Keep the caller
-       asleep until the operation finishes. */
-    if (job->mode == LIVE_EXCLUSIVE) {
-        job->pending = LIVE_IDLE;
-        pthread_cond_broadcast(&live_wake);
+    if (!job->host_calls) ++exclusive_jobs;
+    RLiveHostCall *call = job->host_call;
+    if (!call || !call->native) promote(job, &session);
+    if (call) {
+        call->session = &session;
+        serve_host_call(job);
     }
-    while (job->task->state == RT_RUNNING) {
+    pthread_mutex_lock(&pool_mutex);
+    job->pending = LIVE_IDLE;
+    /* A short host call releases all workers together in R_live_resume.
+       After promotion only this worker may run until the input ends. */
+    if (job->promoted) pthread_cond_broadcast(&live_wake);
+    while (job->promoted && job->task->state == RT_RUNNING) {
         if (job->pending == LIVE_REQUEST) {
             /* The worker has yielded with its roots still on its stack.
                The host can service the request without releasing peers. */
@@ -808,7 +828,7 @@ static void park_locked(RLiveJob *job, int any)
     --live_readers;
     waiting_runners = 0;
     pthread_cond_signal(&main_wake);
-    while ((live_paused && !job->exclusive) ||
+    while ((live_paused && !job->promoted) ||
            (job->pending && (!any || before == completed_sequence)))
         pthread_cond_wait(&live_wake, &pool_mutex);
     ++live_readers;
@@ -830,7 +850,7 @@ static R_INLINE int pause_requested(RTWorker *worker)
 static R_INLINE void checkpoint(RLiveJob *job)
 {
     RTTask *task = job->task;
-    if (job->exclusive) {
+    if (job->promoted || R_live_on_host()) {
         if (R_interrupts_pending || atomic_load(&task->cancel))
             R_live_fail("background computation cancelled");
         /* The session is parked. Only its current owner may check and
@@ -862,7 +882,7 @@ static void session_request(RLiveJob *job)
     pthread_mutex_lock(&pool_mutex);
     if (!shutting_down && !atomic_load(&task->cancel)) {
         ++job->session_requests;
-        if (job->exclusive) job->pending = LIVE_REQUEST;
+        if (job->promoted) job->pending = LIVE_REQUEST;
         else enqueue_request_locked(job);
         park_locked(job, 0);
     }
@@ -872,18 +892,29 @@ static void session_request(RLiveJob *job)
 attribute_hidden void R_live_exclusive(void)
 {
     RLiveJob *job = R_live->job;
-    if (job->exclusive) return;
+    if (job->promoted) return;
+    if (R_live_on_host()) {
+        R_live_heap = NULL;
+        R_live = NULL;
+        mark_borrowed();
+        promote(job, job->host_call->session);
+        R_live = job->interpreter;
+        return;
+    }
     job->mode = LIVE_EXCLUSIVE;
     ++job->requests;
     session_request(job);
-    if (!job->exclusive) R_live_fail("background computation cancelled");
+    if (!job->promoted) R_live_fail("background computation cancelled");
     R_live_heap = NULL;
 }
 
-attribute_hidden SEXP R_live_host_call(SEXP (*invoke)(void *), void *data)
+static SEXP host_call(SEXP (*invoke)(void *), void *data, bool native)
 {
-    if (R_live_on_host()) return invoke(data);
-    RLiveHostCall call = { .invoke = invoke, .data = data,
+    if (R_live_on_host()) {
+        if (!native) R_live_exclusive();
+        return invoke(data);
+    }
+    RLiveHostCall call = { .invoke = invoke, .data = data, .native = native,
                            .streams = R_live_streams };
     RLiveJob *job = R_live->job;
     job->mode = LIVE_HOST_CALL;
@@ -891,23 +922,54 @@ attribute_hidden SEXP R_live_host_call(SEXP (*invoke)(void *), void *data)
     ++job->requests;
     session_request(job);
     job->host_call = NULL;
-    if (!job->exclusive) R_live_fail("background computation cancelled");
-    R_live_heap = NULL;
+    if (atomic_load(&job->task->cancel)) R_live_fail("background computation cancelled");
+    if (job->promoted) R_live_heap = NULL;
     if (call.failed) longjmp(*R_live->escape, 1);
     if (call.target) R_jumpctxt(call.target, call.mask, call.value);
     checkpoint(job);
     return call.value;
 }
 
+attribute_hidden SEXP R_live_host_call(SEXP (*invoke)(void *), void *data)
+{
+    return host_call(invoke, data, false);
+}
+
+attribute_hidden SEXP R_live_host_native(SEXP (*invoke)(void *), void *data)
+{
+    return host_call(invoke, data, true);
+}
+
+/* A callback on the host cannot enqueue work for itself. The worker
+   that owns these pages and all its peers are already parked. */
+static void host_request(RLiveJob *job)
+{
+    if (R_live_try_read(job, &job->task->worker->unmarked)) return;
+    R_live = NULL;
+    R_live_heap = NULL;
+    R_live_streams = job->host_call->session_streams;
+    mark_borrowed();
+    serve_request(job);
+    R_live_streams = job->host_call->streams;
+    R_live_heap = job->heap;
+    R_live = job->interpreter;
+}
+
 static void dispatch_request(RLiveJob *job, int read_attempted)
 {
-    if (job->exclusive) {
+    if (job->promoted) {
         if (job->mode != LIVE_NAMESPACE && job->mode != LIVE_WAIT &&
             job->mode != LIVE_STATUS && job->mode != LIVE_RESOLVED)
             R_live_fail("cannot request session work during exclusive execution");
         ++job->requests;
         if (R_live_on_host()) job->value = R_live_future_value(job);
         else session_request(job);
+        checkpoint(job);
+        return;
+    }
+    if (R_live_on_host()) {
+        ++job->requests;
+        host_request(job);
         checkpoint(job);
         return;
     }
@@ -1617,7 +1679,7 @@ attribute_hidden R_xlen_t R_live_wait_any(RLiveJob *job, RTTask **tasks, R_xlen_
     RTTask *caller = job->task;
     pthread_mutex_lock(&pool_mutex);
     R_xlen_t first = first_completed(tasks, n);
-    if (first < 0 && !job->exclusive && !atomic_load(&caller->cancel)) {
+    if (first < 0 && !job->promoted && !R_live_on_host() && !atomic_load(&caller->cancel)) {
         for (R_xlen_t i = 0; i < n; ++i) {
             if (!can_wait_locked(caller->worker, tasks[i])) continue;
             job->pending = LIVE_RESULT;
@@ -1956,7 +2018,7 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
                                "adopted_bytes", "peak_roots", "bytecode", "native_calls",
                                "requests", "first_request_seconds", "request_seconds",
                                "collection_seconds", "peak_heap_bytes", "waiting",
-                               "session_requests", "exclusive"};
+                               "session_requests", "exclusive", "promoted", "host_calls"};
         int n = (int) (sizeof(labels) / sizeof(*labels));
         SEXP result = PROTECT(allocVector(REALSXP, n));
         SEXP names = PROTECT(allocVector(STRSXP, n));
@@ -1979,7 +2041,9 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
         REAL(result)[12] = done ? (double)job->peak_heap_bytes : NA_REAL;
         REAL(result)[13] = task->state == RT_RUNNING && job->pending == LIVE_RESULT;
         REAL(result)[14] = done ? (double)job->session_requests : NA_REAL;
-        REAL(result)[15] = job->exclusive;
+        REAL(result)[15] = job->promoted || job->host_calls;
+        REAL(result)[16] = job->promoted;
+        REAL(result)[17] = (double)job->host_calls;
         pthread_mutex_unlock(&pool_mutex);
         setAttrib(result, R_NamesSymbol, names);
         UNPROTECT(2);
@@ -1988,7 +2052,8 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
     const char *labels[] = {"backend", "workers", "pending", "max_workers",
                            "experimental", "live_tasks", "young_collections", "joint_collections", "park_seconds",
                            "gc_pause_seconds", "native_pause_seconds",
-                           "requests", "session_requests", "table_updates", "exclusive_jobs"};
+                           "requests", "session_requests", "table_updates", "exclusive_jobs",
+                           "promoted_jobs", "host_calls"};
     int n = (int) (sizeof(labels) / sizeof(*labels));
     SEXP result = PROTECT(allocVector(VECSXP, n));
     SEXP names = PROTECT(allocVector(STRSXP, n));
@@ -2012,6 +2077,8 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
     SET_VECTOR_ELT(result, 12, ScalarReal((double)completed_session_requests));
     SET_VECTOR_ELT(result, 13, ScalarReal((double)table_updates));
     SET_VECTOR_ELT(result, 14, ScalarReal((double)exclusive_jobs));
+    SET_VECTOR_ELT(result, 15, ScalarReal((double)promoted_jobs));
+    SET_VECTOR_ELT(result, 16, ScalarReal((double)host_calls));
     UNPROTECT(2);
     return result;
 }

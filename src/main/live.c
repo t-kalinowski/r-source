@@ -181,7 +181,7 @@ attribute_hidden void R_live_vfail(const char *fmt, va_list ap)
     vsnprintf(job->message, job->capacity, fmt, ap);
     /* A hard escape skips the ordinary context unwind. After promotion
        even a newly forced promise may be visible to the caller. */
-    if (job->exclusive) R_unwindPromises(NULL);
+    if (job->promoted) R_unwindPromises(NULL);
     R_live_unwind(NULL);
     longjmp(*R_live->escape, 1);
 }
