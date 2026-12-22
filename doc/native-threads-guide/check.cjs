@@ -127,6 +127,35 @@ async function main() {
             await visible(/At width one, the caller runs the map/);
             await page.getByText("CPU time and sample ranges", {exact: true}).click();
             await screenshot("timings-" + width);
+            const collectionDetails = page.getByText("When does GC stop all workers?", {exact: true});
+            await collectionDetails.click();
+            const selector = page.getByRole("group", {name: "Workers during automatic GC"});
+            const table = page.getByRole("table", {name: "Automatic collections in 30 batches"});
+            const run = (await page.locator("#run-note").innerText()).match(/(\d{4}-\d\d-\d\d) · build (\w+)/);
+            const measurements = await readFile(path.join(__dirname, "../../tests/native-thread/evidence",
+                run[1] + "-" + run[2], "collections.csv"), "utf8");
+            const [header, ...samples] = measurements.trim().split("\n").map(line => line.split(","));
+            for (const n of [1, 2, 3, 4, 5]) {
+                await selector.getByRole("button", {name: String(n), exact: true}).click();
+                const rows = await table.locator("tbody tr").evaluateAll(rows =>
+                    rows.map(row => Array.from(row.cells, cell => cell.textContent)));
+                const workloads = ["pi", "bootstrap", "allocate", "both", "return"];
+                assert.equal(rows.length, workloads.length);
+                for (const [i, key] of workloads.entries()) {
+                    const batch = samples.filter(r => r[1] === key && Number(r[2]) === n);
+                    assert.equal(batch.length, 30);
+                    const sum = name => batch.reduce((acc, r) => acc + Number(r[header.indexOf(name)]), 0);
+                    const paused = 100 * sum("joint_ms") / sum("elapsed_ms");
+                    assert.deepEqual(rows[i].slice(1), [
+                        ...["private", "young", "joint"].map(k => sum(k).toLocaleString("en-US")),
+                        paused > 0 && paused < 0.01 ? "<0.01%" : paused.toFixed(2) + "%"
+                    ], key);
+                }
+            }
+            assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+            await table.scrollIntoViewIfNeeded();
+            await screenshot("gc-" + width);
+            await collectionDetails.click();
             await page.getByText("Serial overhead", {exact: true}).click();
             await visible("Environment lookup");
             await visible("Four idle");
