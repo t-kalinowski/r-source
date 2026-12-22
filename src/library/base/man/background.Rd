@@ -159,8 +159,13 @@ With the default \code{options(threads.native = "auto")}, ordinary
 package binaries can use \code{.Call}, \code{.External}, \code{.C}
 and \code{.Fortran}. By default R runs unreviewed routines on the
 session's operating system thread with exclusive access, using the
-job's evaluation context. A successful call can therefore serialize
-work. Registered routines can opt into concurrent execution with
+job's evaluation context and allocation pages. Other workers resume
+after that call returns. If an operation needs the session heap, peers
+stay parked through the end of that future or map input.
+After waiting, \code{thread_info(job)[["host_calls"]]} counts handoffs to
+the session thread. \code{promoted} is one if the job switched to the
+session heap, and \code{exclusive} is one for either kind of pause.
+Registered routines can opt into concurrent execution with
 \code{R_ThreadSharedMethods_v1}, \code{R_ThreadSharedExternalMethods_v1}
 or \code{R_ThreadSharedExternal2Methods_v1}. These tables specify the
 calling convention, routine address, name and arity.
@@ -287,6 +292,9 @@ counts private garbage collections, excluding the final scan for surviving
 objects. \code{bytecode} counts entries into the worker bytecode evaluator.
 \code{native_calls} counts calls through the native interfaces.
 \code{exclusive} is 1 if the job took exclusive access.
+\code{host_calls} counts handoffs to the session thread.
+\code{promoted} is 1 if the job transferred to the session heap and
+retained exclusive access through the end of its invocation.
 \code{thread_info()$exclusive_jobs} is the cumulative count of such
 jobs, including map workers. A zero flag alone cannot establish that
 two jobs ran simultaneously.

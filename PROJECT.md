@@ -229,17 +229,23 @@ retain objects and reach storage outside R's control.
 | Operation in a worker | Where it runs |
 | --- | --- |
 | Reviewed routine or explicitly selected registration | On the calling worker using its private pages and protection stack |
-| Unreviewed native call under the default policy | On the thread that started R, using the calling job's interpreter and the session heap |
+| Unreviewed native call under the default policy | On the thread that started R, using the calling job's interpreter and private pages |
 | Operation that needs exclusive access without thread affinity, such as parsing | On the calling worker using the session heap |
 
-On the first exclusive request, the session parks the other workers
+For an ordinary native call, the session parks the other workers and
+borrows the calling job's interpreter. Workers resume when the call
+returns. Preserved objects become shared at this boundary, including
+objects held only in C storage.
+
+On the first operation that requires the session heap, R parks peers
 and [transfers](src/main/memory.c) all reachable private objects to
 the session heap in place. A collection now visits both the suspended
-session and the active job. An ordinary DLL call can then run on the
+session and the active job. An ordinary DLL call can also run on the
 host thread with the worker's handlers and the host's C stack bounds.
 An unwind stops at the [stack boundary](src/main/threads.c) and
 continues on the originating thread. R never restarts the expression.
-Only the end of this invocation releases the other interpreters.
+After that heap transfer, the end of this invocation releases the
+other interpreters.
 
 For unmodified binaries, callers can select [individual
 registrations](doc/native-threads.md#existing-package-binaries). Package

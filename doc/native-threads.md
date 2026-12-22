@@ -206,15 +206,19 @@ more jobs or unload a DLL. A pool cannot be reused after a fork.
 Leave `options(threads.native = "auto")` at its default to try an
 installed package. An unreviewed native routine runs on the session's
 operating system thread. It still sees the calling job's environment,
-handlers and random stream. Once exclusive access starts, the other
-interpreters stay parked through the end of that future or map input.
-The operation runs once. Completed effects survive errors.
+handlers, random stream and private allocation pages. The other
+interpreters resume after that call. If an operation needs the session
+heap, R transfers reachable objects and keeps peers parked through the
+end of that future or map input. The operation runs once. Completed
+effects survive errors.
 
 Check `thread_info(job)[["exclusive"]]` after `wait(job)`. A value of
-one means the job needed exclusive access at some point. A zero alone
-does not establish simultaneous execution. Compare
-`thread_info()$exclusive_jobs` before and after a map with no other work
-in flight. See the [package study](../tests/native-thread/compatibility/README.md).
+one means the job needed exclusive access at some point. `host_calls`
+counts handoffs that ran on the session thread. `promoted` is one if the
+job needed the session heap for the remainder of its invocation. The
+pool reports `exclusive_jobs`, `host_calls` and `promoted_jobs`. These
+counters alone do not establish simultaneous execution. See the
+[package study](../tests/native-thread/compatibility/README.md).
 
 If you have reviewed a routine and its dependencies for concurrent use,
 you can select the existing registration without rebuilding the package.
@@ -311,7 +315,8 @@ The following operations have direct coverage in the public API tests.
   `Rprintf` and `REprintf` use the session's console and sinks.
 * `R_PreserveObject` and `R_ReleaseObject` can protect a private value
   across collection. Outstanding references transfer to the session
-  when the worker publishes a value. `R_Calloc` storage belongs to its
+  when the worker publishes a value or returns from an ordinary native
+  call on the host. `R_Calloc` storage belongs to its
   caller until `R_Free`. Registering a finalizer requires exclusive access.
 
 The bundled `stats` library opts in vectorized density, distribution and

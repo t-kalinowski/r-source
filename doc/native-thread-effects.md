@@ -120,17 +120,24 @@ reach session storage.
 
 An unreviewed routine may retain pointers, mutate state in another
 library or depend on the thread that initialized it. With the default
-policy, R pauses peers, links the worker's reachable allocations into
-the session heap without moving them, and runs that routine on the
-session thread. R lends it the job's evaluation state. A nonlocal exit
+policy, R pauses peers and runs that routine on the session thread.
+R lends it the job's evaluation state and private allocation pages.
+Objects retained with `R_PreserveObject` become shared before the call
+returns, including objects held only in the DLL's static storage.
+A nonlocal exit
 stops at the C stack boundary and continues on the originating thread.
 A collection traces both suspended and active stacks.
 
-The job keeps exclusive access through its current invocation. A map
-yields at that input boundary so other workers can take later inputs.
-This can limit speedup even if the native call is short. Check
-`thread_info(job)[["exclusive"]]` after waiting or compare the pool's
-`exclusive_jobs` counter across a map.
+After an ordinary native call returns, the workers resume together.
+If the routine reaches an operation that needs the session heap, R
+transfers reachable allocations without moving objects. That job then
+keeps exclusive access through its current invocation. A map yields at
+that input boundary so other workers can take later inputs.
+
+After waiting, `thread_info(job)[["host_calls"]]` counts handoffs to the
+session thread. `promoted` is one if the job switched to the session heap.
+`exclusive` is one for either kind of pause. The corresponding pool
+counters are `host_calls`, `promoted_jobs` and `exclusive_jobs`.
 
 ### Opt in a native routine
 

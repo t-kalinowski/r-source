@@ -281,7 +281,7 @@ Use ordinary R values as inputs and results. Unsupported captures can fail at su
 <details>
 <summary>Local writes and shared bindings</summary>
 
-A job runs in a fresh call frame over the closure's actual environment. Workers can create active and delayed bindings locally. They reject reads of shared active bindings and unforced shared user promises. They support compact integer and double sequences, deferred numeric-to-string conversions and base attribute wrappers over supported storage. Other shared ALTREP methods require separate review.
+A job runs in a fresh call frame over the closure's actual environment. Workers can create active and delayed bindings locally. They can inspect a shared active binding's function, but cannot invoke its getter or setter during concurrent evaluation. Forcing an unforced shared promise needs exclusive access. Workers support compact integer and double sequences, deferred numeric-to-string conversions and base attribute wrappers over supported storage. Other shared ALTREP methods require separate review.
 
 The worker executes supported bytecode for arithmetic, control flow, calls, indexing and replacement, including `<<-`. If the body contains other instructions, the worker chooses its stored R expression before executing the body. A failure never causes the body to be retried. The session defers automatic compilation while jobs are outstanding.
 
@@ -304,18 +304,20 @@ An assignment can become visible before the worker finishes. Errors and cancella
 
 Ordinary errors and warnings run local handlers. An uncaught error runs exit actions and reaches the caller with its message and classes. Workers share the session's options, including `warn`. To suppress warnings from a single call, wrap it in `suppressWarnings()`. Workers can join strings with `file.path()`. Load packages and set the working directory in the session.
 
-For sampling and supported random draws such as `rnorm()`, call `set.seed()` inside the job. Its stream is private. For reproducible maps, seed each call to `FUN` using the input index.
+By default, each future and map position gets a separate random stream. Call `set.seed()` in the session before submitting the work to reproduce a map at a different worker count. A call to `set.seed()` inside a job changes only that job's stream. Code that explicitly reads or replaces the session's `.Random.seed` uses the session generator for subsequent draws in that invocation, with exclusive access.
 
 </details>
 
 <details>
 <summary>Packages, classes and native calls</summary>
 
-Workers can use functions from loaded namespaces, selected S3 methods, data frames and matrices. For example, `stats::sd()`, `var()`, `cov()`, `cor()` and selected distribution functions run through registered routines in the session's stats library. The session services cold lookups in loaded namespaces. A worker cannot load a missing package.
+Workers can use functions from namespaces, S3 methods, data frames and matrices. For example, `stats::sd()`, `var()`, `cov()`, `cor()` and selected distribution functions run through registered routines in the session's stats library. A namespace requested through `::` can be loaded by the session. Loading it before submission keeps initialization out of the job.
 
-Workers can fit ordinary linear models, run binomial and Poisson regressions and evaluate R callbacks in `optim()`, `uniroot()` and `integrate()`. They support `Sys.time()`. Calls to `proc.time()` report process-wide CPU usage. Keep calendar conversion and formatting on the caller because they may change process time-zone state. General S4 dispatch and arbitrary native resources remain outside the worker contract.
+Workers can fit ordinary linear models, run binomial and Poisson regressions and evaluate R callbacks in `optim()`, `uniroot()` and `integrate()`. They support `Sys.time()`. Calls to `proc.time()` report process-wide CPU usage. Operations that need process state, including some calendar conversion and S4 dispatch, acquire exclusive access.
 
-For audited, registered `.Call` routines, `R_ThreadSharedMethods_v1` opts into concurrent calls in the same loaded library. The session checks the routine and arity and prevents unloading during use. The author must use the supported R API subset, avoid mutable shared state and never retain borrowed pointers. The runtime cannot verify arbitrary C code. The corresponding tables for `.External` and `.External2` are `R_ThreadSharedExternalMethods_v1` and `R_ThreadSharedExternal2Methods_v1`.
+By default, an ordinary native routine runs on the session's operating system thread with the calling job's context and private pages. Workers resume when the routine returns. A routine that needs the session heap keeps exclusive access through the end of the current future or map input. Check `host_calls` and `promoted` in `thread_info(job)` after waiting.
+
+For reviewed, registered `.Call` routines, `R_ThreadSharedMethods_v1` opts into concurrent calls in the same loaded library. The session checks the routine and arity and prevents unloading during use. The author must use the supported R API, avoid mutable shared state and finish using borrowed data pointers before a callback or interrupt check. For an existing binary, a list of registration handles in `options(threads.native = ...)` can select individual routines. The corresponding tables for `.External` and `.External2` are `R_ThreadSharedExternalMethods_v1` and `R_ThreadSharedExternal2Methods_v1`.
 
 The session pauses readers before entering unaudited native code. When a native callback invokes `wait()`, `wait_any()` or `mtlapply()`, the suspended callback cannot touch R data, so workers can run during the blocking wait. The session restores the pause before returning to the callback.
 

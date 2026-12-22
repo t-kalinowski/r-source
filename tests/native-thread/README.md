@@ -102,6 +102,7 @@ make -j4 check
 | `scalar-lists.R`, `queued.R` | Scalar storage modes, queued inputs and lifetime. |
 | `threadpolicy.R`, `policy.R` | Native mutation barriers and worker primitive limits. |
 | `native-workers.R`, `exports.R` | Stock-built opt-in native routines, C condition APIs and package exports. |
+| `legacy-native.R`, `concurrent-native.R`, `native-dots.R` | Unmodified DLLs, short host calls, preserved objects shared through C storage, simultaneous C API calls, and promise metadata before and after forcing. |
 | `events.R`, `event-sets.R`, `event-load.R` | Completion notifications, duplicate subscriptions, cancellation and collection of abandoned sets. |
 | `lifecycle.py`, `lifecycle.R` | Shutdown with parked readers, SIGINT, notifications and fork rejection. |
 | `gc-torture.R`, `custom-resource-gates.R` | GC, custom native resources and input/result lifetime. |
