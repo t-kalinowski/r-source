@@ -1113,6 +1113,7 @@ static void GetNewPage(int node_class)
         }
         page = aligned_alloc(LIVE_PAGE_SIZE, LIVE_PAGE_SIZE);
         if (!page) R_live_fail("cannot allocate worker page");
+        ++R_live->job->new_pages;
         *live_page_state(page) = LIVE_ORDERED;
     } else
 #endif

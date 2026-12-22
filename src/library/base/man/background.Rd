@@ -273,6 +273,9 @@ records, including retained futures. While jobs are outstanding,
 \code{young_collections} counts session collection passes that leave
 workers running and \code{joint_collections} counts passes that trace
 parked workers. Both counts are cumulative across jobs.
+\code{worker_collections} counts local collections and \code{worker_pages}
+counts newly allocated 8 KiB small-object pages, excluding reused pages.
+These totals include completed futures and \code{mtlapply} workers.
 \code{table_updates} counts how often the session closes shared tables
 to readers, including for writes, collection and result publication.
 An update counts even if no reader had to wait.

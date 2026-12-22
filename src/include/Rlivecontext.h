@@ -142,7 +142,7 @@ struct RLiveJob {
     size_t count, slots;
     /* thread_info() may sample these three while the worker is running. */
     _Atomic size_t lookups, peak_roots, native_calls;
-    size_t collections, adopted_pages, adopted_bytes, bytecode;
+    size_t collections, new_pages, adopted_pages, adopted_bytes, bytecode;
     size_t requests, session_requests, peak_heap_bytes;
     double first_request_seconds, request_seconds, collection_seconds;
     DllInfo **libraries; /* membership and lifetime managed by the session */
