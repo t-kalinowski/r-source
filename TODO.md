@@ -9,9 +9,19 @@
   3.6–4.6% longer with one to five workers. Both experimental policies
   passed the 125 native-thread checks.
 
-The runtime is unchanged. The current fork treats borrowed values as
-already shared. The measurements leave open the cost of several
-interpreters updating the same unsaturated counts on a shared heap.
+- [x] Store the maximum on first borrow, keep the owner from overwriting
+  it and remove the session's delayed scan of borrowed values. A warmed
+  read-only job can now finish without closing binding tables.
+- [x] [Count the updates](tests/native-thread/evidence/2026-12-22-bb17e60372/README.md)
+  at `bb17e60372`. The warmed demos made 171,280,067 attempts to adjust
+  counts and recorded zero retries. Simultaneous first readers can store
+  the maximum more than once. No further updates are needed for that value.
+- [x] At `0989f693af` drop the second pass over references in a result.
+  Returning a list with 524,288 references to a single vector took the
+  session 135,506 instructions, down from 10,097,048.
+- [ ] Finish validation and the paired timing comparison at `0989f693af`.
+  Check the lifetime of the file monitor in the `watcher` probe and
+  document the warm-session `tidyselect` exception separately.
 
 ## Serial overhead, 22 December 2026
 
