@@ -73,7 +73,7 @@ async function main() {
             const csv = await readFile(path.join(__dirname, "../../tests/native-thread/evidence/examples", file), "utf8");
             const [names, ...rows] = csv.trim().replaceAll('"', '').split("\n");
             const keys = names.split(",");
-            const text = ["method", "name", "mode", "series", "case", "build", "when"];
+            const text = ["method", "name", "mode", "series", "case", "build", "when", "revision"];
             return rows.map(line => Object.fromEntries(line.split(",").map((v, i) =>
                 [keys[i], text.includes(keys[i]) ? v : Number(v)])));
         };
@@ -94,9 +94,10 @@ async function main() {
         assert.equal(await extra.count(), 1);
         await extra.click();
         const work = table("Instructions for 200 resamples of 272 values");
-        const entries = (await samples("instructions.csv")).filter(r => r.name === "boot");
+        const entries = await samples("instruction-current.csv");
+        assert.ok(entries.every(r => r.name === "boot" && r.revision === "c6c8fefdf3"));
         const countsByMode = ["1", "worker", "2", "3", "4", "5"].map(mode => {
-            const counts = entries.filter(r => r.mode === mode).map(r => r.after);
+            const counts = entries.filter(r => r.mode === mode).map(r => r.total);
             assert.equal(counts.length, 3);
             return counts.sort((a, b) => a - b)[1];
         });
@@ -106,6 +107,11 @@ async function main() {
             (count / 1e6).toFixed(2) + " M",
             i ? (100 * (count / countsByMode[0] - 1)).toFixed(2) + "%" : "—"
         ]));
+        const profileText = await extra.locator("..").innerText();
+        assert.ok(profileText.includes(entries[0].revision));
+        const five = entries.filter(r => r.mode === "5").sort((a, b) => a.total - b.total)[1];
+        for (const n of [five.session, five.total - five.session])
+            assert.ok(profileText.includes((n / 1e6).toFixed(2) + " million"));
         await extra.click();
         const results = (await Promise.all([1,2,3].map(i => samples("run" + i + ".csv")))).flat();
         const median = (n, field) => {

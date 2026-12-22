@@ -323,6 +323,40 @@ to R functions. The repeated data are for timing only.
 
 ## Instruction counts
 
+For the small bootstrap on `c6c8fefdf3`, we measured one warmed
+`mtlapply()` with Callgrind on the minimal threaded build. The
+[per-thread counts](instruction-current.csv) include submission,
+evaluation and collection. Each row below uses the run with the middle
+process total out of three. At width one the session evaluates the map.
+For the one-worker control we put the whole `lapply()` in one map item.
+
+| Execution | Session | Workers combined | Total | Extra vs width one |
+| --- | ---: | ---: | ---: | ---: |
+| Width one | 41,368,308 | 0 | 41,368,308 | — |
+| One actual worker | 187,549 | 44,175,340 | 44,362,889 | 7.24% |
+| 2 workers | 291,809 | 43,908,736 | 44,200,545 | 6.85% |
+| 3 workers | 297,644 | 43,944,513 | 44,242,157 | 6.95% |
+| 4 workers | 302,701 | 44,023,025 | 44,325,726 | 7.15% |
+| 5 workers | 306,752 | 44,034,756 | 44,341,508 | 7.19% |
+
+The five-worker map executed 2,973,200 extra instructions. Most of
+the gap was already present with one actual worker. On five workers,
+Callgrind attributed 776,045 instructions to `R_live_lookup`, 244,200
+to `R_live_search_binding` and 159,645 to `record_root`. Workers still
+find bindings and keep borrowed values alive even when they send no
+requests to the session. `SETCAR` added 271,880 instructions and
+`GetNewPage` added 241,556. Some paths were shorter, including
+`bcEval_loop` (163,924 fewer instructions).
+
+The [function totals](instruction-functions.csv) sum exclusive
+instruction counts across the process, grouping by function name
+across source files and recursive calls. Functions with a difference
+of fewer than 10,000 instructions in either direction at five workers
+are grouped in the last row. Inlining can change where instructions
+are attributed. The counts measure work, not time spent asleep.
+
+### Earlier instruction profiles
+
 The original 17% estimate came from counting instructions across the
 **entire process** during a map. It included the session, the workers,
 dispatch, collection and the return to R. One thread runs the map in
@@ -629,10 +663,13 @@ do
 done
 ```
 
-To separate the threads, repeat the command in a different directory
-with `--separate-threads=yes`. Read the `totals:` line in each file
+For the current profile run the command on `c6c8fefdf3` with
+`--separate-threads=yes`. Read the `totals:` line in each file
 ending in `.cg-01`, `.cg-02` and so on. Thread 1 is the session. In
-the one-worker control the other pool member remained idle.
+the one-worker control the other pool member remained idle. Verify
+the sum against Callgrind's process total. For the function breakdown
+use `callgrind_annotate --auto=no --threshold=100` on each thread of
+the run with the middle process total.
 
 Use `long` for 2,000 resamples. The other cases in `region.R` use
 widths one and two. Each of these controls ran once per configuration.

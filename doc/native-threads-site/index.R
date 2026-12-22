@@ -118,10 +118,17 @@ page[page == "@SESSION_REQUESTS@"] <- drawTable(coordination$session_requests,
     "Requests sent to the session", function(x) format(x, trim = TRUE, big.mark = ","))
 page[page == "@DRAW_TIMES@"] <- drawTable(coordination$ms,
     "Elapsed time for 12 draws", function(x) sprintf("%.2f ms", x))
-work <- subset(read.csv(file.path(examples, "instructions.csv")), name == "boot")
+work <- read.csv(file.path(examples, "instruction-current.csv"))
 executions <- c("1", "worker", as.character(2:5))
-stopifnot(setequal(work$mode, executions), all(table(work$mode) == 3L))
-counts <- vapply(executions, function(m) median(work$after[work$mode == m]), 0)
+stopifnot(setequal(work$mode, executions), all(table(work$mode) == 3L),
+          length(unique(work$revision)) == 1L,
+          all(work$total == rowSums(work[c("session", paste0("worker", 1:5))], na.rm = TRUE)))
+counts <- vapply(executions, function(m) median(work$total[work$mode == m]), 0)
+five_work <- subset(work, mode == "5" & total == counts["5"])[1L, ]
+page <- gsub("@MEASURED_BUILD@", unique(work$revision), page, fixed = TRUE)
+page <- gsub("@SESSION_INS@", sprintf("%.2f", five_work$session / 1e6), page, fixed = TRUE)
+page <- gsub("@WORKER_INS@", sprintf("%.2f", (five_work$total - five_work$session) / 1e6),
+             page, fixed = TRUE)
 extra <- sprintf("%.2f%%", 100 * (counts / counts[1L] - 1))
 extra[1L] <- "—"
 rows <- sprintf('<tr><th scope="row">%s</th><td>%.2f M</td><td>%s</td></tr>',

@@ -231,7 +231,7 @@ counts() - before</code></pre>
         </details>
         <details>
           <summary>How much extra work do the threads do?</summary>
-          <p>Before the shared lookup cache, we used Callgrind to count CPU instructions across the whole process for 200 resamples of 272 values. The last column compares each run with the session doing all the work.</p>
+          <p>We used Callgrind on a separate build of <code>@MEASURED_BUILD@</code> to count CPU instructions across the process for 200 resamples of 272 values. The last column compares each median with the session doing all the work.</p>
           <table class="instructions" aria-label="Instructions for 200 resamples of 272 values">
             <thead><tr><th scope="col">Execution</th><th scope="col">Instructions</th><th scope="col">Extra</th></tr></thead>
             <tbody>
@@ -239,7 +239,7 @@ counts() - before</code></pre>
             </tbody>
           </table>
           <p>At one thread <code>mtlapply()</code> runs in the session. To measure one worker, we sent the entire <code>lapply()</code> call as a single item. All counts include dispatch and collection.</p>
-          <p>In a separate two-worker profile the workers executed 33.46 million instructions between them. The session added 0.16 million to start the map and collect the results.</p>
+          <p>In the middle run by instruction count, five workers executed @WORKER_INS@ million instructions between them. The session executed another @SESSION_INS@ million. Workers still have to find shared bindings and keep the objects they read alive.</p>
           <p>Waking a sleeping thread can take time even when it executes few instructions. <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/@EXAMPLES@/README.md#instruction-counts">How we measured the work</a></p>
         </details>
       </div>
@@ -347,7 +347,7 @@ now      2    3    4    5</pre>
 @LOOKUPS@
             </tbody>
           </table>
-          <p>Medians of 16 runs with the pool already running. <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/@EXAMPLES@/long-maps/shared-lookup.md">Lookup measurements</a></p>
+          <p>Earlier builds <code>bd8c3c0f12</code> and <code>1564cc5917</code>, medians of 16 runs with the pool already running. <a href="https://github.com/t-kalinowski/r-source/blob/native-threads-@VERSION@/@EXAMPLES@/long-maps/shared-lookup.md">Lookup measurements</a></p>
         </details>
       </div>
       <div>
