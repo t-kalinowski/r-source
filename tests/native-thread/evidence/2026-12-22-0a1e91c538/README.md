@@ -75,10 +75,13 @@ build. Use the unsampled times above for comparisons.
 ## What remains
 
 In the closure test, `Rf_eval` still ran 48 million more instructions
-than stock. Updating list cells in `SETCAR` cost another 43.5 million,
-and updating the environment and value of promises in `SET_PRENV`
-and `SET_PRVALUE` cost 69 million extra between them. How much of
-that is the check for workers reading a promise as it changes?
+than stock. Updating list cells in `SETCAR` cost another 43.5 million.
+The promise setters `SET_PRENV` and `SET_PRVALUE` accounted for about
+42 million extra instructions. This comparison includes `SET_HASHTAB`
+on both sides because stock R's compiled `SET_PRENV` jumps to it.
+Stock R executed 27 million instructions in that shared function body.
+
+How much of this work checks for workers reading a promise as it changes?
 
 We recompiled selected files from `0a1e91c538` with one assumption
 at a time. Each row gives [millions of instructions](residual.csv)
