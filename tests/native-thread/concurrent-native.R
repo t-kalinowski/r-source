@@ -4,6 +4,17 @@ reg <- getDLLRegisteredRoutines("threadpolicy")
 compute <- reg$.Call$native_compute
 count <- reg$.External$native_nargs
 
+# The public parser keeps process-wide state. A worker entering it from
+# a concurrent DLL must use the same coordination as parse() does.
+parse_text <- function(i) {
+    text <- if (i %% 2L) paste0("x <- ", i, "L\nx * 2L") else "x <- )"
+    tryCatch(.Call(reg$.Call$native_parse, text), error = conditionMessage)
+}
+job <- background(parse_text, 1L)
+stopifnot(identical(wait(job), expression(x <- 1L, x * 2L)),
+          thread_info(job)[["exclusive"]] == 1,
+          identical(mtlapply(1:12, parse_text), lapply(1:12, parse_text)))
+
 # This package has only the standard R registration tables. Check admission
 # before the rendezvous so a serialized implementation fails immediately.
 job <- background(native_callback(function() .External(count, 1L, 2L)))

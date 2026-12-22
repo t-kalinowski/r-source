@@ -1974,6 +1974,16 @@ SEXP R_ParseConn(Rconnection con, int n, ParseStatus *status, SEXP srcfile)
 /* This one is public, and used in source.c */
 SEXP R_ParseVector(SEXP text, int n, ParseStatus *status, SEXP srcfile)
 {
+#ifdef R_LIVE_RUNTIME
+    /* A DLL can enter here directly. The parser shares its input buffer
+       and source-reference state even when called without parse(). */
+    if (R_live_heap) {
+        PROTECT(text);
+        PROTECT(srcfile);
+        R_live_exclusive();
+        UNPROTECT(2);
+    }
+#endif
     SEXP rval;
     TextBuffer textb;
     R_TextBufferInit(&textb, text);

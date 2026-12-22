@@ -9,6 +9,7 @@
 #include <R_ext/Rallocators.h>
 #include <R_ext/Connections.h>
 #include <R_ext/Random.h>
+#include <R_ext/Parse.h>
 #include <R_ext/Utils.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -153,6 +154,13 @@ static SEXP native_callback(SEXP f) {
     SEXP out = Rf_eval(call, R_GlobalEnv);
     UNPROTECT(1);
     return out;
+}
+
+static SEXP native_parse(SEXP text) {
+    ParseStatus status;
+    SEXP value = R_ParseVector(text, -1, &status, R_NilValue);
+    if (status != PARSE_OK) Rf_error("invalid syntax");
+    return value;
 }
 
 /* This DLL has ordinary R registration only. Exercise the public API on
@@ -431,6 +439,7 @@ static const R_CallMethodDef methods[] = {
     {"native_set_call", (DL_FUNC) &native_set_call, 2},
     {"native_hold", (DL_FUNC) &native_hold, 1},
     {"native_keep", (DL_FUNC) &native_keep, 1},
+    {"native_parse", (DL_FUNC) &native_parse, 1},
     {"native_take", (DL_FUNC) &native_take, 1},
     {"native_binding_type", (DL_FUNC) &native_binding_type, 2},
     {"native_roundtrip", (DL_FUNC) &native_roundtrip, 3},
