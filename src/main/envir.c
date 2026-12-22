@@ -1463,6 +1463,14 @@ attribute_hidden void R_live_resolve(void *data)
 {
     RLiveJob *job = data;
     SEXP symbol = job->symbol, value = R_UnboundValue;
+    if (job->mode == LIVE_PRESERVE || job->mode == LIVE_RELEASE) {
+        /* A released object can still be on the caller's stack. */
+        borrow_value(job, job->env);
+        if (job->mode == LIVE_PRESERVE) R_PreserveObject(job->env);
+        else R_ReleaseObject(job->env);
+        job->value = R_NilValue;
+        return;
+    }
     if (job->mode == LIVE_OPTIONS || job->mode == LIVE_NAMESPACE) {
         bool options = job->mode == LIVE_OPTIONS;
         if (options) R_live_share(job);

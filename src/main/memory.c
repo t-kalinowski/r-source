@@ -658,6 +658,7 @@ struct RLiveHeap {
     int force_wait, force_gap;
     int mixed;
     Rboolean inhibit_release;
+    SEXP preserved;
     SEXP *work, *forwarded;
     size_t used, work_size;
 };
@@ -1297,6 +1298,7 @@ attribute_hidden RLiveHeap *R_live_create_heap(void)
 {
     RLiveHeap *h = calloc(1, sizeof(*h));
     if (!h) R_live_fail("cannot allocate worker heap");
+    h->preserved = R_NilValue;
     h->nsize = 65536;
     h->vsize = 1048576;
     for (int i = 0; i < NUM_NODE_CLASSES; i++) {
@@ -1326,6 +1328,7 @@ static void live_mark(SEXP x, RLiveHeap *h)
 
 static void live_trace(RLiveHeap *h)
 {
+    if (h->preserved != R_NilValue) live_mark(h->preserved, h);
     for (size_t i = 0; i < h->used; i++) {
         SEXP node = h->work[i];
         DO_CHILDREN(node, live_mark, h);
@@ -1585,6 +1588,8 @@ attribute_hidden void R_live_adopt_pending(RLiveJob *job)
         R_VSize = R_SmallVallocSize + R_LargeVallocSize;
 }
 
+static void publish_preserved(SEXP);
+
 /* The worker is parked and the mark stack is sized for all its nodes.
    Count edges into the session while the ownership bytes still describe
    the original graph. No allocation or collection can interrupt this. */
@@ -1603,6 +1608,12 @@ static void transfer_marked(RLiveJob *job)
         live_attach_node(x);
     }
     h->used = 0;
+    /* An external pointer can refer to any preserved value through an
+       opaque C address. Transfer these roots at every publication. */
+    if (h->preserved != R_NilValue) {
+        publish_preserved(h->preserved);
+        h->preserved = R_NilValue;
+    }
     if (R_VSize < R_SmallVallocSize + R_LargeVallocSize)
         R_VSize = R_SmallVallocSize + R_LargeVallocSize;
 }
@@ -1635,7 +1646,7 @@ attribute_hidden void R_live_share(RLiveJob *job)
     RLiveHeap *h = job->heap;
     if (R_LIVE_FOREIGN(job->value)) {
         MARK_NOT_MUTABLE(job->value);
-        return;
+        if (h->preserved == R_NilValue) return;
     }
     live_peak(job);
     live_mark(job->value, h);
@@ -1663,6 +1674,9 @@ attribute_hidden void R_live_adopt(RLiveJob *job, SEXP result)
         if (PRSEEN(CAR(p)) == 1) SET_PRSEEN(CAR(p), 2);
     job->forcing = R_NilValue;
     live_peak(job);
+    /* A DLL can retain a value even after cancellation or a failed
+       invocation. Preserve it independently of the return value. */
+    if (h->preserved != R_NilValue) transfer_marked(job);
     if (result && R_LIVE_FOREIGN(result)) result = NULL;
     /* Count edges into the session before changing any ownership bytes.
        References within the result were already counted by the worker. */
@@ -4432,15 +4446,35 @@ static SEXP DeleteFromList(SEXP object, SEXP list)
 static int use_precious_hash = FALSE;
 static int precious_inited = FALSE;
 
+#ifdef R_LIVE_RUNTIME
+/* The session initialized its list during startup. Reuse the worker's
+   cons cells so publishing roots cannot allocate or trigger a GC. */
+static void publish_preserved(SEXP list)
+{
+    while (list != R_NilValue) {
+        SEXP cell = list;
+        list = CDR(cell);
+        if (use_precious_hash) {
+            int bin = PTRHASH(CAR(cell)) % PHASH_SIZE;
+            SETCDR(cell, VECTOR_ELT_0(R_PreciousList, bin));
+            SET_VECTOR_ELT(R_PreciousList, bin, cell);
+        }
+        else {
+            SETCDR(cell, R_PreciousList);
+            R_PreciousList = cell;
+        }
+    }
+}
+#endif
+
 void R_PreserveObject(SEXP object)
 {
 #ifdef R_LIVE_RUNTIME
-    /* A DLL may keep this pointer beyond the call and release it from a
-       different invocation. The session owns the list and its entries. */
     if (R_live_heap) {
-        PROTECT(object);
-        R_live_exclusive();
-        UNPROTECT(1);
+        if (R_LIVE_PRIVATE(object))
+            R_live_heap->preserved = CONS(object, R_live_heap->preserved);
+        else R_live_lookup(object, R_NilValue, LIVE_PRESERVE);
+        return;
     }
 #endif
     R_CHECK_THREAD;
@@ -4463,7 +4497,12 @@ void R_PreserveObject(SEXP object)
 void R_ReleaseObject(SEXP object)
 {
 #ifdef R_LIVE_RUNTIME
-    if (R_live_heap) R_live_exclusive();
+    if (R_live_heap) {
+        if (R_LIVE_PRIVATE(object))
+            R_live_heap->preserved = DeleteFromList(object, R_live_heap->preserved);
+        else R_live_lookup(object, R_NilValue, LIVE_RELEASE);
+        return;
+    }
 #endif
     R_CHECK_THREAD;
     if (! precious_inited)

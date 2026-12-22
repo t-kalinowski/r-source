@@ -47,7 +47,70 @@ preserve <- function(i) {
     .Call(roundtrip, environment(), function(x) x * 2L, i)
 }
 job <- background(preserve, 4L)
-stopifnot(identical(wait(job), list(FALSE, 8L)))
+stopifnot(identical(wait(job), list(FALSE, 8L)), thread_info(job)[["exclusive"]] == 0)
+
+# Paired preserves can span shared assignments without excluding
+# another invocation. Both workers must reach the gate before either leaves.
+keep <- reg$.Call$native_keep
+take <- reg$.Call$native_take
+hold <- function(i) {
+    a <- .Call(keep, rep.int(i, 8192L))
+    b <- .Call(keep, rep.int(-i, 8192L))
+    gate[[as.character(i)]] <- TRUE
+    while (is.null(gate[[as.character(3L - i)]])) {}
+    gc()
+    sum(.Call(take, a), .Call(take, b))
+}
+gate <- new.env(parent = emptyenv())
+before <- thread_info()$exclusive_jobs
+stopifnot(identical(mtlapply(1:2, hold), list(0L, 0L)), thread_info()$exclusive_jobs == before)
+
+# A registration that outlives the call transfers to the session.
+for (mode in c("return", "promote", "error")) {
+    job <- background({
+        token <- .Call(keep, rep.int(42L, 8192L))
+        if (mode == "promote") .Call(reg$.Call$native_with_finalizer, new.env())
+        if (mode == "error") {
+            gate$token <- token
+            stop("preserved")
+        }
+        token
+    })
+    if (mode == "error") {
+        stopifnot(inherits(tryCatch(wait(job), error = identity), "error"))
+        token <- gate$token
+    } else token <- wait(job)
+    invisible(gc())
+    stopifnot(identical(.Call(take, token), rep.int(42L, 8192L)))
+}
+
+# A preserved object can reach the session through an opaque C address.
+# Release one before the worker exits and another after cancellation.
+gate$tokens <- NULL
+job <- background({
+    gate$tokens <- list(.Call(keep, rep(1, 8192L)), .Call(keep, rep(2, 8192L)))
+    repeat {}
+})
+while (is.null(gate$tokens) && !resolved(job)) thread_poll()
+invisible(gc())
+stopifnot(identical(.Call(take, gate$tokens[[1L]]), rep(1, 8192L)), cancel(job),
+          inherits(tryCatch(wait(job), error = identity), "thread_cancelled"))
+invisible(gc())
+stopifnot(identical(.Call(take, gate$tokens[[2L]]), rep(2, 8192L)))
+
+# A shared input is already on the session heap. Releasing it must
+# remove the registration, so it can be collected after its last use.
+keeper <- new.env(parent = emptyenv())
+gone <- FALSE
+invisible(reg.finalizer(keeper, function(x) gone <<- TRUE))
+job <- background(.Call(keep, keeper))
+token <- wait(job)
+stopifnot(thread_info(job)[["exclusive"]] == 0)
+rm(job, keeper)
+invisible(gc())
+stopifnot(!gone, is.environment(.Call(take, token)))
+invisible(gc())
+stopifnot(gone)
 
 finalize <- reg$.Call$native_with_finalizer
 released <- new.env()

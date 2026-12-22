@@ -218,6 +218,25 @@ static SEXP native_hold(SEXP x) {
     return R_MakeExternalPtr(NULL, R_NilValue, x);
 }
 
+/* The address is opaque to R's collector. Only R_PreserveObject keeps
+   the value live between the two calls. */
+static SEXP native_keep(SEXP value) {
+    SEXP token = PROTECT(R_MakeExternalPtr(value, R_NilValue, R_NilValue));
+    R_PreserveObject(value);
+    UNPROTECT(1);
+    return token;
+}
+
+static SEXP native_take(SEXP token) {
+    SEXP value = R_ExternalPtrAddr(token);
+    if (!value) Rf_error("already released");
+    PROTECT(value);
+    R_ClearExternalPtr(token);
+    R_ReleaseObject(value);
+    UNPROTECT(1);
+    return value;
+}
+
 static SEXP native_binding_type(SEXP sym, SEXP env) {
     return Rf_ScalarInteger(R_GetBindingType(sym, env));
 }
@@ -411,6 +430,8 @@ static const R_CallMethodDef methods[] = {
     {"native_stored", (DL_FUNC) &native_stored, 1},
     {"native_set_call", (DL_FUNC) &native_set_call, 2},
     {"native_hold", (DL_FUNC) &native_hold, 1},
+    {"native_keep", (DL_FUNC) &native_keep, 1},
+    {"native_take", (DL_FUNC) &native_take, 1},
     {"native_binding_type", (DL_FUNC) &native_binding_type, 2},
     {"native_roundtrip", (DL_FUNC) &native_roundtrip, 3},
     {"native_custom_vector", (DL_FUNC) &native_custom_vector, 2},
