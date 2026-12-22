@@ -7,6 +7,11 @@ looked up a thread-local counter and built argument lists. The cost was
 there even in a fresh process with no workers. Compiling out the backend
 brought the three slow cases close to stock.
 
+The [revision comparison](history.md) separates two changes. Making
+the execution context and protection stack depend on the caller added
+55 ms to the arithmetic loop. Unifying the evaluator and allocator
+added another 41.5 ms in that timing series.
+
 ## Elapsed time
 
 | Workload | Stock ms | Before ms | After ms | Four idle workers ms | Before vs stock | After vs stock |
