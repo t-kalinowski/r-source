@@ -60,6 +60,19 @@ stopifnot(identical(wait(background(load())), 21L),
           "nativecompat" %in% loadedNamespaces())
 capture <- function() capture.output(cat("one\n"), print(2L))
 stopifnot(identical(wait(background(capture())), capture()), sink.number() == 0L)
+
+# A time limit set inside a callback is checked while the session is
+# parked. Its on.exit cleanup must leave the next job free to run.
+limited <- function() {
+    on.exit(setTimeLimit())
+    setTimeLimit(elapsed = 0.01, transient = TRUE)
+    repeat {}
+}
+problem <- tryCatch(wait(background(limited())), error = identity)
+stopifnot(inherits(problem, "thread_error"),
+          identical(conditionMessage(problem), gettext("reached elapsed time limit")),
+          identical(wait(background(setTimeLimit())), NULL))
+
 for (f in list(function() thread_poll(), function() eval(quote(thread_poll())))) {
     err <- tryCatch(wait(background(f())), error = identity)
     stopifnot(inherits(err, "thread_error"),

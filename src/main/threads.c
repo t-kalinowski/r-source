@@ -829,6 +829,10 @@ static R_INLINE void checkpoint(RLiveJob *job)
     if (job->exclusive) {
         if (R_interrupts_pending || atomic_load(&task->cancel))
             R_live_fail("background computation cancelled");
+        /* The session is parked. Only its current owner may check and
+           reset R's process-wide timer. */
+        if (!R_interrupts_suspended && (cpuLimit > 0 || elapsedLimit > 0))
+            R_CheckTimeLimits();
         return;
     }
     RTWorker *worker = task->worker;
