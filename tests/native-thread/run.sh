@@ -37,7 +37,8 @@ done
 
 for test in live-lookup live-ownership live-boundaries live-conditions live-concurrent \
             live-native live-access live-publication live-strings live-roots live-completion \
-            live-bytecode live-bytecode-replacement live-generations live-gc shared-heap live-messages \
+            live-bytecode live-bytecode-replacement live-generations live-gc shared-heap \
+            shared-pages live-messages \
             live-dependencies live-wait live-idle live-host-events live-expressions live-map \
             live-calls live-environments live-bindings live-rebinding live-frames live-eval \
             live-options live-attributes live-matrices live-matching live-formula live-terms \
