@@ -40,4 +40,25 @@ retained <- lapply(1:12, function(i) {
 })
 stopifnot(identical(retained, as.list(2:13)),
           thread_info()$worker_pages - before$worker_pages < length(retained))
+
+# Enough short-lived allocations to fill a local generation. Repeating
+# the same work should reuse it instead of acquiring a new generation
+# of pages on every call.
+temporary <- compiler::cmpfun(function(n) {
+    sum <- 0
+    for (i in seq_len(n)) {
+        x <- list(i, i + 1L)
+        sum <- sum + x[[1L]] + x[[2L]]
+    }
+    sum
+})
+run <- function() wait(background(temporary, 32768L))
+initial <- thread_info()
+expected <- 32768 * 32770
+stopifnot(run() == expected)
+warm <- thread_info()
+for (i in 1:4) stopifnot(run() == expected)
+again <- thread_info()
+stopifnot(again$worker_collections - warm$worker_collections >= 4,
+          again$worker_pages - warm$worker_pages < warm$worker_pages - initial$worker_pages)
 cat("Worker allocation reuses slots alongside live results\n")

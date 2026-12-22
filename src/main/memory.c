@@ -1295,7 +1295,8 @@ attribute_hidden RLiveHeap *R_live_begin_job(int index)
     h->active = true;
     ++h->epoch;
     h->preserved = R_NilValue;
-    h->nsize = 65536;
+    /* Short-lived lists fit a cycle in the reusable page budget. */
+    h->nsize = 8192;
     h->vsize = 1048576;
     h->peak_nodes = h->peak_vectors = 0;
     h->force_wait = h->force_gap = 0;
@@ -3991,8 +3992,10 @@ static void R_gc_internal(R_size_t size_needed)
         R_N_maxused = R_MAX(R_N_maxused, R_NodesInUse);
         R_V_maxused = R_MAX(R_V_maxused, R_VSize - VHEAP_FREE());
         R_live_collect();
-        if (NO_FREE_NODES() || R_NSize / 2 < R_NodesInUse)
-            R_NSize = 2 * R_NodesInUse + 1;
+        /* If most nodes survive, give a growing result room to finish
+           before tracing its contents again. */
+        if (R_NSize / 2 < R_NodesInUse)
+            R_NSize = R_MAX(65536, 2 * R_NodesInUse + 1);
         if (VHEAP_FREE() < size_needed + R_VSize / 2)
             R_VSize = 2 * (R_SmallVallocSize + R_LargeVallocSize + size_needed);
         return;
