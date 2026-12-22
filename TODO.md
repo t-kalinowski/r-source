@@ -25,7 +25,7 @@ thread checks. These results do not establish general thread safety.
 
 ## Measure the current behavior
 
-- [ ] Record fresh bootstrap counts and timings after warmup at one
+- [x] Record fresh bootstrap counts and timings after warmup at one
   through five workers. Use the same inputs, physical cores and build
   settings for the previous commit and the current commit.
 - [ ] Profile any remaining gap from linear speedup on longer maps.

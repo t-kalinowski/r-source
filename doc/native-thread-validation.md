@@ -108,11 +108,14 @@ in a minimal build and under AddressSanitizer with leak detection disabled.
 Fourteen targeted checks, including the bootstrap example, passed under
 ThreadSanitizer. Memcheck reported zero errors while a worker retained
 grouped values after the session removed their bindings and collected
-garbage. A
-[12-draw bootstrap](../tests/native-thread/evidence/examples/README.md#bootstrap-coordination-before-and-after)
-needed a median of 24 session requests with either cache type and zero
-for scoring alone. The original `63aab4ed51` build needed 1,076
-requests with the classed cache under the same build options.
+garbage.
+
+In a [12-draw bootstrap](../tests/native-thread/evidence/examples/README.md#bootstrap-coordination-before-and-after)
+at four workers, the classed cache went from a median of 1,105 session
+requests on `63aab4ed51` to 24 on this build. The elapsed time fell
+from 21.00 to 15.86 ms, including an explicit `gc()`. At every width
+from two to five, both cache variants made 24 requests per run. Scoring
+alone made zero.
 
 The upstream `make check-all` run completed at `e94a278795` with all
 29 base and recommended package checks reporting `Status: OK`. The

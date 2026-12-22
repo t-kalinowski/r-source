@@ -431,30 +431,41 @@ Run [coordination.R](coordination.R) with the fork's `Rscript --vanilla`
 in a fresh session. It computes the same 12 scores four ways and checks
 that they agree. Draw 7 triggers a warning. The paths are keys in an
 environment. The script never opens a file. The table compares the
-original `63aab4ed51` build with `3a21228d94`. Both were built with
-the same configure options on Ubuntu 24.04 x86-64. Each value is the
-median of 15 warmed runs with four workers on December 21, 2026.
+original `63aab4ed51` build with `e94a278795`. Both used the Ubuntu
+24.04 x86-64 package configuration on the same six physical cores.
+Each value is the median of 15 warmed runs with four workers on
+December 21, 2026. The [600 observations](coordination.csv) cover
+one through five threads. The newer build ran first at even widths.
 
 To time other worker counts, pass the width and a CSV path. For example,
 `Rscript --vanilla coordination.R 5 five.csv` saves all 60 observations.
 The `ms` column includes the explicit `gc()` in both cache cases.
 At width one the caller does all the work.
 
-| Workload | Original requests | Original session requests | Current requests | Current session requests |
+| 12 draws | Earlier session requests | Now | Earlier ms | Now ms |
 | --- | ---: | ---: | ---: | ---: |
-| Classed cache, progress option and warning | 2,947 | 1,076 | 2,923 | 24 |
-| Plain environment, progress option and warning | 1,615 | 470 | 1,579 | 24 |
-| Scores with `mean()` | 1,036 | 163 | 1,036 | 0 |
-| Scores with `mean.default()` | 604 | 0 | 604 | 0 |
+| Classed cache, progress option and warning | 1,105 | 24 | 21.00 | 15.86 |
+| Plain environment, progress option and warning | 449 | 24 | 17.71 | 14.86 |
+| Scores with `mean()` | 156 | 0 | 0.88 | 0.26 |
+| Scores with `mean.default()` | 0 | 0 | 0.18 | 0.26 |
 
 Here `requests` counts shared operations and `session_requests` counts
-the subset that queued for the session. Counts can vary with scheduling.
-The current bootstrap's 24 session requests are its 12 cache assignments
-and 12 option changes. Its S3 dispatch, environment metadata and string
-interning run on workers. Supplying the map arguments forces the cache
-and reference statistic before dispatch. The explicit `gc()` still
-takes time in the caller. The median joint collection count fell from
-one to zero in both cache cases.
+the subset that queued for the session. For example, the classed cache
+still had 2,923 shared operations at four workers. Only its 12 cache
+assignments and 12 option changes required a reply. Every run with two
+through five workers sent exactly those 24 requests for either cache
+and zero for scoring alone. Counts on the earlier build varied with
+scheduling. S3 dispatch, environment metadata and string interning now
+run on workers.
+
+The explicit `gc()` explains much of the time in the first two rows.
+On the earlier build a worker first forced the reference statistic
+during the map. The median pause for that collection was 15.02 ms
+with the classed cache. Now the caller evaluates the cache and reference
+statistic before dispatch. There were no joint collections in these
+runs, but the caller still pays for `gc()`. The whole classed example
+took 13.64 ms at width one. For just 12 scores, even the read-only
+version with `mean()` was close to its serial time of 0.27 ms.
 
 The last comparison reads one unchanged variable 2,000 times in a
 future. In the original build, an immediate `wait()` sent zero of 2,002
