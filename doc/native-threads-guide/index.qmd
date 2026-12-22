@@ -76,9 +76,18 @@ description: An interactive guide to the experimental Linux native-thread implem
 1. **One evaluator.** The session and workers share the same evaluator, bytecode and public C functions in `libR`. Each call uses the current interpreter's protection stack, handlers, random stream and allocation pages. The session keeps the usual exported globals. A package that reads those globals directly bypasses the thread-aware functions.
 2. **Independent evaluation.** Each worker runs R expressions or bytecode in private call frames. Workers look up ordinary bindings while the session runs R, without taking a lock per read. Once a search reaches `.GlobalEnv`, either the session or a worker can remember where it found the binding. All interpreters can reuse that location and read its current value. A worker marks a value shared on first borrow by setting its reference count to the maximum. Subsequent reference updates leave that count alone. Workers intern new strings. The session handles new symbols and lazy loading.
 3. **Separate allocation pages.** A worker collects its own pages and stops tracing at shared objects. Shared values count as already referenced for copy-on-modify. For a shared assignment the session takes ownership of the value and updates the binding. It can collect young objects while workers run. Older generations and unaudited native writes require coordination.
-4. **Return by adoption.** The worker traces from its result. The caller takes ownership of surviving storage, links it into R's generation lists and releases temporary roots. Pointers to returned vectors and environments stay valid. No serialization, proxy header or ALTREP view is needed for this transfer.
+4. **Return by adoption.** The worker traces from its result. It has already counted references as it built that result, so the caller can adopt a list without rechecking each element. The caller links the surviving storage into R's generation lists and releases temporary roots. Pointers to returned vectors and environments stay valid.
 
 **Choose what to pass.** In `background(f(x))`, the worker looks up both names when it evaluates the call. In `background(f, x)`, the caller supplies their current values. In either case the body of `f` resolves free variables in its enclosing environment as it runs.
+
+<details>
+<summary>What changes when a worker reads a list?</summary>
+
+Suppose a worker looks up `data` and reads `data[[1]]`. It marks the list and the first element as shared. The other elements keep their existing counts. In a test with 65,536 vectors, one worker marked all 65,536 on the first pass over the list. The next two passes made no further changes to those counts.
+
+If two workers read the old count at the same time, both may store the maximum. The owner uses an atomic update so an increment or decrement already in progress cannot undo that store. The count stays at the maximum for the rest of the object's life. A later modification can cost an extra copy. Garbage collection still reclaims the object once it becomes unreachable.
+
+</details>
 
 <details>
 <summary>Build and run the examples</summary>

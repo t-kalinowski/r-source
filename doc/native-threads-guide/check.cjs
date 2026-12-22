@@ -65,6 +65,11 @@ async function main() {
             await visible(/two futures/);
             await click("Parallel map");
             await visible(/next input/);
+            const borrow = page.getByText("What changes when a worker reads a list?", {exact: true});
+            await borrow.click();
+            await visible(/65,536 vectors/);
+            assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+            await borrow.click();
             await page.getByRole("link", {name: "Memory"}).click();
             await screenshot("share-" + width);
             await click("3 Write");
