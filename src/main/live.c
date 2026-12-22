@@ -100,6 +100,9 @@ static void add_vector_view(RLiveInterpreter *c, SEXP key, SEXP value)
     if (used == n / 2) {
         size_t size = n ? 2 * n : 32;
         SEXP next = PROTECT(allocVector(VECSXP, 2 * size));
+        /* Like the protection stack, these slots only keep pointers
+           alive. The wrapper remains the sole owner of locked data. */
+        DISABLE_REFCNT(next);
         for (size_t i = 0; i < n; ++i) {
             SEXP x = VECTOR_ELT(table, i);
             if (x == R_NilValue) continue;
