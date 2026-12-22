@@ -39,6 +39,25 @@ checked <- function(i) {
 recover <- function(i) tryCatch(checked(i), error = conditionMessage)
 expected <- function(i) if (i %% 2L) "odd" else c(i, i * 2L)
 stopifnot(identical(mtlapply(1:40, recover), lapply(1:40, expected)))
+
+# Objects preserved across a collection or linked into the finalizer list
+# must still be valid when the worker returns.
+roundtrip <- reg$.Call$native_roundtrip
+preserve <- function(i) {
+    .Call(roundtrip, environment(), function(x) x * 2L, i)
+}
+job <- background(preserve, 4L)
+stopifnot(identical(wait(job), list(FALSE, 8L)))
+
+finalize <- reg$.Call$native_with_finalizer
+released <- new.env()
+token <- wait(background(.Call(finalize, released)))
+invisible(gc())
+stopifnot(!isTRUE(released$done))
+rm(token)
+invisible(gc())
+stopifnot(isTRUE(released$done))
+
 options(threads.native = "invalid")
 problem <- tryCatch(background(1L), error = identity)
 stopifnot(inherits(problem, "error"), grepl("threads.native", conditionMessage(problem)))

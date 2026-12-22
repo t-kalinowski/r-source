@@ -2009,6 +2009,11 @@ static SEXP NewWeakRef(SEXP key, SEXP val, SEXP fin, Rboolean onexit)
     PROTECT(key);
     PROTECT(val = MAYBE_REFERENCED(val) ? duplicate(val) : val);
     PROTECT(fin);
+#ifdef R_LIVE_RUNTIME
+    /* The weak reference list outlives this interpreter. Move all three
+       roots before linking anything into it. */
+    if (R_live_heap && key != R_NilValue) R_live_exclusive();
+#endif
     w = allocVector(VECSXP, WEAKREF_SIZE);
     SET_TYPEOF(w, WEAKREFSXP);
     if (key != R_NilValue) {
@@ -4402,7 +4407,13 @@ static int precious_inited = FALSE;
 void R_PreserveObject(SEXP object)
 {
 #ifdef R_LIVE_RUNTIME
-    if (R_live_heap) R_live_fail("cannot preserve an object beyond the current invocation");
+    /* A DLL may keep this pointer beyond the call and release it from a
+       different invocation. The session owns the list and its entries. */
+    if (R_live_heap) {
+        PROTECT(object);
+        R_live_exclusive();
+        UNPROTECT(1);
+    }
 #endif
     R_CHECK_THREAD;
     if (! precious_inited) {
@@ -4423,6 +4434,9 @@ void R_PreserveObject(SEXP object)
 
 void R_ReleaseObject(SEXP object)
 {
+#ifdef R_LIVE_RUNTIME
+    if (R_live_heap) R_live_exclusive();
+#endif
     R_CHECK_THREAD;
     if (! precious_inited)
 	return; /* can't be anything to delete yet */

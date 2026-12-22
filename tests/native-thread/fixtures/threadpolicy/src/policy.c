@@ -178,6 +178,19 @@ static SEXP native_compute(SEXP caller, SEXP f, SEXP x) {
     return out;
 }
 
+static void mark_released(SEXP x) {
+    SEXP done = PROTECT(Rf_ScalarLogical(TRUE));
+    Rf_defineVar(Rf_install("done"), done, R_ExternalPtrProtected(x));
+    UNPROTECT(1);
+}
+
+static SEXP native_with_finalizer(SEXP env) {
+    SEXP token = PROTECT(R_MakeExternalPtr(NULL, R_NilValue, env));
+    R_RegisterCFinalizerEx(token, mark_released, FALSE);
+    UNPROTECT(1);
+    return token;
+}
+
 static SEXP native_roundtrip(SEXP caller, SEXP f, SEXP value) {
     if (R_GetCurrentEnv() != caller)
         Rf_error("lost the calling frame");
@@ -347,6 +360,7 @@ static const R_CallMethodDef methods[] = {
     {"native_materialized", (DL_FUNC) &native_materialized, 1},
     {"native_callback", (DL_FUNC) &native_callback, 1},
     {"native_compute", (DL_FUNC) &native_compute, 3},
+    {"native_with_finalizer", (DL_FUNC) &native_with_finalizer, 1},
     {"native_roundtrip", (DL_FUNC) &native_roundtrip, 3},
     {"native_custom_vector", (DL_FUNC) &native_custom_vector, 2},
     {"native_custom_connection", (DL_FUNC) &native_custom_connection, 0},
