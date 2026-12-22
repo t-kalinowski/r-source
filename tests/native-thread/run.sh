@@ -42,7 +42,7 @@ for test in live-lookup live-ownership live-boundaries live-conditions live-conc
             live-calls live-environments live-bindings live-rebinding live-frames live-eval \
             live-options live-attributes live-matrices live-matching live-formula live-terms \
             live-model-frame live-model-matrix live-cases live-sequences live-sort \
-            live-radix live-dataframes live-groups live-time live-random rng-streams live-math \
+            live-radix live-dataframes live-groups live-time live-random rng-streams live-math live-queries \
             live-lapack live-character live-regex live-handlers live-warnings live-classes \
             live-s3 live-dll live-references live-lazy shared-promises live-stats live-regression \
             live-locale live-format live-sprintf width inline-bindings members thread-core \

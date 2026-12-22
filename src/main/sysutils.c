@@ -244,6 +244,10 @@ attribute_hidden SEXP do_tempdir(SEXP call, SEXP op, SEXP args, SEXP env)
 {
     checkArity(op, args);
     bool check = asBool2(CAR(args), call);
+#ifdef R_LIVE_RUNTIME
+    /* The checked form can replace the session directory. */
+    if (check && R_live_heap) R_live_exclusive();
+#endif
     if(check && !R_isWriteableDir(R_TempDir)) {
 	R_TempDir = NULL;
 	R_reInitTempDir(/* die_on_fail = */ FALSE);
@@ -379,6 +383,11 @@ attribute_hidden SEXP do_getenv(SEXP call, SEXP op, SEXP args, SEXP env)
 
     i = LENGTH(CAR(args));
     if (i == 0) { // full list of environment variables
+#ifdef R_LIVE_RUNTIME
+        /* A collection during enumeration can let a writer replace
+           environ between successive elements. */
+        if (R_live_heap) R_live_exclusive();
+#endif
 #ifdef Win32
 	int n = 0, N;
 	wchar_t **w;
@@ -419,9 +428,22 @@ attribute_hidden SEXP do_getenv(SEXP call, SEXP op, SEXP args, SEXP env)
 		SET_STRING_ELT(ans, j, STRING_ELT(CADR(args), 0));
 	    else {
 		SEXP tmp;
+#ifdef R_LIVE_RUNTIME
+                /* setenv pauses workers, but interning can yield to
+                   the session. Finish reading libc's storage first. */
+                char *copy = NULL;
+                if (R_live_heap) {
+                    size_t n = strlen(s) + 1;
+                    copy = R_live_calloc(n, 1);
+                    s = memcpy(copy, s, n);
+                }
+#endif
 		if(known_to_be_latin1) tmp = mkCharCE(s, CE_LATIN1);
 		else if(known_to_be_utf8) tmp = mkCharCE(s, CE_UTF8);
 		else tmp = mkChar(s);
+#ifdef R_LIVE_RUNTIME
+                if (copy) R_live_free(copy);
+#endif
 		SET_STRING_ELT(ans, j, tmp);
 	    }
 #endif

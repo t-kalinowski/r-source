@@ -5613,9 +5613,15 @@ void (SET_ENCLOS)(SEXP x, SEXP v)
 	v = R_EmptyEnv;
     if (TYPEOF(v) != ENVSXP)
 	error(_("'parent' is not an environment"));
-    for (SEXP e = v; e != R_NilValue; e = ENCLOS(e))
+    prepare_store(x, v);
+    for (SEXP e = v; e != R_NilValue; e = ENCLOS(e)) {
+#ifdef R_LIVE_RUNTIME
+        /* A shared chain cannot reach an unpublished child. */
+        if (R_borrowed(e)) break;
+#endif
 	if (e == x)
 	    error(_("cycles in parent chains are not allowed"));
+    }
     FIX_REFCNT(x, ENCLOS(x), v);
     CHECK_OLD_TO_NEW(x, v);
     R_TABLE_UPDATE(ENCLOS(x) = v);
