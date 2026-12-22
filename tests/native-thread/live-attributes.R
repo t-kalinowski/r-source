@@ -33,10 +33,13 @@ read <- function(e) list(attr(e, "meta"), attr(e, "meta", exact = TRUE),
                           attr(which = "metadata", x = e), names(e))
 stopifnot(identical(wait(background(read, e)), read(e)))
 
-# Updating the internal class cache is reserved for the session.
+# Updating the shared class cache acquires the session, including removal.
 cache <- .Primitive(".cache_class")
-err <- tryCatch(wait(background(cache, "item", "item")), error = identity)
-stopifnot(inherits(err, "thread_error"), grepl(".cache_class", conditionMessage(err), fixed = TRUE))
+key <- "ThreadAttributeExample"
+job <- background(cache, key, c(key, "item"))
+stopifnot(identical(wait(job), c(key, "item")),
+          thread_info(job)[["exclusive"]] == 1,
+          is.null(wait(background(cache, key, NULL))))
 # Compiled slot replacement uses the same S4 checks as the caller.
 mutate_slots <- function(x) { x@foo <- 1L; x }
 err <- tryCatch(wait(background(compiler::cmpfun(mutate_slots), 9L)), error = identity)

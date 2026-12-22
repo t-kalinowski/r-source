@@ -277,7 +277,7 @@ static CCODE worker_entry(const FUNTAB *op)
         if (f == do_thread_status) return live_status;
         if (f == do_thread_events) return op->code == 3 ? live_events : unsupported;
         if (f == do_attrgets && op->code != 0) return exclusive; /* @<- */
-        if (f == R_do_data_class && op->code == 1) return unsupported; /* .cache_class */
+        if (f == R_do_data_class && op->code == 1) return exclusive; /* .cache_class */
         /* Rank distributions keep process-wide work tables. Only the
            Bessel functions need the three-argument entry point here. */
         if (f == do_math2 && op->code >= 21 && op->code <= 23) return exclusive;
