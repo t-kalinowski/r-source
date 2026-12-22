@@ -246,22 +246,26 @@ static SEXP live_events(SEXP, SEXP, SEXP, SEXP);
 static CCODE worker_entry(const FUNTAB *op)
 {
     CCODE f = op->cfun;
-    if (f == do_dotCode) return on_host;
-    /* These control the process, host UI, loader or scheduler itself.
-       Owning the session heap does not make a worker the host thread. */
+    /* Process changes use the real session state with all other
+       interpreters parked. Nested callbacks already on the host stay there. */
     static const CCODE host[] = {
+        do_dotCode, do_system, do_setwd, do_setenv, do_unsetenv,
+        do_setlocale, do_bindtextdomain, do_dynload
+    };
+    for (size_t i = 0; i < sizeof(host) / sizeof(*host); i++)
+        if (f == host[i]) return on_host;
+    static const CCODE unsupported_ops[] = {
         do_quit, do_browser, do_sysbrowser, do_debug, do_trace, do_traceOnOff,
         do_readln, do_fileshow, do_filechoose, do_recordGraphics, do_Externalgr,
-        do_dotcallgr, do_system, do_pipe, do_setwd, do_setenv, do_unsetenv,
-        do_setlocale, do_ICUset, do_readEnviron, do_bindtextdomain, do_sysumask,
-        do_setTimeLimit, do_setSessionTimeLimit, do_dynload, do_dynunload,
+        do_dotcallgr, do_pipe, do_ICUset, do_readEnviron, do_sysumask,
+        do_setTimeLimit, do_setSessionTimeLimit, do_dynunload,
         do_attach, do_detach, do_addGlobHands, do_resetCondHands, do_sink,
         do_bcprofstart, do_bcprofstop, do_enablejit, do_compilepkgs,
         do_setnumthreads, do_setmaxnumthreads, do_thread_prepare,
         do_thread_background, do_thread_then, do_thread_cancel, do_thread_info
     };
-    for (size_t i = 0; i < sizeof(host) / sizeof(*host); i++)
-        if (f == host[i]) return unsupported;
+    for (size_t i = 0; i < sizeof(unsupported_ops) / sizeof(*unsupported_ops); i++)
+        if (f == unsupported_ops[i]) return unsupported;
     for (size_t i = 0; i < sizeof(concurrent) / sizeof(*concurrent); i++) {
         if (f != concurrent[i]) continue;
         if (f == do_syssleep) return live_sleep;

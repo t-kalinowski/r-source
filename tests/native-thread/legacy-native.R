@@ -68,13 +68,13 @@ attempt$first <- TRUE
 delayedAssign("delayed", {
     if (attempt$first) {
         attempt$first <- FALSE
-        setwd("/")
+        thread_poll()
     }
     42L
 })
 err <- tryCatch(wait(background(native_callback(function() delayed))),
                 error = identity)
-stopifnot(inherits(err, "thread_error"), grepl("setwd", conditionMessage(err)),
+stopifnot(inherits(err, "thread_error"), grepl("threadPoll", conditionMessage(err)),
           !attempt$first, identical(suppressWarnings(delayed), 42L))
 
 # Exercise all the ordinary ways a stock DLL can be called. PACKAGE is

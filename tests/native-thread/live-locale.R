@@ -20,6 +20,12 @@ if (capabilities("ICU")) {
     }
 }
 
+# Changing the date parser's locale does not replace the shared collator.
+old_time <- Sys.getlocale("LC_TIME")
+stopifnot(identical(wait(background(Sys.setlocale("LC_TIME", "C"))), "C"),
+          identical(Sys.getlocale("LC_TIME"), "C"))
+invisible(Sys.setlocale("LC_TIME", old_time))
+
 # A running job can still use libc's locale or the current ICU collator.
 old <- Sys.getlocale("LC_COLLATE")
 job <- background(repeat {})

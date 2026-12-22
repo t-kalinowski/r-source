@@ -20,19 +20,46 @@ callback_error <- function() {
 }
 stopifnot(grepl("outer callback", tryCatch(callback_error(), error = conditionMessage)))
 
-# Calling through an alias or eval() follows the same primitive policy.
+# An indirect call sees the same process state and the same restrictions.
 cwd <- getwd()
+directory <- tempdir()
 cases <- list(
-    function() setwd("/"),
-    function() { alias <- setwd; alias("/") },
-    function() eval(quote(setwd("/"))),
-    function() do.call("setwd", list("/")),
-    function() Sys.setenv(THREAD_TEST_VALUE = "hello"),
-    function() system("true"),
-    function() dyn.load("unavailable")
+    function() setwd(directory),
+    function() { alias <- setwd; alias(directory) },
+    function() eval(quote(setwd(directory))),
+    function() do.call("setwd", list(directory))
 )
 for (f in cases) for (fun in list(f, compiler::cmpfun(f))) {
-    err <- tryCatch(wait(background(fun())), error = identity)
+    stopifnot(identical(wait(background(fun())), cwd),
+              identical(getwd(), normalizePath(directory)))
+    setwd(cwd)
+}
+stopifnot(wait(background(Sys.setenv(THREAD_TEST_VALUE = "hello"))),
+          identical(Sys.getenv("THREAD_TEST_VALUE"), "hello"),
+          wait(background(Sys.unsetenv("THREAD_TEST_VALUE"))),
+          identical(Sys.getenv("THREAD_TEST_VALUE"), ""))
+stopifnot(identical(wait(background(system("printf answer", intern = TRUE))), "answer"))
+change <- function() {
+    old <- setwd(directory)
+    on.exit(setwd(old))
+    stop("in temporary directory")
+}
+stopifnot(identical(tryCatch(wait(background(change())), error = conditionMessage),
+                    "in temporary directory"), identical(getwd(), cwd))
+load <- function() dyn.load("unavailable")
+stopifnot(identical(tryCatch(wait(background(load())), error = conditionMessage),
+                    tryCatch(load(), error = conditionMessage)))
+# A native callback can initialize a second DLL and its translations
+# without returning to the scheduler or replaying the callback.
+stopifnot(!"nativecompat" %in% loadedNamespaces())
+load <- function() native_callback(function() {
+    bindtextdomain("nativecompat", directory)
+    nativecompat::offset_value(10L)
+})
+stopifnot(identical(wait(background(load())), 21L),
+          "nativecompat" %in% loadedNamespaces())
+for (f in list(function() thread_poll(), function() eval(quote(thread_poll())))) {
+    err <- tryCatch(wait(background(f())), error = identity)
     stopifnot(inherits(err, "thread_error"),
               grepl("not supported in a shared-heap worker", conditionMessage(err), fixed = TRUE))
 }

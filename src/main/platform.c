@@ -2225,9 +2225,6 @@ attribute_hidden SEXP do_getlocale(SEXP call, SEXP op, SEXP args, SEXP rho)
 /* Locale specs are always ASCII */
 attribute_hidden SEXP do_setlocale(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
-#ifdef R_LIVE_RUNTIME
-    if (R_live_jobs) error("cannot change locale while shared-heap jobs are active");
-#endif
     SEXP locale = CADR(args), ans;
     int cat;
     const char *p;
@@ -2237,6 +2234,12 @@ attribute_hidden SEXP do_setlocale(SEXP call, SEXP op, SEXP args, SEXP rho)
     cat = asInteger(CAR(args));
     if (cat == NA_INTEGER || cat < 0)
 	error(_("invalid '%s' argument"), "category");
+#ifdef R_LIVE_RUNTIME
+    /* LC_ALL, LC_COLLATE and LC_CTYPE can invalidate a collator or
+       conversion handle still held by a parked interpreter. */
+    if (R_live_jobs && (cat <= 3 || !R_live || !R_live_on_host()))
+        error("cannot change locale while shared-heap jobs are active");
+#endif
     if (!isString(locale) || LENGTH(locale) != 1)
 	error(_("invalid '%s' argument"), "locale");
     switch(cat) {
