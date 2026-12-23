@@ -61,4 +61,22 @@ for (i in 1:4) stopifnot(run() == expected)
 again <- thread_info()
 stopifnot(again$worker_collections - warm$worker_collections >= 4,
           again$worker_pages - warm$worker_pages < warm$worker_pages - initial$worker_pages)
+
+# The same amount of vector storage can be reused across calls and
+# element types. A result still in the caller must stay untouched.
+held <- wait(background(rep.int, 2.5, 20000L))
+last <- compiler::cmpfun(function(value, n) {
+    x <- rep.int(value, n)
+    x[[n]]
+})
+stopifnot(identical(wait(background(last, 1.25, 20000L)), 1.25))
+before <- thread_info()
+stopifnot(identical(wait(background(last, 7L, 40000L)), 7L))
+after <- thread_info()
+stopifnot(isTRUE(after$worker_vector_reuses > before$worker_vector_reuses))
+second <- wait(background(rep.int, 1.5, 20000L))
+invisible(gc())
+stopifnot(identical(held, rep.int(2.5, 20000L)),
+          identical(second, rep.int(1.5, 20000L)))
+
 cat("Worker allocation reuses slots alongside live results\n")
