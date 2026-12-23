@@ -417,6 +417,11 @@ actually sent to the session. Ordinary reads are in the first count.
 Loading a function or installing a symbol for the first time can
 increase both. New strings are interned by workers.
 
+`thread_info(job)[["timed_requests"]]` counts the requests measured by
+`request_seconds`. A direct binding read skips the timer when the
+worker already holds permission to read. The lookup still counts
+toward `requests`. A timed request can finish on the worker.
+
 `thread_info(job)` also reports worker identity, private collections,
 peak heap size and storage adopted by the session. See `?background`
 for the [full counter definitions](../src/library/base/man/background.Rd) and the

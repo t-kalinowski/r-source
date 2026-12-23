@@ -953,7 +953,8 @@ static void dispatch_request(RLiveJob *job, int read_attempted)
         return;
     }
     RTWorker *worker = job->task->worker;
-    /* Only futures expose per-job durations. Maps report counts. */
+    /* Time dispatched requests for futures. Ordinary binding reads
+       with permission already held do not come through here. */
     double start = job->map ? 0 : R_live_time();
     if (!worker->reading) start_lookups(job);
     if (read_attempted || !R_live_try_read(job))
@@ -961,7 +962,7 @@ static void dispatch_request(RLiveJob *job, int read_attempted)
     ++job->requests;
     if (!job->map) {
         double elapsed = R_live_time() - start;
-        if (job->requests == 1) job->first_request_seconds = elapsed;
+        if (++job->timed_requests == 1) job->first_request_seconds = elapsed;
         job->request_seconds += elapsed;
     }
     checkpoint(job);
@@ -978,10 +979,10 @@ attribute_hidden SEXP R_live_lookup(SEXP env, SEXP symbol, RLiveLookup mode)
 {
     RLiveJob *job = R_live->job;
     RTWorker *worker = job->task->worker;
-    /* A map can finish an ordinary read without constructing a request.
-       Poll before the read. While we hold permission, the session cannot
-       collect the result or change the binding before we return. */
-    int direct = mode <= LIVE_FUNCTION && job->map && worker->reading &&
+    /* Maps and futures can finish ordinary reads without constructing
+       a request. Poll first. While we hold permission, the session
+       cannot collect the result or change the binding. */
+    int direct = mode <= LIVE_FUNCTION && worker->reading &&
         !pause_requested(worker) && !atomic_load(&job->task->cancel);
     if (direct) {
         SEXP value = R_live_read_binding(job, env, symbol, mode);
@@ -2004,7 +2005,8 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
                                "adopted_bytes", "peak_roots", "bytecode", "native_calls",
                                "requests", "first_request_seconds", "request_seconds",
                                "collection_seconds", "peak_heap_bytes", "waiting",
-                               "session_requests", "exclusive", "promoted", "host_calls"};
+                               "session_requests", "exclusive", "promoted", "host_calls",
+                               "timed_requests"};
         int n = (int) (sizeof(labels) / sizeof(*labels));
         SEXP result = PROTECT(allocVector(REALSXP, n));
         SEXP names = PROTECT(allocVector(STRSXP, n));
@@ -2021,7 +2023,7 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
         REAL(result)[6] = done ? (double)job->bytecode : NA_REAL;
         REAL(result)[7] = (double)job->native_calls;
         REAL(result)[8] = done ? (double)job->requests : NA_REAL;
-        REAL(result)[9] = done && job->requests ? job->first_request_seconds : NA_REAL;
+        REAL(result)[9] = done && job->timed_requests ? job->first_request_seconds : NA_REAL;
         REAL(result)[10] = done ? job->request_seconds : NA_REAL;
         REAL(result)[11] = done ? job->collection_seconds : NA_REAL;
         REAL(result)[12] = done ? (double)job->peak_heap_bytes : NA_REAL;
@@ -2030,6 +2032,7 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
         REAL(result)[15] = job->promoted || job->host_calls;
         REAL(result)[16] = job->promoted;
         REAL(result)[17] = (double)job->host_calls;
+        REAL(result)[18] = done ? (double)job->timed_requests : NA_REAL;
         pthread_mutex_unlock(&pool_mutex);
         setAttrib(result, R_NamesSymbol, names);
         UNPROTECT(2);

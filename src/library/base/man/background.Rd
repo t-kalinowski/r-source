@@ -321,8 +321,12 @@ including interning and ordinary reads handled by the worker.
 \code{session_requests} counts the subset that needed the session thread.
 With no future, \code{thread_info()} reports cumulative totals for both
 counters across completed jobs, including \code{mtlapply} workers.
-\code{first_request_seconds} measures the first request, if any.
-\code{request_seconds} totals elapsed time for all requests, including
+\code{timed_requests} counts requests timed by the worker's dispatcher.
+Reading a binding directly with permission already held counts as a
+request and skips the timer. A timed request can include acquiring
+read permission even if the lookup runs entirely on the worker.
+\code{first_request_seconds} measures the first timed request, if any.
+\code{request_seconds} totals elapsed time for timed requests, including
 scheduling delays. \code{collection_seconds} totals time in private
 collections. These times for different jobs can overlap.
 After a successful call, \code{adopted_pages} counts distinct pages on

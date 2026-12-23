@@ -91,6 +91,21 @@ check_host <- function(fn, ...) {
 }
 stopifnot(check_host(lexical) - check_host(supplied, weight) == 4096L)
 
+# After the first lookup the worker holds read permission for the rest
+# of this call. Both reads count, but only the first needs dispatch.
+twice <- compiler::cmpfun(function() value + value)
+job <- native_idle(fd, function() {
+    f <- background(twice)
+    stopifnot(thread_status(f) == "queued")
+    f
+})
+thread_poll()
+stopifnot(identical(wait(job), 84L))
+info <- thread_info(job)
+stopifnot(info[["lookups"]] == 2, info[["requests"]] == 2,
+          info[["session_requests"]] == 0, info[["timed_requests"]] == 1,
+          info[["request_seconds"]] == info[["first_request_seconds"]])
+
 # A package or kernel may wrap the loop itself in a native callback.
 # The blocked stack cannot use a pointer in that enclosing frame.
 job <- NULL
