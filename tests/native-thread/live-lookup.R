@@ -90,12 +90,15 @@ stopifnot(short[["lookups"]] - read_cost(4096L, TRUE)[["lookups"]] == 4096L,
           long[["peak_roots"]] == short[["peak_roots"]])
 
 # The caller stays in R for the entire computation. Polling a future
-# must not turn ordinary lexical reads into requests to the caller.
+# must not send lexical reads to the caller or put every lookup through
+# timed dispatch. There are no binding changes while the caller polls.
 for (fn in list(repeat_read, compiler::cmpfun(repeat_read))) {
     active <- background(fn, 4096L)
     while (!resolved(active)) thread_poll()
+    info <- thread_info(active)
     stopifnot(identical(wait(active), 4096L * weight),
-              thread_info(active)[["session_requests"]] == 0)
+              info[["session_requests"]] == 0,
+              info[["timed_requests"]] < info[["lookups"]])
 }
 
 # Finishing a read-only job should not close the shared tables to
