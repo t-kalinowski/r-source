@@ -2,7 +2,7 @@
 "use strict";
 {
 const $ = id => document.getElementById(id);
-const state = { api: "direct", timing: "queued", mode: "r", step: "2", slots: "next", workers: "2", outcome: "ok", dependency: "direct", workload: "argument", submission: "map", gcwidth: "5" };
+const state = { api: "direct", timing: "queued", mode: "r", step: "2", slots: "next", workers: "2", outcome: "ok", dependency: "direct", workload: "argument", submission: "map", gcwidth: "5", demowidth: "5" };
 const data = JSON.parse($("measurements").textContent);
 const fmt = n => n.toLocaleString("en-US", {maximumFractionDigits: 1});
 const escape = text => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
@@ -280,12 +280,14 @@ function performanceChart() {
             " µs to park readers and held them for " + fmt(four.gc_pause_ms) +
             " ms during GC. Ordinary worker collections run independently.";
     } else if (jobs) {
+        const local = four.collections ?
+            fmt(four.collections) + " local collections took " + fmt(four.collection_ms) +
+            " ms. These times can overlap." : "There were no local collections.";
         $("finding").textContent = "At four workers the 60 jobs performed " + fmt(four.requests) +
             " operations on shared state. " + fmt(four.session_requests) + " went to the session. " +
             "While the session runs R, workers can read ordinary bindings directly. " +
-            "Across jobs, these operations took " + fmt(four.request_ms) +
-            " ms and " + fmt(four.collections) + " private collections took " + fmt(four.collection_ms) +
-            " ms. These times can overlap.";
+            "Across jobs, " + fmt(four.timed_requests) + " timed requests took " + fmt(1000 * four.request_ms) +
+            " µs. Direct reads skip the timer. " + local;
     } else if (samples[5].elapsed_ms === samples[0].elapsed_ms) {
         $("finding").textContent = "Stock R and five workers had the same median of " +
             fmt(samples[0].elapsed_ms) + " ms. The 1 ms clock resolution limits what we can tell about short maps.";
@@ -327,6 +329,27 @@ function slots() {
     $("slot-note").innerHTML = note;
 }
 
+function examples() {
+    const names = {pi_map: "π map", pi_futures: "π futures", bootstrap: "Bootstrap", loops: "Argument",
+                   lexical: "Free variable", uneven: "Uneven", tiny: "Tiny maps", allocate: "List loop"};
+    $("example-times").innerHTML = Object.entries(names).map(([key, name]) => {
+        const [stock, before, now] = data.examples[key][state.demowidth];
+        return '<tr><th scope="row">' + name + '</th><td>' + stock.toFixed(2) +
+            '</td><td>' + before.toFixed(2) + '</td><td>' + now.toFixed(2) +
+            '</td><td>' + (stock / now).toFixed(2) + '×</td></tr>';
+    }).join("");
+    $("example-method").innerHTML = state.demowidth === "1" ?
+        'At width one, <code>mtlapply()</code> would run in the caller. To time one real worker, the map rows use <code>wait(background(lapply, ...))</code>. The π futures row still submits 60 jobs.' :
+        'At this width, <code>mtlapply()</code> distributes inputs across ' + state.demowidth +
+        ' workers. The π futures row submits each simulation separately with <code>background()</code>.';
+    const pages = {scalar: "One integer", closure: "Closure", cells: "Large list", temporary: "Temporary lists"};
+    $("page-counts").innerHTML = Object.entries(pages).map(([key, name]) => {
+        const [jobs, before, now] = data.pages[key][state.demowidth];
+        return '<tr><th scope="row">' + name + '</th><td>' + fmt(jobs) +
+            '</td><td>' + fmt(before) + '</td><td>' + fmt(now) + '</td></tr>';
+    }).join("");
+}
+
 function collections() {
     const names = {pi: "π simulation", bootstrap: "Bootstrap", allocate: "List loop",
                    both: "List loop + caller", return: "Return vectors"};
@@ -341,6 +364,9 @@ function collections() {
 }
 
 function evidence() {
+    $("package-jobs").innerHTML = Object.entries(data.packages).map(([width, v]) =>
+        '<tr><th scope="row">' + width + '</th><td>' + v.jobs + '</td><td>' + v.no_pause +
+        '</td><td>' + v.resumed + '</td><td>' + v.promoted + '</td></tr>').join("");
     const names = {
         arithmetic_loop: "Arithmetic loop", closures: "Closures", allocations: "Allocations",
         vector_arithmetic: "Vector arithmetic", environment_lookup: "Environment lookup"
@@ -360,18 +386,17 @@ function evidence() {
         micros(parallel.round_trip[4]) + " µs per round trip. These are per-call averages from the median batch.";
     const borrow = parallel.borrow_32MB[4];
     const produce = parallel.produce_32MB[4];
-    $("transfer").textContent = "At that width, 100 jobs returned the same 32 MB input. The largest private heap in the median batch used " +
+    $("transfer").textContent = "At that width, 100 jobs returned the same 32 MB input. The median of the highest local memory use per batch was " +
         fmt(borrow.peak_job_bytes / 1024) + " KiB. The session adopted " +
         fmt(borrow.adopted_bytes) + " bytes. A separate job that added 2 to the vector produced " +
         fmt(produce.adopted_bytes) + " adopted bytes, including the new vector’s header.";
     $("run-note").textContent = "Five samples per width · " + data.run.slice(0, 10) +
         " · build " + data.run.slice(11) + ". Times and RSS are medians. RSS includes the whole process and earlier allocations. Speedups compare equal work with stock lapply().";
-    $("gc-run").textContent = data.run;
 }
 
 function download() {
     const fields = ["units", "elapsed_ms", "speedup", "min_ms", "max_ms", "cpu_ms", "rss_kib",
-                    "peak_kib", "requests", "session_requests", "request_ms", "first_request_us", "collections", "collection_ms",
+                    "peak_kib", "requests", "session_requests", "timed_requests", "request_ms", "first_request_us", "collections", "collection_ms",
                     "peak_job_bytes", "adopted_bytes", "park_ms", "gc_pause_ms", "native_pause_ms"];
     const rows = [["workload", "workers", ...fields].join(",")];
     for (const [workload, series] of Object.entries(parallel)) {
@@ -389,7 +414,7 @@ function download() {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-const render = {api: runtime, timing: runtime, mode: memory, step: memory, slots, workers: scheduling, outcome: scheduling, dependency: scheduling, workload: performanceChart, submission: performanceChart, gcwidth: collections};
+const render = {api: runtime, timing: runtime, mode: memory, step: memory, slots, workers: scheduling, outcome: scheduling, dependency: scheduling, workload: performanceChart, submission: performanceChart, gcwidth: collections, demowidth: examples};
 for (const group of document.querySelectorAll("[data-controls]")) {
     const key = group.dataset.controls;
     group.addEventListener("click", event => {
@@ -423,6 +448,7 @@ memory();
 slots();
 scheduling();
 evidence();
+examples();
 collections();
 performanceChart();
 }

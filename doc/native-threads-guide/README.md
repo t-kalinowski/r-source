@@ -5,10 +5,12 @@ the diagrams, benchmark data and code examples. It works offline without
 an R process or a web server. Move a rebinding across two calls
 and compare explicit arguments with lexical lookup. Follow a vector
 from submission to adoption, change which thread writes it, or compare a
-continuation with a worker waiting for another job. Diagrams show possible execution orders. The benchmarks compare
-stock R, serial R with and without a pool, parallel maps and individual
-futures on the same machine. The GC table separates private, young and
-joint collections and shows the fraction of elapsed time spent paused.
+continuation with a worker waiting for another job. Step through two
+calls on one allocation page to see which slots the worker can reuse.
+Diagrams show possible execution orders. The benchmarks compare stock
+R, the previous fork and the shared heap on the same machine. The GC
+table separates private, young and joint collections and shows the
+fraction of elapsed time spent paused.
 
 ## Render
 
@@ -18,14 +20,17 @@ Run from the source root with Quarto and Python 3.9 or newer.
 quarto render doc/native-threads-guide
 ```
 
-The pre-render script reads the [matched stock and candidate measurements](../../tests/native-thread/evidence/2026-12-22-2005a248a3/README.md).
+The pre-render script reads the [matched stock and candidate measurements](../../tests/native-thread/evidence/2026-12-23-af6c8ed70b/README.md).
 Keep that directory when moving the project. To use a new run, change
-`RUN` in `prepare.py` after recording the serial summary and raw CSVs.
+`RUN` in `prepare.py` after recording the serial summary, raw CSVs and
+package report. The package table uses the worker counts in `packages.json`.
 Rendering checks the serial medians and computes the parallel medians,
 ranges and speedups from the five timed samples at each width. The
-separate automatic GC study uses 30 batches per width and workload in
-`collections.csv`. The browser tests check all five widths against the
-raw GC counts and pause times and verify the downloaded timing CSV.
+examples use 30 measurements per cell from `stock.csv` and `examples.csv`.
+The page table uses 20 warmed batches from `pages.csv` and the automatic
+GC table uses 30 batches from `collections.csv` per width and workload.
+The browser tests check all five widths against the raw data and verify
+the downloaded timing CSV.
 
 ## Verify
 

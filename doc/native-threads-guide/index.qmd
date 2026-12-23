@@ -163,6 +163,8 @@ Returning an existing input requires no new storage for its contents. A new 32 M
 
 `thread_info()$worker_pages` counts fresh pages allocated by completed jobs. In `thread_info(job)`, `adopted_pages` counts the pages touched by that job's published objects. Adding those counts across jobs can count a page twice. `peak_heap_bytes` estimates the peak local allocation from the job's Ncells and Vcells.
 
+Each worker can keep up to 1 MiB of empty pages and another 1 MiB of freed vector storage between calls. A new vector can reuse a block of the same byte size, even when its element type differs. `thread_info()$worker_vector_reuses` counts these allocations. Pages with live results still on them do not count toward the empty page limit.
+
 <details>
 <summary>What if both workers assign to the same name?</summary>
 
@@ -259,6 +261,32 @@ A worker cannot submit another job. Create futures and continuations in the sess
   <p class="note" id="run-note"></p>
   <div class="reading">
     <details>
+      <summary>How do the examples compare with stock R?</summary>
+      <p>Choose a worker count. Times are medians in milliseconds, including submission and retrieval. Stock runs <code>lapply()</code> in one session. “Before” uses the previous fork (<code>2005a248a3</code>). “Now” uses the shared heap. Speedup divides the stock time by the new time.</p>
+      <div class="switch" role="group" aria-label="Workers in the examples" data-controls="demowidth">
+        <button data-value="1" aria-pressed="false">1</button>
+        <button data-value="2" aria-pressed="false">2</button>
+        <button data-value="3" aria-pressed="false">3</button>
+        <button data-value="4" aria-pressed="false">4</button>
+        <button data-value="5" aria-pressed="true">5</button>
+      </div>
+      <table>
+        <caption>Median elapsed milliseconds for the examples</caption>
+        <thead><tr><th>Workload</th><th>Stock</th><th>Before</th><th>Now</th><th>Speedup</th></tr></thead>
+        <tbody id="example-times" aria-live="polite"></tbody>
+      </table>
+      <p id="example-method"></p>
+      <p>Each timing uses 30 samples from six processes. The two π rows run the same 60 simulations. The bootstrap resamples the 272 waiting times in <code>faithful</code> 200 times. The tiny maps example repeats a map over 200 integers 40 times.</p>
+      <h4>Can workers reuse the same pages?</h4>
+      <p>These separate batches hold every result until all jobs finish. The table counts new 8 KiB pages requested by workers. A zero means existing slots were enough for that batch. The counts exclude separate allocations for large vectors.</p>
+      <table>
+        <caption>Fresh pages per batch of futures</caption>
+        <thead><tr><th>Result or task</th><th>Jobs</th><th>Before</th><th>Now</th></tr></thead>
+        <tbody id="page-counts" aria-live="polite"></tbody>
+      </table>
+      <p>Each entry is the median of 20 warmed batches. For this comparison the previous allocator includes the new counters (<code>aa9ed9d3a2</code>). The large lists contain 32,768 integers each. The last row builds 16,384 temporary lists per job and returns a single number.</p>
+    </details>
+    <details>
       <summary>CPU time and sample ranges</summary>
       <p>Each range spans five elapsed times in milliseconds. Median process CPU time adds user and system time across all threads. It can exceed elapsed time when work overlaps.</p>
       <table class="samples">
@@ -285,7 +313,7 @@ A worker cannot submit another job. Create futures and continuations in the sess
         <tbody id="collections" aria-live="polite"></tbody>
       </table>
       <p>Each batch submitted 60 futures, or 200 for the bootstrap. The list loop created temporary lists and returned one number per job. In “List loop + caller” the caller also allocated 60 MiB per batch. In the last row each job returned a new 1 MiB vector.</p>
-      <p>Private counts sum collections across workers. Young and joint counts cover session passes while jobs were active. Paused is the share of elapsed time workers spent parked for joint GC. It excludes the time to reach a checkpoint.</p>
+      <p>Private counts sum collections across workers. Young and joint counts cover session passes with jobs outstanding. Paused is the fraction of batch time the session held workers parked for joint GC. It excludes time spent closing shared tables or reaching a checkpoint. Young collections can also delay a binding read.</p>
     </details>
     <details>
       <summary>Serial overhead</summary>
@@ -313,9 +341,10 @@ python3 run-serial-comparison.py "$STOCK/bin/Rscript" &#92;
   "$BUILD/bin/Rscript" --idle-workers 4 --output serial
 python3 run-shared.py "$STOCK/bin/Rscript" &#92;
   "$BUILD/bin/Rscript" parallel</code></pre>
-      <p>To reproduce the automatic GC table on CPUs 0–5, run the following from the repository root.</p>
-      <pre><code>d=tests/native-thread/evidence/<span id="gc-run"></span>
-bash "$d/collections.sh" "$BUILD/bin/Rscript" &gt; collections.csv</code></pre>
+      <p>To reproduce the automatic GC table on CPUs 0–5, run the following from the repository root. To repeat the entire study, including the example and page tables, also set BEFORE and COUNTED to the two earlier build directories above. Use a fresh output directory.</p>
+      <pre><code>d=tests/native-thread/evidence/2026-12-22-6a0df430f3
+bash "$d/collections.sh" "$BUILD/bin/Rscript" &gt; collections.csv
+bash "$d/run.sh" "$STOCK" "$BEFORE" "$COUNTED" "$BUILD" results</code></pre>
       <p>The CSV includes all 69 parallel workload and width combinations. Zero workers denotes stock R. Blank fields mean that counter was not measured. Times below the clock resolution can round to zero.</p>
       <button class="download" id="download">Save benchmark medians as CSV</button>
     </details>
@@ -365,7 +394,17 @@ By default, each future and map position gets a separate random stream. Call `se
 
 We tried one operation from each of 200 CRAN packages on Ubuntu 24.04 x86-64 using the binaries installed by stock R. All 200 returned the same values as stock R in the session and in a background job. We also ran each operation in the session before calling it again in a worker. All 200 matched in that order too.
 
-Of the 200 individual jobs in fresh sessions, 44 needed no exclusive access, 41 resumed after calls on the session thread and 115 held exclusive access through completion. Other calls in the same packages can behave differently.
+We repeated 174 of the operations with two and five workers. All 348 and 870 answers matched, respectively. We excluded 26 operations from this repeated test. The first row counts individual jobs in fresh sessions.
+
+```{=html}
+<table class="package-paths">
+  <caption>Exclusive access during the package tests</caption>
+  <thead><tr><th>Workers</th><th>Jobs</th><th>None</th><th>Resumed</th><th>To the end</th></tr></thead>
+  <tbody id="package-jobs"></tbody>
+</table>
+```
+
+**None** means the job needed no exclusive access. **Resumed** means it resumed after a call on the session thread. **To the end** means it kept exclusive access through completion. Other calls in the same packages can behave differently.
 
 Workers can use functions from namespaces, S3 methods, data frames and matrices. For example, `stats::sd()`, `var()`, `cov()`, `cor()` and selected distribution functions run through registered routines in the session's stats library. A namespace requested through `::` can be loaded by the session. Loading it before submission keeps initialization out of the job.
 

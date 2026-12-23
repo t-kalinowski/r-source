@@ -44,6 +44,28 @@ async function main() {
             }
             await page.getByText("Copied", {exact: true}).waitFor({state: "hidden"});
         }
+        const build = (await page.locator("#run-note").innerText()).match(/(\d{4}-\d\d-\d\d) · build (\w+)/);
+        const folder = path.join(__dirname, "../../tests/native-thread/evidence", build[1] + "-" + build[2]);
+        async function csvRows(name) {
+            const text = await readFile(path.join(folder, name + ".csv"), "utf8");
+            const [keys, ...rows] = text.trim().replaceAll('"', "").split("\n").map(x => x.split(","));
+            return rows.map(row => Object.fromEntries(keys.map((key, j) => [key, row[j]])));
+        }
+        const examples = await csvRows("examples");
+        const refs = await csvRows("stock");
+        const reuse = await csvRows("pages");
+        const packages = JSON.parse(await readFile(path.join(folder, "packages.json"), "utf8"));
+        const cells = table => table.locator("tbody tr").evaluateAll(rows =>
+            rows.map(row => Array.from(row.cells, cell => cell.textContent)));
+        assert.deepEqual(await cells(page.locator("table.package-paths")),
+            Object.entries(packages.standard.worker_paths).map(([n, v]) =>
+                [n, v.jobs, v.no_pause, v.resumed, v.promoted].map(String)));
+        function median(values) {
+            const samples = values.map(Number).sort((a, b) => a - b);
+            const mid = samples.length / 2;
+            return (samples[mid - 1] + samples[mid]) / 2;
+        }
+        const samples = await csvRows("collections");
         for (const width of [1440, 900, 390, 320]) {
             await page.setViewportSize({ width, height: width > 900 ? 960 : 844 });
             await page.goto(url);
@@ -124,6 +146,7 @@ async function main() {
             await click("60 futures");
             await visible(/the 60 jobs/);
             await visible(/While the session runs R, workers can read ordinary bindings directly/);
+            await visible(/timed requests took [\d,.]+ µs/);
             await screenshot("lookup-" + width);
             await click("Allocation");
             await page.getByText("CPU time and sample ranges", {exact: true}).click();
@@ -143,24 +166,51 @@ async function main() {
             await visible(/At width one, the caller runs the map/);
             await page.getByText("CPU time and sample ranges", {exact: true}).click();
             await screenshot("timings-" + width);
+            const demoDetails = page.getByText("How do the examples compare with stock R?", {exact: true});
+            await demoDetails.click();
+            const demoWidth = page.getByRole("group", {name: "Workers in the examples"});
+            const demoTable = page.getByRole("table", {name: "Median elapsed milliseconds for the examples"});
+            const pageTable = page.getByRole("table", {name: "Fresh pages per batch of futures"});
+            for (const n of ["1", "2", "3", "4", "5"]) {
+                await demoWidth.getByRole("button", {name: n, exact: true}).click();
+                const times = await cells(demoTable);
+                const names = ["pi_map", "pi_futures", "bootstrap", "loops", "lexical", "uneven", "tiny", "allocate"];
+                assert.equal(times.length, names.length);
+                for (const [i, name] of names.entries()) {
+                    const reference = name === "pi_futures" ? "pi_map" : name;
+                    const stock = median(refs.filter(row => row.name === reference).map(row => row.ms));
+                    const [old, current] = ["before", "after"].map(mode => median(examples
+                        .filter(r => r.name === name && r.lane === n && r.mode === mode)
+                        .flatMap(row => [1, 2, 3, 4, 5].map(j => row["ms." + j]))));
+                    assert.deepEqual(times[i].slice(1), [stock.toFixed(2), old.toFixed(2),
+                        current.toFixed(2), (stock / current).toFixed(2) + "×"], name);
+                }
+                const pages = await cells(pageTable);
+                assert.equal(pages.length, 4);
+                for (const [i, name] of ["scalar", "closure", "cells", "temporary"].entries()) {
+                    const runs = reuse.filter(r => r.width === n && r.workload === name && r.sample !== "0");
+                    const counts = ["before", "after"].map(mode => median(runs
+                        .filter(r => r.mode === mode).map(r => r.pages)).toLocaleString("en-US"));
+                    assert.deepEqual(pages[i].slice(1), [Number(runs[0].jobs).toLocaleString("en-US"), ...counts]);
+                }
+                assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+            }
+            await demoTable.scrollIntoViewIfNeeded();
+            await screenshot("examples-" + width);
+            await demoDetails.click();
             const collectionDetails = page.getByText("When does GC stop all workers?", {exact: true});
             await collectionDetails.click();
             const selector = page.getByRole("group", {name: "Workers during automatic GC"});
             const table = page.getByRole("table", {name: "Automatic collections in 30 batches"});
-            const run = (await page.locator("#run-note").innerText()).match(/(\d{4}-\d\d-\d\d) · build (\w+)/);
-            const measurements = await readFile(path.join(__dirname, "../../tests/native-thread/evidence",
-                run[1] + "-" + run[2], "collections.csv"), "utf8");
-            const [header, ...samples] = measurements.trim().split("\n").map(line => line.split(","));
             for (const n of [1, 2, 3, 4, 5]) {
                 await selector.getByRole("button", {name: String(n), exact: true}).click();
-                const rows = await table.locator("tbody tr").evaluateAll(rows =>
-                    rows.map(row => Array.from(row.cells, cell => cell.textContent)));
+                const rows = await cells(table);
                 const workloads = ["pi", "bootstrap", "allocate", "both", "return"];
                 assert.equal(rows.length, workloads.length);
                 for (const [i, key] of workloads.entries()) {
-                    const batch = samples.filter(r => r[1] === key && Number(r[2]) === n);
+                    const batch = samples.filter(r => r.workload === key && Number(r.width) === n);
                     assert.equal(batch.length, 30);
-                    const sum = name => batch.reduce((acc, r) => acc + Number(r[header.indexOf(name)]), 0);
+                    const sum = name => batch.reduce((acc, r) => acc + Number(r[name]), 0);
                     const paused = 100 * sum("joint_ms") / sum("elapsed_ms");
                     assert.deepEqual(rows[i].slice(1), [
                         ...["private", "young", "joint"].map(k => sum(k).toLocaleString("en-US")),
@@ -175,8 +225,7 @@ async function main() {
             await page.getByText("Serial overhead", {exact: true}).click();
             await visible("Environment lookup");
             await visible("Four idle");
-            const serial = await page.locator("#serial tr").evaluateAll(rows =>
-                rows.map(row => Array.from(row.cells, cell => cell.textContent)));
+            const serial = await cells(page.locator("table.serial"));
             assert.equal(serial.length, 5);
             for (const [name, stock, noPool, idle, change] of serial) {
                 assert.ok(Number(stock) > 0 && Number(noPool) > 0 && Number(idle) > 0);
@@ -190,7 +239,10 @@ async function main() {
             await page.getByText("Local writes and shared bindings", {exact: true}).click();
             await visible("out$item3$square");
             await page.getByText("Packages, classes and native calls", {exact: true}).click();
-            await visible(/44 needed no exclusive access, 41 resumed/);
+            await visible(/Exclusive access during the package tests/);
+            await visible(/26 operations/);
+            await page.locator("table.package-paths").scrollIntoViewIfNeeded();
+            await screenshot("packages-" + width);
             await page.getByText("Sys.time()", {exact: true}).waitFor();
             await page.getByText("Shiny and Plumber", {exact: true}).click();
             await visible(/ExtendedTask/);
@@ -240,7 +292,7 @@ async function main() {
         const csv = await readFile(await (await saved).path(), "utf8");
         assert.equal(csv.trim().split("\n").length, 70);
         assert.match(csv, /map_argument,0,60,[^,]+,1\.000000,/);
-        assert.match(csv, /session_requests/);
+        assert.match(csv, /session_requests,timed_requests,request_ms/);
         assert.match(csv, /peak_job_bytes,adopted_bytes/);
         const medians = csv.trim().split("\n").slice(1).map(line => line.split(","));
         for (const [workload, n, units, ms, speedup] of medians) {

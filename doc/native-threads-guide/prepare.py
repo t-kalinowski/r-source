@@ -7,7 +7,7 @@ from pathlib import Path
 from statistics import median
 
 PROJECT = Path(__file__).resolve().parent
-RUN = "2026-12-22-2005a248a3"
+RUN = "2026-12-23-af6c8ed70b"
 EVIDENCE = PROJECT.parents[1] / "tests/native-thread/evidence" / RUN
 
 
@@ -54,6 +54,48 @@ def read_serial() -> dict[str, dict[str, float]]:
     return series
 
 
+def read_examples() -> dict[str, dict[int, list[float]]]:
+    with (EVIDENCE / "stock.csv").open() as handle:
+        stock = list(csv.DictReader(handle))
+    with (EVIDENCE / "examples.csv").open() as handle:
+        rows = list(csv.DictReader(handle))
+    series = {}
+    for name in ("pi_map", "pi_futures", "bootstrap", "loops", "lexical", "uneven", "tiny", "allocate"):
+        reference = "pi_map" if name == "pi_futures" else name
+        times = [float(r["ms"]) for r in stock if r["name"] == reference]
+        assert len(times) == 30
+        series[name] = {}
+        for width in range(1, 6):
+            medians = [median(times)]
+            for mode in ("before", "after"):
+                group = [r for r in rows if r["name"] == name and r["lane"] == str(width)
+                         and r["mode"] == mode]
+                assert [int(r["block"]) for r in group] == list(range(1, 7))
+                medians.append(median(float(r[f"ms.{i}"]) for r in group for i in range(1, 6)))
+            series[name][width] = medians
+    return series
+
+
+def read_pages() -> dict[str, dict[int, list[float]]]:
+    with (EVIDENCE / "pages.csv").open() as handle:
+        rows = [r for r in csv.DictReader(handle) if r["sample"] != "0"]
+    expected = [(block, sample) for block in range(1, 5) for sample in range(1, 6)]
+    series = {}
+    for name in ("scalar", "closure", "cells", "temporary"):
+        series[name] = {}
+        for width in range(1, 6):
+            runs = [r for r in rows if r["workload"] == name and int(r["width"]) == width]
+            jobs = {int(r["jobs"]) for r in runs}
+            assert len(jobs) == 1
+            counts: list[float] = [jobs.pop()]
+            for mode in ("before", "after"):
+                group = [r for r in runs if r["mode"] == mode]
+                assert [(int(r["block"]), int(r["sample"])) for r in group] == expected
+                counts.append(median(int(r["pages"]) for r in group))
+            series[name][width] = counts
+    return series
+
+
 def read_collections() -> dict[str, dict[int, dict[str, float]]]:
     with (EVIDENCE / "collections.csv").open() as handle:
         rows = list(csv.DictReader(handle))
@@ -72,9 +114,20 @@ def read_collections() -> dict[str, dict[int, dict[str, float]]]:
     return series
 
 
+def read_packages() -> dict[str, dict[str, int]]:
+    report = json.loads((EVIDENCE / "packages.json").read_text())
+    assert report["commit"].startswith(RUN[11:])
+    assert report["standard"]["status"] == report["warm_supplement"]["status"] == "pass"
+    paths = report["standard"]["worker_paths"]
+    for width, jobs in (("1", 200), ("2", 348), ("5", 870)):
+        row = paths[width]
+        assert row["jobs"] == row["no_pause"] + row["resumed"] + row["promoted"] == jobs
+    return paths
+
+
 def main() -> None:
-    data = {"run": RUN, "parallel": read_parallel(), "serial": read_serial(),
-            "collections": read_collections()}
+    data = {"run": RUN, "packages": read_packages(), "parallel": read_parallel(), "serial": read_serial(),
+            "collections": read_collections(), "examples": read_examples(), "pages": read_pages()}
     encoded = json.dumps(data, allow_nan=False, separators=(",", ":"))
     (PROJECT / "_measurements.html").write_text(
         f'<script type="application/json" id="measurements">{encoded}</script>\n'
