@@ -418,9 +418,10 @@ Loading a function or installing a symbol for the first time can
 increase both. New strings are interned by workers.
 
 `thread_info(job)[["timed_requests"]]` counts the requests measured by
-`request_seconds`. A direct binding read skips the timer when the
-worker already holds permission to read. The lookup still counts
-toward `requests`. A timed request can finish on the worker.
+`request_seconds`. The dispatcher handles the first request. A later
+binding read can skip the timer if the worker holds read permission
+or can get it immediately. The lookup still counts toward `requests`.
+A timed request can finish on the worker.
 
 `thread_info(job)` also reports worker identity, private collections,
 peak heap size and storage adopted by the session. See `?background`

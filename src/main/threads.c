@@ -776,17 +776,25 @@ static R_INLINE void end_lookups(RTWorker *worker)
     }
 }
 
+/* Skip the announcement if a writer already owns the tables. The
+   second check pairs with the writer's scan in R_live_close_reads. */
+static R_INLINE bool try_start_lookups(RTWorker *worker)
+{
+    if (tables_closed) return false;
+    worker->reading = 1;
+    if (!tables_closed) return true;
+    end_lookups(worker);
+    return false;
+}
+
 /* A collision is a wait for a writer, never a request to evaluate a
    lookup on the session. Park outside the read section so a collection
    or a native call nested in the update can still stop all workers. */
 static void start_lookups(RLiveJob *job)
 {
     RTWorker *worker = job->task->worker;
-    for (;;) {
-        worker->reading = 1;
-        if (!tables_closed) return;
+    while (!try_start_lookups(worker)) {
         pthread_mutex_lock(&pool_mutex);
-        end_lookups_locked(worker);
         --live_readers;
         ++table_waiters;
         pthread_cond_signal(&main_wake);
@@ -822,10 +830,12 @@ attribute_hidden double R_live_time(void)
     return t.tv_sec + t.tv_nsec * 1e-9;
 }
 
-static R_INLINE int pause_requested(RTWorker *worker)
+/* Give the writer its turn before doing anything else with the value.
+   Only retain permission across reads while the session is waiting. */
+static R_INLINE void finish_lookup(RTWorker *worker)
 {
-    return atomic_load_explicit(&live_paused, memory_order_relaxed) ||
-        (worker->reading && !atomic_load_explicit(&session_waiting, memory_order_relaxed));
+    if (!atomic_load_explicit(&session_waiting, memory_order_relaxed))
+        end_lookups(worker);
 }
 
 static R_INLINE void checkpoint(RLiveJob *job)
@@ -841,8 +851,7 @@ static R_INLINE void checkpoint(RLiveJob *job)
         return;
     }
     RTWorker *worker = task->worker;
-    if (worker->reading && !atomic_load_explicit(&session_waiting, memory_order_relaxed))
-        end_lookups(worker);
+    if (worker->reading) finish_lookup(worker);
     if (atomic_load_explicit(&live_paused, memory_order_relaxed)) {
         pthread_mutex_lock(&pool_mutex);
         if (live_paused) park_locked(job, 0);
@@ -953,8 +962,7 @@ static void dispatch_request(RLiveJob *job, int read_attempted)
         return;
     }
     RTWorker *worker = job->task->worker;
-    /* Time dispatched requests for futures. Ordinary binding reads
-       with permission already held do not come through here. */
+    /* Time dispatched requests for futures. Direct reads skip this. */
     double start = job->map ? 0 : R_live_time();
     if (!worker->reading) start_lookups(job);
     if (read_attempted || !R_live_try_read(job))
@@ -979,15 +987,19 @@ attribute_hidden SEXP R_live_lookup(SEXP env, SEXP symbol, RLiveLookup mode)
 {
     RLiveJob *job = R_live->job;
     RTWorker *worker = job->task->worker;
-    /* Maps and futures can finish ordinary reads without constructing
-       a request. Poll first. While we hold permission, the session
-       cannot collect the result or change the binding. */
-    int direct = mode <= LIVE_FUNCTION && worker->reading &&
-        !pause_requested(worker) && !atomic_load(&job->task->cancel);
+    /* The dispatcher handles a job's first request. Later reads can
+       reacquire permission without a request record or clock reads.
+       A host call or a promoted job runs outside this protocol. */
+    bool direct = mode <= LIVE_FUNCTION &&
+        !atomic_load_explicit(&live_paused, memory_order_relaxed) &&
+        !atomic_load(&job->task->cancel) &&
+        (worker->reading || (job->requests && !job->promoted &&
+                             !R_live_on_host() && try_start_lookups(worker)));
     if (direct) {
         SEXP value = R_live_read_binding(job, env, symbol, mode);
         if (value) {
             ++job->requests;
+            finish_lookup(worker);
             return value;
         }
     }

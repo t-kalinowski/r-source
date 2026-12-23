@@ -46,8 +46,12 @@ borrowed ones. The session can take ownership of the list without
 rechecking each element.
 
 The session closes reads before it changes a shared binding or relinks
-a hash table. It waits for readers to finish. It can publish a read-only
-job's result without closing reads. Workers can intern strings in the
+a hash table. It waits for readers to finish. While the session runs R,
+a worker releases permission as soon as it has the binding's value.
+The next read can get permission directly if the tables are open.
+While the session waits, a worker can keep permission across reads.
+The session can publish a read-only job's result without closing reads.
+Workers can intern strings in the
 shared table. A new symbol or lazy package load can still require the
 session. Looking up an active binding's function is a metadata read.
 Invoking the getter implicitly during a concurrent lookup remains

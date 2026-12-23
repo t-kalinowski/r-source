@@ -145,9 +145,9 @@ functions are explicitly compiled on both builds.
 For individual futures the script checks worker bytecode and records
 the median first timed request in microseconds, total dispatch and local
 GC time across jobs, and bytes adopted on return. A direct binding read
-counts toward `requests` and skips the timer when the worker already
-holds read permission. `timed_requests` counts the operations covered
-by `request_ms`. Worker times can overlap.
+counts toward `requests` and skips the timer if the worker holds
+permission or can regain it immediately. `timed_requests` counts the
+operations covered by `request_ms`. Worker times can overlap.
 The GC case holds a reader on each worker across a native call and a full
 collection. Peak RSS is the process high-water mark up to that sample.
 The final transfer cases borrow a 32 MB vector 100 times and produce
