@@ -1,5 +1,37 @@
 # Native threads follow-up
 
+## Shared heap, 23 December 2026
+
+- [x] Keep thread-local allocation areas in a single heap across calls.
+  Workers trace local roots independently and stop at shared objects.
+  Publish only the reachable nodes. The session links each size class
+  into its own allocation list without moving the results.
+- [x] [Size the local collection threshold](tests/native-thread/evidence/2026-12-22-6a0df430f3/sizing.md)
+  for short-lived objects and grow it when many survive. Recycle
+  slots on idle mixed pages in a full collection. Include parked
+  workers in the live cell totals reported by `gc()`.
+- [x] [Isolate the cost of timing each lookup](tests/native-thread/evidence/2026-12-22-6a0df430f3/paths.md).
+  Futures and maps use the same direct reads. A future still counts
+  every lookup and reports the number timed as `timed_requests`.
+- [x] Reuse freed vector storage of the same byte size across types.
+  Each worker can retain 1 MiB of these blocks and 1 MiB of empty
+  pages. These limits exclude live results, stack storage and memory
+  retained by the system allocator.
+- [x] [Validate the runtime and installer](tests/native-thread/evidence/2026-12-23-af6c8ed70b/validation.md)
+  at `af6c8ed70b`. All 2,218 comparisons of the unchanged package
+  binaries matched. The extra debug build still has two exceptions.
+- [x] [Rerun the benchmarks](tests/native-thread/evidence/2026-12-23-af6c8ed70b/README.md)
+  at widths one through five. The 66,000 futures triggered 180,000
+  local collections, 135 young session passes and 15 joint passes.
+  Joint pauses occupied 0.43% of the combined batch time. Both the
+  argument and uneven loops ran 4.86× as fast as stock at five workers.
+
+Workers still cannot submit jobs. Lending a running parent's private
+frame to a nested future needs a lifetime rule. The parent must keep
+the frame alive or publish it before a child can follow its references.
+Saturating the reference count protects against in-place updates.
+The local collector still needs a root.
+
 ## Atomic reference counting, 22 December 2026
 
 - [x] [Measure the cost of atomic updates](tests/native-thread/evidence/2026-12-22-atomic-refcount/README.md)
@@ -33,13 +65,6 @@
   and no joint passes. When the caller allocated 60 MiB per batch too,
   joint pauses took 1.51% of elapsed time at five workers. The
   [runtime guide](doc/native-threads-guide/README.md) shows all widths.
-
-For a future shared heap, keep local collection as the usual response
-to a full allocation area. Occasional joint passes are acceptable.
-Before allowing a nested future to borrow a running parent's private
-frame, decide how to track that reference or transfer ownership so
-the parent can collect independently. Setting a count to the maximum
-handles copy-on-modify. It does not keep an object alive.
 
 ## Serial overhead, 22 December 2026
 

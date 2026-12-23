@@ -64,7 +64,7 @@ make -j4 check
 | --- | --- |
 | `live-lookup.R`, `live-access.R`, `live-strings.R` | Direct lexical lookup, replacement callbacks, captured loop indices, interning and concurrent string reads. |
 | `live-ownership.R`, `live-publication.R`, `live-concurrent.R` | Private allocation, transfer, JIT and worker reuse. |
-| `shared-heap.R`, `shared-pages.R` | Joint memory accounting, local collection and reuse of slots beside earlier results. |
+| `shared-heap.R`, `shared-pages.R` | Whole-heap accounting, local collection, reuse of slots beside earlier results and reuse of vector storage across types. |
 | `live-bindings.R`, `live-rebinding.R` | Shared assignment and removal, escaping closures, aliases, concurrent writers, hash growth and collection after rebinding. |
 | `live-options.R` | Session option access from R and C, previous values and validation errors. |
 | `live-roots.R` | Reclamation of expired lookups, closure capture and list elements detached by native code. |
@@ -119,6 +119,12 @@ R -d "valgrind --tool=helgrind --fair-sched=yes --scheduling-quantum=1000 --erro
 ```
 
 ## Measurement
+
+The [shared heap study](evidence/2026-12-23-af6c8ed70b/README.md)
+compares stock R with one to five workers, tracks page and vector
+reuse and measures automatic collections with no explicit calls to
+`gc()`. The [validation report](evidence/2026-12-23-af6c8ed70b/validation.md)
+covers unmodified packages and the Ubuntu installer.
 
 For the shared heap, run the following on an otherwise idle Linux host.
 
