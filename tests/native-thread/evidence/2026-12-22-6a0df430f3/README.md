@@ -40,7 +40,9 @@ The five-worker argument loop and uneven map finished in about a
 fifth of the stock time. The bootstrap took 1.38 ms, down from 3.85 ms.
 The tiny maps took about as long as in stock R. The free-variable
 result of 7.48× combines differences in how much work the interpreters
-do per lookup with the effect of running on several cores.
+do per lookup with the effect of running on several cores. With the
+[same map path at every width](paths.md), the ratio of the one-worker
+to five-worker times was 4.60×.
 
 The [example functions](../../../../doc/native-threads-site/compare.R)
 simulate three million points, resample the 272 waiting times in

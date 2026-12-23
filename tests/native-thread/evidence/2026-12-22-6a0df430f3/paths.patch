@@ -1,0 +1,51 @@
+--- a/src/main/eval.c
++++ b/src/main/eval.c
+@@ -1970,5 +1970,8 @@
+     UNPROTECT(1);
+     int width = R_thread_width();
+-    if (width == 1 || xlength(CADR(args)) == 0) return ScalarInteger(1);
++    /* Diagnostic only. Select the parallel R wrapper even at width one.
++       run_map still initializes the pool from options(threads). */
++    if (xlength(CADR(args)) == 0) return ScalarInteger(1);
++    if (width == 1) width = 2;
+     if (TYPEOF(CAR(args)) == CLOSXP) jitBody(CAR(args));
+     return ScalarInteger(width);
+--- a/src/main/threads.c
++++ b/src/main/threads.c
+@@ -109,4 +109,7 @@
+ static pthread_cond_t main_wake = PTHREAD_COND_INITIALIZER;
+ static RTWorker workers[RT_MAX_WORKERS];
++/* Diagnostic only. 0 times each request, 1 omits the timers and
++   2 also gives futures the direct binding lookup used by maps. */
++static int study_reads;
+ static int worker_count, pool_limit, pool_started, outstanding, reaping, shutting_down;
+ static unsigned long started_sequence, completed_sequence;
+@@ -954,10 +957,11 @@
+     RTWorker *worker = job->task->worker;
+     /* Only futures expose per-job durations. Maps report counts. */
+-    double start = job->map ? 0 : R_live_time();
++    int timed = !job->map && !study_reads;
++    double start = timed ? R_live_time() : 0;
+     if (!worker->reading) start_lookups(job);
+     if (read_attempted || !R_live_try_read(job))
+         session_request(job);
+     ++job->requests;
+-    if (!job->map) {
++    if (timed) {
+         double elapsed = R_live_time() - start;
+         if (job->requests == 1) job->first_request_seconds = elapsed;
+@@ -981,5 +985,6 @@
+        Poll before the read. While we hold permission, the session cannot
+        collect the result or change the binding before we return. */
+-    int direct = mode <= LIVE_FUNCTION && job->map && worker->reading &&
++    int direct = mode <= LIVE_FUNCTION && (job->map || study_reads == 2) &&
++        worker->reading &&
+         !pause_requested(worker) && !atomic_load(&job->task->cancel);
+     if (direct) {
+@@ -1260,4 +1265,6 @@
+     if (shutting_down) error("the native thread pool is shutting down");
+     if (!pool_started) {
++        const char *mode = getenv("R_STUDY_READS");
++        study_reads = mode ? atoi(mode) : 0;
+         if (pipe2(notification_pipe, O_CLOEXEC | O_NONBLOCK))
+             error("cannot create native thread notification pipe");
