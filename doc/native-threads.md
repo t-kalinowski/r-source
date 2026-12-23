@@ -195,7 +195,10 @@ A worker traces the objects reachable from a result or shared assignment.
 The session links those objects into R's shared generations without
 moving them. A returned closure can keep its frame alive on a page
 where the next call allocates a temporary list. Large vectors keep
-their separate allocations.
+their separate allocations. After a temporary vector dies, the worker
+can reuse its storage for another vector of the same byte size, even
+of a different type. Each worker can keep up to 1 MiB of such storage
+in addition to 1 MiB of empty small-object pages.
 
 A young session collection briefly closes reads of shared tables.
 An older-generation collection pauses active workers to trace their
@@ -203,7 +206,8 @@ stacks. A full collection also redistributes free slots on mixed pages.
 In the session, `gc()` reports live cells across the heap. A worker's
 `gc()` normally reports only its own area. Compare `thread_info()`
 before and after a call to see new pages (`worker_pages`), local
-collections (`worker_collections`) and session passes with active jobs
+collections (`worker_collections`), reused vector blocks
+(`worker_vector_reuses`) and session passes with active jobs
 (`young_collections` and `joint_collections`).
 
 ## Worker limits

@@ -130,7 +130,7 @@ static pthread_cond_t readers_done = PTHREAD_COND_INITIALIZER;
 static int joint_required;
 static size_t young_collections, joint_collections, table_updates;
 static size_t completed_requests, completed_session_requests, exclusive_jobs;
-static size_t worker_pages, worker_collections;
+static size_t worker_pages, worker_collections, worker_vector_reuses;
 static size_t host_calls, promoted_jobs;
 static RLivePause pause_reason;
 static double parked_at, park_seconds, gc_pause_seconds, native_pause_seconds;
@@ -429,6 +429,7 @@ static void publish_live(RTTask *task)
     completed_session_requests += job->session_requests;
     worker_pages += job->new_pages;
     worker_collections += job->collections;
+    worker_vector_reuses += job->vector_reuses;
     --R_live_jobs;
     pthread_mutex_lock(&pool_mutex);
     finish_task_locked(task);
@@ -2038,7 +2039,8 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
                            "experimental", "live_tasks", "young_collections", "joint_collections", "park_seconds",
                            "gc_pause_seconds", "native_pause_seconds",
                            "requests", "session_requests", "table_updates", "exclusive_jobs",
-                           "promoted_jobs", "host_calls", "worker_pages", "worker_collections"};
+                           "promoted_jobs", "host_calls", "worker_pages", "worker_collections",
+                           "worker_vector_reuses"};
     int n = (int) (sizeof(labels) / sizeof(*labels));
     SEXP result = PROTECT(allocVector(VECSXP, n));
     SEXP names = PROTECT(allocVector(STRSXP, n));
@@ -2066,6 +2068,7 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
     SET_VECTOR_ELT(result, 16, ScalarReal((double)host_calls));
     SET_VECTOR_ELT(result, 17, ScalarReal((double)worker_pages));
     SET_VECTOR_ELT(result, 18, ScalarReal((double)worker_collections));
+    SET_VECTOR_ELT(result, 19, ScalarReal((double)worker_vector_reuses));
     UNPROTECT(2);
     return result;
 }

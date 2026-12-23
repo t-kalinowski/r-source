@@ -288,6 +288,8 @@ workers running and \code{joint_collections} counts passes that trace
 parked workers. Both counts are cumulative across jobs.
 \code{worker_collections} counts local collections and \code{worker_pages}
 counts newly allocated 8 KiB small-object pages, excluding reused pages.
+\code{worker_vector_reuses} counts allocations served from the worker's
+reserve of vector storage.
 These totals include completed futures and \code{mtlapply} workers.
 \code{table_updates} counts how often the session closes shared tables
 to readers, including for writes, collection and result publication.
@@ -333,7 +335,9 @@ figures can count a page more than once.
 its Ncells and Vcells in the same units as \code{gc()}. It includes
 temporaries and excludes unused slots, borrowed objects, stacks,
 collector metadata and native library allocations. Each worker can keep
-up to 1 MiB of empty pages between calls.
+up to 1 MiB of empty pages and a separate 1 MiB of reusable vector
+storage between calls. The latter holds blocks of at least 8 KiB and
+reuses a block only for a vector requiring the same number of bytes.
 }
 \examples{
 \dontrun{

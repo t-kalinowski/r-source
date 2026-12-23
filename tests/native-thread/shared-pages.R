@@ -69,11 +69,13 @@ last <- compiler::cmpfun(function(value, n) {
     x <- rep.int(value, n)
     x[[n]]
 })
-stopifnot(identical(wait(background(last, 1.25, 20000L)), 1.25))
+stopifnot(identical(wait(background(last, 1.25, 20000L)), 1.25),
+          identical(wait(background(last, 3L, 20000L)), 3L))
 before <- thread_info()
-stopifnot(identical(wait(background(last, 7L, 40000L)), 7L))
+stopifnot(identical(wait(background(last, 7L, 40000L)), 7L),
+          identical(wait(background(last, 2.5, 10000L)), 2.5))
 after <- thread_info()
-stopifnot(isTRUE(after$worker_vector_reuses > before$worker_vector_reuses))
+stopifnot(isTRUE(after$worker_vector_reuses - before$worker_vector_reuses >= 2))
 second <- wait(background(rep.int, 1.5, 20000L))
 invisible(gc())
 stopifnot(identical(held, rep.int(2.5, 20000L)),

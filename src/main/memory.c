@@ -673,6 +673,12 @@ typedef struct {
 static R_size_t R_NodesInUse = 0;
 
 #ifdef R_LIVE_RUNTIME
+/* A recycled vector is raw memory. Reuse its header for the free list. */
+typedef struct RLocalVector {
+    struct RLocalVector *next;
+    size_t bytes;
+} RLocalVector;
+
 /* One persistent, single-writer allocation area per pool thread. Its
    lists contain only slots that have never been published. */
 struct RLiveHeap {
@@ -686,6 +692,7 @@ struct RLiveHeap {
     SEXP preserved;
     SEXP *work, *forwarded;
     size_t used, work_size;
+    RLocalVector *spare;
 };
 #endif
 
@@ -1383,17 +1390,53 @@ static void live_peak(RLiveJob *job)
     if (job->peak_heap_bytes < bytes) job->peak_heap_bytes = bytes;
 }
 
+static void live_trim_vectors(RLocalVector **link, size_t room)
+{
+    while (*link) {
+        RLocalVector *block = *link;
+        if (block->bytes <= room) {
+            room -= block->bytes;
+            link = &block->next;
+        }
+        else {
+            *link = block->next;
+            free(block);
+        }
+    }
+}
+
+/* Save up to one MiB of recently used vector blocks across collections
+   and calls. Only consider blocks at least one page long, so a worker
+   never has to search more than LIVE_IDLE_PAGES entries. */
 static void live_release_large(RLiveHeap *h)
 {
     RHeapClass *large = &h->classes[LARGE_NODE_CLASS];
-    while (NEXT_NODE(large->Free) != large->New) {
-        SEXP x = NEXT_NODE(large->Free);
+    RLocalVector *old = h->spare, **tail = &h->spare;
+    size_t room = LIVE_IDLE_BYTES;
+    while (PREV_NODE(large->New) != large->Free) {
+        SEXP x = PREV_NODE(large->New);
         UNSNAP_NODE(x);
-        h->large -= getVecSizeInVEC(x);
+        R_size_t size = getVecSizeInVEC(x);
+        h->large -= size;
         large->AllocCount--;
-        free(x);
+        size_t bytes = sizeof(SEXPREC_ALIGN) + size * sizeof(VECREC);
+        if (bytes >= LIVE_PAGE_SIZE && bytes <= room) {
+            RLocalVector *block = (void *) x;
+            block->bytes = bytes;
+            *tail = block;
+            tail = &block->next;
+            room -= bytes;
+#if VALGRIND_LEVEL > 1
+            VALGRIND_MAKE_MEM_NOACCESS(block + 1, bytes - sizeof(*block));
+#endif
+        }
+        else free(x);
     }
     large->Free = large->New;
+    if (room < LIVE_IDLE_BYTES) {
+        *tail = old;
+        live_trim_vectors(tail, room);
+    }
 }
 
 static void live_sweep(RLiveJob *job)
@@ -3469,6 +3512,29 @@ static void custom_node_free(void *ptr) {
     }
 }
 
+static R_INLINE void *alloc_vector_block(R_allocator_t *allocator, size_t bytes)
+{
+#ifdef R_LIVE_RUNTIME
+    if (R_private_heap()) {
+        live_reserve(R_live_heap, 1);
+        if (bytes >= LIVE_PAGE_SIZE && bytes <= LIVE_IDLE_BYTES) {
+            RLocalVector **link = &R_live_heap->spare;
+            while (*link && (*link)->bytes != bytes) link = &(*link)->next;
+            if (*link) {
+                RLocalVector *block = *link;
+                *link = block->next;
+                ++R_live->job->vector_reuses;
+#if VALGRIND_LEVEL > 1
+                VALGRIND_MAKE_MEM_UNDEFINED(block, bytes);
+#endif
+                return block;
+            }
+        }
+    }
+#endif
+    return allocator ? custom_node_alloc(allocator, bytes) : malloc(bytes);
+}
+
 /* All vector objects must be a multiple of sizeof(SEXPREC_ALIGN)
    bytes so that alignment is preserved for all objects */
 
@@ -3675,26 +3741,23 @@ SEXP allocVector3(SEXPTYPE type, R_xlen_t length, R_allocator_t *allocator)
 	    Rboolean success = FALSE;
 	    R_size_t hdrsize = sizeof(SEXPREC_ALIGN);
 	    void *mem = NULL; /* initialize to suppress warning */
-#ifdef R_LIVE_RUNTIME
-            if (R_private_heap()) live_reserve(R_live->heap, 1);
-#endif
 	    if (size < (R_SIZE_T_MAX / sizeof(VECREC)) - hdrsize) { /*** not sure this test is quite right -- why subtract the header? LT */
 		/* I think subtracting the header is fine, "size" (*VSize)
 		   variables do not count the header, but the header is
 		   included into memory usage via NodesInUse, instead.
 		   We want the whole object including the header to be
 		   indexable by size_t. - TK */
-		mem = allocator ?
-		    custom_node_alloc(allocator, hdrsize + size * sizeof(VECREC)) :
-		    malloc(hdrsize + size * sizeof(VECREC));
+		size_t bytes = hdrsize + size * sizeof(VECREC);
+		mem = alloc_vector_block(allocator, bytes);
 		if (mem == NULL) {
 		    /* If we are near the address space limit, we
 		       might be short of address space.  So return
 		       all unused objects to malloc and try again. */
 		    R_gc_no_finalizers(alloc_size);
-		    mem = allocator ?
-			custom_node_alloc(allocator, hdrsize + size * sizeof(VECREC)) :
-			malloc(hdrsize + size * sizeof(VECREC));
+#ifdef R_LIVE_RUNTIME
+                    if (R_private_heap()) live_trim_vectors(&R_live_heap->spare, 0);
+#endif
+		    mem = alloc_vector_block(allocator, bytes);
 		}
 		if (mem != NULL) {
 		    s = mem;
