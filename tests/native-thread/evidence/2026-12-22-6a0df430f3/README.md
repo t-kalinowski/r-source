@@ -297,8 +297,10 @@ GCC 13.3, `-g -O2`, the bundled BLAS and the
 | `COUNTED` | `aa9ed9d3a2` | Previous allocator with page and collection counters |
 | `BUILD` | `6a0df430f3` | Shared heap, runtime at `aef1953efd` |
 
-Run from the source root with the absolute paths to the four build
-directories. The [runner](run.sh) puts the results in a fresh directory.
+Run the harness at `f2cf7e59d8` from the source root with the absolute paths
+to the four build directories. Later revisions of `shared-benchmark.R` read
+the new `timed_requests` counter, which this build predates. The
+[runner](run.sh) puts the results in a fresh directory.
 
 ```sh
 d=tests/native-thread/evidence/2026-12-22-6a0df430f3
