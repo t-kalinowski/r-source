@@ -43,6 +43,27 @@ answer <- wait(parent)
 stopifnot(answer[[1L]] %in% 1:2, identical(answer[[2L]], withVisible(invisible(17L))),
           identical(answer[[3L]], 25L), answer[[4L]] == 3 - answer[[1L]])
 
+# While wait_any runs its own child, a different job can finish first.
+# Publish that cancellation before letting the child return.
+gate <- new.env(parent = emptyenv())
+parent <- background({
+    while (is.null(gate$other)) {}
+    child <- background({
+        gate$active <- TRUE
+        while (is.null(gate$release)) {}
+        42L
+    })
+    i <- wait_any(list(child, gate$other))
+    list(i, wait(child))
+})
+gate$other <- background(stop("queued job ran"))
+while (is.null(gate$active) && !resolved(parent)) thread_poll()
+stopifnot(!resolved(parent), thread_info(parent)[["waiting"]] == 1,
+          cancel(gate$other), wait_any(list(gate$other)) == 1,
+          thread_status(gate$other) == "cancelled", !resolved(parent))
+gate$release <- TRUE
+stopifnot(identical(wait(parent), list(2, 42L)))
+
 # A recursive call has its own interpreter, generator and error boundary.
 tree <- function(n) {
     first <- runif(1L)
