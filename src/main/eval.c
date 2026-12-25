@@ -1969,7 +1969,9 @@ attribute_hidden SEXP do_thread_prepare(SEXP call, SEXP op, SEXP args, SEXP rho)
     }
     UNPROTECT(1);
     int width = R_thread_width();
-    if (width == 1 || xlength(CADR(args)) == 0) return ScalarInteger(1);
+    /* A worker may already occupy the last slot in the pool. */
+    if (R_running_worker() || width == 1 || xlength(CADR(args)) == 0)
+        return ScalarInteger(1);
     if (TYPEOF(CAR(args)) == CLOSXP) jitBody(CAR(args));
     return ScalarInteger(width);
 }

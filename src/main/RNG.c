@@ -79,6 +79,7 @@ typedef struct {
 static Int32 dummy[628]; // allow for optimizing compilers to read over bound
 
 #ifdef R_LIVE_RUNTIME
+#include <pthread.h>
 #include "../library/parallel/src/rngstream.h"
 
 attribute_hidden _Thread_local RLiveStreams *R_live_streams;
@@ -860,12 +861,8 @@ attribute_hidden RLiveSeed R_live_reserve_rng(void)
     GetRNGstate();
     if (STREAM_KIND != MERSENNE_TWISTER && STREAM_KIND != LECUYER_CMRG)
         error("use Mersenne-Twister, L'Ecuyer-CMRG or options(threads.rng='explicit')");
-    /* Only the session creates reservations, even at width one. */
-    static bool ready = false;
-    if (!ready) {
-        init_jumps();
-        ready = true;
-    }
+    static pthread_once_t ready = PTHREAD_ONCE_INIT;
+    pthread_once(&ready, init_jumps);
     seed.kind = STREAM_KIND;
     for (int i = 0; i < 6; i++)
         seed.word[i] = 1 + (unsigned int)(unif_rand() * (cmrg_modulus[i / 3] - 1));

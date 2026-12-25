@@ -32,6 +32,14 @@ static SEXP checkArgIsSymbol(SEXP x) {
     return x;
 }
 
+#ifdef R_LIVE_RUNTIME
+static void end_map_streams(void *data)
+{
+    if (R_live) R_live_untrack(data);
+    R_live_end_streams(data);
+}
+#endif
+
 /* .Internal(lapply(X, FUN)) */
 
 /* This is a special .Internal, so has unevaluated arguments.  It is
@@ -53,10 +61,11 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
     bool realIndx = n > INT_MAX;
 
 #ifdef R_LIVE_RUNTIME
-    RLiveMap *map = R_live && PRIMVAL(op) ? R_live->job->map : NULL;
-    /* At width one keep the caller's frame and side effects, but use
-       the same per-position streams and restore them on nonlocal exits. */
-    bool serial = !R_live && PRIMVAL(op) && n;
+    /* Only the runner claims indices from the shared cursor. A nested
+       mtlapply runs its own loop, just like a width-one map. */
+    RLiveMap *map = R_live && PRIMVAL(op) ? R_live->map : NULL;
+    if (map) R_live->map = NULL;
+    bool serial = !map && PRIMVAL(op) && n;
     RCNTXT scope;
     RLiveStreams streams;
     if (serial) {
@@ -64,7 +73,9 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
                                    .previous = R_live_streams };
         begincontext(&scope, CTXT_CCODE, R_NilValue, R_BaseEnv, R_BaseEnv,
                      R_NilValue, R_NilValue);
-        scope.cend = R_live_end_streams;
+        /* Cancellation skips ordinary context cleanup. */
+        if (R_live) R_live_track(&streams, R_live_end_streams);
+        scope.cend = end_map_streams;
         scope.cenddata = &streams;
         R_live_streams = &streams;
     }
@@ -145,7 +156,7 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 
 #ifdef R_LIVE_RUNTIME
     if (serial) {
-        R_live_end_streams(&streams);
+        end_map_streams(&streams);
         endcontext(&scope);
     }
     if (map) {

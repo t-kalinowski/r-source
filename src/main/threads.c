@@ -934,11 +934,13 @@ attribute_hidden SEXP R_live_host_native(SEXP (*invoke)(void *), void *data)
 static void host_request(RLiveJob *job)
 {
     if (R_live_try_read(job)) return;
+    /* A callback can be inside a map started after host entry. */
+    RLiveStreams *streams = R_live_streams;
     R_live = NULL;
     R_live_heap = NULL;
     R_live_streams = job->host_call->session_streams;
     serve_request(job);
-    R_live_streams = job->host_call->streams;
+    R_live_streams = streams;
     R_live_heap = job->heap;
     R_live = job->interpreter;
 }

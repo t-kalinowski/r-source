@@ -42,8 +42,39 @@ for (fun in list(outer, compiler::cmpfun(outer))) {
         stopifnot(identical(run(width, fun), expected))
 }
 
+# The native callback borrows the worker's interpreter. A shared write
+# inside it must restore the current item's stream before the next draw.
+library(threadpolicy)
+state <- new.env(parent = emptyenv())
+draw <- function(host) {
+    inner <- function() mtlapply(1:4, function(i) {
+        first <- runif(1L)
+        state$index <- i
+        c(first, runif(1L))
+    })
+    values <- if (host) native_callback(inner) else inner()
+    list(values, runif(1L))
+}
+set.seed(94L)
+expected <- wait(background(draw, FALSE))
+set.seed(94L)
+job <- background(draw, TRUE)
+stopifnot(identical(wait(job), expected), thread_info(job)[["host_calls"]] == 1,
+          thread_info(job)[["promoted"]] == 0, state$index == 4L)
+
+# Cancel after the inner generator has been allocated, then reuse the slot.
+options(threads = 1L)
+job <- background(mtlapply(1:2, function(i) {
+    state$started <- runif(1L)
+    repeat {}
+}))
+while (is.null(state$started) && !resolved(job)) thread_poll()
+stopifnot(cancel(job), inherits(tryCatch(wait(job), error = identity), "thread_cancelled"))
+set.seed(94L)
+stopifnot(identical(wait(background(draw, FALSE)), expected))
+
 # Explicit mode still requires a seed in each inner position.
-options(threads.rng = "explicit")
+options(threads = 4L, threads.rng = "explicit")
 seeded <- function(i) {
     set.seed(i)
     mtlapply(1:3, function(j) { set.seed(i + j); runif(1L) })
