@@ -52,4 +52,15 @@ means <- mtlapply(1:200, resample)
 stopifnot(identical(means, lapply(1:200, resample)),
           thread_info()$workers == 4L,
           identical(wait(then(background(6L), function(x) x * 7L)), 42L))
+
+# The installed launchers must also support a child and its continuation
+# when the caller occupies the only available slot.
+options(threads = 1L)
+parent <- background({
+    x <- 40L
+    child <- background(identity, x)
+    x <- 2L
+    wait(then(child, function(value) value + x))
+})
+stopifnot(identical(wait(parent), 42L))
 cat("Installed R passed the native thread checks.\n")

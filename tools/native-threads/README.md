@@ -4,8 +4,9 @@ The [workflow](../../.github/workflows/native-threads.yaml) builds native
 Ubuntu 24.04 packages and Docker images on x86-64 and ARM64 runners.
 Each image installs the exact package offered for download. The
 [smoke test](../../tests/native-thread/distribution.R) runs through both
-`R` and `Rscript`. It covers maps, futures, shared assignments and
-session options. The build then reloads the Docker archive, starts eight
+`R` and `Rscript`. It covers maps, futures, shared assignments, session
+options and a worker waiting on its own child and continuation with
+one slot available. The build then reloads the Docker archive, starts eight
 workers and runs the [core evaluator tests](../../tests/native-thread/thread-core.R).
 
 The site build reads the [example times](../../tests/native-thread/evidence/examples/README.md),
