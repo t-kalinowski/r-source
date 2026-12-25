@@ -33,6 +33,14 @@ static SEXP native_apply(SEXP f, SEXP x) {
     UNPROTECT(1);
     return out;
 }
+static SEXP native_protect(SEXP count, SEXP f) {
+    int n = Rf_asInteger(count);
+    SEXP call = PROTECT(Rf_lang1(f));
+    for (int i = 0; i < n; ++i) PROTECT(R_NilValue);
+    SEXP result = Rf_eval(call, R_GlobalEnv);
+    UNPROTECT(n + 1);
+    return result;
+}
 static SEXP native_context(SEXP env) {
     return Rf_ScalarLogical(R_GetCurrentEnv() == env);
 }
@@ -204,6 +212,7 @@ static SEXP native_worker(SEXP x) {
 const R_CallMethodDef attribute_visible R_ThreadSharedMethods_v1[] = {
     {"native_context", (DL_FUNC) &native_context, 1},
     {"native_apply", (DL_FUNC) &native_apply, 2},
+    {"native_protect", (DL_FUNC) &native_protect, 2},
     {"native_option", (DL_FUNC) &native_option, 1},
     {"native_read", (DL_FUNC) &native_read, 3},
     {"native_bind", (DL_FUNC) &native_bind, 4},
@@ -239,6 +248,7 @@ static const R_CallMethodDef methods[] = {
     {"native_make", (DL_FUNC) &native_make, 1},
     {"native_worker", (DL_FUNC) &native_worker, 1},
     {"native_apply", (DL_FUNC) &native_apply, 2},
+    {"native_protect", (DL_FUNC) &native_protect, 2},
     {"native_error", (DL_FUNC) &native_error, 0},
     {"native_pointer", (DL_FUNC) &native_pointer, 0},
     {"native_trycatch", (DL_FUNC) &native_trycatch, 2},

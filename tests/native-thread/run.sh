@@ -35,6 +35,12 @@ for fixture in nativecompat threadpolicy; do
     > "$thread_results/install-$fixture.log" 2>&1
 done
 
+for limit in 30000 90000; do
+  timeout 90 "$thread_rscript" --vanilla --max-ppsize="$limit" \
+    "$thread_tests/nested-stacks.R" > "$thread_results/nested-stacks-$limit.log" 2>&1
+  echo "PASS nested-stacks $limit"
+done
+
 for test in live-lookup live-ownership live-boundaries live-conditions live-concurrent \
             live-native live-access live-publication live-strings live-roots live-completion \
             live-bytecode live-bytecode-replacement live-generations live-gc shared-heap \
