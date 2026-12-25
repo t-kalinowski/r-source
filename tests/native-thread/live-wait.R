@@ -16,12 +16,15 @@ b <- background({ while (!two) {} ; 25L })
 cjob <- background({
     local <- list(1:1000, new.env())
     x <- wait(a)
+    e$read <- TRUE
     list(x[[1L]], x[[2L]] + wait(b), local[[1L]])
 })
 parked(cjob)
 invisible(gc())
 one <- TRUE
 stopifnot(identical(wait(a), list(e, 17L)))
+# Publication can precede the reader's return from its first wait.
+while (is.null(e$read) && !resolved(cjob)) thread_poll()
 parked(cjob)
 rm(a)
 invisible(gc())
