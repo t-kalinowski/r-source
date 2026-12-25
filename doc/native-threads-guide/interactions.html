@@ -364,6 +364,14 @@ function collections() {
 }
 
 function evidence() {
+    $("caller-run").textContent = data.run;
+    $("caller").innerHTML = [["argument", "Argument"], ["free", "Free variable"]].map(([id, label]) => {
+        const [wait, busy] = data.caller[id];
+        return '<tr><th scope="row">' + label + '</th><td>' + wait.toFixed(1) +
+            ' ms</td><td>' + busy.toFixed(1) + ' ms</td></tr>';
+    }).join("");
+    $("write-median").textContent = data.caller.write[0].toFixed(1) + " µs";
+    $("write-p99").textContent = data.caller.write[1].toFixed(1) + " µs";
     $("package-jobs").innerHTML = Object.entries(data.packages).map(([width, v]) =>
         '<tr><th scope="row">' + width + '</th><td>' + v.jobs + '</td><td>' + v.no_pause +
         '</td><td>' + v.resumed + '</td><td>' + v.promoted + '</td></tr>').join("");

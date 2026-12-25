@@ -198,6 +198,26 @@ async function main() {
             await demoTable.scrollIntoViewIfNeeded();
             await screenshot("examples-" + width);
             await demoDetails.click();
+            const callerDetails = page.getByText("Can the caller keep working?", {exact: true});
+            await callerDetails.click();
+            const caller = page.getByRole("table", {name: "One future, 2,097,152 additions"});
+            const reads = (await csvRows("readers")).filter(r => r.mode === "after" && r.sample !== "0");
+            for (const [i, id] of ["argument", "free"].entries()) {
+                const times = ["FALSE", "TRUE"].map(active => median(reads
+                    .filter(r => r.id === id && r.active === active).map(r => r.ms)));
+                assert.deepEqual((await cells(caller))[i].slice(1), times.map(n => n.toFixed(1) + " ms"));
+            }
+            const writes = (await csvRows("writers")).filter(r => r.mode === "after" &&
+                r.sample !== "0" && r.work === "read" && r.width === "5");
+            for (const key of ["median", "p99"]) {
+                const value = page.locator("#write-" + key);
+                await value.waitFor();
+                assert.equal(await value.innerText(), median(writes.map(r => r[key])).toFixed(1) + " µs");
+            }
+            assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+            await caller.scrollIntoViewIfNeeded();
+            await screenshot("caller-" + width);
+            await callerDetails.click();
             const collectionDetails = page.getByText("When does GC stop all workers?", {exact: true});
             await collectionDetails.click();
             const selector = page.getByRole("group", {name: "Workers during automatic GC"});

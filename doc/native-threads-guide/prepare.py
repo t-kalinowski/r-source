@@ -7,7 +7,7 @@ from pathlib import Path
 from statistics import median
 
 PROJECT = Path(__file__).resolve().parent
-RUN = "2026-12-23-af6c8ed70b"
+RUN = "2026-12-23-f0731857c0"
 EVIDENCE = PROJECT.parents[1] / "tests/native-thread/evidence" / RUN
 
 
@@ -96,6 +96,24 @@ def read_pages() -> dict[str, dict[int, list[float]]]:
     return series
 
 
+def read_caller() -> dict[str, list[float]]:
+    with (EVIDENCE / "readers.csv").open() as handle:
+        reads = [r for r in csv.DictReader(handle) if r["mode"] == "after" and r["sample"] != "0"]
+    series = {}
+    for name in ("argument", "free"):
+        series[name] = []
+        for active in ("FALSE", "TRUE"):
+            group = [r for r in reads if r["id"] == name and r["active"] == active]
+            assert len(group) == 30 and all(r["session"] == "0" for r in group)
+            series[name].append(median(float(r["ms"]) for r in group))
+    with (EVIDENCE / "writers.csv").open() as handle:
+        writes = [r for r in csv.DictReader(handle) if r["mode"] == "after" and r["sample"] != "0"
+                  and r["work"] == "read" and r["width"] == "5"]
+    assert len(writes) == 12
+    series["write"] = [median(float(r[key]) for r in writes) for key in ("median", "p99")]
+    return series
+
+
 def read_collections() -> dict[str, dict[int, dict[str, float]]]:
     with (EVIDENCE / "collections.csv").open() as handle:
         rows = list(csv.DictReader(handle))
@@ -127,7 +145,8 @@ def read_packages() -> dict[str, dict[str, int]]:
 
 def main() -> None:
     data = {"run": RUN, "packages": read_packages(), "parallel": read_parallel(), "serial": read_serial(),
-            "collections": read_collections(), "examples": read_examples(), "pages": read_pages()}
+            "collections": read_collections(), "examples": read_examples(), "pages": read_pages(),
+            "caller": read_caller()}
     encoded = json.dumps(data, allow_nan=False, separators=(",", ":"))
     (PROJECT / "_measurements.html").write_text(
         f'<script type="application/json" id="measurements">{encoded}</script>\n'
