@@ -28,10 +28,19 @@
   submission, which jobs a worker can wait for and how cancellation
   affects a child running in the same slot or on a different worker.
   Test the guide at four widths and run its copied examples in R.
-- [x] Run all [eight nested cases](tests/native-thread/evidence/2026-12-25-7e18ceaeef/validation.md)
-  under AddressSanitizer, ThreadSanitizer and Memcheck.
-- [ ] Repeat the [installer and package checks](tests/native-thread/evidence/2026-12-23-af6c8ed70b/validation.md)
-  on a build that includes nested futures.
+- [x] Run the [eight nested cases at `7e18ceaeef`](tests/native-thread/evidence/2026-12-25-7e18ceaeef/validation.md)
+  under AddressSanitizer, ThreadSanitizer and Memcheck. The other 124
+  standalone checks also passed under both sanitizers.
+- [x] Repeat the [installer and package checks](tests/native-thread/evidence/2026-12-25-7e18ceaeef/validation.md#installer-and-packages)
+  at `7e18ceaeef`. All 133 required installer checks, 29 upstream
+  package checks and 2,218 comparisons with stock R passed.
+- [x] Complete matching minimal builds with threading enabled and
+  disabled. Both retain all 42 installed headers and 1,256 exports.
+- [ ] Investigate the [ThreadSanitizer crash](tests/native-thread/evidence/2026-12-25-7e18ceaeef/validation.md#pending-threadsanitizer-investigation)
+  in the 4,096-continuation extension to `nested-depth.R` at
+  `71e5ee9db8`. It also reproduces without the preceding C stack
+  overflow. The session thread faults in `__tsan::FuncEntry`. Determine
+  the cause and rerun the extended test under ThreadSanitizer.
 
 ## Shared heap, 23 December 2026
 
