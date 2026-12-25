@@ -1,5 +1,36 @@
 # Native threads follow-up
 
+## Nested maps and futures, 25 December 2026
+
+- [x] Run [nested maps](tests/native-thread/nested-map.R) on the calling
+  worker with their own input index and random streams.
+- [x] Let workers call [`background()` and `then()`](tests/native-thread/nested-futures.R).
+  Publish the closure, captured frames and supplied arguments before
+  queueing the child so it can run alongside its caller or outlive it.
+- [x] Let [`wait()` and `wait_any()`](tests/native-thread/nested-wait.R)
+  run the caller's own queued children in the same slot. Trace suspended
+  callers during collection and reject wait cycles.
+- [x] Let workers [catch the original condition](tests/native-thread/nested-conditions.R)
+  and cancel futures. Only the session consumes queued warnings.
+- [x] Honor [`--max-ppsize`](tests/native-thread/nested-stacks.R) on each
+  worker. Nested calls share the space reserved for overflow handlers.
+  Check repeated recovery at limits of 30,000 and 90,000 entries.
+- [x] Pass all 134 [native-thread checks](tests/native-thread/run.sh) on
+  the development build at `d787caaa8b`, including three optional package
+  checks.
+- [ ] Add two local stress checks to the suite. Run `gc()` while every
+  worker runs a child in its own slot. Reuse a worker after deeply
+  nested waits raise `CStackOverflowError`. List the nested cases in
+  the [test coverage table](tests/native-thread/README.md#coverage).
+- [ ] Update the [help](src/library/base/man/background.Rd),
+  [design notes](PROJECT.md), [API reference](doc/native-threads.md)
+  and [guide](doc/native-threads-guide/index.qmd) to describe worker
+  submission, which jobs a worker can wait for and how cancellation
+  affects a child running in the same slot or on a different worker.
+- [ ] Run the nested cases under AddressSanitizer, ThreadSanitizer and
+  Memcheck. Repeat the [installer and package checks](tests/native-thread/evidence/2026-12-23-af6c8ed70b/validation.md)
+  on a build that includes nested futures.
+
 ## Shared heap, 23 December 2026
 
 - [x] Keep thread-local allocation areas in a single heap across calls.
@@ -25,12 +56,9 @@
   local collections, 135 young session passes and 15 joint passes.
   Joint pauses occupied 0.43% of the combined batch time. Both the
   argument and uneven loops ran 4.86× as fast as stock at five workers.
-
-Workers still cannot submit jobs. Lending a running parent's private
-frame to a nested future needs a lifetime rule. The parent must keep
-the frame alive or publish it before a child can follow its references.
-Saturating the reference count protects against in-place updates.
-The local collector still needs a root.
+- [x] [Measure direct reads while the caller runs R](tests/native-thread/evidence/2026-12-23-f0731857c0/README.md).
+  At `f0731857c0` the free-variable loop took 42.6% less time than at
+  `af6c8ed70b` while the session summed a separate vector.
 
 ## Atomic reference counting, 22 December 2026
 
