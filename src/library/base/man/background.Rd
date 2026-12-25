@@ -126,17 +126,27 @@ can require exclusive access and can affect the caller's stream.
 \code{then} applies a closure or builtin to the predecessor's value
 followed by its extra arguments. The caller evaluates these arguments
 at submission. A continuation uses no worker until its predecessor
-succeeds. A worker cannot submit another job.
+succeeds.
 
-Workers can inspect futures using \code{resolved} and \code{thread_status}.
-They can use \code{wait} to read a published result, or wait for an
-earlier running job or a result awaiting publication. Waiting occupies
-one worker. A worker cannot wait for a queued job, itself, or a job
-that started later. If all inputs to \code{wait_any} are unfinished,
-at least one must be eligible for a wait. Any member can then finish
-first. A job with exclusive access cannot wait for an unfinished
-peer. Selection leaves the value, warnings and errors for \code{wait}.
+A worker can submit a child with \code{background} or \code{then}.
+The child can run alongside its caller or outlive it. The same rules
+for supplied arguments and enclosing environments apply at each level.
+When a worker waits for its own queued child, it can run the child in
+its own slot, even with only one worker. For a continuation, the wait
+follows unfinished predecessors first.
 
+Workers can inspect futures using \code{resolved} and \code{thread_status}
+and read any published result with \code{wait}. A worker can also wait
+for a result awaiting publication or a job that started before it.
+It cannot wait for itself, form a cycle, or wait for an unrelated job
+that is still queued or started later. A worker holding exclusive
+access cannot block on an unfinished job. If all inputs to \code{wait_any}
+are unfinished, at least one must be eligible for a wait. Selection
+leaves the value, warnings and errors for \code{wait}.
+
+Both the session and workers can call \code{cancel}. Cancelling a
+waiting job also cancels a child it is running in the same slot.
+A child running on another worker continues independently.
 Cancellation is cooperative. A long primitive can delay it.
 }
 \section{Supported operations}{
@@ -264,11 +274,10 @@ when they can be returned to the caller. Tracebacks are not collected.
 Cancellation signals \code{thread_cancelled}. If a predecessor failed or
 was cancelled, the dependent signals \code{thread_dependency_error}.
 Both inherit from \code{thread_error}.
-The first \code{wait} on a future signals that job's unhandled warnings
-on the calling thread before returning the result or signaling an error.
-Subsequent waits on the same future do not repeat these warnings.
-A dependent job consumes only its predecessors' values. Their warnings
-remain available to the first caller-side wait on each original future.
+The first \code{wait} in the session signals that job's unhandled
+warnings before returning the result or signaling an error. Subsequent
+waits do not repeat them. Worker waits and continuations leave warnings
+available to the session on each original future.
 \code{resolved} returns whether the future is terminal, and \code{cancel}
 returns whether a request was accepted for a nonterminal future.
 \code{wait_any} returns the one-based position of the earliest completed future
@@ -302,7 +311,8 @@ subsequent time parked for session collections and native calls.
 A collection inside a native call counts towards that call once.
 \code{thread_info(future)} reports the one-based worker index.
 \code{waiting} is 1
-while the worker is suspended in \code{wait} or \code{wait_any}. \code{lookups}
+while the job is suspended in \code{wait} or \code{wait_any}, including
+while its worker runs a child. \code{lookups}
 counts requests to resolve bindings in session environments. Local reads
 require no such request. \code{peak_roots} counts the most
 distinct session objects lent to a job between session collections,
@@ -355,6 +365,13 @@ mtlapply(1:4, function(i) mean(stats::rnorm(10000L)))
 job <- background(sum(1:1000000))
 average <- then(job, function(total) total / 1000000)
 wait(average)
+
+options(threads = 1L)
+parent <- background({
+    child <- background(sum, 1:10)
+    wait(then(child, sqrt))
+})
+stopifnot(identical(wait(parent), sqrt(55)))
 
 out <- new.env(parent = emptyenv())
 job <- background({
