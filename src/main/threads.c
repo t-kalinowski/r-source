@@ -1606,7 +1606,7 @@ SEXP attribute_hidden do_thread_cancel(SEXP call, SEXP op, SEXP args, SEXP rho)
     if (pending) cancel_task_locked(task);
     pthread_mutex_unlock(&pool_mutex);
     if (pending) {
-        if (publication_pending) reap_main();
+        if (!R_live && publication_pending) reap_main();
         notify_main();
     }
     return ScalarLogical(pending);

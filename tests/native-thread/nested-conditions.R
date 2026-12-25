@@ -56,6 +56,36 @@ stopifnot(cancel(spin), wait_any(list(spin)) == 1)
 reader <- background(tryCatch(wait(spin), thread_cancelled = function(e) 42L))
 stopifnot(identical(wait(reader), 42L))
 
+# A cancellation from the only worker must go through publication,
+# including dependency failure, without evaluating the queued call.
+gate <- new.env(parent = emptyenv())
+job <- background({
+    child <- background({ gate$ran <- TRUE })
+    dependent <- then(child, identity)
+    requested <- cancel(child)
+    err <- tryCatch(wait(child), thread_cancelled = identity)
+    dep <- tryCatch(wait(dependent), thread_dependency_error = identity)
+    list(requested, err, dep, thread_status(child), cancel(child))
+})
+result <- wait(job)
+stopifnot(isTRUE(result[[1L]]), inherits(result[[2L]], "thread_cancelled"),
+          inherits(result[[3L]], "thread_dependency_error"),
+          identical(result[[4L]], "cancelled"), identical(result[[5L]], FALSE),
+          is.null(gate$ran), thread_info(job)[["exclusive"]] == 0)
+
+# Cancelling a running peer wakes all waiters and notifies the session.
+options(threads = 2L)
+events <- thread_events()
+spin <- background(repeat {})
+while (thread_status(spin) == "queued") thread_poll()
+events$add(spin)
+job <- background({
+    requested <- cancel(spin)
+    list(requested, wait_any(list(spin)), resolved(spin), thread_status(spin))
+})
+stopifnot(identical(wait(job), list(TRUE, 1, TRUE, "cancelled")),
+          identical(events$poll(), list(spin)), thread_info(job)[["exclusive"]] == 0)
+
 # Input errors and a wait cycle can be caught without losing the caller.
 gate <- new.env(parent = emptyenv())
 gate$job <- background({
