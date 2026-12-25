@@ -182,9 +182,10 @@ Environments have reference semantics. Passing an environment as an argument kee
     <div class="switch" data-controls="dependency" role="group" aria-label="Dependency type">
       <button data-value="direct" aria-pressed="true">Direct continuation</button>
       <button data-value="wait" aria-pressed="false">Dynamic wait</button>
+      <button data-value="nested" aria-pressed="false">Nested future</button>
     </div>
   </div>
-  <p class="intro">A continuation enters the queue when its input is ready. A job that calls <code>wait()</code> can occupy a worker while its input is still running. Change the pool size or make one parent fail.</p>
+  <p class="intro">A continuation enters the queue when its input is ready. A worker that calls <code>wait()</code> can wait for another worker or run its own queued child. Try the nested future with one worker, then two.</p>
   <div class="lab scheduler">
     <div class="lab-stage">
       <div class="sched-controls">
@@ -192,9 +193,9 @@ Environments have reference semantics. Passing an environment as an argument kee
           <button data-value="1" aria-pressed="false">One worker</button>
           <button data-value="2" aria-pressed="true">Two workers</button>
         </div>
-        <div class="switch" data-controls="outcome" role="group" aria-label="Parent outcome">
+        <div class="switch" data-controls="outcome" role="group" aria-label="Job outcome">
           <button data-value="ok" aria-pressed="true">Both succeed</button>
-          <button data-value="fail" aria-pressed="false">Parent fails</button>
+          <button data-value="fail" aria-pressed="false">b fails</button>
         </div>
       </div>
       <div id="lanes"></div>
@@ -223,13 +224,15 @@ mtlapply(1:8, function(i) {
 })
 ```
 
-Use `background()` for a single task. `resolved(f)` counts success, failure and cancellation as complete. `wait(f)` returns the cached value or signals an error. The first wait also delivers unhandled warnings. `wait_any(list(a, b))` returns the index of the earliest completion. Remove handled futures before calling it again. `cancel(f)` requests cooperative cancellation.
+Use `background()` for a single task. `resolved(f)` counts success, failure and cancellation as complete. `wait(f)` returns the cached value or signals an error. The first wait in the session also delivers that job's unhandled warnings. `wait_any(list(a, b))` returns the index of the earliest completion. Remove handled futures before calling it again.
 
 Use `then(f, fun, ...)` to pass a result to another job. The caller evaluates extra arguments at submission. The continuation needs a worker only once the result is ready.
 
-A worker can also combine earlier calls with `background(wait(a) + wait(b))`. Each wait happens only if the code reaches it. Waiting for an earlier running producer occupies a worker until the session publishes the result. A wait on a queued job, itself or a later running job fails to prevent cycles and pool deadlocks.
+A worker can submit a child with `background()` or `then()` and return its future or wait for it. With one worker, a wait can run the child in the caller's slot. With more workers, the child may already be running elsewhere.
 
-A worker cannot submit another job. Create futures and continuations in the session.
+A worker can also read any completed result, wait for publication or wait for a job that started earlier. R rejects cycles and waits on unrelated jobs that are still queued or started later. A worker with exclusive access cannot block on unfinished work.
+
+The session or a worker can call `cancel(f)`. If `f` is running a child in its own slot, cancellation interrupts both. A child running on another worker continues. Keep the child's future if you want to cancel it separately.
 :::
 
 ```{=html}

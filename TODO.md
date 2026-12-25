@@ -23,11 +23,12 @@
   [deeply nested waits](tests/native-thread/nested-depth.R) raise
   `CStackOverflowError`. List the nested cases in
   the [test coverage table](tests/native-thread/README.md#coverage).
-- [ ] Update the [help](src/library/base/man/background.Rd),
+- [x] Update the [help](src/library/base/man/background.Rd),
   [design notes](PROJECT.md), [API reference](doc/native-threads.md)
   and [guide](doc/native-threads-guide/index.qmd) to describe worker
   submission, which jobs a worker can wait for and how cancellation
   affects a child running in the same slot or on a different worker.
+  Test the guide at four widths and run its copied examples in R.
 - [ ] Run the nested cases under AddressSanitizer, ThreadSanitizer and
   Memcheck. Repeat the [installer and package checks](tests/native-thread/evidence/2026-12-23-af6c8ed70b/validation.md)
   on a build that includes nested futures.

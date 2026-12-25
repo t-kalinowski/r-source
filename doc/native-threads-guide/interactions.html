@@ -190,13 +190,44 @@ function scheduling() {
     const two = state.workers === "2";
     const fail = state.outcome === "fail";
     const direct = state.dependency === "direct";
-    const dynamic = !direct;
-    const startB = two ? 1 : 4;
-    const startJoin = two ? 3 : 6;
+    const nested = state.dependency === "nested";
+    const options = [0, "options(threads = " + state.workers + "L)"];
+    const submit = fail ? 'b <- background(stop("failed"))' :
+        direct ? "b <- background(41L)" : "b <- background(6L * 7L)";
+    const block = (name, start, span, style) =>
+        '<b data-tone="worker" class="' + style + '" style="grid-column:' +
+        start + ' / span ' + span + '">' + name + '</b>';
+    const lane = (name, work) => '<div class="lane"><div class="label">' + name +
+        '</div><div class="track">' + work + '</div></div>';
+    const caller = lane("Caller", block("Available for other work", 1, 6, "free"));
+    const jobB = (start, span) => block(fail ? "b fails" : "b", start, span, fail ? "failure" : "");
+    if (nested) {
+        code("dag-example", [
+            options,
+            [1, "total <- background({"],
+            [2, "    " + submit],
+            [1, "    a <- sum(1:10)"],
+            [3, "    a + wait(b)"],
+            [1, "})"],
+            [4, "wait(total)"]
+        ], fail ? 2 : 3);
+        $("dag-note").textContent = "Worker 1 submits b, computes a and then waits for b.";
+        const parent = block("submit", 1, 2, "") + block("a", 3, 1, "") +
+            (two ? block("wait", 4, 2, "parked") : jobB(4, 2)) +
+            block(fail ? "err" : "add", 6, 1, fail ? "failure" : "");
+        $("lanes").innerHTML = caller + lane("Worker 1", parent) +
+            (two ? lane("Worker 2", jobB(3, 3)) : "");
+        $("schedule-state").innerHTML = (fail ?
+            "<strong>wait(b) fails</strong>Waiting for total signals the same <code>thread_error</code>. " :
+            "<strong>The result is 97</strong>") +
+            (two ? "Here worker 2 runs b while worker 1 computes a. Worker 1 waits for the session to publish b’s result." :
+                "At wait(b), worker 1 runs b in its own slot. It resumes total after the session publishes the result.");
+        return;
+    }
     code("dag-example", [
-        [0, "options(threads = " + state.workers + "L)"],
+        options,
         [1, "a <- background(sum(1:10))"],
-        [2, fail ? 'b <- background(stop("failed"))' : direct ? "b <- background(41L)" : "b <- background(6L * 7L)"],
+        [2, submit],
         ...(direct ? [[3, "total <- then(b, `+`, 1L)"]] : [
             [3, "total <- background({"],
             [3, "    wait(a) + wait(b)"],
@@ -208,15 +239,9 @@ function scheduling() {
     $("dag-note").textContent = direct ?
         "then() declares one dependency. The caller adds the two results." :
         "The worker evaluates each wait() when it reaches that part of the expression.";
-    const block = (name, start, span, style) =>
-        '<b data-tone="worker" class="' + style + '" style="grid-column:' +
-        start + ' / span ' + span + '">' + name + '</b>';
-    const lane = (name, work) => '<div class="lane"><div class="label">' + name +
-        '</div><div class="track">' + work + '</div></div>';
-    const a = block("a", 1, two && dynamic ? 4 : 3, "");
-    const b = block(fail ? "b fails" : "b", startB, 2, fail ? "failure" : "");
-    const caller = lane("Caller", block("Available for other work", 1, 6, "free"));
-    if (dynamic) {
+    const a = block("a", 1, two && !direct ? 4 : 3, "");
+    const b = jobB(two ? 1 : 4, 2);
+    if (!direct) {
         const wait = two ? block("wait", 3, 2, "parked") : "";
         const add = block(fail ? "err" : "add", two ? 5 : 6, two ? 2 : 1, fail ? "failure" : "");
         $("lanes").innerHTML = caller + lane("Worker 1", a + (two ? "" : b + add)) +
@@ -228,7 +253,7 @@ function scheduling() {
                 "Here the session has already published both results when the expression starts.");
         return;
     }
-    const join = fail ? "" : block("+1", startJoin, 1, "join");
+    const join = fail ? "" : block("+1", two ? 3 : 6, 1, "join");
     $("lanes").innerHTML = caller +
         lane("Worker 1", a + (two ? "" : b) + (two ? "" : join)) +
         (two ? lane("Worker 2", b + join) : "");

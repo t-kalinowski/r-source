@@ -5,7 +5,9 @@ the diagrams, benchmark data and code examples. It works offline without
 an R process or a web server. Move a rebinding across two calls
 and compare explicit arguments with lexical lookup. Follow a vector
 from submission to adoption, change which thread writes it, or compare a
-continuation with a worker waiting for another job. Step through two
+continuation with a worker waiting for another job. Choose **Nested
+future** to see how one worker can run its own child and how a second
+worker can run it concurrently. Step through two
 calls on one allocation page to see which slots the worker can reuse.
 Diagrams show possible execution orders. The benchmarks compare stock
 R, the previous fork and the shared heap on the same machine. The GC
