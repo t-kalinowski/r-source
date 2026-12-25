@@ -46,6 +46,13 @@ session affects future submissions. Waiting, including a second wait on
 the same future, consumes no randomness. The continuation gets a fresh
 stream even when its predecessor fails and the continuation never runs.
 
+When a worker calls `background()` or `then()`, each submission reserves
+six draws from that worker's current stream in automatic mode. The
+child uses its own stream whether it runs on another worker or in the
+caller's slot during a wait. The [nested future tests](../tests/native-thread/nested-futures.R)
+compare both the children's draws and the callers' next draws across
+pool widths.
+
 ## Who owns the state?
 
 * In the session, `set.seed()` works as usual. Resetting it and replaying
@@ -104,7 +111,7 @@ restoring `.Random.seed`.
 
 The caller reads the option at submission.
 
-| `options(threads.rng = ...)` | Session reservation | First ordinary draw in an element or future |
+| `options(threads.rng = ...)` | Caller reservation | First ordinary draw in an element or future |
 | --- | --- | --- |
 | `"auto"` (default) | Six uniforms | Uses the assigned stream |
 | `"explicit"` | None | Errors unless that computation called `set.seed()` |

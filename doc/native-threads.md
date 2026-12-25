@@ -110,10 +110,43 @@ stopifnot(wait(job) == 2500000, sum(x) == 2500009,
   reach an interrupt check or return before the worker can respond.
   Waiting on a cancelled job signals `thread_cancelled`.
 
-Submit work from the session. A worker can wait for an earlier running
-job or read a published result. The wait holds a worker slot. Waiting
-for a queued job, itself or a job that started later would risk a
-deadlock and raises an error. Prefer `then()` for a single dependency.
+### Futures inside a worker
+
+A worker can call `background()` and `then()`. The jobs it submits are
+its children. A child can run on another worker, and a caller can
+return a future for the session to wait on later. With one worker,
+the caller can run its own queued children when it reaches a wait.
+
+```r
+old <- options(threads = 1L)
+parent <- background({
+    x <- 40L
+    child <- background(identity, x)
+    x <- 2L
+    wait(then(child, function(value) value + x))
+})
+stopifnot(identical(wait(parent), 42L))
+options(old)
+```
+
+The child receives the supplied value `40L`. The continuation looks
+up `x` in the enclosing frame and finds `2L`. To finish the wait, the
+worker runs the child first and the continuation once the session
+publishes the child's result.
+
+A worker can read any completed future and wait for its own children,
+an earlier running job or a result awaiting publication. It cannot
+wait for itself, create a cycle or block while it holds exclusive
+access. An unrelated queued job or one that started later is ineligible.
+For `wait_any()`, one eligible job suffices. If the worker starts a
+child itself, it finishes running that child before returning the index
+of the earliest completion.
+
+Workers can handle errors from `wait()` with `tryCatch()` and request
+cancellation with `cancel()`. Cancelling a waiting caller also interrupts
+a child running in the caller's slot. A child on a different worker
+keeps running. Retain its future to cancel it separately or collect
+its result and warnings in the session.
 
 ## Shared state
 
@@ -227,8 +260,8 @@ objects include compact sequences, deferred numeric strings and base
 attribute wrappers over supported storage.
 
 Use a fresh process for experiments. Live custom connections and
-custom-allocated vectors prevent submission. A worker cannot submit
-more jobs or unload a DLL. A pool cannot be reused after a fork.
+custom-allocated vectors prevent submission. A worker cannot unload a
+DLL. A pool cannot be reused after a fork.
 
 ### Existing package binaries
 
