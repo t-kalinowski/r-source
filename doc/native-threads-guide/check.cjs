@@ -130,7 +130,7 @@ async function main() {
                 if (stage === "Build b") await screenshot("reuse-" + width);
             }
             await click("One worker");
-            await click("Parent fails");
+            await click("b fails");
             await visible(/thread_dependency_error/);
             await click("Both succeed");
             await click("Two workers");
@@ -139,10 +139,18 @@ async function main() {
             await visible(/holds its slot/);
             await click("One worker");
             await visible(/already published/);
-            await click("Parent fails");
+            await click("b fails");
             await visible(/wait\(b\) fails/);
-            await click("Two workers");
+            await click("Nested future");
+            await visible(/runs b in its own slot/);
+            assert.equal(await page.locator("#lanes .lane").count(), 2);
             await click("Both succeed");
+            await visible(/The result is 97/);
+            await click("Two workers");
+            await visible(/worker 2 runs b/);
+            assert.equal(await page.locator("#lanes .lane").count(), 3);
+            assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+            await screenshot("nested-" + width);
             await click("Direct continuation");
             await visible(/as soon as b/);
             await screenshot("schedule-" + width);
@@ -297,15 +305,15 @@ async function main() {
         await click("Worker update");
         await example(1, "stopifnot(identical(answer, c(8e6, 2, 9)), " +
             'thread_info(b)[["adopted_bytes"]] >= 32e6)');
-        for (const kind of ["Direct continuation", "Dynamic wait"]) {
+        for (const kind of ["Direct continuation", "Dynamic wait", "Nested future"]) {
             await click(kind);
             await click("Both succeed");
             for (const workers of ["One worker", "Two workers"]) {
                 await click(workers);
                 await example(2, "stopifnot(answer == 97L, resolved(total))");
             }
-            await click("Parent fails");
-            await example(2, kind === "Dynamic wait" ?
+            await click("b fails");
+            await example(2, kind !== "Direct continuation" ?
                 'stopifnot(identical(class(answer)[[1L]], "thread_error"), grepl("failed", conditionMessage(answer)))' :
                 'stopifnot(inherits(answer, "thread_dependency_error"))');
         }
