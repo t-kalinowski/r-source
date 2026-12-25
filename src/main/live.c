@@ -344,7 +344,16 @@ static SEXP inspect_future(SEXP future, RLiveLookup mode)
 static SEXP live_wait(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
-    return inspect_future(CAR(args), LIVE_WAIT);
+    SEXP future = PROTECT(CAR(args));
+    RTTask *task = R_LIVE_FOREIGN(future) ? R_thread_future(future) : NULL;
+    if (!task) R_live_fail("expected a live native thread future");
+    R_xlen_t first = R_live_wait_any(R_live->job, &task, 1);
+    R_live_checkpoint();
+    if (first < 0)
+        R_live_fail("unresolved future must be an earlier running job or a child, use then()");
+    SEXP value = inspect_future(future, LIVE_WAIT);
+    UNPROTECT(1);
+    return value;
 }
 
 static SEXP live_wait_any(SEXP call, SEXP op, SEXP args, SEXP rho)
@@ -368,7 +377,7 @@ static SEXP live_wait_any(SEXP call, SEXP op, SEXP args, SEXP rho)
     R_live_checkpoint();
     UNPROTECT(1);
     if (first < 0)
-        R_live_fail("unresolved futures require an earlier running job, use then()");
+        R_live_fail("unresolved futures require an earlier running job or a child, use then()");
     return ScalarReal((double) first + 1);
 }
 
@@ -432,12 +441,16 @@ static void run_call(RLiveJob *job, RLiveStacks *stacks)
     }
     c->start = stacks->start;
     c->cstack = stacks->limit;
-    c->stack_size = R_PPSSIZE;
-    c->stack = stacks->protect;
-    c->bcbase = stacks->bytecode;
+    /* A child gets the unused tails of both stacks. The waiting caller
+       keeps its stack pointers, so a collection can trace both frames. */
+    RLiveInterpreter *outer = c->outer;
+    c->stack_size = outer ? outer->stack_size - outer->stack_top : R_PPSSIZE;
+    c->stack = outer ? outer->stack + outer->stack_top : stacks->protect;
+    c->bcbase = outer ? outer->bctop : stacks->bytecode;
     c->bctop = c->bcprotect = c->bccommitted = c->bcbase;
-    c->bcend = c->bcbase + R_BCNODESTACKSIZE;
+    c->bcend = stacks->bytecode + R_BCNODESTACKSIZE;
     R_live_heap = c->heap = job->heap = R_live_begin_job(stacks->worker_index);
+    job->preserved = R_NilValue;
 
     /* Ordinary errors unwind R contexts, including intermediate on.exit
        actions. The outer C escape remains for cancellation and runtime
@@ -520,11 +533,11 @@ attribute_hidden int R_live_execute(RLiveJob *job, RLiveStacks *stacks)
         .character.defaultSize = MAXELTSIZE, .string.defaultSize = MAXELTSIZE
     };
     RLiveInterpreter interpreter = {
-        .job = job, .map = job->map, .printing = &printing,
+        .job = job, .map = job->map, .outer = R_live, .printing = &printing,
         .decimal = job->outdec, .buffers = &buffers
     };
     job->interpreter = R_live = &interpreter;
-    RLiveStreams streams = { .seed = job->seed, .index = 1 };
+    RLiveStreams streams = { .seed = job->seed, .index = 1, .previous = R_live_streams };
     R_live_streams = &streams;
     job->message = stacks->error;
     job->capacity = sizeof(stacks->error);
@@ -539,8 +552,8 @@ attribute_hidden int R_live_execute(RLiveJob *job, RLiveStacks *stacks)
     /* Also rewind the cursor after a nonlocal exit or cancellation. */
     if (job->heap) R_live_finish_job(job);
     job->interpreter = NULL;
-    R_live_heap = NULL;
-    R_live = NULL;
+    R_live = interpreter.outer;
+    R_live_heap = R_live ? R_live->heap : NULL;
     return job->result != NULL && !job->failed;
 }
 #endif

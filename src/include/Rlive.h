@@ -8,12 +8,13 @@
 
 typedef struct RLiveHeap RLiveHeap;
 typedef struct RLiveJob RLiveJob;
-typedef struct {
+typedef struct RLiveInterpreter {
     SEXP *stack;
     int stack_top, stack_size;
     RLiveHeap *heap;
     RLiveJob *job;
     struct RLiveMap *map; /* consumed by the outermost threadLapply */
+    struct RLiveInterpreter *outer; /* suspended on the same pthread */
     struct RCNTXT *global, *session, *exit;
     /* Qualify the lvalue selected by R_EXEC_STATE. Otherwise GCC can
        hoist a load of the session's top-level context out of a worker's
@@ -25,6 +26,8 @@ typedef struct {
     void *bcpc;
     SEXP bcbody, vector_views, current, returned, source, handlers, restarts, warnings, vstack;
     int depth, limit, keep, bcactive, gc_enabled, in_gc, jit;
+    int force_wait, force_gap;
+    Rboolean inhibit_release;
     void *latin1, *utf8, *ucsmb, *ucsutf8, *latin1_wide, *utf8_wide;
     struct R_PrintData *printing;
     struct RLiveBuffers *buffers;

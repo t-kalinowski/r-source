@@ -237,9 +237,9 @@ static int gc_force_wait = 0;
 static int gc_force_gap = 0;
 static Rboolean gc_inhibit_release = FALSE;
 #ifdef R_LIVE_RUNTIME
-# define gc_force_wait R_HEAP_STATE(gc_force_wait, force_wait)
-# define gc_force_gap R_HEAP_STATE(gc_force_gap, force_gap)
-# define gc_inhibit_release R_HEAP_STATE(gc_inhibit_release, inhibit_release)
+# define gc_force_wait R_EXEC_STATE(gc_force_wait, force_wait)
+# define gc_force_gap R_EXEC_STATE(gc_force_gap, force_gap)
+# define gc_inhibit_release R_EXEC_STATE(gc_inhibit_release, inhibit_release)
 #endif
 #define FORCE_GC (gc_pending || (gc_force_wait > 0 ? (--gc_force_wait > 0 ? 0 : (gc_force_wait = gc_force_gap, 1)) : 0))
 #else
@@ -685,11 +685,8 @@ struct RLiveHeap {
     RHeapClass classes[NUM_NODE_CLASSES];
     R_size_t nodes, small, large, nsize, vsize;
     R_size_t peak_nodes, peak_vectors;
-    int force_wait, force_gap;
     size_t epoch, pages, mixed;
     bool active;
-    Rboolean inhibit_release;
-    SEXP preserved;
     SEXP *work, *forwarded;
     size_t used, work_size;
     RLocalVector *spare;
@@ -1290,6 +1287,10 @@ static R_INLINE R_size_t getVecSizeInVEC(SEXP s)
 attribute_hidden RLiveHeap *R_live_begin_job(int index)
 {
     RLiveHeap *h = &R_Heap.local[index];
+    /* A nested call uses the same allocation area. Its caller's private
+       nodes stay in place until the outermost invocation returns. */
+    ++h->epoch;
+    if (R_live->outer) return h;
     if (!h->classes[0].New) {
         for (int i = 0; i < NUM_NODE_CLASSES; i++) {
             RHeapClass *c = &h->classes[i];
@@ -1302,14 +1303,10 @@ attribute_hidden RLiveHeap *R_live_begin_job(int index)
        Its previous mark stack may also have been released. */
     live_reserve(h, 0);
     h->active = true;
-    ++h->epoch;
-    h->preserved = R_NilValue;
     /* Short-lived lists fit a cycle in the reusable page budget. */
     h->nsize = 8192;
     h->vsize = 1048576;
     h->peak_nodes = h->peak_vectors = 0;
-    h->force_wait = h->force_gap = 0;
-    h->inhibit_release = FALSE;
     return h;
 }
 
@@ -1330,7 +1327,6 @@ static void live_mark(SEXP x, RLiveHeap *h)
 
 static void live_trace(RLiveHeap *h)
 {
-    if (h->preserved != R_NilValue) live_mark(h->preserved, h);
     for (size_t i = 0; i < h->used; i++) {
         SEXP node = h->work[i];
         DO_CHILDREN(node, live_mark, h);
@@ -1345,6 +1341,7 @@ static void live_mark_roots(RLiveInterpreter *c)
         live_mark(job->env, h);
         live_mark(job->symbol, h);
         live_mark(job->value, h);
+        live_mark(job->preserved, h);
     }
     live_mark(c->current, h);
     live_mark(c->returned, h);
@@ -1479,7 +1476,8 @@ attribute_hidden void R_live_collect(void)
     double start = R_live_time();
     ++R_live->job->collections;
     R_in_gc = TRUE;
-    live_mark_roots(R_live);
+    for (RLiveInterpreter *c = R_live; c; c = c->outer)
+        live_mark_roots(c);
     live_sweep(R_live->job);
     R_in_gc = FALSE;
     R_live->job->collection_seconds += R_live_time() - start;
@@ -1604,6 +1602,7 @@ static void publish_preserved(SEXP);
 static void transfer_marked(RLiveJob *job)
 {
     RLiveHeap *h = job->heap;
+    live_mark(job->preserved, h);
     live_trace(h);
     for (size_t k = 0; k < h->used; ++k) {
         SEXP x = h->work[k];
@@ -1615,9 +1614,9 @@ static void transfer_marked(RLiveJob *job)
     h->used = 0;
     /* An external pointer can refer to any preserved value through an
        opaque C address. Transfer these roots at every publication. */
-    if (h->preserved != R_NilValue) {
-        publish_preserved(h->preserved);
-        h->preserved = R_NilValue;
+    if (job->preserved != R_NilValue) {
+        publish_preserved(job->preserved);
+        job->preserved = R_NilValue;
     }
     if (R_VSize < R_SmallVallocSize + R_LargeVallocSize)
         R_VSize = R_SmallVallocSize + R_LargeVallocSize;
@@ -1628,7 +1627,7 @@ static void transfer_marked(RLiveJob *job)
    another native call can obtain a pointer into this private heap. */
 attribute_hidden void R_live_publish_preserved(RLiveJob *job)
 {
-    if (job->heap->preserved != R_NilValue) transfer_marked(job);
+    if (job->preserved != R_NilValue) transfer_marked(job);
 }
 
 /* The session is about to sleep. A collection on the worker must also
@@ -1659,7 +1658,7 @@ attribute_hidden void R_live_share(RLiveJob *job)
     RLiveHeap *h = job->heap;
     if (R_LIVE_FOREIGN(job->value)) {
         MARK_NOT_MUTABLE(job->value);
-        if (h->preserved == R_NilValue) return;
+        if (job->preserved == R_NilValue) return;
     }
     live_peak(job);
     live_mark(job->value, h);
@@ -1714,13 +1713,15 @@ attribute_hidden void R_live_finish_job(RLiveJob *job)
     R_live_heap = h;
     live_peak(job);
     live_mark(job->result, h);
+    /* A DLL can retain objects even after a failed or cancelled call. */
+    live_mark(job->preserved, h);
     live_trace(h);
     for (size_t k = 0; k < h->used; ++k) {
         SEXP x = h->work[k];
         int cls = NODE_CLASS(x);
         RLiveRun *run = &job->result_nodes[cls];
         UNMARK_NODE(x);
-        if (h->preserved != R_NilValue) MARK_NOT_MUTABLE(x);
+        if (job->preserved != R_NilValue) MARK_NOT_MUTABLE(x);
         live_detach_node(job, x);
         if (cls == LARGE_NODE_CLASS) job->result_vectors += getVecSizeInVEC(x);
         if (run->last) SET_NEXT_NODE(run->last, x);
@@ -1730,10 +1731,8 @@ attribute_hidden void R_live_finish_job(RLiveJob *job)
         ++run->count;
     }
     h->used = 0;
-    /* A DLL may retain objects even after a failed or cancelled call. */
-    job->preserved = h->preserved;
-    h->preserved = R_NilValue;
-    live_rewind(h);
+    if (R_live->outer) ++h->epoch;
+    else live_rewind(h);
     job->heap = NULL;
 }
 
@@ -4587,7 +4586,7 @@ void R_PreserveObject(SEXP object)
 #ifdef R_LIVE_RUNTIME
     if (R_private_heap()) {
         if (R_LIVE_PRIVATE(object))
-            R_live_heap->preserved = CONS(object, R_live_heap->preserved);
+            R_live->job->preserved = CONS(object, R_live->job->preserved);
         else R_live_lookup(object, R_NilValue, LIVE_PRESERVE);
         return;
     }
@@ -4614,7 +4613,7 @@ void R_ReleaseObject(SEXP object)
 #ifdef R_LIVE_RUNTIME
     if (R_private_heap()) {
         if (R_LIVE_PRIVATE(object))
-            R_live_heap->preserved = DeleteFromList(object, R_live_heap->preserved);
+            R_live->job->preserved = DeleteFromList(object, R_live->job->preserved);
         else R_live_lookup(object, R_NilValue, LIVE_RELEASE);
         return;
     }
