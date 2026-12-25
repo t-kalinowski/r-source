@@ -148,6 +148,13 @@ a child running in the caller's slot. A child on a different worker
 keeps running. Retain its future to cancel it separately or collect
 its result and warnings in the session.
 
+Nested waits in the same slot share the worker's C stack and the
+protection stack set by `--max-ppsize`. Each suspended call keeps its
+entries. For a long sequence of dependent calls, build a chain with
+`then()` and wait once on the last future. Each predecessor returns
+before the next call starts. The [stack test](../tests/native-thread/nested-depth.R)
+exercises both patterns with a single worker.
+
 ## Shared state
 
 Each use of a free variable follows R's lexical scope. Once a search

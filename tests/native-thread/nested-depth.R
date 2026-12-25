@@ -7,11 +7,25 @@ recurse <- function(n) {
     if (n == 0L) return(42L)
     wait(background(recurse, n - 1L))
 }
-for (recurse in list(recurse, compiler::cmpfun(recurse))) {
+
+# Each continuation starts after its predecessor has returned. Only
+# the leaf remains in the caller's frame and only one wait stays active.
+chain <- function(n) {
+    last <- background(0L)
+    for (i in seq_len(n)) last <- then(last, `+`, 1L)
+    wait(last)
+}
+
+for (compiled in c(FALSE, TRUE)) {
+    if (compiled) {
+        recurse <- compiler::cmpfun(recurse)
+        chain <- compiler::cmpfun(chain)
+    }
     job <- background(recurse, 4096L)
     err <- tryCatch(wait(job), CStackOverflowError = identity)
     stopifnot(inherits(err, "CStackOverflowError"), inherits(err, "thread_error"),
-              identical(wait(background(recurse, 2L)), 42L))
+              identical(wait(background(recurse, 2L)), 42L),
+              identical(wait(background(chain, 4096L)), 4096L))
     rm(job, err)
     invisible(gc())
     thread_poll()
