@@ -45,7 +45,7 @@ for test in live-lookup live-ownership live-boundaries live-conditions live-conc
             live-native live-access live-publication live-strings live-roots live-completion \
             live-bytecode live-bytecode-replacement live-generations live-gc shared-heap \
             shared-pages live-messages \
-            live-dependencies live-wait nested-wait nested-conditions live-idle live-host-events \
+            live-dependencies live-wait nested-wait nested-depth nested-conditions live-idle live-host-events \
             live-expressions nested-futures \
             live-map nested-map \
             live-calls live-environments live-bindings live-rebinding live-frames live-eval \
