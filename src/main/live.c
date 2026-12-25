@@ -377,7 +377,7 @@ static void run_call(RLiveJob *job, RLiveStacks *stacks)
     /* A child gets the unused tails of both stacks. The waiting caller
        keeps its stack pointers, so a collection can trace both frames. */
     RLiveInterpreter *outer = c->outer;
-    c->stack_size = outer ? outer->stack_size - outer->stack_top : R_PPSSIZE;
+    c->stack_size = outer ? outer->stack_size - outer->stack_top : stacks->protect_size;
     c->stack = outer ? outer->stack + outer->stack_top : stacks->protect;
     c->bcbase = outer ? outer->bctop : stacks->bytecode;
     c->bctop = c->bcprotect = c->bccommitted = c->bcbase;

@@ -347,11 +347,12 @@ attribute_hidden SEXP R_live_submit(void *);
 #define RT_ERROR_SIZE 4096
 typedef struct {
     uintptr_t start, limit;
-    int worker_index;
+    int worker_index, protect_size;
     char error[RT_ERROR_SIZE];
-    SEXP protect[R_PPSSIZE];
     R_bcstack_t bytecode[R_BCNODESTACKSIZE];
+    SEXP protect[]; /* --max-ppsize plus the overflow handler's space */
 } RLiveStacks;
+attribute_hidden RLiveStacks *R_live_new_stacks(int);
 attribute_hidden int R_live_execute(RLiveJob *, RLiveStacks *);
 attribute_hidden int R_language_comparison(void);
 

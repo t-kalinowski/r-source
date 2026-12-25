@@ -1216,13 +1216,11 @@ static void grow_pool(int count)
     for (; worker_count < count; ++worker_count) {
         RTWorker *worker = &workers[worker_count];
         worker->index = worker_count;
-        worker->stacks = malloc(sizeof(*worker->stacks));
+        worker->stacks = R_live_new_stacks(worker_count);
         if (!worker->stacks) {
             status = ENOMEM;
             break;
         }
-        worker->stacks->start = 0;
-        worker->stacks->worker_index = worker_count;
         status = pthread_cond_init(&worker->wake, NULL);
         if (!status) {
             status = pthread_create(&worker->thread, &attr, worker_main, worker);
