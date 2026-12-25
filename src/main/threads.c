@@ -419,7 +419,6 @@ static void publish_live(RTTask *task)
         }
         MARK_NOT_MUTABLE(job->result);
         SET_VECTOR_ELT(job->box, 0, job->result);
-        SET_VECTOR_ELT(job->box, 2, ScalarLogical(job->visible));
     }
     /* Stop tracing the invocation. The future and any consumers now
        own the box, which can itself refer back to the future. */
@@ -915,8 +914,7 @@ static void host_request(RLiveJob *job)
 static void dispatch_request(RLiveJob *job, int read_attempted)
 {
     if (job->promoted) {
-        if (job->mode != LIVE_NAMESPACE && job->mode != LIVE_SUBMIT && job->mode != LIVE_WAIT &&
-            job->mode != LIVE_STATUS && job->mode != LIVE_RESOLVED)
+        if (job->mode != LIVE_NAMESPACE && job->mode != LIVE_SUBMIT)
             R_live_fail("cannot request session work during exclusive execution");
         ++job->requests;
         if (R_live_on_host()) host_request(job);
@@ -1280,16 +1278,12 @@ static void check_future_process(void)
         error("a native thread future cannot be reused after fork");
 }
 
-attribute_hidden RTTask *R_thread_future(SEXP future)
-{
-    if (!pool_started || TYPEOF(future) != EXTPTRSXP ||
-        R_ExternalPtrTag(future) != future_tag) return NULL;
-    return R_ExternalPtrAddr(future);
-}
-
 static RTTask *future_task(SEXP future)
 {
-    RTTask *task = R_thread_future(future);
+    RTTask *task = NULL;
+    if (pool_started && TYPEOF(future) == EXTPTRSXP &&
+        R_ExternalPtrTag(future) == future_tag)
+        task = R_ExternalPtrAddr(future);
     if (!task) error("expected a live native thread future");
     return task;
 }
@@ -1395,7 +1389,7 @@ static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, RTMap *map,
     }
     /* Allocate the bookkeeping on this side. Returning an argument then
        needs no pages from the worker, even for a reference object. */
-    SEXP box = PROTECT(allocVector(VECSXP, 3));
+    SEXP box = PROTECT(allocVector(VECSXP, 2));
     if (map) SET_VECTOR_ELT(map->parts, map->slot, box);
     else R_SetExternalPtrProtected(future, box);
     SEXP policy = PROTECT(map ? map->native_policy : R_live_native_policy());
@@ -1460,7 +1454,7 @@ static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, RTMap *map,
 attribute_hidden SEXP R_live_submit(void *data)
 {
     RLiveJob *caller = data;
-    RTTask *parent = R_thread_future(caller->env);
+    RTTask *parent = caller->env == R_NilValue ? NULL : future_task(caller->env);
     return submit_call(CAR(caller->value), CDR(caller->value), parent, NULL, caller);
 }
 
@@ -1516,41 +1510,11 @@ SEXP attribute_hidden do_thread_then(SEXP call, SEXP op, SEXP args, SEXP rho)
     return submit_future(call, CADR(args), CADDR(args), CAR(args));
 }
 
-static SEXP thread_value(SEXP box)
-{
-    /* Restore visibility last, including after a reentrant warning handler. */
-    R_Visible = LOGICAL_ELT(VECTOR_ELT(box, 2), 0) == TRUE;
-    return VECTOR_ELT(box, 0);
-}
-
 static SEXP task_status(RTState state, int name)
 {
     static const char *const names[] =
         {"queued", "running", "running", "succeeded", "failed", "cancelled"};
     return name ? mkString(names[state]) : ScalarLogical(terminal(state));
-}
-
-/* Workers wait for publication before asking the session for a value.
-   Never block or run a warning handler while serving this request. */
-attribute_hidden SEXP R_live_future_value(RLiveJob *job)
-{
-    SEXP future = job->env;
-    RTTask *task = R_thread_future(future);
-    if (!task) {
-        job->failure = "expected a live native thread future";
-        return R_NilValue;
-    }
-    pthread_mutex_lock(&pool_mutex);
-    RTState state = task->state;
-    pthread_mutex_unlock(&pool_mutex);
-    if (job->mode != LIVE_WAIT) return task_status(state, job->mode == LIVE_STATUS);
-    if (state != RT_SUCCESS) job->failure = task_error(task);
-    else {
-        SEXP box = task->job.box;
-        job->visible = LOGICAL_ELT(VECTOR_ELT(box, 2), 0) == TRUE;
-        return VECTOR_ELT(box, 0);
-    }
-    return R_NilValue;
 }
 
 static void wait_for_progress(int runners)
@@ -1600,45 +1564,33 @@ static SEXP read_result(SEXP call, RTTask *task)
         R_signalErrorCondition(condition, call);
     }
     SEXP box = PROTECT(task->job.box);
+    Rboolean visible = task->job.visible;
     /* Cache first. A warning handler can wait on this same future or
-       leave by a nonlocal exit, including under options(warn = 2). */
-    if (VECTOR_ELT(box, 1) != R_NilValue) {
+       leave by a nonlocal exit. Only the session delivers warnings. */
+    if (!R_live && VECTOR_ELT(box, 1) != R_NilValue) {
         SEXP warnings = PROTECT(VECTOR_ELT(box, 1));
         SET_VECTOR_ELT(box, 1, R_NilValue);
         for (R_xlen_t i = 0; i < XLENGTH(warnings); i++)
             R_signalWarningCondition(VECTOR_ELT(warnings, i));
         UNPROTECT(1);
     }
+    SEXP value = R_private_heap() ? R_live_lookup(box, R_NilValue, LIVE_WAIT) :
+        VECTOR_ELT(box, 0);
     if (state == RT_FAILED) {
-        SEXP value = VECTOR_ELT(box, 0);
         if (XLENGTH(value) > 1 && isLanguage(VECTOR_ELT(value, 1)))
             call = VECTOR_ELT(value, 1);
         R_signalErrorCondition(value, call);
     }
-    SEXP value = thread_value(box);
+    R_Visible = visible;
     UNPROTECT(1);
     return value;
-}
-
-SEXP attribute_hidden do_thread_wait(SEXP call, SEXP op, SEXP args, SEXP rho)
-{
-    checkArity(op, args);
-    RTTask *task = get_future(CAR(args));
-    pthread_mutex_lock(&pool_mutex);
-    while (!terminal(task->state)) {
-        wait_for_progress(0);
-        pthread_mutex_lock(&pool_mutex);
-    }
-    pthread_mutex_unlock(&pool_mutex);
-    reap_main();
-    return read_result(call, task);
 }
 
 SEXP attribute_hidden do_thread_status(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
     RTTask *task = get_future(CAR(args));
-    reap_main();
+    if (!R_live) reap_main();
     pthread_mutex_lock(&pool_mutex);
     RTState state = task->state;
     pthread_mutex_unlock(&pool_mutex);
@@ -1703,7 +1655,7 @@ static RTTask *wait_target_locked(RTTask *caller, RTTask *target)
 
 /* Wait for publication, including after running a child here. Only the
    session can link its result into the shared generations. */
-attribute_hidden R_xlen_t R_live_wait_any(RLiveJob *job, RTTask **tasks, R_xlen_t n)
+static R_xlen_t worker_wait(RLiveJob *job, RTTask **tasks, R_xlen_t n)
 {
     RTTask *caller = job->task;
     pthread_mutex_lock(&pool_mutex);
@@ -1741,11 +1693,15 @@ attribute_hidden R_xlen_t R_live_wait_any(RLiveJob *job, RTTask **tasks, R_xlen_
         caller->waiting_for = NULL;
     }
     pthread_mutex_unlock(&pool_mutex);
+    R_live_checkpoint();
+    if (first < 0)
+        error("unresolved futures require an earlier running job or a child, use then()");
     return first;
 }
 
 static R_xlen_t wait_for_any(RTTask **tasks, R_xlen_t n, int runners)
 {
+    if (R_live) return worker_wait(R_live->job, tasks, n);
     for (;;) {
         pthread_mutex_lock(&pool_mutex);
         R_xlen_t found = first_completed(tasks, n);
@@ -1756,6 +1712,17 @@ static R_xlen_t wait_for_any(RTTask **tasks, R_xlen_t n, int runners)
         }
         wait_for_progress(runners);
     }
+}
+
+SEXP attribute_hidden do_thread_wait(SEXP call, SEXP op, SEXP args, SEXP rho)
+{
+    checkArity(op, args);
+    SEXP future = PROTECT(CAR(args));
+    RTTask *task = get_future(future);
+    wait_for_any(&task, 1, 0);
+    SEXP value = read_result(call, task);
+    UNPROTECT(1);
+    return value;
 }
 
 SEXP attribute_hidden do_thread_wait_any(SEXP call, SEXP op, SEXP args, SEXP rho)

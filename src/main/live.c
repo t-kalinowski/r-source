@@ -248,9 +248,6 @@ static SEXP on_host(SEXP call, SEXP op, SEXP args, SEXP rho)
     return R_live_host_call(invoke_primitive, &p);
 }
 
-static SEXP live_wait(SEXP, SEXP, SEXP, SEXP);
-static SEXP live_wait_any(SEXP, SEXP, SEXP, SEXP);
-static SEXP live_status(SEXP, SEXP, SEXP, SEXP);
 static SEXP live_events(SEXP, SEXP, SEXP, SEXP);
 
 /* The instruction stream and implementation addresses are shared.
@@ -285,9 +282,6 @@ static CCODE worker_entry(const FUNTAB *op)
         if (f == do_wrap_meta) return live_wrap_meta;
         if (f == do_radixsort) return R_live_radixsort;
         if (f == do_thread_background && op->code) return unsupported; /* threadMap */
-        if (f == do_thread_wait) return live_wait;
-        if (f == do_thread_wait_any) return live_wait_any;
-        if (f == do_thread_status) return live_status;
         if (f == do_thread_events) return op->code == 3 ? live_events : unsupported;
         if (f == do_attrgets && op->code != 0) return exclusive; /* @<- */
         if (f == R_do_data_class && op->code == 1) return exclusive; /* .cache_class */
@@ -325,68 +319,6 @@ attribute_hidden SEXP R_live_intern(const char *text, int n, cetype_t encoding)
     return value;
 }
 
-static SEXP inspect_future(SEXP future, RLiveLookup mode)
-{
-    if (TYPEOF(future) != EXTPTRSXP || !R_LIVE_FOREIGN(future))
-        R_live_fail("expected a live native thread future");
-    RLiveJob *job = R_live->job;
-    job->env = future;
-    job->mode = mode;
-    job->failure = NULL;
-    R_live_request(job);
-    if (job->failure) R_live_fail("%s", job->failure);
-    SEXP value = job->value;
-    job->env = job->value = NULL;
-    if (mode == LIVE_WAIT) R_Visible = job->visible;
-    return value;
-}
-
-static SEXP live_wait(SEXP call, SEXP op, SEXP args, SEXP rho)
-{
-    checkArity(op, args);
-    SEXP future = PROTECT(CAR(args));
-    RTTask *task = R_LIVE_FOREIGN(future) ? R_thread_future(future) : NULL;
-    if (!task) R_live_fail("expected a live native thread future");
-    R_xlen_t first = R_live_wait_any(R_live->job, &task, 1);
-    R_live_checkpoint();
-    if (first < 0)
-        R_live_fail("unresolved future must be an earlier running job or a child, use then()");
-    SEXP value = inspect_future(future, LIVE_WAIT);
-    UNPROTECT(1);
-    return value;
-}
-
-static SEXP live_wait_any(SEXP call, SEXP op, SEXP args, SEXP rho)
-{
-    checkArity(op, args);
-    SEXP futures = CAR(args);
-    if (TYPEOF(futures) != VECSXP) error("'futures' must be a list");
-    R_xlen_t n = XLENGTH(futures);
-    if (!n) return R_NilValue;
-    /* A native call can replace elements of the original list while we
-       are parked. Keep the selected handles on the worker's own heap. */
-    SEXP held = PROTECT(allocVector(VECSXP, n));
-    RTTask **tasks = (RTTask **) R_alloc(n, sizeof(*tasks));
-    for (R_xlen_t i = 0; i < n; i++) {
-        SEXP future = VECTOR_ELT(futures, i);
-        tasks[i] = R_LIVE_FOREIGN(future) ? R_thread_future(future) : NULL;
-        if (!tasks[i]) R_live_fail("expected a live native thread future");
-        SET_VECTOR_ELT(held, i, future);
-    }
-    R_xlen_t first = R_live_wait_any(R_live->job, tasks, n);
-    R_live_checkpoint();
-    UNPROTECT(1);
-    if (first < 0)
-        R_live_fail("unresolved futures require an earlier running job or a child, use then()");
-    return ScalarReal((double) first + 1);
-}
-
-static SEXP live_status(SEXP call, SEXP op, SEXP args, SEXP rho)
-{
-    checkArity(op, args);
-    return inspect_future(CAR(args), PRIMVAL(op) ? LIVE_STATUS : LIVE_RESOLVED);
-}
-
 static SEXP live_events(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
@@ -400,6 +332,10 @@ static SEXP invoke_call(RLiveJob *);
 
 static SEXP thread_condition(RLiveJob *job, SEXP error)
 {
+    /* The scheduler only needs a summary for failed dependencies. A
+       condition rethrown by wait() already has the future class. */
+    snprintf(job->message, job->capacity, "%s", CHAR(STRING_ELT(VECTOR_ELT(error, 0), 0)));
+    if (inherits(error, "thread_error")) return error;
     /* A condition can be a session object, including a preallocated
        stack overflow error. Add the future class to a private copy. */
     SEXP cond = PROTECT(shallow_duplicate(error));
@@ -409,8 +345,6 @@ static SEXP thread_condition(RLiveJob *job, SEXP error)
     SET_STRING_ELT(tagged, 0, mkChar("thread_error"));
     for (int i = 0; i < n; ++i) SET_STRING_ELT(tagged, i + 1, STRING_ELT(classes, i));
     setAttrib(cond, R_ClassSymbol, tagged);
-    /* The scheduler only needs a summary for failed dependencies. */
-    snprintf(job->message, job->capacity, "%s", CHAR(STRING_ELT(VECTOR_ELT(cond, 0), 0)));
     UNPROTECT(3);
     return cond;
 }

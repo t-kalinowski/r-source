@@ -1331,6 +1331,13 @@ attribute_hidden int R_live_try_read(RLiveJob *job)
     }
     SEXP env = job->env, value;
     switch (job->mode) {
+    case LIVE_WAIT:
+        /* Publication makes the value immutable. A session wait can
+           still remove warnings from the other slot of this box. */
+        job->value = VECTOR_ELT(env, 0);
+        if (!record_root(job, job->value))
+            job->failure = "cannot record a shared future result";
+        return 1;
     case LIVE_FRAME_VALUES: case LIVE_MGET:
         return read_group(job);
     case LIVE_PROMISE:
@@ -1541,13 +1548,6 @@ attribute_hidden void R_live_resolve(void *data)
 #endif
     if (job->mode == LIVE_INSTALL) {
         job->value = install(job->text);
-        return;
-    }
-    if (job->mode == LIVE_WAIT || job->mode == LIVE_STATUS || job->mode == LIVE_RESOLVED) {
-        value = PROTECT(R_live_future_value(job));
-        borrow_value(job, value);
-        job->value = value;
-        UNPROTECT(1);
         return;
     }
     if (job->mode != LIVE_STRING) R_live_count_lookup(job);

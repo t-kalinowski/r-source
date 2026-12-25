@@ -46,14 +46,12 @@ static R_INLINE size_t R_live_slot(SEXP *table, size_t n, SEXP x, SEXP empty)
     return i;
 }
 
-attribute_hidden RTTask *R_thread_future(SEXP);
-attribute_hidden R_xlen_t R_live_wait_any(RLiveJob *, RTTask **, R_xlen_t);
 attribute_hidden int R_live_event_count(SEXP);
 attribute_hidden SEXP R_thread_vector_data(SEXP, SEXP *);
 
 typedef enum {
     LIVE_FRAME, LIVE_VALUE, LIVE_FUNCTION, LIVE_DOTS, LIVE_PROMISE,
-    LIVE_INSTALL, LIVE_STRING, LIVE_RESOLVED, LIVE_STATUS, LIVE_WAIT,
+    LIVE_INSTALL, LIVE_STRING, LIVE_WAIT,
     LIVE_STORAGE, LIVE_MISSING, LIVE_PARENT, LIVE_ATTRIBUTE,
     LIVE_FRAME_SIZE, LIVE_FRAME_NAMES, LIVE_FRAME_VALUES, LIVE_MGET,
     LIVE_S4, LIVE_EXISTS,
@@ -344,7 +342,6 @@ attribute_hidden SEXP R_live_intern(const char *, int, cetype_t);
 attribute_hidden void R_live_resolve(void *);
 attribute_hidden SEXP R_thread_named_closure(SEXP, SEXP);
 attribute_hidden SEXP R_live_submit(void *);
-attribute_hidden SEXP R_live_future_value(RLiveJob *);
 /* Storage belongs to the pthread. Each job starts with empty stacks
    and a fresh interpreter. Neither collector visits unused slots. */
 #define RT_ERROR_SIZE 4096
