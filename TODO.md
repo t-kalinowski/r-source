@@ -18,9 +18,10 @@
 - [x] Pass all 134 [native-thread checks](tests/native-thread/run.sh) on
   the development build at `d787caaa8b`, including three optional package
   checks.
-- [ ] Add two local stress checks to the suite. Run `gc()` while every
-  worker runs a child in its own slot. Reuse a worker after deeply
-  nested waits raise `CStackOverflowError`. List the nested cases in
+- [x] Run [`gc()` with a full pool](tests/native-thread/nested-pool.R)
+  while every worker runs a child in its own slot. Reuse a worker after
+  [deeply nested waits](tests/native-thread/nested-depth.R) raise
+  `CStackOverflowError`. List the nested cases in
   the [test coverage table](tests/native-thread/README.md#coverage).
 - [ ] Update the [help](src/library/base/man/background.Rd),
   [design notes](PROJECT.md), [API reference](doc/native-threads.md)
