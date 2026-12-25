@@ -71,7 +71,10 @@ overlap <- function() {
     child
 }
 parent <- background(overlap)
-while (is.null(gate$started) && !resolved(parent)) thread_poll()
+while (!resolved(parent) && (is.null(gate$child) || is.null(gate$started))) {
+    if (!is.null(gate$child) && resolved(gate$child)) stop("child exited before release")
+    thread_poll()
+}
 stopifnot(!resolved(parent), !resolved(gate$child),
           thread_info(parent)[["worker"]] != thread_info(gate$child)[["worker"]])
 invisible(gc(full = FALSE))
