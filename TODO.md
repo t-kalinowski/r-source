@@ -15,9 +15,8 @@
 - [x] Honor [`--max-ppsize`](tests/native-thread/nested-stacks.R) on each
   worker. Nested calls share the space reserved for overflow handlers.
   Check repeated recovery at limits of 30,000 and 90,000 entries.
-- [x] Pass all 134 [native-thread checks](tests/native-thread/run.sh) on
-  the development build at `d787caaa8b`, including three optional package
-  checks.
+- [x] Pass all 136 [native-thread checks](tests/native-thread/run.sh) on
+  the development build, including three optional package checks.
 - [x] Run [`gc()` with a full pool](tests/native-thread/nested-pool.R)
   while every worker runs a child in its own slot. Reuse a worker after
   [deeply nested waits](tests/native-thread/nested-depth.R) raise
@@ -29,8 +28,9 @@
   submission, which jobs a worker can wait for and how cancellation
   affects a child running in the same slot or on a different worker.
   Test the guide at four widths and run its copied examples in R.
-- [ ] Run the nested cases under AddressSanitizer, ThreadSanitizer and
-  Memcheck. Repeat the [installer and package checks](tests/native-thread/evidence/2026-12-23-af6c8ed70b/validation.md)
+- [x] Run all [eight nested cases](tests/native-thread/evidence/2026-12-25-7e18ceaeef/validation.md)
+  under AddressSanitizer, ThreadSanitizer and Memcheck.
+- [ ] Repeat the [installer and package checks](tests/native-thread/evidence/2026-12-23-af6c8ed70b/validation.md)
   on a build that includes nested futures.
 
 ## Shared heap, 23 December 2026
