@@ -14,10 +14,10 @@ with `wait()` or pass to `then()`.
 
 R already knows how to keep two references to an ordinary vector and
 copy it when one side modifies it. The worker can use the same rule.
-Give each invocation its own call frames, protection stack and allocation
-pages. Keep the closure, its enclosing environment and the objects it
-reads in the same address space. Workers can then evaluate R code at
-the same time without a global interpreter lock.
+Give each invocation its own call frames and each worker its own stacks
+and allocation pages. Keep the closure, its enclosing environment and
+the objects it reads in the same address space. Workers can evaluate
+R code at the same time without a global interpreter lock.
 
 ```text
             Session                              Workers
@@ -50,7 +50,8 @@ optional for standalone use. The installed headers are unchanged.
 ## Scheduling
 
 The [R entry points](src/library/base/R/threads.R) share the
-[pool](src/main/threads.c). Only the session submits jobs. A job can be
+[pool](src/main/threads.c). Both the session and workers can submit
+futures. The session publishes their results. A job can be
 queued, running, awaiting publication or terminal. The pool mutex
 protects transitions and queue membership. The scheduler releases it
 before executing R.
@@ -101,13 +102,39 @@ session publishes that predecessor's result. On failure or cancellation
 the session propagates a dependency error. No user code runs in the
 dependent job.
 
-A worker can also use `wait()` inside an expression. A conditional branch
-that never reaches a wait creates no dependency. A worker can wait on
-a result being published or a job that started before it. Following a
-chain of waits must lead back to a producer that can finish. Waiting
-on a queued job could hold the very slot it needs. An exclusive job
-cannot wait for a peer it has already parked. The
-[wait tests](tests/native-thread/live-wait.R) cover these cases.
+### A worker submitting and waiting for a child
+
+When a worker calls `background()` or `then()`, it reserves the child's
+stream and hands the closure and arguments to the session. The session
+adopts their reachable objects, including captured frames, before it
+queues the call. A [child](tests/native-thread/nested-futures.R) can
+then run alongside its caller or outlive it. A later assignment to a
+captured binding is visible through the same environment.
+
+A wait creates a dependency only when evaluation reaches it. A worker
+can read any published result, wait for publication in progress or wait
+for an earlier running job. It can also wait for its own child. For a
+queued continuation the scheduler follows unfinished predecessors to
+find the job that must run next. It rejects cycles and never takes
+unrelated queued work. A worker holding exclusive access cannot block.
+
+A worker can [run its own queued child](tests/native-thread/nested-wait.R)
+in the same slot even when the pool is full. For `wait_any()` the
+scheduler prefers an eligible job that already has a slot. Otherwise
+it takes the first eligible queued child in the list. The caller resumes
+after the child unwinds, even if another job completed first. The
+session determines completion order when it publishes each result.
+
+The child uses the remaining space on the worker's protection and
+bytecode stacks. [Nested calls](tests/native-thread/nested-stacks.R)
+share one `--max-ppsize` limit and one allowance for overflow handlers.
+The [full pool test](tests/native-thread/nested-pool.R) checks that
+the collector traces the active call and its suspended callers.
+Cancelling a waiter interrupts any children it is running on the
+same stack. A child on another worker continues independently.
+[Worker handlers](tests/native-thread/nested-conditions.R)
+can catch a child's original error. Only a session wait delivers the
+child's queued warnings.
 
 ## Lookup design
 
