@@ -59,6 +59,10 @@ It leaves active jobs and existing threads alone. At width one and for
 empty input, `mtlapply()` uses the ordinary `lapply()` evaluator in the
 calling session. At width one `background()` still runs on a worker.
 
+A worker that calls `mtlapply()` runs the inner loop itself. This
+also works when every worker is busy. Each inner position gets its
+own random stream, just as it would at width one.
+
 ### Choosing a worker count
 
 Try widths one through the number of physical cores available to R.

@@ -25,6 +25,11 @@ elements have no bearing on the result. A user can debug with one worker
 and then turn the parallelism back up. Ordinary `lapply()` keeps its
 single sequential stream and will generally give different numbers.
 
+A nested `mtlapply()` on a worker runs its loop there. A nonempty inner
+map reserves six draws from the enclosing invocation and uses a separate
+stream for each inner position. The outer stream resumes after those
+six draws, even when the caller catches an error from the inner map.
+
 ```r
 set.seed(42)
 a <- background(runif(3))

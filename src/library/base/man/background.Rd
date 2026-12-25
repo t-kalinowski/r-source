@@ -57,7 +57,9 @@ At one thread, \code{mtlapply} calls the ordinary \code{lapply} evaluator
 in the calling session. At higher settings, each worker takes the next
 available index after finishing its current input. The order of execution
 can vary. The result has the same order and names as \code{X}.
-Before processing any inputs, the calling session evaluates all supplied
+Inside a worker, \code{mtlapply} runs all its inputs on that worker.
+This leaves parallelism to the outer call and works with a full pool.
+Before processing any inputs, the caller evaluates all supplied
 arguments in \code{...} once in call order. This includes unused arguments,
 even at width one or with empty input. If an argument raises an error, no
 work is submitted. If the map exits early, R requests cancellation of its

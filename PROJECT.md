@@ -75,7 +75,12 @@ before executing R.
    claims remaining indices from the same cursor. Leaving the map
    cancels only its own unfinished work.
 
-The session forces all supplied arguments in `...` once, in call order,
+Each runner takes its cursor on entry to the outer loop. A nested
+`mtlapply()` runs locally with its own index and random streams, even
+if all slots are busy. The [nested map tests](tests/native-thread/nested-map.R)
+cover native callbacks, errors and cancellation.
+
+The caller forces all supplied arguments in `...` once, in call order,
 before choosing the width. This includes unused arguments and empty
 maps. By default, the caller reserves six uniform draws for each
 nonempty map, future or continuation. Each input receives its own

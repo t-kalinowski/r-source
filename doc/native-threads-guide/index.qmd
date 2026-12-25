@@ -213,7 +213,7 @@ Environments have reference semantics. Passing an environment as an argument kee
 ::: {.reading}
 ### Choosing an API
 
-Use `mtlapply(X, FUN, ...)` for independent calls. The caller evaluates all supplied arguments in `...` once in call order, including unused arguments. At width one or with empty input it then uses the ordinary `lapply` loop. Otherwise each worker takes one index at a time from a common queue. As soon as it finishes, it can take the next input. The caller puts results back into input order and restores names.
+Use `mtlapply(X, FUN, ...)` for independent calls. The caller evaluates all supplied arguments in `...` once in call order, including unused arguments. At width one, with empty input or inside a worker, it then runs the loop locally. Otherwise each worker takes one index at a time from a common queue. As soon as it finishes, it can take the next input. The caller puts results back into input order and restores names.
 
 ```r
 options(threads = 4L)
