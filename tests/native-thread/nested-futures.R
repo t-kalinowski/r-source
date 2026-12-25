@@ -1,6 +1,13 @@
 options(threads = 1L, warn = 2)
 invisible(compiler::enableJIT(0L))
 
+# Validate the predecessor before reserving a stream, in either caller.
+invalid <- function() tryCatch(then(NULL, identity), error = conditionMessage)
+set.seed(12L)
+seed <- .Random.seed
+stopifnot(identical(invalid(), "expected a live native thread future"),
+          identical(.Random.seed, seed), identical(wait(background(invalid)), invalid()))
+
 # At width one the children cannot start until their caller finishes.
 # A supplied argument keeps its value. A closure sees the later binding.
 spawn <- function() {

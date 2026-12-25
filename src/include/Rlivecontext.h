@@ -63,7 +63,8 @@ typedef enum {
     LIVE_COMPARE_LANGUAGE, LIVE_DEPARSE_OP, LIVE_CHECK_COLON, LIVE_LAPACK,
     LIVE_DEFINE, LIVE_SET,
     LIVE_REMOVE, LIVE_PROMISE_RESULT, LIVE_OPTIONS, LIVE_EXCLUSIVE, LIVE_NAMESPACE,
-    LIVE_HOST_CALL, LIVE_FORCE, LIVE_PRESERVE, LIVE_RELEASE
+    LIVE_HOST_CALL, LIVE_FORCE, LIVE_PRESERVE, LIVE_RELEASE,
+    LIVE_NAMED_CLOSURE, LIVE_SUBMIT
 } RLiveLookup;
 
 /* One binding location per slot. Only the session traces the cache. */
@@ -134,7 +135,7 @@ typedef struct {
 
 struct RLiveJob {
     RTTask *task;
-    RLiveSeed seed;
+    RLiveSeed seed; /* copied to the interpreter on entry, then used for child reservations */
     SEXP call, box, result, parent_box, dots, forcing;
     Rboolean visible, failed, has_warnings;
     RLiveHeap *heap;
@@ -341,6 +342,8 @@ attribute_hidden SEXP R_live_string_state(SEXP);
 attribute_hidden SEXP R_live_string_elt(SEXP, R_xlen_t);
 attribute_hidden SEXP R_live_intern(const char *, int, cetype_t);
 attribute_hidden void R_live_resolve(void *);
+attribute_hidden SEXP R_thread_named_closure(SEXP, SEXP);
+attribute_hidden SEXP R_live_submit(void *);
 attribute_hidden SEXP R_live_future_value(RLiveJob *);
 /* Storage belongs to the pthread. Each job starts with empty stacks
    and a fresh interpreter. Neither collector visits unused slots. */

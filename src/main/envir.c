@@ -1500,13 +1500,16 @@ attribute_hidden void R_live_resolve(void *data)
         job->value = R_NilValue;
         return;
     }
-    if (job->mode == LIVE_OPTIONS || job->mode == LIVE_NAMESPACE) {
-        bool options = job->mode == LIVE_OPTIONS;
-        if (options) R_live_share(job);
-        PROTECT(options ? job->value : R_NilValue);
+    if (job->mode == LIVE_OPTIONS || job->mode == LIVE_NAMESPACE ||
+        job->mode == LIVE_SUBMIT) {
+        SEXP (*invoke)(void *) = live_namespace;
+        if (job->mode != LIVE_NAMESPACE) {
+            R_live_share(job);
+            invoke = job->mode == LIVE_OPTIONS ? live_options : R_live_submit;
+        }
+        PROTECT(job->mode == LIVE_NAMESPACE ? R_NilValue : job->value);
         Rboolean visible = R_Visible;
-        value = PROTECT(R_tryCatchError(options ? live_options : live_namespace,
-                                        job, live_call_error, NULL));
+        value = PROTECT(R_tryCatchError(invoke, job, live_call_error, NULL));
         R_Visible = visible;
         borrow_value(job, value);
         job->value = value;
@@ -1579,7 +1582,9 @@ attribute_hidden void R_live_resolve(void *data)
         job->value = value;
         return;
     }
-    if (job->mode == LIVE_OPTION) value = GetOption1(symbol);
+    if (job->mode == LIVE_NAMED_CLOSURE)
+        value = R_thread_named_closure(symbol, job->env);
+    else if (job->mode == LIVE_OPTION) value = GetOption1(symbol);
     else if (job->mode == LIVE_CHECK_COLON) {
         const char *check = getenv("_R_CHECK_LENGTH_COLON_");
         value = check && StringTrue(check) ? R_TrueValue : R_FalseValue;

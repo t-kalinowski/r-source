@@ -688,7 +688,7 @@ attribute_hidden void R_live_service(void)
         serve_request(job);
         /* The producer may still hold individual nodes of a published
            graph even after a subsequent write removes the binding. */
-        if (job->mode == LIVE_DEFINE || job->mode == LIVE_SET ||
+        if (job->mode == LIVE_DEFINE || job->mode == LIVE_SET || job->mode == LIVE_SUBMIT ||
             job->mode == LIVE_PROMISE_RESULT || job->mode == LIVE_OPTIONS)
             joint_required = 1;
         done[count++] = job;
@@ -941,18 +941,18 @@ static void host_request(RLiveJob *job)
     R_live_streams = job->host_call->session_streams;
     serve_request(job);
     R_live_streams = streams;
-    R_live_heap = job->heap;
+    R_live_heap = job->promoted ? NULL : job->heap;
     R_live = job->interpreter;
 }
 
 static void dispatch_request(RLiveJob *job, int read_attempted)
 {
     if (job->promoted) {
-        if (job->mode != LIVE_NAMESPACE && job->mode != LIVE_WAIT &&
+        if (job->mode != LIVE_NAMESPACE && job->mode != LIVE_SUBMIT && job->mode != LIVE_WAIT &&
             job->mode != LIVE_STATUS && job->mode != LIVE_RESOLVED)
             R_live_fail("cannot request session work during exclusive execution");
         ++job->requests;
-        if (R_live_on_host()) job->value = R_live_future_value(job);
+        if (R_live_on_host()) host_request(job);
         else session_request(job);
         checkpoint(job);
         return;
@@ -1368,10 +1368,12 @@ static SEXP new_future(void)
 
 /* Do not force a delayed binding or invoke an active binding just to
    decide whether a bare name designates a zero-argument closure. */
-static SEXP named_closure(SEXP expr, SEXP env)
+attribute_hidden SEXP R_thread_named_closure(SEXP expr, SEXP env)
 {
     if (TYPEOF(expr) != SYMSXP || DDVAL(expr)) return R_NilValue;
     for (; env != R_EmptyEnv; env = ENCLOS(env)) {
+        /* Inspect the kind and the value together on a shared frame. */
+        if (R_borrowed(env)) return R_live_lookup(env, expr, LIVE_NAMED_CLOSURE);
         if (OBJECT(env)) break;
         R_BindingType_t kind = R_GetBindingType(expr, env);
         if (kind == R_BindingTypeUnbound) continue;
@@ -1396,15 +1398,14 @@ typedef struct {
     RTTask *tasks[RT_MAX_WORKERS];
 } RTMap;
 
-static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, RTMap *map)
+static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, RTMap *map,
+                        RLiveJob *caller)
 {
-    if (TYPEOF(fun) != CLOSXP && TYPEOF(fun) != BUILTINSXP)
-        error("expected a closure or builtin for background evaluation");
     if (R_live_writer)
         error("cannot share values during an in-place replacement");
     if (!map) {
         initialize_pool(R_thread_width());
-        reap_main();
+        if (!caller) reap_main();
     }
     SEXP future = PROTECT(map ? R_NilValue : new_future());
     SEXP names = PROTECT(getAttrib(values, R_NamesSymbol));
@@ -1423,7 +1424,7 @@ static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, RTMap *map)
     if (map) SET_VECTOR_ELT(map->parts, map->slot, box);
     else R_SetExternalPtrProtected(future, box);
     SEXP policy = PROTECT(map ? map->native_policy : R_live_native_policy());
-    RLiveSeed seed = map ? map->seed : R_live_reserve_rng();
+    RLiveSeed seed = map ? map->seed : caller ? caller->seed : R_live_reserve_rng();
     RTTask *task = calloc(1, sizeof(*task));
     if (!task) error("cannot allocate native thread task");
     RLiveJob *job = &task->job;
@@ -1478,6 +1479,31 @@ static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, RTMap *map)
     return future;
 }
 
+/* The caller is parked. Its closure and supplied arguments have joined
+   the session heap, including any captured frames and pending promises. */
+attribute_hidden SEXP R_live_submit(void *data)
+{
+    RLiveJob *caller = data;
+    RTTask *parent = R_thread_future(caller->env);
+    return submit_call(CAR(caller->value), CDR(caller->value), parent, NULL, caller);
+}
+
+static SEXP submit_future(SEXP call, SEXP fun, SEXP values, SEXP predecessor)
+{
+    RTTask *parent = predecessor ? get_future(predecessor) : NULL;
+    if (TYPEOF(fun) != CLOSXP && TYPEOF(fun) != BUILTINSXP)
+        error("expected a closure or builtin for background evaluation");
+    if (!R_live) return submit_call(fun, values, parent, NULL, NULL);
+    RLiveJob *job = R_live->job;
+    job->seed = R_live_reserve_rng();
+    job->value = CONS(fun, values);
+    SEXP result = PROTECT(R_live_lookup(parent ? predecessor : R_NilValue,
+                                        R_NilValue, LIVE_SUBMIT));
+    if (inherits(result, "error")) R_signalErrorCondition(result, call);
+    UNPROTECT(1);
+    return result;
+}
+
 static SEXP run_map(void *);
 static void release_map(void *);
 
@@ -1498,12 +1524,12 @@ SEXP attribute_hidden do_thread_background(SEXP call, SEXP op, SEXP args, SEXP r
     }
     SEXP expr = CAR(args), env = CADR(args), values = CADDR(args);
     if (TYPEOF(env) != ENVSXP) error("'envir' must be an environment");
-    SEXP fun = length(values) ? eval(expr, env) : named_closure(expr, env);
+    SEXP fun = length(values) ? eval(expr, env) : R_thread_named_closure(expr, env);
     /* An expression gets its own frame with the supplied lexical parent. */
     if (!length(values) && fun == R_NilValue)
         fun = mkCLOSXP(R_NilValue, expr, env);
     PROTECT(fun);
-    SEXP result = submit_call(fun, values, NULL, NULL);
+    SEXP result = submit_future(call, fun, values, NULL);
     UNPROTECT(1);
     return result;
 }
@@ -1511,7 +1537,7 @@ SEXP attribute_hidden do_thread_background(SEXP call, SEXP op, SEXP args, SEXP r
 SEXP attribute_hidden do_thread_then(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
-    return submit_call(CADR(args), CADDR(args), get_future(CAR(args)), NULL);
+    return submit_future(call, CADR(args), CADDR(args), CAR(args));
 }
 
 static SEXP thread_value(SEXP box)
@@ -1766,7 +1792,7 @@ static SEXP run_map(void *data)
     map->native_policy = PROTECT(R_live_native_policy());
     map->seed = R_live_reserve_rng();
     for (map->slot = 0; map->slot < count; ++map->slot)
-        submit_call(loop, values, NULL, map);
+        submit_call(loop, values, NULL, map, NULL);
     pthread_mutex_lock(&pool_mutex);
     for (int i = 0; i < count; i++) {
         RTTask *task = map->tasks[i];
@@ -1791,7 +1817,7 @@ static SEXP run_map(void *data)
            Reuse this slot if any items remain unclaimed. */
         if (atomic_load_explicit(&map->cursor->next, memory_order_relaxed) < n) {
             map->slot = i;
-            submit_call(loop, values, NULL, map);
+            submit_call(loop, values, NULL, map, NULL);
             pthread_mutex_lock(&pool_mutex);
             task = map->tasks[i];
             task->blocked = 0;
