@@ -20,7 +20,7 @@ Run from the source root with Quarto and Python 3.9 or newer.
 quarto render doc/native-threads-guide
 ```
 
-The pre-render script reads the [matched stock and candidate measurements](../../tests/native-thread/evidence/2026-12-23-f0731857c0/README.md).
+The pre-render script reads the [matched stock and candidate measurements](../../tests/native-thread/evidence/2026-12-23-af6c8ed70b/README.md).
 Keep that directory when moving the project. To use a new run, change
 `RUN` in `prepare.py` after recording the serial summary, raw CSVs and
 package report. The package table uses the worker counts in `packages.json`.
@@ -29,8 +29,9 @@ ranges and speedups from the five timed samples at each width. The
 examples use 30 measurements per cell from `stock.csv` and `examples.csv`.
 The page table uses 20 warmed batches from `pages.csv` and the automatic
 GC table uses 30 batches from `collections.csv` per width and workload.
-The active caller comparison uses 30 runs per cell in `readers.csv`
-and 12 runs with five continuous readers in `writers.csv`.
+The [active caller comparison](../../tests/native-thread/evidence/2026-12-23-f0731857c0/README.md)
+uses 30 runs per cell in `readers.csv` and 12 runs with five continuous
+readers in `writers.csv`. Set `CALLER_RUN` separately for this study.
 The browser tests check all five widths against the raw data and verify
 the downloaded timing CSV.
 

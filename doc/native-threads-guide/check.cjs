@@ -46,8 +46,8 @@ async function main() {
         }
         const build = (await page.locator("#run-note").innerText()).match(/(\d{4}-\d\d-\d\d) · build (\w+)/);
         const folder = path.join(__dirname, "../../tests/native-thread/evidence", build[1] + "-" + build[2]);
-        async function csvRows(name) {
-            const text = await readFile(path.join(folder, name + ".csv"), "utf8");
+        async function csvRows(name, directory = folder) {
+            const text = await readFile(path.join(directory, name + ".csv"), "utf8");
             const [keys, ...rows] = text.trim().replaceAll('"', "").split("\n").map(x => x.split(","));
             return rows.map(row => Object.fromEntries(keys.map((key, j) => [key, row[j]])));
         }
@@ -66,6 +66,11 @@ async function main() {
             return (samples[mid - 1] + samples[mid]) / 2;
         }
         const samples = await csvRows("collections");
+        const callerRun = await page.locator("#caller-run").textContent();
+        const callerFolder = path.join(path.dirname(folder), callerRun);
+        const reads = (await csvRows("readers", callerFolder)).filter(r => r.mode === "after" && r.sample !== "0");
+        const writes = (await csvRows("writers", callerFolder)).filter(r => r.mode === "after" &&
+            r.sample !== "0" && r.work === "read" && r.width === "5");
         for (const width of [1440, 900, 390, 320]) {
             await page.setViewportSize({ width, height: width > 900 ? 960 : 844 });
             await page.goto(url);
@@ -201,14 +206,12 @@ async function main() {
             const callerDetails = page.getByText("Can the caller keep working?", {exact: true});
             await callerDetails.click();
             const caller = page.getByRole("table", {name: "One future, 2,097,152 additions"});
-            const reads = (await csvRows("readers")).filter(r => r.mode === "after" && r.sample !== "0");
+            await visible("Build " + callerRun.slice(11));
             for (const [i, id] of ["argument", "free"].entries()) {
                 const times = ["FALSE", "TRUE"].map(active => median(reads
                     .filter(r => r.id === id && r.active === active).map(r => r.ms)));
                 assert.deepEqual((await cells(caller))[i].slice(1), times.map(n => n.toFixed(1) + " ms"));
             }
-            const writes = (await csvRows("writers")).filter(r => r.mode === "after" &&
-                r.sample !== "0" && r.work === "read" && r.width === "5");
             for (const key of ["median", "p99"]) {
                 const value = page.locator("#write-" + key);
                 await value.waitFor();

@@ -298,7 +298,7 @@ A worker cannot submit another job. Create futures and continuations in the sess
     </details>
     <details>
       <summary>Can the caller keep working?</summary>
-      <p>Yes. One future added <code>weight</code> to a running total 2,097,152 times. Meanwhile the caller either waited or repeatedly summed a separate vector of 65,536 numbers. The worker received <code>weight</code> as an argument in the first row and looked it up in the enclosing environment on every iteration in the second. Times are medians of 30 runs.</p>
+      <p>Yes. <span id="caller-build"></span> lets the worker read ordinary bindings directly while the caller runs R. One future added <code>weight</code> to a running total 2,097,152 times. Meanwhile the caller either waited or repeatedly summed a separate vector of 65,536 numbers. The worker received <code>weight</code> as an argument in the first row and looked it up in the enclosing environment on every iteration in the second. Times are medians of 30 runs.</p>
       <table>
         <caption>One future, 2,097,152 additions</caption>
         <thead><tr><th>Input</th><th>Caller waits</th><th>Caller sums</th></tr></thead>
@@ -356,7 +356,7 @@ python3 run-shared.py "$STOCK/bin/Rscript" &#92;
       <pre><code>d=tests/native-thread/evidence/2026-12-22-6a0df430f3
 bash "$d/collections.sh" "$BUILD/bin/Rscript" &gt; collections.csv
 bash "$d/run.sh" "$STOCK" "$BEFORE" "$COUNTED" "$BUILD" results</code></pre>
-      <p>For the active caller tests, set PREVIOUS to a build of <code>af6c8ed70b</code>. The script alternates that build and the current one.</p>
+      <p>For the active caller tests, set PREVIOUS to a build of <code>af6c8ed70b</code> and BUILD to the revision shown in the active caller table. The script alternates the two builds.</p>
       <pre><code>d=tests/native-thread/evidence/<span id="caller-run"></span>
 bash "$d/compare.sh" "$PREVIOUS" "$BUILD" results</code></pre>
       <p>The CSV includes all 69 parallel workload and width combinations. Zero workers denotes stock R. Blank fields mean that counter was not measured. Times below the clock resolution can round to zero.</p>

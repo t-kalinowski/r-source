@@ -364,7 +364,8 @@ function collections() {
 }
 
 function evidence() {
-    $("caller-run").textContent = data.run;
+    $("caller-run").textContent = data.callerRun;
+    $("caller-build").textContent = "Build " + data.callerRun.slice(11);
     $("caller").innerHTML = [["argument", "Argument"], ["free", "Free variable"]].map(([id, label]) => {
         const [wait, busy] = data.caller[id];
         return '<tr><th scope="row">' + label + '</th><td>' + wait.toFixed(1) +
