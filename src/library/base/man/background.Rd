@@ -147,6 +147,8 @@ ready to start. A busy worker can yield at evaluator checkpoints to
 resume a ready call. Selection with \code{wait_any} leaves the value,
 warnings and errors for \code{wait}. A worker holding exclusive access
 or calling back on the session thread can only read completed results.
+This restriction also applies while the caller evaluates a map
+argument requested under exclusive access.
 
 Circular waits can remain suspended indefinitely. The session or a
 worker can call \code{cancel} to interrupt a waiting job. Independently

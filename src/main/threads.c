@@ -764,6 +764,38 @@ static void serve_host_call(RLiveJob *job)
     c->oldlimit = old;
 }
 
+static bool map_argument(RLiveJob *job)
+{
+    return job->map && job->mode == LIVE_PROMISE &&
+        R_live_map_dot(job->dots, job->env);
+}
+
+static SEXP force_map_argument(void *data)
+{
+    RLiveJob *job = data;
+    return eval(job->env, R_GlobalEnv);
+}
+
+static SEXP map_argument_error(SEXP condition, void *data)
+{
+    RLiveJob *job = data;
+    job->mode = LIVE_ARGUMENT_ERROR;
+    return condition;
+}
+
+static void resolve_map_argument(void *data)
+{
+    RLiveJob *job = data;
+    /* Deliver the condition at the point of use if there are handlers
+       in FUN or an exclusive call that must finish unwinding there. */
+    SEXP value = job->host_call || job->promoted ||
+        job->interpreter->handlers != R_NilValue ?
+        R_tryCatchError(force_map_argument, job, map_argument_error, job) :
+        force_map_argument(job);
+    MARK_NOT_MUTABLE(value);
+    job->value = value;
+}
+
 static void serve_request(RLiveJob *job)
 {
     if (job->mode == LIVE_HOST_CALL) {
@@ -773,7 +805,10 @@ static void serve_request(RLiveJob *job)
     /* Namespace initialization can register methods and initialize
        native libraries. Keep these hooks on the host thread. */
     if (job->mode == LIVE_NAMESPACE) R_live_pause(LIVE_PAUSE_NATIVE);
-    if (!R_ToplevelExec(R_live_resolve, job))
+    /* A host callback or promoted evaluation already owns the session.
+       Run its argument with the caller's interpreter and RNG restored,
+       keeping nonlocal exits inside this service boundary. */
+    if (!R_ToplevelExec(map_argument(job) ? resolve_map_argument : R_live_resolve, job))
         job->failure = "session could not resolve";
     if (job->mode == LIVE_NAMESPACE) R_live_resume();
 }
@@ -1142,7 +1177,8 @@ static void host_request(RLiveJob *job)
 static void dispatch_request(RLiveJob *job, int read_attempted)
 {
     if (job->promoted) {
-        if (job->mode != LIVE_NAMESPACE && job->mode != LIVE_SUBMIT)
+        if (job->mode != LIVE_NAMESPACE && job->mode != LIVE_SUBMIT &&
+            !map_argument(job))
             R_live_fail("cannot request session work during exclusive execution");
         ++job->requests;
         if (R_live_on_host()) host_request(job);
@@ -1161,9 +1197,7 @@ static void dispatch_request(RLiveJob *job, int read_attempted)
     double start = job->map ? 0 : R_live_time();
     if (!worker->reading) start_lookups(job);
     if (read_attempted || !R_live_try_read(job)) {
-        if (job->map && job->mode == LIVE_PROMISE &&
-            R_live_map_dot(job->dots, job->env))
-            request_map_argument(job);
+        if (map_argument(job)) request_map_argument(job);
         else session_request(job);
     }
     ++job->requests;
@@ -1756,6 +1790,10 @@ static SEXP task_status(RTState state, int name)
 
 static void wait_for_progress(bool map)
 {
+    if (servicing && pause_depth) {
+        pthread_mutex_unlock(&pool_mutex);
+        error("cannot wait for unresolved futures during exclusive execution");
+    }
     if (R_live_writer) {
         pthread_mutex_unlock(&pool_mutex);
         error("cannot block during an in-place replacement");
@@ -1979,19 +2017,6 @@ SEXP attribute_hidden do_thread_wait_any(SEXP call, SEXP op, SEXP args, SEXP rho
     return ScalarReal((double) found + 1);
 }
 
-static SEXP force_map_argument(void *data)
-{
-    RLiveJob *job = data;
-    return eval(job->env, R_GlobalEnv);
-}
-
-static SEXP map_argument_error(SEXP condition, void *data)
-{
-    RLiveJob *job = data;
-    job->mode = LIVE_ARGUMENT_ERROR;
-    return condition;
-}
-
 /* Forward the original dots without matching their names against
    the loop helper's internal arguments. */
 static SEXP run_map(void *data)
@@ -2055,17 +2080,10 @@ static SEXP run_map(void *data)
                release_map() wakes every parked runner for cancellation.
                Each request refers to the same original promise, so a
                concurrent request can reuse the cached value. */
-            RLiveJob *job = &request->job;
             pthread_mutex_unlock(&pool_mutex);
-            /* Let a handler around the force in FUN see the caller's
-               condition. Otherwise an error unwinds this call directly. */
-            SEXP value = job->interpreter->handlers == R_NilValue ?
-                force_map_argument(job) :
-                R_tryCatchError(force_map_argument, job, map_argument_error, job);
-            MARK_NOT_MUTABLE(value);
+            resolve_map_argument(&request->job);
             pthread_mutex_lock(&pool_mutex);
             dequeue_locked(&map->forces, request);
-            request->job.value = value;
             request->job.pending = LIVE_IDLE;
             resume_task_locked(request);
             dispatch_locked();

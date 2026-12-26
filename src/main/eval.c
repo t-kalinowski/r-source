@@ -1029,6 +1029,11 @@ static R_INLINE SEXP promiseValue(SEXP e)
 {
 #ifdef R_LIVE_RUNTIME
     if (R_borrowed(e)) return R_live_lookup(e, R_DotsSymbol, LIVE_PROMISE);
+    /* Promotion gives this interpreter the session allocator. The
+       original map promises still belong to the calling interpreter. */
+    if (R_live && !R_live_heap && R_live->job->map &&
+        !PROMISE_IS_EVALUATED(e) && R_live_map_dot(R_live->job->dots, e))
+        return R_live_lookup(e, R_DotsSymbol, LIVE_PROMISE);
 #endif
     ENSURE_PROMISE_IS_EVALUATED(e);
     return PRVALUE(e);

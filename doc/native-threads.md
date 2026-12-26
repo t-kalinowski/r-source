@@ -142,7 +142,9 @@ waiting call resumes on the same OS worker, which may have run other
 jobs or map inputs in the meantime. A busy worker can yield at an R
 interrupt check or between map inputs. While holding exclusive access
 or calling back on the session thread, a worker can only read completed
-results.
+results. This restriction also applies to a map argument requested
+during that period. The caller still evaluates the argument on the
+session thread.
 
 Workers can handle errors from `wait()` with `tryCatch()`. A circular
 wait can last indefinitely. Use `cancel()` to interrupt a waiter.
