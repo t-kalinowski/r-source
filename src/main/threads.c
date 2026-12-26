@@ -278,17 +278,6 @@ static void register_task_locked(RTTask *task)
     ++outstanding;
 }
 
-/* Only the session removes tasks. A runner added after this snapshot
-   starts from the caller's protected map arguments and cannot borrow
-   additional objects while table reads are closed. */
-static RTTask *task_snapshot(void)
-{
-    pthread_mutex_lock(&pool_mutex);
-    RTTask *head = all_tasks;
-    pthread_mutex_unlock(&pool_mutex);
-    return head;
-}
-
 static void close_map_locked(RTMap *map)
 {
     if (!map->queued) return;
@@ -515,7 +504,7 @@ static void enqueue_request_locked(RLiveJob *job)
    A worker parked for GC can still be inside an extension. */
 attribute_hidden int R_live_dll_busy(DllInfo *dll)
 {
-    for (RTTask *task = task_snapshot(); task; task = task->next) {
+    for (RTTask *task = all_tasks; task; task = task->next) {
         RLiveJob *job = &task->job;
         if (!job->call) continue;
         for (size_t i = 0; i < job->library_count; ++i)
@@ -1212,7 +1201,6 @@ attribute_hidden void R_live_prepare_gc(void)
 {
     R_live_pause(LIVE_PAUSE_GC);
     for (RTTask *task = all_tasks; task; task = task->next)
->>>>>>> 49475b2aed (Coordinate young and full collections across live evaluations)
         if (task->job.pending_nodes) R_live_adopt_pending(&task->job);
     for (RTTask *task = handoffs.head; task; task = task->queue_next)
         R_live_adopt(&task->job);
