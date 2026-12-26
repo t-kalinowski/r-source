@@ -9,7 +9,8 @@ map <- if (width) mtlapply else lapply
 samples <- 5L
 records <- list()
 
-record <- function(workload, sample, elapsed, units, jobs = NULL, before = NULL) {
+record <- function(workload, sample, elapsed, units, jobs = NULL, before = NULL,
+                   pending_before_gc = NA) {
     force(elapsed)
     status <- readLines("/proc/self/status")
     kib <- function(key) {
@@ -38,7 +39,7 @@ record <- function(workload, sample, elapsed, units, jobs = NULL, before = NULL)
         adopted_bytes = total("adopted_bytes"), park_ms = 1000 * delta("park_seconds"),
         gc_wait_ms = 1000 * delta("gc_wait_seconds"),
         gc_pause_ms = 1000 * delta("gc_pause_seconds"),
-        native_pause_ms = 1000 * delta("native_pause_seconds")
+        native_pause_ms = 1000 * delta("native_pause_seconds"), pending_before_gc
     )
 }
 
@@ -141,6 +142,25 @@ if (width) {
         open <- TRUE
         invisible(lapply(jobs, wait))
         record("joint_gc", i, elapsed, width, before = before)
+    }
+    # Keep the caller busy while a worker computes in a registered native
+    # routine. Record whether the job is still pending at the GC request.
+    matrix_input <- matrix(sin(seq_len(4096L * 128L)), ncol = 128L)
+    expected <- stats::cov(matrix_input)
+    for (i in seq_len(samples)) {
+        invisible(gc())
+        job <- background(stats::cov, matrix_input)
+        while (!resolved(job) && !thread_info(job)[["native_calls"]]) thread_poll()
+        busy <- argument(131072L, weight)
+        before <- thread_info()
+        pending <- !resolved(job)
+        start <- proc.time()
+        invisible(gc())
+        elapsed <- proc.time() - start
+        stopifnot(identical(wait(job), expected), busy == 131072 * weight,
+                  thread_info(job)[["exclusive"]] == 0,
+                  thread_info(job)[["native_calls"]] == 1)
+        record("native_gc", i, elapsed, 1L, list(job), before, pending)
     }
     x <- rep(3, 4000000L)
     add <- compiler::cmpfun(function(x) x + 2)
