@@ -102,6 +102,13 @@ x <- named(rep(1.5, 1000L))
 stopifnot(native_materialized(x), identical(wait(background(peek, x)), peek(x)),
           native_materialized(x))
 
+# Drop temporary references so the first pointer request locks the
+# original deferred string vector in its attribute wrapper.
+x <- named(as.character(1:1000))
+invisible(gc())
+stopifnot(!native_materialized(x), identical(wait(background(first, x)), "1"),
+          !native_materialized(x))
+
 # A native write can replace the backing vector while a worker retains
 # the original wrapper. The next read must see the replacement.
 gate <- new.env(parent = emptyenv())

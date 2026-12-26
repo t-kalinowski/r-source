@@ -46,6 +46,7 @@ static R_INLINE size_t R_live_slot(SEXP *table, size_t n, SEXP x, SEXP empty)
 }
 
 attribute_hidden int R_live_event_count(SEXP);
+attribute_hidden void R_live_check_altrep(SEXP);
 attribute_hidden SEXP R_thread_vector_data(SEXP, SEXP *);
 
 typedef enum {
