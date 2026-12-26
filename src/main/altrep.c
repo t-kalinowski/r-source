@@ -1073,9 +1073,8 @@ static SEXP wrapped_STRING(SEXP x, R_xlen_t i)
     return val;
 }
 
-static SEXP wrapped_storage(SEXP x)
+static SEXP wrapped_storage(SEXP data)
 {
-    SEXP data = wrapped_data(x);
     if (TYPEOF(data) != LISTSXP) return data;
     PROTECT(data);
     R_xlen_t n = XLENGTH(CAR(data));
@@ -1091,7 +1090,7 @@ static SEXP expand_private_strings(SEXP x)
     if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify a shared string vector");
     if (R_altrep_data1(x) != R_NilValue) {
         PROTECT(x);
-        R_set_altrep_data2(x, wrapped_storage(x));
+        R_set_altrep_data2(x, wrapped_storage(R_altrep_data1(x)));
         R_set_altrep_data1(x, R_NilValue);
         UNPROTECT(1);
     }
@@ -1122,7 +1121,11 @@ static void *wrapped_dataptr(SEXP x, Rboolean writable)
 {
     if (!R_LIVE_FOREIGN(x)) return STDVEC_DATAPTR(expand_private_strings(x));
     if (writable) R_live_fail("cannot write to a shared attribute wrapper");
-    SEXP data = R_live_vector_view(x, wrapped_storage);
+    /* A native write can replace the wrapper's backing vector. Keep each
+       pointer alive by its own source, including prior views. An ALTREP
+       source handles its own materialization in DATAPTR_RO. */
+    SEXP data = wrapped_data(x);
+    if (!ALTREP(data)) data = R_live_vector_view(data, wrapped_storage);
     return (void *) DATAPTR_RO(data);
 }
 
