@@ -1,6 +1,26 @@
 options(threads = 1L, warn = 2)
 invisible(compiler::enableJIT(0L))
 
+# At width one, a suspended caller and its child share an OS worker.
+# The caller's vector stays live, but never belongs to the child's
+# allocation area, including when that child collects. Use a separately
+# defined closure to avoid publishing the caller's frame.
+collect <- function() { gc(); 2 }
+parent <- background({
+    local <- numeric(1000000L)
+    local[[1L]] <- 40
+    child <- background(collect)
+    answer <- wait(child)
+    list(child, local[[1L]] + answer)
+})
+result <- wait(parent)
+stopifnot(identical(result[[2L]], 42),
+          thread_info(parent)[["peak_heap_bytes"]] >= 8e6,
+          thread_info(result[[1L]])[["peak_heap_bytes"]] < 8e6,
+          thread_info(parent)[["worker"]] == thread_info(result[[1L]])[["worker"]])
+rm(parent, result)
+invisible(gc())
+
 # Keep every result live. A scalar should take one slot, leaving room
 # on the same page for the next invocation on this worker.
 increment <- compiler::cmpfun(function(i) i + 1L)

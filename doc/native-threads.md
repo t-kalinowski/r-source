@@ -229,8 +229,8 @@ See [random numbers in threaded R](native-thread-rng.md) for details.
 ## One heap and local collection
 
 A worker runs the same evaluator and bytecode as the session. It has
-its own protection stack, handlers and evaluation frames. Each thread
-in the pool keeps an allocation area in R's heap across calls. Getting
+its own protection stack, handlers and evaluation frames. Each evaluation
+uses a separate area in R's heap. A worker reuses idle areas across calls. Getting
 a small object usually means advancing a local pointer. When the area
 fills, that worker traces its own roots and stops at shared objects.
 Other workers can keep computing.

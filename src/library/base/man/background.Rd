@@ -221,8 +221,9 @@ custom-allocated vectors prevent submission. The pool cannot be reused
 after a fork.
 }
 \section{Memory and collection}{
-All interpreters use one heap. Each pool thread has its own allocation
-area and normally collects its temporary objects independently. When a
+All interpreters use one heap. Each evaluation has its own allocation
+area, even while suspended on a worker running another evaluation.
+A worker normally collects its temporary objects independently. When a
 worker returns an object or stores it in a shared binding, the object
 joins the shared generations at its original address. The worker can
 reuse other slots on the same page for later calls.

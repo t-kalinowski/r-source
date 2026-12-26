@@ -679,9 +679,16 @@ typedef struct RLocalVector {
     size_t bytes;
 } RLocalVector;
 
-/* One persistent, single-writer allocation area per pool thread. Its
-   lists contain only slots that have never been published. */
+/* A suspended evaluation keeps its allocation area. Its worker can
+   take an idle area or start a new one without scanning parked jobs. */
+typedef struct {
+    _Alignas(64) RLiveHeap *all;
+    RLiveHeap *idle;
+} RLiveAreas;
+
 struct RLiveHeap {
+    RLiveAreas *owner;
+    RLiveHeap *next, *next_idle;
     RHeapClass classes[NUM_NODE_CLASSES];
     R_size_t nodes, small, large, nsize, vsize;
     R_size_t peak_nodes, peak_vectors;
@@ -700,7 +707,7 @@ static struct {
     RGeneration old[NUM_NODE_CLASSES];
     RHeapClass shared[NUM_NODE_CLASSES];
 #ifdef R_LIVE_RUNTIME
-    _Alignas(64) RLiveHeap local[RT_MAX_WORKERS];
+    RLiveAreas local[RT_MAX_WORKERS];
 #endif
 } R_Heap;
 #define R_OldHeap R_Heap.old
@@ -1286,12 +1293,14 @@ static R_INLINE R_size_t getVecSizeInVEC(SEXP s)
 #ifdef R_LIVE_RUNTIME
 attribute_hidden RLiveHeap *R_live_begin_job(int index)
 {
-    RLiveHeap *h = &R_Heap.local[index];
-    /* A nested call uses the same allocation area. Its caller's private
-       nodes stay in place until the outermost invocation returns. */
-    ++h->epoch;
-    if (R_live->outer) return h;
-    if (!h->classes[0].New) {
+    RLiveAreas *areas = &R_Heap.local[index];
+    RLiveHeap *h = areas->idle;
+    if (!h) {
+        h = calloc(1, sizeof(*h));
+        if (!h) R_live_fail("cannot allocate worker storage");
+        h->owner = areas;
+        h->next = areas->all;
+        areas->all = areas->idle = h;
         for (int i = 0; i < NUM_NODE_CLASSES; i++) {
             RHeapClass *c = &h->classes[i];
             c->Free = c->New = &c->NewPeg;
@@ -1302,6 +1311,8 @@ attribute_hidden RLiveHeap *R_live_begin_job(int index)
     /* An idle area may have recovered slots during a full collection.
        Its previous mark stack may also have been released. */
     live_reserve(h, 0);
+    areas->idle = h->next_idle;
+    ++h->epoch;
     h->active = true;
     /* Short-lived lists fit a cycle in the reusable page budget. */
     h->nsize = 8192;
@@ -1474,17 +1485,15 @@ attribute_hidden void R_live_collect(void)
     double start = R_live_time();
     ++R_live->job->collections;
     R_in_gc = TRUE;
-    for (RLiveInterpreter *c = R_live; c; c = c->outer)
-        live_mark_roots(c);
+    live_mark_roots(R_live);
     live_peak(R_live->job);
     live_sweep(R_live->heap);
     R_in_gc = FALSE;
     R_live->job->collection_seconds += R_live_time() - start;
 }
 
-/* The collector sees every live invocation. Group roots by allocation
-   area before tracing so a suspended caller and child cannot lose or
-   double-count reachable objects on the same pages. */
+/* Each live invocation owns a distinct allocation area, including
+   suspended callers sharing a worker with their children. */
 attribute_hidden void R_live_mark_job(RLiveJob *job, SEXP *list)
 {
     ForwardThreadRoot(job->call, list);
@@ -1505,16 +1514,16 @@ attribute_hidden void R_live_mark_job(RLiveJob *job, SEXP *list)
 static void collect_areas(void)
 {
     R_size_t nodes = R_NodesInUse, vectors = R_LargeVallocSize + R_SmallVallocSize;
-    for (int i = 0; i < RT_MAX_WORKERS; ++i) {
-        RLiveHeap *h = &R_Heap.local[i];
-        if (!h->forwarded) continue;
-        nodes += h->nodes;
-        vectors += h->large + h->small;
-        live_sweep(h);
-        h->forwarded = NULL;
-        joint_usage.nodes += h->nodes;
-        joint_usage.vectors += h->large + h->small;
-    }
+    for (int i = 0; i < RT_MAX_WORKERS; ++i)
+        for (RLiveHeap *h = R_Heap.local[i].all; h; h = h->next) {
+            if (!h->forwarded) continue;
+            nodes += h->nodes;
+            vectors += h->large + h->small;
+            live_sweep(h);
+            h->forwarded = NULL;
+            joint_usage.nodes += h->nodes;
+            joint_usage.vectors += h->large + h->small;
+        }
     if (nodes > R_N_maxused) R_N_maxused = nodes;
     if (vectors > R_V_maxused) R_V_maxused = vectors;
 }
@@ -1724,8 +1733,9 @@ attribute_hidden void R_live_finish_job(RLiveJob *job)
         ++run->count;
     }
     h->used = 0;
-    if (R_live->outer) ++h->epoch;
-    else live_rewind(h);
+    live_rewind(h);
+    h->next_idle = h->owner->idle;
+    h->owner->idle = h;
     job->heap = NULL;
 }
 
@@ -1976,64 +1986,85 @@ static R_INLINE void drop_stored_reference(SEXP old)
 /* During the full free-list rebuild an idle worker can reclaim dead
    slots alongside live results. Give excess pages to the session.
    Never disturb the links of an active allocation area. */
-static void sort_local_pages(int cls, int node_size, int page_count)
+static void sort_local_pages(RLiveHeap *h, int cls, int node_size, int page_count)
 {
     RHeapClass *to = &R_GenHeap[cls];
-    for (int w = 0; w < RT_MAX_WORKERS; ++w) {
-        RLiveHeap *h = &R_Heap.local[w];
-        RHeapClass *c = &h->classes[cls];
-        PAGE_HEADER **link = &c->pages;
-        while (*link) {
-            PAGE_HEADER *page = *link;
-            if (!live_page(page)->published) {
-                link = &page->next;
+    bool retain = h == h->owner->idle;
+    RHeapClass *c = &h->classes[cls];
+    PAGE_HEADER **link = &c->pages;
+    while (*link) {
+        PAGE_HEADER *page = *link;
+        if (!live_page(page)->published && (h->active || retain)) {
+            link = &page->next;
+            continue;
+        }
+        char *data = PAGE_DATA(page);
+        bool reclaim = retain && h->pages <= LIVE_IDLE_PAGES;
+        bool shared = false;
+        for (int j = 0; j < page_count; ++j, data += node_size) {
+            SEXP x = (SEXP) data;
+            if (NODE_IS_MARKED(x)) {
+                shared = true;
                 continue;
             }
-            char *data = PAGE_DATA(page);
-            bool reclaim = !h->active && h->pages <= LIVE_IDLE_PAGES;
-            bool shared = false;
-            for (int j = 0; j < page_count; ++j, data += node_size) {
-                SEXP x = (SEXP) data;
-                if (NODE_IS_MARKED(x)) {
-                    shared = true;
-                    continue;
+            if (reclaim) {
+                if (R_LIVE_FOREIGN(x)) {
+                    x->sxpinfo.worker = 1;
+                    SNAP_NODE(x, c->New);
+                    ++c->AllocCount;
+                    --to->AllocCount;
                 }
-                if (reclaim) {
-                    if (R_LIVE_FOREIGN(x)) {
-                        x->sxpinfo.worker = 1;
-                        SNAP_NODE(x, c->New);
-                        ++c->AllocCount;
-                        --to->AllocCount;
-                    }
-                    continue;
-                }
-                if (R_LIVE_PRIVATE(x)) {
-                    if (h->active) continue;
-                    UNSNAP_NODE(x);
-                    x->sxpinfo.worker = 0;
-                    --c->AllocCount;
-                    ++to->AllocCount;
-                }
-                SNAP_NODE(x, to->New);
+                continue;
             }
-            if (h->active || reclaim) {
-                if (reclaim && !shared) {
-                    *live_page(page) = (RLocalPage) { .reordered = true };
-                    --h->mixed;
-                }
-                link = &page->next;
+            if (R_LIVE_PRIVATE(x)) {
+                if (h->active) continue;
+                UNSNAP_NODE(x);
+                x->sxpinfo.worker = 0;
+                --c->AllocCount;
+                ++to->AllocCount;
             }
-            else {
-                *link = page->next;
-                page->next = to->pages;
-                to->pages = page;
-                --c->PageCount;
-                ++to->PageCount;
-                --h->pages;
+            SNAP_NODE(x, to->New);
+        }
+        if (h->active || reclaim) {
+            if (reclaim && !shared) {
+                *live_page(page) = (RLocalPage) { .reordered = true };
                 --h->mixed;
             }
+            link = &page->next;
         }
-        if (!h->active && c->New) c->Free = NEXT_NODE(c->New);
+        else {
+            *link = page->next;
+            page->next = to->pages;
+            to->pages = page;
+            --c->PageCount;
+            ++to->PageCount;
+            --h->pages;
+            if (live_page(page)->published) --h->mixed;
+        }
+    }
+    if (!h->active && c->New) c->Free = NEXT_NODE(c->New);
+}
+
+/* Keep a single warm area per worker. The full free-list rebuild
+   returned every page from the remaining idle areas to the session. */
+static void release_idle_areas(void)
+{
+    for (int i = 0; i < RT_MAX_WORKERS; ++i) {
+        RLiveAreas *areas = &R_Heap.local[i];
+        if (!areas->idle || !areas->idle->next_idle) continue;
+        areas->idle->next_idle = NULL;
+        RLiveHeap **link = &areas->all;
+        while (*link) {
+            RLiveHeap *h = *link;
+            if (h->active || h == areas->idle)
+                link = &h->next;
+            else {
+                *link = h->next;
+                live_trim_vectors(&h->spare, 0);
+                free(h->work);
+                free(h);
+            }
+        }
     }
 }
 #endif
@@ -2061,10 +2092,15 @@ static void SortNodes(void)
 	    }
 	}
 #ifdef R_LIVE_RUNTIME
-        sort_local_pages(i, node_size, page_count);
+        for (int w = 0; w < RT_MAX_WORKERS; ++w)
+            for (RLiveHeap *h = R_Heap.local[w].all; h; h = h->next)
+                sort_local_pages(h, i, node_size, page_count);
 #endif
 	R_GenHeap[i].Free = NEXT_NODE(R_GenHeap[i].New);
     }
+#ifdef R_LIVE_RUNTIME
+    release_idle_areas();
+#endif
 }
 #endif
 
