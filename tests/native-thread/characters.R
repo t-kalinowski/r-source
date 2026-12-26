@@ -14,9 +14,9 @@ child <- then(first, function(y) { gc(); y })
 a <- wait(first)
 b <- wait(again)
 third <- wait(child)
-stopifnot(thread_info(first)[["adopted_bytes"]] == 0,
-          thread_info(again)[["adopted_bytes"]] == 0,
-          thread_info(child)[["adopted_bytes"]] == 0,
+stopifnot(thread_info(first)[["peak_heap_bytes"]] < length(x) * .Machine$sizeof.pointer,
+          thread_info(again)[["peak_heap_bytes"]] < length(x) * .Machine$sizeof.pointer,
+          thread_info(child)[["peak_heap_bytes"]] < length(x) * .Machine$sizeof.pointer,
           identical(a, x), identical(b, x), identical(third, x),
           identical(Encoding(a), Encoding(x)))
 a[1L] <- "local"
@@ -75,7 +75,8 @@ changed <- background({
 })
 stopifnot(identical(wait(changed), list("row-00001", "changed", "row-00002")))
 passed <- background(returned)
-stopifnot(identical(wait(passed), returned), thread_info(passed)[["adopted_bytes"]] == 0)
+stopifnot(identical(wait(passed), returned),
+          thread_info(passed)[["peak_heap_bytes"]] < length(returned) * .Machine$sizeof.pointer)
 native_replace_strings(returned)
 stopifnot(all(returned == "replacement"), identical(wait(passed), returned))
 

@@ -147,10 +147,9 @@ at that location. There is no need to predict the free variables.
 
 * Workers read ordinary bindings directly while the session evaluates R.
   Maps and futures use the same [binding reader](src/include/Rlivecontext.h).
-  The [search](src/main/envir.c) records borrowed objects as GC roots
-  unless they are already permanent. The root set is keyed by object
-  address. Rebinding a name changes the next lookup even if the
-  previous object is still in that set.
+  The [search](src/main/envir.c) marks borrowed objects as shared for
+  copy-on-modify. Rebinding a name changes the next lookup even if
+  the previous object is still on the worker's stack.
 * Before changing shared bindings or table links, the session closes
   reads and waits for readers to finish. It marks borrowed values as
   shared before a write or collection can remove their last binding.
@@ -188,40 +187,42 @@ without depending on elapsed time.
    selected value. It never retains a writable shared cell or a pointer
    into a hash chain.
 3. **Make live pointers visible to their collector.** Root the invocation
-   before enqueueing. Transfer each lookup result from a protected
-   session slot into the worker's roots without a gap. Cancellation is
+   before enqueueing. Keep each lookup result in a request record or
+   on the worker's stack across every checkpoint. Cancellation is
    a request, never proof that the last reader has stopped.
 4. **Publish only finished graphs.** A worker stops mutating its result
    before the session adopts it. Other interpreters may then borrow it
    under the same rules as any session value.
 
 The [internal object header](src/include/Defn.h) uses the high byte of
-the immediate binding field to distinguish private nodes from session
-nodes. The low byte retains the binding or promise tag. The size of
-the header and the locations of the other fields stay the same. Because
-no private node is visible to another worker, a single ownership bit
-of information is sufficient. The session clears the byte at publication.
+the immediate binding field to identify a worker page slot or a separate
+vector allocation. Zero identifies a shared object directly. The low
+byte retains the binding or promise tag. A bit per physical slot tracks
+private access on each page. The allocating evaluation can reuse free
+slots in any order, even beside objects held by other interpreters.
 
 The [worker collector](src/main/memory.c) marks from the private stacks,
 interpreter state, native preserves and active call. It stops at shared
 objects. A private collection can run on one worker without pausing
-the others. A young
-session collection can trace the job's shared roots while workers run.
-A joint collection parks workers and follows edges out of the live
-private heaps as well. The mark stack is sized when the heap grows so
-the joint trace needs no allocation on a parked thread.
+the others. Every session collection, including a worker's explicit
+`gc()`, parks workers and traces live roots across all allocation
+areas. Suspended callers remain visible. The mark stack is sized when
+the heap grows so the joint trace needs no allocation on a parked thread.
 
 A worker can write any value it produces to an ordinary binding in a
 shared environment. While that worker is parked the session takes
-ownership of the reachable graph and applies the change. A page can
-therefore contain published and private nodes. A final sweep releases
-only wholly empty pages. A worker can retain up to 1 MiB of those empty
-pages for later jobs, taking one page at a time as needed.
+ownership of the reachable graph and applies the change. This clears
+the slot tags individually. Other private objects on those pages stay
+with the evaluation.
 
-When a job finishes, the session adopts surviving pages and large
-vectors without moving the objects. Returning a borrowed input needs
-no new storage for its elements. A small result scattered across pages
-can retain more storage than its payload. The [ownership tests](tests/native-thread/live-ownership.R)
+At completion the worker clears private access once per touched page
+and once per large vector. It detaches each size class's allocated
+prefix and immediately reuses the remaining slots. The session links
+the prefixes into the young generation before reading the result or
+collecting. The worker never traverses the answer. The next shared
+collection reclaims dead temporaries. A full collection rebuilds free
+lists around old results and keeps one warm area of up to 1 MiB of
+small-object pages per idle worker. The [ownership tests](tests/native-thread/shared-pages.R)
 exercise both early publication and reuse of storage.
 
 ### A counterexample to checking uniqueness only once

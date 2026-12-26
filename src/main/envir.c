@@ -1168,62 +1168,15 @@ static SEXP live_frame_values(RLiveJob *job)
     return values;
 }
 
-/* Share the value as soon as it crosses interpreters. The root table
-   protects its lifetime through the next collection independently of
-   its copy-on-modify count. */
-static int add_root(RLiveJob *job, SEXP x, size_t i)
-{
-    SEXP *table = job->borrowed;
-    size_t n = job->slots;
-    if (job->count == n / 2) {
-        size_t size = n ? 2 * n : 16;
-        SEXP *next = calloc(size, sizeof(*next));
-        if (!next) return 0;
-        for (size_t j = 0; j < n; ++j)
-            if (table[j]) next[R_live_slot(next, size, table[j], NULL)] = table[j];
-        free(table);
-        job->borrowed = table = next;
-        job->slots = size;
-        i = R_live_slot(table, size, x, NULL);
-    }
-    MARK_NOT_MUTABLE(x);
-    table[i] = x;
-    if (++job->count > job->peak_roots) job->peak_roots = job->count;
-    return 1;
-}
-
-/* Record each handoff once between session collections. A young pass
-   promotes these roots. A joint pass can trace live references instead. */
-static R_INLINE int record_root(RLiveJob *job, SEXP x)
-{
-    /* Check the actual object after each lookup. A binding that refers to
-       a permanent object now can refer to a collectable one next time. */
-    switch (TYPEOF(x)) {
-    case NILSXP: return 1;
-    case ENVSXP:
-        if (x == R_BaseNamespace || x == R_GlobalEnv ||
-            x == R_BaseEnv || x == R_EmptyEnv) return 1;
-        break;
-    case BUILTINSXP: case SPECIALSXP:
-        if (R_live_permanent_primitive(x)) return 1;
-        break;
-    }
-    size_t n = job->slots;
-    size_t i = n ? R_live_slot(job->borrowed, n, x, NULL) : 0;
-    if (n && job->borrowed[i]) return 1;
-    return add_root(job, x, i);
-}
-
-static void borrow_value(RLiveJob *job, SEXP x)
-{
-    if (!record_root(job, x)) error("cannot record a shared-heap lookup");
-}
-
+/* The live stack keeps a value reachable across collections. Saturate
+   reference counts before the reader leaves the table, so a concurrent
+   replacement cannot modify the borrowed object in place. */
 static R_INLINE SEXP lend_value(RLiveJob *job, SEXP from, SEXP value)
 {
-    if (value != R_UnboundValue && !R_LIVE_PRIVATE(value) &&
-        (!record_root(job, from) || !record_root(job, value)))
-        return NULL;
+    if (value != R_UnboundValue && R_LIVE_FOREIGN(value)) {
+        MARK_NOT_MUTABLE(from);
+        MARK_NOT_MUTABLE(value);
+    }
     R_live_count_lookup(job);
     return value;
 }
@@ -1325,7 +1278,8 @@ attribute_hidden int R_live_try_read(RLiveJob *job)
     if (job->mode == LIVE_STRING) {
         /* Unlike symbols, interned strings can be collected. */
         SEXP s = internChar(job->text, job->length, job->encoding, false);
-        if (s == R_NilValue || !record_root(job, s)) return 0;
+        if (s == R_NilValue) return 0;
+        MARK_NOT_MUTABLE(s);
         job->value = s;
         return 1;
     }
@@ -1335,8 +1289,6 @@ attribute_hidden int R_live_try_read(RLiveJob *job)
         /* Publication makes the value immutable. A session wait can
            still remove warnings from the other slot of this box. */
         job->value = VECTOR_ELT(env, 0);
-        if (!record_root(job, job->value))
-            job->failure = "cannot record a shared future result";
         return 1;
     case LIVE_FRAME_VALUES: case LIVE_MGET:
         return read_group(job);
@@ -1396,10 +1348,7 @@ attribute_hidden int R_live_try_read(RLiveJob *job)
         SEXP a = (ATTRIB)(env);
         job->value = allocVector(LISTSXP, length(a));
         for (SEXP dst = job->value; a != R_NilValue; a = CDR(a), dst = CDR(dst)) {
-            if (!record_root(job, CAR0(a))) {
-                job->failure = "cannot record a shared attribute";
-                return 1;
-            }
+            MARK_NOT_MUTABLE(CAR0(a));
             SET_TAG(dst, TAG(a));
             SETCAR(dst, CAR0(a));
         }
@@ -1493,15 +1442,17 @@ static SEXP live_call_error(SEXP condition, void *data)
     return condition;
 }
 
-/* Keep the value itself alive after lookup even if its last binding is
-   subsequently removed. */
 attribute_hidden void R_live_resolve(void *data)
 {
     RLiveJob *job = data;
     SEXP symbol = job->symbol, value = R_UnboundValue;
+    if (job->mode == LIVE_GC) {
+        job->value = do_gc(R_NilValue, symbol, job->env, R_BaseEnv);
+        return;
+    }
     if (job->mode == LIVE_PRESERVE || job->mode == LIVE_RELEASE) {
         /* A released object can still be on the caller's stack. */
-        borrow_value(job, job->env);
+        MARK_NOT_MUTABLE(job->env);
         if (job->mode == LIVE_PRESERVE) R_PreserveObject(job->env);
         else R_ReleaseObject(job->env);
         job->value = R_NilValue;
@@ -1518,7 +1469,7 @@ attribute_hidden void R_live_resolve(void *data)
         Rboolean visible = R_Visible;
         value = PROTECT(R_tryCatchError(invoke, job, live_call_error, NULL));
         R_Visible = visible;
-        borrow_value(job, value);
+        MARK_NOT_MUTABLE(value);
         job->value = value;
         UNPROTECT(2);
         return;
@@ -1555,7 +1506,7 @@ attribute_hidden void R_live_resolve(void *data)
         SEXP p = findRootPromise(job->env);
         int missing = !PROMISE_IS_EVALUATED(p) && isSymbol(PREXPR(p)) &&
             R_isMissing(PREXPR(p), PRENV(p));
-        borrow_value(job, job->env);
+        MARK_NOT_MUTABLE(job->env);
         job->value = missing ? R_TrueValue : R_FalseValue;
         return;
     }
@@ -1570,15 +1521,15 @@ attribute_hidden void R_live_resolve(void *data)
             if (data) {
                 value = data;
                 /* Full expansion drops the source and its print settings. */
-                if (TYPEOF(data) == LISTSXP) borrow_value(job, data);
+                if (TYPEOF(data) == LISTSXP) MARK_NOT_MUTABLE(data);
             }
         }
         if (value == job->env) {
             job->failure = "cannot dispatch on a shared ALTREP object";
             return;
         }
-        borrow_value(job, job->env);
-        borrow_value(job, owner);
+        MARK_NOT_MUTABLE(job->env);
+        MARK_NOT_MUTABLE(owner);
         job->value = value;
         return;
     }
@@ -1600,7 +1551,7 @@ attribute_hidden void R_live_resolve(void *data)
             value = R_NilValue;
     }
     else if (job->mode == LIVE_SAME_POINTER) {
-        borrow_value(job, symbol);
+        MARK_NOT_MUTABLE(symbol);
         value = EXTPTR_PTR(job->env) == EXTPTR_PTR(symbol) ? R_TrueValue : R_FalseValue;
     }
     else if (job->mode == LIVE_ENV_LOCKED)
@@ -1669,10 +1620,8 @@ attribute_hidden void R_live_resolve(void *data)
     }
     if (job->mode == LIVE_DOTS && value == R_UnboundValue) value = R_EmptyEnv;
     if (value != R_UnboundValue) {
-        PROTECT(value);
-        if (job->mode != LIVE_STRING) borrow_value(job, job->env);
-        borrow_value(job, value);
-        UNPROTECT(1);
+        if (job->mode != LIVE_STRING) MARK_NOT_MUTABLE(job->env);
+        MARK_NOT_MUTABLE(value);
     }
     job->value = value;
 }

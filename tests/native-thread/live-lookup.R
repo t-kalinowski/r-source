@@ -14,8 +14,8 @@ stopifnot(!resolved(argument), !resolved(lexical))
 x <- 2
 invisible(gc())
 stopifnot(cancel(block), identical(wait(argument), 2), identical(wait(lexical), 2))
-# Only the value of x needs a root. The session always owns .GlobalEnv.
-stopifnot(thread_info(lexical)[["peak_roots"]] == 1L)
+stopifnot(thread_info(lexical)[["lookups"]] == 1L,
+          !("peak_roots" %in% names(thread_info(lexical))))
 
 # A primitive is already held for the life of the session. Rebinding
 # the same name to an ordinary closure must still lend the new value.
@@ -23,7 +23,8 @@ read_alias <- function() alias
 for (alias in list(length, `if`, function() 42L)) {
     job <- background(read_alias)
     stopifnot(identical(wait(job), alias),
-              thread_info(job)[["peak_roots"]] == as.integer(!is.primitive(alias)))
+              thread_info(job)[["lookups"]] == 1L,
+              thread_info(job)[["session_requests"]] == 0)
 }
 
 # Bindings in a closure are looked up only on the branch taken.
@@ -66,7 +67,7 @@ stopifnot(identical(wait(background(shadow)), list(2.5, 7)),
           identical(wait(background(pair)), list(2.5, 9, 2.5)))
 
 # An extra free variable in the loop means one extra lookup per
-# iteration. Repeated references to the same object need only one root.
+# iteration. Repeated references do not require a session request.
 invisible(compiler::enableJIT(0L))
 repeat_read <- function(n) {
     total <- 0
@@ -87,7 +88,7 @@ short <- read_cost(4096L)
 long <- read_cost(8192L)
 stopifnot(short[["lookups"]] - read_cost(4096L, TRUE)[["lookups"]] == 4096L,
           long[["lookups"]] - read_cost(8192L, TRUE)[["lookups"]] == 8192L,
-          long[["peak_roots"]] == short[["peak_roots"]])
+          long[["session_requests"]] == 0, short[["session_requests"]] == 0)
 
 # The caller stays in R for the entire computation. Polling a future
 # must not send lexical reads to the caller or put every lookup through

@@ -26,17 +26,16 @@ attribute_hidden RLiveSeed R_live_reserve_rng(void);
 attribute_hidden void R_live_end_streams(void *);
 attribute_hidden void R_live_check_native_rng(void);
 
-/* Workers claim one input at a time. Only the session changes refs.
-   The cursor can outlive the call until cancellation reaches its workers. */
+/* Workers claim one input at a time. The cursor can outlive the call
+   until cancellation reaches every admitted runner. */
 typedef struct RLiveMap {
     _Atomic R_xlen_t next;
-    int refs;
 } RLiveMap;
 
 typedef struct RTTask RTTask;
 
-/* Worker roots and borrowed vector views use tables of object identities.
-   Tables have power-of-two capacity and are at most half full. */
+/* Borrowed vector views use a table of object identities. The table
+   has power-of-two capacity and is at most half full. */
 static R_INLINE size_t R_live_slot(SEXP *table, size_t n, SEXP x, SEXP empty)
 {
     uintptr_t key = (uintptr_t)x >> 4;
@@ -62,7 +61,7 @@ typedef enum {
     LIVE_DEFINE, LIVE_SET,
     LIVE_REMOVE, LIVE_PROMISE_RESULT, LIVE_OPTIONS, LIVE_EXCLUSIVE, LIVE_NAMESPACE,
     LIVE_HOST_CALL, LIVE_FORCE, LIVE_PRESERVE, LIVE_RELEASE,
-    LIVE_NAMED_CLOSURE, LIVE_SUBMIT
+    LIVE_NAMED_CLOSURE, LIVE_SUBMIT, LIVE_GC
 } RLiveLookup;
 
 /* One binding location per slot. Only the session traces the cache. */
@@ -85,7 +84,8 @@ static R_INLINE SEXP R_GetGlobalCacheLoc(SEXP symbol)
     return R_UnboundValue;
 }
 
-/* Session-thread count, including queued and unpublished invocations. */
+/* Pending futures and maps. A map counts once, even while its
+   warning handler runs without an active interpreter. */
 extern attribute_hidden int R_live_jobs;
 /* Outermost operation that may have an in-place write in progress. */
 extern attribute_hidden struct RCNTXT *R_live_writer;
@@ -124,8 +124,8 @@ attribute_hidden SEXP R_live_find_tr_symbol(SEXP);
 attribute_hidden SEXP R_live_option(SEXP);
 attribute_hidden void R_live_share(RLiveJob *);
 
-/* A worker detaches the escaping slots from its allocation lists. Only
-   the session splices these runs into the shared generations. */
+/* Each completed allocation range contributes one run per size class.
+   The session links them before following any pointers into them. */
 typedef struct {
     SEXP first, last;
     size_t count;
@@ -143,15 +143,13 @@ struct RLiveJob {
     SEXP native_policy;
     size_t host_calls;
     _Atomic bool promoted; /* session heap for the rest of this invocation */
-    SEXP *borrowed;
     SEXP pending_nodes; /* awaiting the session's generation lists */
     RLiveRun result_nodes[8]; /* indexed by R's three-bit node class */
     size_t result_vectors;
     SEXP preserved; /* private native roots until publication */
-    size_t count, slots;
-    /* thread_info() may sample these three while the worker is running. */
-    _Atomic size_t lookups, peak_roots, native_calls;
-    size_t collections, new_pages, vector_reuses, adopted_pages, adopted_bytes, bytecode;
+    /* thread_info() may sample these while the worker is running. */
+    _Atomic size_t lookups, native_calls;
+    size_t collections, new_pages, vector_reuses, bytecode;
     size_t requests, session_requests, timed_requests, peak_heap_bytes;
     double first_request_seconds, request_seconds, collection_seconds;
     DllInfo **libraries; /* membership and lifetime managed by the session */
@@ -161,7 +159,7 @@ struct RLiveJob {
     size_t capacity;
     int expressions;
     RLiveMap *map;
-    R_xlen_t map_capacity;
+    R_xlen_t map_first, map_capacity;
     Rboolean partial_args, partial_dollar, partial_attr;
     MATPROD_TYPE matprod;
     int pcre_limit;
@@ -308,9 +306,9 @@ static R_INLINE bool R_live_on_host(void)
 {
     return R_live->job->host_call != NULL;
 }
-attribute_hidden void R_live_mark_job(RLiveJob *, SEXP *, int);
-attribute_hidden int R_live_prepare_gc(int);
-attribute_hidden void R_live_visit_roots(SEXP *);
+attribute_hidden void R_live_mark_job(RLiveJob *, SEXP *);
+attribute_hidden void R_live_prepare_gc(void);
+attribute_hidden void R_live_visit_roots(SEXP *, bool);
 attribute_hidden void R_live_init_evaluator(void);
 attribute_hidden void R_live_init_bytecode(void);
 attribute_hidden void R_live_collect(void);

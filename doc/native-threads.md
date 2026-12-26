@@ -229,30 +229,32 @@ See [random numbers in threaded R](native-thread-rng.md) for details.
 ## One heap and local collection
 
 A worker runs the same evaluator and bytecode as the session. It has
-its own protection stack, handlers and evaluation frames. Each thread
-in the pool keeps an allocation area in R's heap across calls. Getting
-a small object usually means advancing a local pointer. When the area
-fills, that worker traces its own roots and stops at shared objects.
-Other workers can keep computing.
+its own protection stack, handlers and evaluation frames. Each evaluation
+uses a separate area in R's heap. A worker reuses idle areas across
+calls. Allocating a small object advances a local pointer and marks
+the slot private. When the area fills, that worker traces its own roots
+and stops at shared objects. Other workers can keep computing.
 
-A worker traces the objects reachable from a result or shared assignment.
-The session links those objects into R's shared generations without
-moving them. A returned closure can keep its frame alive on a page
-where the next call allocates a temporary list. Large vectors keep
-their separate allocations. After a temporary vector dies, the worker
-can reuse its storage for another vector of the same byte size, even
-of a different type. Each worker can keep up to 1 MiB of such storage
-in addition to 1 MiB of empty small-object pages.
+At completion the worker releases private access to all remaining
+allocations together. The session links them into its young generation
+without moving them or tracing the result. Dead temporaries stay there
+until collection. Assigning to a shared binding during a call still
+requires tracing the assigned value. A returned closure can keep its
+frame alive on a page where the next call allocates a temporary list.
+Large vectors keep their separate allocations. If local collection
+reclaims a vector, the worker can reuse its storage for another vector
+of the same byte size, even of a different type.
 
-A young session collection briefly closes reads of shared tables.
-An older-generation collection pauses active workers to trace their
-stacks. A full collection also redistributes free slots on mixed pages.
-In the session, `gc()` reports live cells across the heap. A worker's
-`gc()` normally reports only its own area. Compare `thread_info()`
-before and after a call to see new pages (`worker_pages`), local
-collections (`worker_collections`), reused vector blocks
-(`worker_vector_reuses`) and session passes with active jobs
-(`young_collections` and `joint_collections`).
+Every session collection pauses workers and traces all their stacks.
+A full collection also redistributes free slots on mixed pages. Calling
+`gc()` from any thread reports live cells across the heap and counts
+shared objects once. Calling `gc(reset = TRUE)` from any thread resets
+the same peaks. Compare `thread_info()` before and after a call to see
+new pages (`worker_pages`), worker requests for collection
+(`worker_collections`), reused vector blocks (`worker_vector_reuses`)
+and session passes with active jobs (`joint_collections`). The time
+waiting for workers to stop (`gc_wait_seconds`) and time spent collecting
+while they are stopped (`gc_pause_seconds`) are measured separately.
 
 ## Worker limits
 
@@ -467,7 +469,7 @@ binding read can skip the timer if the worker holds read permission
 or can get it immediately. The lookup still counts toward `requests`.
 A timed request can finish on the worker.
 
-`thread_info(job)` also reports worker identity, private collections,
-peak heap size and storage adopted by the session. See `?background`
+`thread_info(job)` also reports worker identity, collections and
+peak local heap size. See `?background`
 for the [full counter definitions](../src/library/base/man/background.Rd) and the
 [test guide](../tests/native-thread/README.md) for reproducible checks.

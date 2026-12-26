@@ -39,7 +39,7 @@ stopifnot(thread_status(next_job) == "queued", cancel(blocker),
           identical(wait(next_job), 42L))
 
 second <- then(first, echo)
-stopifnot(identical(wait(second), e), thread_info(second)[["adopted_bytes"]] == 0)
+stopifnot(identical(wait(second), e), thread_info(second)[["lookups"]] == 0)
 
 # A dynamic reference reads the published value. A status
 # query must observe the task at the call site, even behind a branch.

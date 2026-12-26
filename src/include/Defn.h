@@ -184,8 +184,8 @@ struct sxpinfo_struct {
 #ifdef R_NATIVE_THREADS
     unsigned short named; /* independently addressable for atomic updates */
     /* The immediate binding and promise tags use only the low byte of
-       extra. Keep that byte in place. The high byte is zero on every
-       session object, as it is in the ordinary interpreter. */
+       extra. Keep that byte in place. The high byte distinguishes
+       separate allocations and slots in worker pages. */
 # ifdef WORDS_BIGENDIAN
     unsigned char worker, extra;
 # else
@@ -262,6 +262,21 @@ typedef struct SEXPREC {
 	struct promsxp_struct promsxp;
     } u;
 } SEXPREC;
+
+#ifdef R_LIVE_RUNTIME
+/* A worker can see only its own private objects and shared objects.
+   Read the tag separately from the adjacent atomic reference count.
+   Other slots in the same word can be allocated concurrently. */
+extern R_INLINE __attribute__((gnu_inline, always_inline))
+bool R_live_owned(SEXP x)
+{
+    unsigned int tag = __atomic_load_n(&x->sxpinfo.worker, __ATOMIC_RELAXED);
+    if (tag < LIVE_SLOT_BASE) return tag == LIVE_LARGE;
+    uint64_t word = __atomic_load_n(&R_live_page(x)->owned[tag / 64],
+                                    __ATOMIC_RELAXED);
+    return (word >> (tag % 64)) & 1;
+}
+#endif
 
 /* The generational collector uses a reduced version of SEXPREC as a
    header in vector nodes.  The layout MUST be kept consistent with

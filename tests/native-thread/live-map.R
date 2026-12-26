@@ -35,6 +35,47 @@ visit <- function(i) {
 }
 stopifnot(identical(mtlapply(1:37, visit), c(list(TRUE), as.list(2:37))))
 
+# Only the worker that joined this map has a live evaluation. Once the
+# unrelated job finishes, its worker must be able to take the next input.
+started <- release <- joined <- FALSE
+active <- NULL
+busy <- background(while (!release) {})
+while (thread_status(busy) == "queued") {}
+observe <- function() {
+    if (!started) return(threadpolicy::native_on_poll(NULL, observe))
+    active <<- thread_info()
+    release <<- TRUE
+}
+join <- function(i) {
+    if (i == 1L) {
+        started <<- TRUE
+        while (!joined) {}
+    }
+    if (i == 2L) joined <<- TRUE
+    i
+}
+values <- mtlapply(threadpolicy::native_on_poll(1:3, observe), join)
+stopifnot(identical(values, as.list(1:3)), is.null(wait(busy)),
+          active$pending == 2L, active$live_tasks == 2L)
+
+# A warning can leave the map with no running interpreter. Until the
+# caller admits a new runner it still represents pending work.
+held <- background(repeat {})
+while (thread_status(held) == "queued") {}
+options(warn = 0L)
+pending <- NULL
+values <- withCallingHandlers(mtlapply(1:2, function(i) {
+    if (i == 1L) warning("continue")
+    i
+}), warning = function(w) {
+    pending <<- thread_info()$pending
+    invokeRestart("muffleWarning")
+})
+stopifnot(identical(values, as.list(1:2)), pending == 2L, cancel(held),
+          inherits(tryCatch(wait(held), error = identity), "thread_cancelled"))
+rm(held)
+options(warn = 2L)
+
 # Force the other worker to claim every input. Discarding the results
 # must also release the unused capacity of the idle worker's index vector.
 busy <- background(repeat {})
@@ -63,6 +104,37 @@ stopifnot(identical(mtlapply(values, identity), values))
 closures <- mtlapply(1:37, function(i) function() i)
 invisible(gc())
 stopifnot(identical(vapply(closures, function(f) f(), 0L), 1:37))
+
+# Retain one alias from each result after the list itself is gone. Early
+# publication of one environment must leave the other environments and
+# temporary cells independent, even across mixed-page reuse.
+options(threads = 2L)
+published <- new.env(parent = emptyenv())
+build_value <- function(i) {
+    tmp <- vector("list", 127L)
+    e <- new.env(parent = emptyenv())
+    e$self <- e
+    e$x <- list(i, rep.int(i, 16L))
+    if (i == 1L) published$first <- e
+    tmp <- NULL
+    if (i %% 5L == 0L) invisible(gc(full = FALSE))
+    list(e, e, function() e$self$x)
+}
+results <- mtlapply(1:80, build_value)
+stopifnot(identical(results[[1L]][[1L]], published$first),
+          all(vapply(results, function(x) identical(x[[1L]], x[[2L]]), FALSE)))
+kept <- lapply(results, `[[`, 3L)
+rm(results)
+invisible(gc())
+for (pass in 1:3) {
+    invisible(mtlapply(1:80, function(i) list(i, rep.int(i + 1L, 16L))))
+    invisible(gc())
+    for (i in 1:80)
+        stopifnot(identical(kept[[i]](), list(i, rep.int(i, 16L))))
+}
+published$first$x <- "changed"
+stopifnot(identical(kept[[1L]](), "changed"))
+options(threads = 3L)
 
 # A worker can run its own apply loop. Have a [[ method keep the
 # first subscript in a private environment while later calls collect.

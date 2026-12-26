@@ -49,7 +49,7 @@ for (compiled in c(FALSE, TRUE)) {
     stopifnot(is.null(getOption("worker.payload")), !finalized,
               identical(result[[1L]]$worker.payload$id, 42L), info[["session_requests"]] == 1,
               info[["bytecode"]] == if (compiled) 3L else 1L,
-              info[["adopted_pages"]] > 0,
+              info[["peak_heap_bytes"]] > 0,
               thread_info()$joint_collections >= before + 3L)
     rm(job, hosted, result)
     invisible(gc())

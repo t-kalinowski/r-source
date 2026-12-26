@@ -1,6 +1,26 @@
 options(threads = 1L, warn = 2)
 invisible(compiler::enableJIT(0L))
 
+# At width one, a suspended caller and its child share an OS worker.
+# The caller's vector stays live, but never belongs to the child's
+# allocation area, including when that child collects. Use a separately
+# defined closure to avoid publishing the caller's frame.
+collect <- function() { gc(); 2 }
+parent <- background({
+    local <- numeric(1000000L)
+    local[[1L]] <- 40
+    child <- background(collect)
+    answer <- wait(child)
+    list(child, local[[1L]] + answer)
+})
+result <- wait(parent)
+stopifnot(identical(result[[2L]], 42),
+          thread_info(parent)[["peak_heap_bytes"]] >= 8e6,
+          thread_info(result[[1L]])[["peak_heap_bytes"]] < 8e6,
+          thread_info(parent)[["worker"]] == thread_info(result[[1L]])[["worker"]])
+rm(parent, result)
+invisible(gc())
+
 # Keep every result live. A scalar should take one slot, leaving room
 # on the same page for the next invocation on this worker.
 increment <- compiler::cmpfun(function(i) i + 1L)
@@ -67,7 +87,10 @@ stopifnot(again$worker_collections - warm$worker_collections >= 4,
 held <- wait(background(rep.int, 2.5, 20000L))
 last <- compiler::cmpfun(function(value, n) {
     x <- rep.int(value, n)
-    x[[n]]
+    out <- x[[n]]
+    x <- NULL
+    invisible(gc())
+    out
 })
 stopifnot(identical(wait(background(last, 1.25, 20000L)), 1.25),
           identical(wait(background(last, 3L, 20000L)), 3L))
@@ -82,3 +105,15 @@ stopifnot(identical(held, rep.int(2.5, 20000L)),
           identical(second, rep.int(1.5, 20000L)))
 
 cat("Worker allocation reuses slots alongside live results\n")
+
+# A batch can add more live nodes than remain before the next GC
+# trigger. Retain enough distinct results to cross that boundary.
+options(threads = 2L)
+make <- function(i) list(i, list(-i, i + 1L))
+held <- vector("list", 100L)
+invisible(gc())
+for (i in seq_along(held)) held[[i]] <- mtlapply(1:2000, make)
+report <- gc()
+stopifnot(all(vapply(held, identical, FALSE, lapply(1:2000, make))),
+          report["Ncells", "gc trigger"] >= report["Ncells", "used"])
+cat("Retained results can cross the session collection threshold\n")

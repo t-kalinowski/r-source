@@ -55,12 +55,28 @@ extern attribute_hidden _Thread_local RLiveHeap *R_live_heap
    address keeps these lvalues and preserves the session's data ABI. */
 #define R_EXEC_STATE(name, field) (*(R_running_worker() ? &R_live->field : &name))
 
-/* A worker can reach only its own private objects and session objects.
-   Publication clears this byte before any other worker can see the value.
-   Load just this byte. Otherwise GCC can combine a test of TYPEOF and
-   ownership into a single word load spanning the session's refcount. */
+/* A page can hold results from earlier jobs alongside the current
+   allocation range. The header indexes its private slots. Retiring a
+   range clears the page's bits together, without visiting its objects. */
+#define LIVE_PAGE_SIZE 8192
+#define LIVE_PAGE_WORDS 3
+#define LIVE_LARGE 1
+#define LIVE_SLOT_BASE 2
+typedef struct RLocalPage {
+    uint64_t owned[LIVE_PAGE_WORDS];
+    struct RLocalPage *next;
+    bool touched;
+} RLocalPage;
+
+extern R_INLINE __attribute__((gnu_inline, always_inline))
+RLocalPage *R_live_page(void *node)
+{
+    uintptr_t page = (uintptr_t)node & ~(uintptr_t)(LIVE_PAGE_SIZE - 1);
+    return (RLocalPage *)(page + LIVE_PAGE_SIZE - sizeof(RLocalPage));
+}
+
 #ifndef TESTING_WRITE_BARRIER
-# define R_LIVE_PRIVATE(x) __atomic_load_n(&(x)->sxpinfo.worker, __ATOMIC_RELAXED)
+# define R_LIVE_PRIVATE(x) R_live_owned(x)
 #else
 attribute_hidden bool R_LIVE_PRIVATE(SEXP);
 #endif

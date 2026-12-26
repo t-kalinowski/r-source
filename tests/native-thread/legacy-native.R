@@ -66,6 +66,15 @@ for (fn in list(call, compiler::cmpfun(call))) {
     stopifnot(identical(mtlapply(1:12, fn), lapply(1:12, expected)))
 }
 
+# A fresh reply can be the only reference to its vector while the
+# worker is parked and a different callback collects on the host.
+reply <- function(i) native_callback(function() {
+    invisible(gc())
+    list(i, rep.int(i, 4096L))
+})
+stopifnot(identical(mtlapply(1:24, reply),
+                    lapply(1:24, function(i) list(i, rep.int(i, 4096L)))))
+
 # A callback can catch errors and re-enter R. An uncaught error releases
 # the interpreter even when a handler unwinds the native call.
 test <- function(x) native_callback(function() {

@@ -2,7 +2,7 @@ options(warn = 2, threads = 2L)
 x <- rep(1, 2000000L)
 f <- background(x)
 y <- wait(f)
-stopifnot(identical(y, x), thread_info(f)[["adopted_bytes"]] == 0,
+stopifnot(identical(y, x),
           thread_info(f)[["peak_heap_bytes"]] < 8 * length(x))
 # Ordinary modifications keep both values independent through copy-on-modify.
 y[[1L]] <- 7
@@ -24,7 +24,7 @@ out <- wait(forward)
 stopifnot(identical(out, list(wait(write), wait(write))),
           identical(out[[1L]][1:3], c(10, 11, 1)),
           identical(x[1:3], c(1, 9, 1)),
-          thread_info(write)[["adopted_bytes"]] >= 8 * length(x),
+          thread_info(write)[["peak_heap_bytes"]] >= 8 * length(x),
           thread_info(forward)[["peak_heap_bytes"]] < 8 * length(x))
 out[[1L]][1] <- 12
 stopifnot(out[[2L]][1] == 10, wait(write)[1] == 10)

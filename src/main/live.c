@@ -540,7 +540,7 @@ static void run_job(RLiveJob *job, RLiveStacks *stacks)
     R_FreeStringBuffer(&buffers.string);
     invalidate_cached_recodings();
     R_thread_native_parent = NULL;
-    /* Also rewind the cursor after a nonlocal exit or cancellation. */
+    /* Retire allocations even after a nonlocal exit or cancellation. */
     if (job->heap) R_live_finish_job(job);
     job->interpreter = NULL;
 }

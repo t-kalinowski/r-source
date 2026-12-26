@@ -10,7 +10,7 @@ tryCatch({
     first <- background(identity, x)
     x[[1L]] <- 7
     stopifnot(identical(wait(first), rep(2, 100000L)),
-              thread_info(first)[["adopted_bytes"]] == 0)
+              thread_info(first)[["peak_heap_bytes"]] < 8 * length(x))
 
     f <- background(sum(x))
     g <- then(f, function(value) value + 1)

@@ -92,12 +92,12 @@ TSAN_OPTIONS=halt_on_error=1:history_size=7 setarch x86_64 -R \
 | File | Purpose |
 | --- | --- |
 | `live-lookup.R`, `live-access.R`, `live-strings.R` | Direct lexical lookup, replacement callbacks, captured loop indices, interning and concurrent string reads. |
-| `live-ownership.R`, `live-publication.R`, `live-concurrent.R` | Private allocation, transfer, JIT and worker reuse. |
+| `live-ownership.R`, `live-publication.R`, `live-concurrent.R` | Private allocation, retirement of a job's allocations, reclamation of dead temporaries, JIT and worker reuse. |
 | `shared-heap.R`, `shared-pages.R` | Whole-heap accounting, local collection, reuse of slots beside earlier results and reuse of vector storage across types. |
 | `live-bindings.R`, `live-rebinding.R` | Shared assignment and removal, escaping closures, aliases, concurrent writers, hash growth and collection after rebinding. |
 | `live-options.R` | Session option access from R and C, previous values and validation errors. |
 | `live-roots.R` | Reclamation of expired lookups, closure capture and list elements detached by native code. |
-| `live-generations.R` | Young session collections, promotion, joint tracing after native writes, removed bindings during a worker map and rebinding during an `mget()` callback. |
+| `live-generations.R` | Joint tracing before and after native writes, young and full collections, removed bindings during a worker map and rebinding during an `mget()` callback. |
 | `live-environments.R` | Dynamic lookup, active and delayed bindings, locks, private frame changes, `ls()`, `objects()`, grouped `mget()`, `eapply()` and `as.list()` on environments. |
 | `live-idle.R` | Direct lookups while a stock-built host blocks in `poll()`, a worker in `wait_any()`, joint GC at reply and publication, continuation events and enclosing native scopes. |
 | `live-host-events.R` | A blocking host watches the pool and an event set, wakes on a late subscription and reuses the set across three batches. |

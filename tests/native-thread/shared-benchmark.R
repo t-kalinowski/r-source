@@ -9,7 +9,8 @@ map <- if (width) mtlapply else lapply
 samples <- 5L
 records <- list()
 
-record <- function(workload, sample, elapsed, units, jobs = NULL, before = NULL) {
+record <- function(workload, sample, elapsed, units, jobs = NULL, before = NULL,
+                   pending_before_gc = NA) {
     force(elapsed)
     status <- readLines("/proc/self/status")
     kib <- function(key) {
@@ -17,9 +18,13 @@ record <- function(workload, sample, elapsed, units, jobs = NULL, before = NULL)
         as.double(strsplit(field, "[[:space:]]+")[[1L]][[2L]])
     }
     if (length(jobs)) info <- do.call(rbind, lapply(jobs, thread_info))
-    total <- function(key) if (length(jobs)) sum(info[, key]) else NA_real_
+    total <- function(key) {
+        if (length(jobs) && key %in% colnames(info)) sum(info[, key]) else NA_real_
+    }
     if (width) after <- thread_info()
-    delta <- function(key) if (!is.null(before)) after[[key]] - before[[key]] else NA_real_
+    delta <- function(key) {
+        if (is.null(before[[key]])) NA_real_ else after[[key]] - before[[key]]
+    }
     records[[length(records) + 1L]] <<- data.frame(
         workload, threads = width, sample, units,
         elapsed_ms = 1000 * elapsed[["elapsed"]], cpu_ms = 1000 * sum(elapsed[1:2]),
@@ -29,10 +34,12 @@ record <- function(workload, sample, elapsed, units, jobs = NULL, before = NULL)
         request_ms = 1000 * total("request_seconds"),
         first_request_us = if (length(jobs)) 1e6 * median(info[, "first_request_seconds"]) else NA_real_,
         collections = total("collections"), collection_ms = 1000 * total("collection_seconds"),
-        peak_job_bytes = if (length(jobs)) max(info[, "peak_heap_bytes"]) else NA_real_,
+        peak_job_bytes = if (length(jobs) && "peak_heap_bytes" %in% colnames(info))
+            max(info[, "peak_heap_bytes"]) else NA_real_,
         adopted_bytes = total("adopted_bytes"), park_ms = 1000 * delta("park_seconds"),
+        gc_wait_ms = 1000 * delta("gc_wait_seconds"),
         gc_pause_ms = 1000 * delta("gc_pause_seconds"),
-        native_pause_ms = 1000 * delta("native_pause_seconds")
+        native_pause_ms = 1000 * delta("native_pause_seconds"), pending_before_gc
     )
 }
 
@@ -136,6 +143,25 @@ if (width) {
         invisible(lapply(jobs, wait))
         record("joint_gc", i, elapsed, width, before = before)
     }
+    # Keep the caller busy while a worker computes in a registered native
+    # routine. Record whether the job is still pending at the GC request.
+    matrix_input <- matrix(sin(seq_len(4096L * 128L)), ncol = 128L)
+    expected <- stats::cov(matrix_input)
+    for (i in seq_len(samples)) {
+        invisible(gc())
+        job <- background(stats::cov, matrix_input)
+        while (!resolved(job) && !thread_info(job)[["native_calls"]]) thread_poll()
+        busy <- argument(131072L, weight)
+        before <- thread_info()
+        pending <- !resolved(job)
+        start <- proc.time()
+        invisible(gc())
+        elapsed <- proc.time() - start
+        stopifnot(identical(wait(job), expected), busy == 131072 * weight,
+                  thread_info(job)[["exclusive"]] == 0,
+                  thread_info(job)[["native_calls"]] == 1)
+        record("native_gc", i, elapsed, 1L, list(job), before, pending)
+    }
     x <- rep(3, 4000000L)
     add <- compiler::cmpfun(function(x) x + 2)
     for (i in seq_len(samples)) {
@@ -144,14 +170,13 @@ if (width) {
         jobs <- lapply(1:100, function(j) background(echo, x))
         values <- lapply(jobs, wait)
         elapsed <- proc.time() - start
-        stopifnot(all(vapply(values, identical, FALSE, x)),
-                  all(vapply(jobs, function(j) thread_info(j)[["adopted_bytes"]] == 0, FALSE)))
+        stopifnot(all(vapply(values, identical, FALSE, x)))
         record("borrow_32MB", i, elapsed, length(jobs), jobs)
         start <- proc.time()
         job <- background(add, x)
         value <- wait(job)
         elapsed <- proc.time() - start
-        stopifnot(identical(value, x + 2), thread_info(job)[["adopted_bytes"]] >= 8 * length(x))
+        stopifnot(identical(value, x + 2))
         record("produce_32MB", i, elapsed, 1L, list(job))
         rm(value, job, jobs, values)
     }

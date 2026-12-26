@@ -12,9 +12,25 @@ measure <- function(input) {
     list(before, during, after, reset, x, input)
 }
 shared <- numeric(1000000L)
-jobs <- lapply(1:3, function(i) background(measure, shared))
+initial <- gc(reset = TRUE)
+scratch <- numeric(4L * length(shared))
 invisible(gc())
-for (job in jobs) {
+rm(scratch)
+peak <- gc()["Vcells", "max used"]
+
+# A worker sees the caller's memory and can reset the caller's peak.
+messages <- capture.output(
+    reset <- wait(background(gc(verbose = TRUE, reset = TRUE))),
+    type = "message")
+stopifnot(reset["Vcells", "used"] >= length(shared),
+          reset["Vcells", "used"] < initial["Vcells", "used"] + length(shared),
+          all(reset[, "used"] == reset[, "max used"]),
+          gc()["Vcells", "max used"] < peak,
+          all(startsWith(messages[2:3], sprintf("%.1f ", reset[, 2L]))))
+
+# Run once in isolation to distinguish reclamation from another job's
+# allocations, then exercise simultaneous reports and resets.
+check <- function(job, alone) {
     result <- wait(job)
     before <- result[[1]]
     during <- result[[2]]
@@ -23,26 +39,47 @@ for (job in jobs) {
     stopifnot(identical(rownames(before), c("Ncells", "Vcells")),
               identical(colnames(before), c("used", "(Mb)", "gc trigger", "(Mb)",
                                             "max used", "(Mb)")),
-              before["Vcells", "used"] < length(shared),
-              during["Vcells", "used"] >= 500000,
-              after["Vcells", "used"] < 500000,
-              after["Vcells", "max used"] >= 500000,
+              before["Vcells", "used"] >= length(shared),
+              during["Vcells", "used"] >= length(shared) + 500000,
+              after["Vcells", "used"] >= length(shared),
+              after["Vcells", "max used"] >= after["Vcells", "used"],
               reset["Vcells", "max used"] == reset["Vcells", "used"],
               identical(result[[5]], 42), identical(result[[6]], shared),
               thread_info(job)[["collections"]] >= 4,
               thread_info(job)[["peak_heap_bytes"]] >= 8 * 500000L,
-              thread_info(job)[["peak_heap_bytes"]] < 8 * length(shared),
-              thread_info(job)[["adopted_bytes"]] < 8 * 500000L)
+              thread_info(job)[["peak_heap_bytes"]] < 8 * length(shared))
+    if (alone)
+        stopifnot(during["Vcells", "used"] >= before["Vcells", "used"] + 500000,
+                  after["Vcells", "used"] < before["Vcells", "used"] + 500000,
+                  after["Vcells", "max used"] >= during["Vcells", "used"])
 }
+check(background(measure, shared), TRUE)
+jobs <- lapply(1:3, function(i) background(measure, shared))
+invisible(gc())
+for (job in jobs) check(job, FALSE)
+
+# A collection requested by a child must include the suspended caller's
+# private vector, counted only once through both of its live references.
+options(threads = 1L)
+snapshot <- gc()[, "used"]
+parent <- background({
+    x <- numeric(1000000L)
+    y <- x
+    report <- wait(background(gc()))
+    list(report, x[[1L]], y[[1L]])
+})
+child_report <- wait(parent)
+delta <- child_report[[1L]]["Vcells", "used"] - snapshot[["Vcells"]]
+stopifnot(delta >= 1000000L, delta < 2000000L,
+          identical(child_report[2:3], list(0, 0)))
+options(threads = 3L)
 
 identity_job <- background(identity, shared)
 stopifnot(identical(wait(identity_job), shared),
-          thread_info(identity_job)[["peak_heap_bytes"]] < 8 * length(shared),
-          thread_info(identity_job)[["adopted_bytes"]] == 0)
+          thread_info(identity_job)[["peak_heap_bytes"]] < 8 * length(shared))
 result_job <- background(shared + 1)
 stopifnot(identical(wait(result_job), shared + 1),
-          thread_info(result_job)[["peak_heap_bytes"]] >= thread_info(result_job)[["adopted_bytes"]],
-          thread_info(result_job)[["adopted_bytes"]] >= 8 * length(shared))
+          thread_info(result_job)[["peak_heap_bytes"]] >= 8 * length(shared))
 
 # The torture interval belongs to the invocation, even on a reused OS thread.
 stress <- function(input, gap) {
@@ -71,4 +108,4 @@ stopifnot(identical(gctorture2(0L), 0L))
 options(threads = 1L)
 stopifnot(identical(wait(background(gctorture(TRUE))), FALSE),
           identical(wait(background(gctorture2(0L))), 0L))
-cat("Explicit worker collections, local peaks and allocation torture passed\n")
+cat("Explicit worker collections, shared peaks and allocation torture passed\n")

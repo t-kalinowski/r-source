@@ -231,17 +231,19 @@ custom-allocated vectors prevent submission. The pool cannot be reused
 after a fork.
 }
 \section{Memory and collection}{
-All interpreters use one heap. Each pool thread has its own allocation
-area and normally collects its temporary objects independently. When a
-worker returns an object or stores it in a shared binding, the object
-joins the shared generations at its original address. The worker can
-reuse other slots on the same page for later calls.
+All interpreters use one heap. Each evaluation has its own allocation
+area, even while suspended on a worker running another evaluation.
+A worker normally collects its temporary objects independently. On
+return its remaining allocations join the shared young generation
+at their original addresses. The next shared collection can reclaim
+dead temporaries. Assigning to a shared binding during a call transfers
+the objects reachable from the assigned value. The worker can reuse
+other slots on the same page for later calls.
 
-On a worker, \code{gc()} normally collects and reports that worker's
-local area. After switching to the session allocator with exclusive
-access, it runs a session collection. In the session, a young collection
-can run while workers compute. A full \code{gc()} pauses active workers
-and reports live cells across the heap, counting shared objects once.
+Calling \code{gc()} from any thread pauses active workers and collects
+across the heap, including suspended evaluations. Shared objects count
+once. The same peak usage statistics apply to all threads. Calling
+\code{gc(reset = TRUE)} on any thread resets those peaks.
 The session's collection thresholds apply to its own allocations and
 published objects. Local allocations have independent thresholds.
 }
@@ -302,20 +304,24 @@ across futures. Registrations of one future retain their original order.
 \code{thread_poll} services pending requests and returns \code{NULL}
 invisibly. \code{thread_status} returns a status string.
 
-\code{thread_info()} reports pool size, pending work and live task
-records, including retained futures. While jobs are outstanding,
-\code{young_collections} counts session collection passes that leave
-workers running and \code{joint_collections} counts passes that trace
-parked workers. Both counts are cumulative across jobs.
-\code{worker_collections} counts local collections and \code{worker_pages}
+\code{thread_info()} reports pool size and pending work. Each pending
+future or map counts once. \code{live_tasks} counts individual map
+runners and future records, including retained futures.
+While jobs are outstanding,
+\code{joint_collections} counts session collection passes that trace
+worker stacks. \code{young_collections} counts the subset that collect
+only the young generation. Both counts are cumulative across jobs.
+\code{worker_collections} counts collections requested by workers,
+including automatic local collections. \code{worker_pages}
 counts newly allocated 8 KiB small-object pages, excluding reused pages.
 \code{worker_vector_reuses} counts allocations served from the worker's
 reserve of vector storage.
 These totals include completed futures and \code{mtlapply} workers.
 \code{table_updates} counts how often the session closes shared tables
-to readers, including for writes, collection and result publication.
+to readers, including for writes and result publication.
 An update counts even if no reader had to wait.
 \code{park_seconds} totals elapsed time waiting for readers to stop.
+\code{gc_wait_seconds} counts the part spent waiting for a collection.
 \code{gc_pause_seconds} and \code{native_pause_seconds} measure the
 subsequent time parked for session collections and native calls.
 A collection inside a native call counts towards that call once.
@@ -324,12 +330,10 @@ A collection inside a native call counts towards that call once.
 while the job is suspended in \code{wait} or \code{wait_any}, including
 while its worker runs a child. \code{lookups}
 counts requests to resolve bindings in session environments. Local reads
-require no such request. \code{peak_roots} counts the most
-distinct session objects lent to a job between session collections,
-excluding the initial call and permanently rooted environments.
+require no such request.
 \code{collections}
-counts private garbage collections, excluding the final scan for surviving
-objects. \code{bytecode} counts entries into the worker bytecode evaluator.
+counts collections requested by this invocation, including automatic
+local collections. \code{bytecode} counts entries into the worker bytecode evaluator.
 \code{native_calls} counts calls through the native interfaces.
 \code{exclusive} is 1 if the job took exclusive access.
 \code{host_calls} counts handoffs to the session thread.
@@ -350,21 +354,18 @@ the worker can immediately regain read permission. A timed request
 can finish entirely on the worker.
 \code{first_request_seconds} measures the first timed request, if any.
 \code{request_seconds} totals elapsed time for timed requests, including
-scheduling delays. \code{collection_seconds} totals time in private
-collections. These times for different jobs can overlap.
-After a successful call, \code{adopted_pages} counts distinct pages on
-which the job published small objects. \code{adopted_bytes} includes
-these pages and separate allocations for large vectors, including their
-headers. Two calls can publish objects on the same page, so adding these
-figures can count a page more than once.
+scheduling delays. \code{collection_seconds} totals time in collections
+requested by this invocation, including time waiting for the session.
+These times for different jobs can overlap.
 
 \code{peak_heap_bytes} estimates the job's peak local allocation from
 its Ncells and Vcells in the same units as \code{gc()}. It includes
 temporaries and excludes unused slots, borrowed objects, stacks,
-collector metadata and native library allocations. Each worker can keep
-up to 1 MiB of empty pages and a separate 1 MiB of reusable vector
-storage between calls. The latter holds blocks of at least 8 KiB and
-reuses a block only for a vector requiring the same number of bytes.
+collector metadata and native library allocations. A full collection
+retains up to 1 MiB of small-object pages and a separate 1 MiB of
+reusable vector storage per idle worker. The latter holds blocks
+of at least 8 KiB and reuses a block only for a vector requiring the
+same number of bytes.
 }
 \examples{
 \dontrun{
