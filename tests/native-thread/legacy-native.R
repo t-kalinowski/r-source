@@ -184,8 +184,37 @@ read <- function() native_callback(function() {
     list(resolved(ready), thread_status(ready), wait(ready), wait_any(list(ready)))
 })
 stopifnot(identical(wait(background(read())), read()))
+
+# A supplied map argument runs on the caller even when first requested
+# after promotion or inside a host callback. Make the probe eligible
+# for worker execution so it identifies the actual caller's OS thread.
+old <- options(threads.native = list(reg$.External$native_external_thread))
+where <- function() .External(reg$.External$native_external_thread)
+stopifnot(identical(wait(background(where())), FALSE))
+promoted <- function(i, y) { invisible(parse(text = "1L")); y }
+host_request <- function(i, y) native_callback(function() y)
+for (fn in list(function(i, y) y, promoted, host_request)) {
+    set.seed(47L)
+    invisible(runif(6L))
+    expected <- list(TRUE, 13L, runif(1L))
+    after <- runif(2L)
+    set.seed(47L)
+    answer <- mtlapply(1:2, fn, y = {
+        thread_poll()
+        invisible(gc())
+        list(where(), wait(ready), runif(1L))
+    })
+    stopifnot(identical(answer, rep(list(expected), 2L)),
+              identical(runif(2L), after))
+}
+options(old)
+
 busy <- background(repeat {})
 while (thread_status(busy) == "queued") {}
+for (fn in list(promoted, host_request)) {
+    err <- tryCatch(mtlapply(1L, fn, y = wait(busy)), error = identity)
+    stopifnot(inherits(err, "thread_error"), grepl("unresolved", conditionMessage(err)))
+}
 for (read in list(function() wait(busy), function() wait_any(list(busy)))) {
     err <- tryCatch(wait(background(native_callback(read))), error = identity)
     stopifnot(inherits(err, "thread_error"), grepl("unresolved", conditionMessage(err)))
