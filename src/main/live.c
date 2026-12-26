@@ -23,12 +23,18 @@
 #ifdef __has_feature
 # if __has_feature(thread_sanitizer)
 #  define LIVE_TSAN
+# elif __has_feature(address_sanitizer)
+#  define LIVE_ASAN
 # endif
 #elif defined(__SANITIZE_THREAD__)
 # define LIVE_TSAN
+#elif defined(__SANITIZE_ADDRESS__)
+# define LIVE_ASAN
 #endif
 #ifdef LIVE_TSAN
 # include <sanitizer/tsan_interface.h>
+#elif defined(LIVE_ASAN)
+# include <sanitizer/common_interface_defs.h>
 #endif
 
 attribute_hidden _Thread_local RLiveInterpreter *R_live;
@@ -369,6 +375,10 @@ struct RLiveStacks {
     ucontext_t caller, context;
 #ifdef LIVE_TSAN
     void *caller_fiber, *fiber;
+#elif defined(LIVE_ASAN)
+    void *caller_fake, *fake;
+    const void *caller_bottom;
+    size_t caller_size;
 #endif
     void *mapping;
     size_t length;
@@ -546,8 +556,16 @@ attribute_hidden void R_live_suspend(void)
     int saved_errno = errno;
 #ifdef LIVE_TSAN
     __tsan_switch_to_fiber(s->caller_fiber, 0);
+#elif defined(LIVE_ASAN)
+    /* Retain the fake stack only if this evaluation can resume. */
+    if (!c) s->fake = NULL;
+    __sanitizer_start_switch_fiber(c ? &s->fake : NULL,
+                                   s->caller_bottom, s->caller_size);
 #endif
     if (swapcontext(&s->context, &s->caller)) abort();
+#ifdef LIVE_ASAN
+    __sanitizer_finish_switch_fiber(s->fake, &s->caller_bottom, &s->caller_size);
+#endif
     if (c) {
         R_live = c;
         R_live_heap = c->heap;
@@ -560,6 +578,9 @@ attribute_hidden void R_live_suspend(void)
 static void run_stacks(void)
 {
     RLiveStacks *s = active_stacks;
+#ifdef LIVE_ASAN
+    __sanitizer_finish_switch_fiber(NULL, &s->caller_bottom, &s->caller_size);
+#endif
     for (;;) {
         run_job(s->job, s);
         R_live_suspend();
@@ -600,8 +621,14 @@ attribute_hidden int R_live_execute(RLiveJob *job, RLiveStacks *s)
 #ifdef LIVE_TSAN
     s->caller_fiber = __tsan_get_current_fiber();
     __tsan_switch_to_fiber(s->fiber, 0);
+#elif defined(LIVE_ASAN)
+    __sanitizer_start_switch_fiber(&s->caller_fake,
+                                   s->context.uc_stack.ss_sp, LIVE_STACK_SIZE);
 #endif
     if (swapcontext(&s->caller, &s->context)) abort();
+#ifdef LIVE_ASAN
+    __sanitizer_finish_switch_fiber(s->caller_fake, NULL, NULL);
+#endif
     active_stacks = previous;
     R_live = outer;
     R_live_heap = heap;
