@@ -48,10 +48,12 @@ stopifnot(identical(counts, lapply(1:4, count)))
 
 A worker claims one index, calls `FUN` and takes the next available
 index. A faster worker can process more inputs. Results keep the input
-order and names. Before processing any inputs, the caller evaluates
-all supplied arguments in `...` once in call order. This includes
-unused arguments, even at width one or with empty input. An argument
-can call `wait()`. If it raises an error, the map never starts.
+order and names. Arguments in `...` are lazy, as in `lapply()`. The
+caller evaluates a supplied argument when an input first needs it.
+Other inputs share its value. The order of first use can vary.
+Unused arguments stay unevaluated, including on empty input. An
+argument can call `wait()`, even when every input running so far needs
+that argument.
 
 The default width is two. Set `options(threads = n)` with `n` from 1
 through 8 to limit concurrent work. Reducing the limit affects dispatch.

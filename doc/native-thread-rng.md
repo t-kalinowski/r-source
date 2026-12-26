@@ -30,6 +30,14 @@ map reserves six draws from the enclosing invocation and uses a separate
 stream for each inner position. The outer stream resumes after those
 six draws, even when the caller catches an error from the inner map.
 
+Random draws in `...` use the caller's generator when a supplied
+argument is first evaluated. For example, in
+`mtlapply(1:2, function(i, y) c(y, runif(1L)), y = runif(1L))`, the
+caller reserves six draws, then draws `y` once for both inputs. Each
+call of `FUN` makes its other draw from that input's stream. Two
+different arguments can be requested in either order. Evaluate them
+in the caller before the map if the order matters.
+
 ```r
 set.seed(42)
 a <- background(runif(3))
