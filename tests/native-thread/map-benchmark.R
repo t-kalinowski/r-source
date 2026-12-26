@@ -38,7 +38,7 @@ collect <- function() {
     list(count = count, ms = ms, rss = memory()[["rss"]])
 }
 
-measure <- function(name, x, fun, calls) {
+measure <- function(name, x, fun, calls, retained = calls) {
     if (length(cases) && !name %in% cases) return(invisible(NULL))
     expected <- lapply(x, fun)
     sample <- function(phase, i, n = 1L) {
@@ -111,7 +111,7 @@ measure <- function(name, x, fun, calls) {
     if (small) for (i in seq_len(7L)) sample("burst", i, 40L)
     n <- if (quick) max(2L, calls %/% 32L) else calls
     sample("drop", 1L, n)
-    sample("keep", 1L, n)
+    sample("keep", 1L, if (quick) n else retained)
 }
 
 measure("identity", 1:2, identity, 50000L)
@@ -126,7 +126,8 @@ measure("uneven", rep(c(131072L, 8192L), c(8L, 32L)), compute, 12L)
 many <- compiler::cmpfun(function(i) list(i, list(-i, i + 1L)))
 # A named compact range uses ALTREP wrappers. Measure that path separately
 # from the cost of returning distinct objects from ordinary integer inputs.
-measure("distinct", setNames(1:2000 + 0L, paste0("x", 1:2000)), many, 100L)
+# e898f6b99e exhausts its cons cells when it retains all 100 batches.
+measure("distinct", setNames(1:2000 + 0L, paste0("x", 1:2000)), many, 100L, retained = 25L)
 measure("named", setNames(1:200, paste0("x", 1:200)), many, 20L)
 measure("vector", 1L, compiler::cmpfun(function(i) rep.int(i + 0.5, 1048576L)), 12L)
 temporary <- compiler::cmpfun(function(n) {
