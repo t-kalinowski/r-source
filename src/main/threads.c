@@ -60,6 +60,7 @@ typedef enum {
 typedef struct RTWorker RTWorker;
 typedef struct RTMap RTMap;
 typedef struct RTWatch RTWatch;
+typedef struct RTWait RTWait;
 typedef struct {
     RTWatch *waiting, *ready, *spare;
     int fd, pending, count;
@@ -71,6 +72,12 @@ struct RTWatch {
     int key;
     R_xlen_t registrations;
 };
+/* The caller owns one registration per supplied handle. A completion
+   or cancellation detaches all of them before waking that caller. */
+struct RTWait {
+    RTTask *caller;
+    RTWait *next, **previous;
+};
 typedef struct { RTTask *head, *tail; } RTQueue;
 struct RTTask {
     RLiveJob job;
@@ -79,14 +86,16 @@ struct RTTask {
     RTTask *queue_next, *queue_previous;
     RTTask *parent, *consumers, *last_consumer;
     RTTask *previous_sibling, *next_sibling;
-    RTTask *waiting_for; /* one producer that can release this wait */
+    RTWait *waiters, *waiting;
+    R_xlen_t nwait;
     RTWatch *watches;
     atomic_int cancel;
     RTState state, outcome;
     int handle; /* held by an R future or the active map */
     int blocked, reap_queued, event_fd, dependency_failed;
-    unsigned long sequence, started, submitted_by;
+    unsigned long sequence;
     RTWorker *worker;
+    RLiveStacks *stacks;
     char *error;
 };
 /* The queue holds one entry with the immutable call shared by every
@@ -108,6 +117,11 @@ struct RTWorker {
     _Atomic(SEXP) promise;
     int index, spin;
     atomic_int idle;
+    atomic_bool yield;
+    bool running;
+    RTTask *preferred;
+    RTQueue resumable;
+    RTWorker *next;
     RLiveStacks *stacks;
 };
 
@@ -116,7 +130,13 @@ static pthread_mutex_t pool_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t main_wake = PTHREAD_COND_INITIALIZER;
 static RTWorker workers[RT_MAX_WORKERS];
 static int worker_count, pool_limit, pool_started, reaping, shutting_down;
-static unsigned long started_sequence, completed_sequence;
+/* A slot belongs to a running worker. A stack belongs to a task.
+   Retained workers outside the current width can still take a slot to
+   resume a pinned stack. Give those slots out in arrival order. */
+static int active_slots;
+static RTWorker *resume_head, *resume_tail;
+static atomic_bool rotate;
+static unsigned long completed_sequence;
 static RTTask *all_tasks, *reap_tasks;
 static RTQueue ready, handoffs;
 static atomic_int waiting_map;
@@ -130,7 +150,7 @@ static void future_finalizer(SEXP);
    for GC, or waiting for a session operation. Only the first counts as
    a reader. Never hold pool_mutex over a call into the R evaluator. */
 attribute_hidden int R_live_jobs;
-static int live_readers, servicing, pause_depth, any_waiters;
+static int live_readers, servicing, pause_depth;
 static atomic_int session_waiting, tables_closed, table_waiters;
 static _Atomic(SEXP) changing_promise;
 static pthread_cond_t readers_done = PTHREAD_COND_INITIALIZER;
@@ -141,7 +161,7 @@ static size_t host_calls, promoted_jobs;
 static RLivePause pause_reason;
 static double parked_at, park_seconds, gc_wait_seconds, gc_pause_seconds, native_pause_seconds;
 static atomic_int live_paused, requests_pending, publication_pending;
-enum { LIVE_IDLE, LIVE_REQUEST, LIVE_RESULT };
+enum { LIVE_IDLE, LIVE_REQUEST };
 static RLiveJob *requests;
 static pthread_cond_t live_wake = PTHREAD_COND_INITIALIZER;
 
@@ -234,6 +254,14 @@ static void wake_worker_locked(RTWorker *worker)
 static void dispatch_locked(void)
 {
     if (live_paused) return;
+    int available = pool_limit - active_slots;
+    atomic_store_explicit(&rotate, available < 0 || (!available && resume_head),
+                          memory_order_relaxed);
+    if (available <= 0) return;
+    if (resume_head) {
+        wake_worker_locked(resume_head);
+        return;
+    }
     RTTask *next = ready.head;
     R_xlen_t unclaimed = 0;
     for (int i = 0; i < pool_limit; ++i) {
@@ -246,6 +274,7 @@ static void dispatch_locked(void)
             next = next->queue_next;
         }
         wake_worker_locked(&workers[i]);
+        if (!--available) return;
         --unclaimed;
     }
 }
@@ -266,6 +295,34 @@ static void dequeue_locked(RTQueue *queue, RTTask *task)
     if (next) next->queue_previous = prev;
     else queue->tail = prev;
     task->queue_next = task->queue_previous = NULL;
+}
+
+static void request_slot_locked(RTWorker *worker)
+{
+    if (resume_tail) resume_tail->next = worker;
+    else resume_head = worker;
+    resume_tail = worker;
+}
+
+/* A worker joins the queue only when idle. While running, it notices
+   ready siblings at its own safe checkpoints without taking the lock. */
+static void resume_task_locked(RTTask *task)
+{
+    RTWorker *worker = task->worker;
+    if (!worker->running && !worker->resumable.head) request_slot_locked(worker);
+    enqueue_locked(&worker->resumable, task);
+    atomic_store_explicit(&worker->yield, true, memory_order_relaxed);
+}
+
+static void wake_waiter_locked(RTTask *task)
+{
+    for (R_xlen_t i = 0; i < task->nwait; ++i) {
+        RTWait *w = &task->waiting[i];
+        *w->previous = w->next;
+        if (w->next) w->next->previous = w->previous;
+    }
+    task->waiting = NULL;
+    resume_task_locked(task);
 }
 
 static void register_task_locked(RTTask *task)
@@ -306,7 +363,24 @@ static void drop_map_locked(RTMap *map)
 
 static RTTask *next_for_worker(RTWorker *worker)
 {
-    if (worker->index >= pool_limit || live_paused) return NULL;
+    if (live_paused || active_slots >= pool_limit) return NULL;
+    if (resume_head) {
+        if (worker != resume_head) return NULL;
+        worker->preferred = NULL;
+        resume_head = worker->next;
+        if (!resume_head) resume_tail = NULL;
+        worker->next = NULL;
+        RTTask *task = worker->resumable.head;
+        dequeue_locked(&worker->resumable, task);
+        atomic_store_explicit(&worker->yield, worker->resumable.head != NULL,
+                              memory_order_relaxed);
+        return task;
+    }
+    RTTask *preferred = worker->preferred;
+    worker->preferred = NULL;
+    if (worker->index >= pool_limit || shutting_down) return NULL;
+    if (preferred && preferred->state == RT_QUEUED && !preferred->blocked)
+        return preferred;
     while (ready.head && ready.head->map) {
         RTMap *map = ready.head->map;
         R_xlen_t at = atomic_fetch_add_explicit(&map->cursor.next, 1,
@@ -372,6 +446,11 @@ static void handoff_locked(RTTask *task, RTState state)
 static void signal_cancel_locked(RTTask *task)
 {
     atomic_store(&task->cancel, 1);
+    if (task->waiting) {
+        wake_waiter_locked(task);
+        dispatch_locked();
+        return;
+    }
     RLiveJob *job = &task->job;
     if (!job->pending) {
         /* A replacement handler can cancel the worker that is waiting
@@ -396,7 +475,6 @@ static void signal_cancel_locked(RTTask *task)
 static void wake_main_locked(void)
 {
     waiting_map = 0;
-    if (any_waiters) pthread_cond_broadcast(&live_wake);
     dispatch_locked();
     pthread_cond_signal(&main_wake);
 }
@@ -406,16 +484,8 @@ static void cancel_task_locked(RTTask *task)
     if (task->state == RT_QUEUED) {
         handoff_locked(task, RT_CANCELLED);
         wake_main_locked();
-    } else if (task->state == RT_RUNNING) {
-        /* A queued child being evaluated on this same stack must unwind
-           before the caller can observe cancellation. Leave peers alone. */
-        while (task->waiting_for && task->waiting_for->state == RT_RUNNING &&
-               task->waiting_for->worker == task->worker) {
-            atomic_store(&task->cancel, 1);
-            task = task->waiting_for;
-        }
+    } else if (task->state == RT_RUNNING)
         signal_cancel_locked(task);
-    }
 }
 
 /* A continuation has one predecessor. Keep it linked until publication
@@ -451,6 +521,7 @@ static void finish_task_locked(RTTask *task)
     if (task->event_fd >= 0) signal_event(task->event_fd);
     for (RTWatch *w = task->watches; w; w = w->sibling)
         ready_watch_locked(w);
+    while (task->waiters) wake_waiter_locked(task->waiters->caller);
     wake_main_locked();
 }
 
@@ -880,17 +951,15 @@ static void start_lookups(RLiveJob *job)
     }
 }
 
-/* A selector rechecks its list only after a new completion. All
-   parked readers, including cancelled ones, must wait out a GC. */
-static void park_locked(RLiveJob *job, int any)
+/* GC and session requests stop the whole worker. Ordinary future
+   waits instead suspend just the calling stack. */
+static void park_locked(RLiveJob *job)
 {
-    unsigned long before = completed_sequence;
     end_lookups_locked(job->task->worker);
     --live_readers;
     waiting_map = 0;
     pthread_cond_signal(&main_wake);
-    while ((live_paused && !job->promoted) ||
-           (job->pending && (!any || before == completed_sequence)))
+    while ((live_paused && !job->promoted) || job->pending)
         pthread_cond_wait(&live_wake, &pool_mutex);
     ++live_readers;
 }
@@ -926,7 +995,7 @@ static R_INLINE void checkpoint(RLiveJob *job)
     if (worker->reading) finish_lookup(worker);
     if (atomic_load_explicit(&live_paused, memory_order_relaxed)) {
         pthread_mutex_lock(&pool_mutex);
-        if (live_paused) park_locked(job, 0);
+        if (live_paused) park_locked(job);
         pthread_mutex_unlock(&pool_mutex);
     }
     if (atomic_load(&task->cancel))
@@ -935,7 +1004,26 @@ static R_INLINE void checkpoint(RLiveJob *job)
 
 attribute_hidden void R_live_checkpoint(void)
 {
-    checkpoint(R_live->job);
+    RLiveJob *job = R_live->job;
+    checkpoint(job);
+    RTWorker *worker = job->task->worker;
+    if (!atomic_load_explicit(&worker->yield, memory_order_relaxed) &&
+        !atomic_load_explicit(&rotate, memory_order_relaxed)) return;
+    /* A package may hold a lock while polling for interrupts. Allow
+       explicit waits in concurrent callbacks, but never switch here. */
+    if (R_thread_native_parent || job->promoted || R_live_on_host()) return;
+    pthread_mutex_lock(&pool_mutex);
+    bool yield = !live_paused && (worker->resumable.head ||
+        active_slots > pool_limit || (resume_head && active_slots == pool_limit));
+    if (yield) {
+        end_lookups_locked(worker);
+        resume_task_locked(job->task);
+    }
+    pthread_mutex_unlock(&pool_mutex);
+    if (yield) {
+        R_live_suspend();
+        checkpoint(job);
+    }
 }
 
 static void session_request(RLiveJob *job)
@@ -946,7 +1034,7 @@ static void session_request(RLiveJob *job)
         ++job->session_requests;
         if (job->promoted) job->pending = LIVE_REQUEST;
         else enqueue_request_locked(job);
-        park_locked(job, 0);
+        park_locked(job);
     }
     pthread_mutex_unlock(&pool_mutex);
 }
@@ -1220,6 +1308,7 @@ static void shutdown_pool(void)
     if (!pool_started || pool_pid != getpid() || shutting_down) return;
     pthread_mutex_lock(&pool_mutex);
     shutting_down = 1;
+    pool_limit = worker_count;
     tables_closed = 0;
     /* quit() can run inside a native callback that never returns. Release
        parked workers so they can observe cancellation and exit. */
@@ -1241,22 +1330,30 @@ static void shutdown_pool(void)
     reap_main();
 }
 
-/* Enter and leave with pool_mutex held. A waiting worker can use the
-   same slot for a child, so the caller owns the live reader count. */
+/* A suspended call retains its stacks. Cache one completed set per OS
+   worker and release any extra sets as their native frames unwind. */
 static RTState execute_locked(RTWorker *worker, RTTask *task)
 {
-    if (!task->map) dequeue_locked(&ready, task);
-    task->worker = worker;
-    task->state = RT_RUNNING;
-    task->started = ++started_sequence;
+    if (task->state == RT_QUEUED) {
+        if (!task->map) dequeue_locked(&ready, task);
+        task->worker = worker;
+        task->state = RT_RUNNING;
+        task->stacks = worker->stacks;
+        worker->stacks = NULL;
+    } else dispatch_locked();
     pthread_mutex_unlock(&pool_mutex);
-    RLiveStacks *stacks = R_live ? R_live_new_stacks(worker->index) : worker->stacks;
-    int ok = stacks && R_live_execute(&task->job, stacks);
-    if (!ok) task->error = strdup(stacks ? task->job.message :
+    if (!task->stacks) task->stacks = R_live_new_stacks(worker->index);
+    int ok = task->stacks ? R_live_execute(&task->job, task->stacks) : 0;
+    if (!ok) task->error = strdup(task->stacks ? task->job.message :
                                   "cannot allocate worker execution stacks");
-    if (R_live && stacks) R_live_free_stacks(stacks);
+    if (ok >= 0) {
+        if (worker->stacks) R_live_free_stacks(task->stacks);
+        else worker->stacks = task->stacks;
+        task->stacks = NULL;
+    }
     pthread_mutex_lock(&pool_mutex);
     end_lookups_locked(worker);
+    if (ok < 0) return RT_RUNNING;
     RTState outcome = atomic_load(&task->cancel) ? RT_CANCELLED :
         ok ? RT_SUCCESS : RT_FAILED;
     if (task->map) {
@@ -1279,7 +1376,7 @@ static void *worker_main(void *data)
     RTWorker *worker = data;
     bool recent_map = false;
     pthread_mutex_lock(&pool_mutex);
-    while (!shutting_down) {
+    while (!shutting_down || worker->resumable.head) {
         RTTask *task = next_for_worker(worker);
         if (!task) {
             if (recent_map && !live_paused && worker->index < pool_limit) {
@@ -1294,15 +1391,26 @@ static void *worker_main(void *data)
             continue;
         }
         recent_map = task->job.map != NULL;
+        worker->running = true;
+        ++active_slots;
         ++live_readers;
         RTState outcome = execute_locked(worker, task);
         --live_readers;
+        --active_slots;
+        worker->running = false;
+        if (worker->resumable.head) request_slot_locked(worker);
+        if (outcome == RT_RUNNING) {
+            dispatch_locked();
+            pthread_cond_signal(&main_wake);
+            continue;
+        }
         /* A map runner has no independent observers. Only the last
            success has to wake a waiting map. Deliver warnings, failures
            and individual future completions immediately. */
         if (waiting_map && task->map) {
             if (outcome != RT_SUCCESS || task->job.has_warnings || !task->map->running)
                 wake_main_locked();
+            else dispatch_locked();
             continue;
         }
         wake_main_locked();
@@ -1311,7 +1419,7 @@ static void *worker_main(void *data)
         pthread_mutex_lock(&pool_mutex);
     }
     pthread_mutex_unlock(&pool_mutex);
-    R_live_free_stacks(worker->stacks);
+    if (worker->stacks) R_live_free_stacks(worker->stacks);
     return NULL;
 }
 
@@ -1515,7 +1623,6 @@ static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, RLiveJob *caller)
         job->parent_box = parent->job.box;
     }
     job->task = task;
-    if (caller) task->submitted_by = caller->task->started;
     init_call(job, call, policy, seed);
     job->box = box;
     task->handle = 1;
@@ -1724,77 +1831,44 @@ static R_xlen_t first_completed(RTTask **tasks, R_xlen_t n)
     return first;
 }
 
-/* Follow a continuation to its unfinished predecessor. Links are
-   protected by pool_mutex and are removed only at publication. */
-static RTTask *producer_locked(RTTask *task)
-{
-    while (task->state == RT_QUEUED && task->blocked)
-        task = task->parent;
-    return task;
-}
-
-/* A caller can take its own queued child out of the pool. For a running
-   child, check the wait chain before adding an edge in the opposite
-   direction to the usual start order. A wait_any needs one such path. */
-static RTTask *wait_target_locked(RTTask *caller, RTTask *target)
-{
-    if (target->state == RT_QUEUED && target->submitted_by != caller->started)
-        return NULL;
-    RTTask *task = producer_locked(target);
-    if (task->state == RT_PUBLISHING) return task;
-    if (task->submitted_by != caller->started &&
-        (task->state == RT_QUEUED || task->started >= caller->started))
-        return NULL;
-    for (RTTask *p = task; p; p = p->waiting_for) {
-        p = producer_locked(p);
-        if (p == caller) return NULL;
-    }
-    return task;
-}
-
-/* Wait for publication, including after running a child here. Only the
-   session can link its result into the shared generations. */
+/* Completion and subscription share a lock. The protected handles and
+   the registration storage stay with the parked stack. Recheck once on
+   resumption to select the first completion and its first occurrence. */
 static R_xlen_t worker_wait(RLiveJob *job, RTTask **tasks, R_xlen_t n)
 {
     RTTask *caller = job->task;
+    RTWait one;
+    RTWait *entries = n == 1 ? &one : (RTWait *) R_alloc(n, sizeof(*entries));
     pthread_mutex_lock(&pool_mutex);
-    R_xlen_t first;
-    while ((first = first_completed(tasks, n)) < 0 && !job->promoted &&
-           !R_live_on_host() && !atomic_load(&caller->cancel)) {
-        if (live_paused) {
-            park_locked(job, 0);
-            continue;
-        }
-        /* Prefer a producer which already has a slot. Otherwise take
-           the first eligible queued job in the caller's list. */
-        RTTask *producer = NULL;
+    R_xlen_t first = first_completed(tasks, n);
+    if (first < 0 && !job->promoted && !R_live_on_host() &&
+        !atomic_load(&caller->cancel)) {
+        RTWorker *worker = caller->worker;
+        end_lookups_locked(worker);
+        caller->waiting = entries;
+        caller->nwait = n;
         for (R_xlen_t i = 0; i < n; ++i) {
-            RTTask *p = wait_target_locked(caller, tasks[i]);
-            if (!p || (producer && p->state == RT_QUEUED)) continue;
-            producer = p;
-            caller->waiting_for = tasks[i];
-            if (p->state != RT_QUEUED) break;
+            RTTask *target = tasks[i];
+            RTWait *w = &entries[i];
+            w->caller = caller;
+            w->previous = &target->waiters;
+            w->next = target->waiters;
+            if (w->next) w->next->previous = &w->next;
+            target->waiters = w;
+            /* A hint for the next dispatch only. A peer can still take
+               this job while the caller returns to the worker loop. */
+            if (!worker->preferred && target->state == RT_QUEUED && !target->blocked)
+                worker->preferred = target;
         }
-        if (!producer) break;
-        if (producer->state == RT_QUEUED) {
-            end_lookups_locked(caller->worker);
-            caller->waiting_for = producer;
-            execute_locked(caller->worker, producer);
-            wake_main_locked();
-            notify_main();
-        } else {
-            job->pending = LIVE_RESULT;
-            ++any_waiters;
-            park_locked(job, 1);
-            --any_waiters;
-            job->pending = LIVE_IDLE;
-        }
-        caller->waiting_for = NULL;
+        pthread_mutex_unlock(&pool_mutex);
+        R_live_suspend();
+        pthread_mutex_lock(&pool_mutex);
+        first = first_completed(tasks, n);
     }
     pthread_mutex_unlock(&pool_mutex);
-    R_live_checkpoint();
+    checkpoint(job);
     if (first < 0)
-        error("unresolved futures require an earlier running job or a child, use then()");
+        error("cannot wait for unresolved futures with exclusive access or on the session");
     return first;
 }
 
@@ -2161,7 +2235,7 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
         REAL(result)[7] = done ? job->request_seconds : NA_REAL;
         REAL(result)[8] = done ? job->collection_seconds : NA_REAL;
         REAL(result)[9] = done ? (double)job->peak_heap_bytes : NA_REAL;
-        REAL(result)[10] = task->waiting_for != NULL;
+        REAL(result)[10] = task->waiting != NULL;
         REAL(result)[11] = done ? (double)job->session_requests : NA_REAL;
         REAL(result)[12] = job->promoted || job->host_calls;
         REAL(result)[13] = job->promoted;

@@ -526,11 +526,11 @@ static void run_job(RLiveJob *job, RLiveStacks *stacks)
         .character.defaultSize = MAXELTSIZE, .string.defaultSize = MAXELTSIZE
     };
     RLiveInterpreter interpreter = {
-        .job = job, .map = job->map, .outer = R_live, .printing = &printing,
+        .job = job, .map = job->map, .printing = &printing,
         .decimal = job->outdec, .buffers = &buffers, .last_error = &stacks->last_error
     };
     job->interpreter = R_live = &interpreter;
-    RLiveStreams streams = { .seed = job->seed, .index = 1, .previous = R_live_streams };
+    RLiveStreams streams = { .seed = job->seed, .index = 1 };
     R_live_streams = &streams;
     evaluate_job(job, stacks);
     R_FreeStringBuffer(&buffers.bind);
@@ -607,17 +607,11 @@ static void start_stacks(RLiveStacks *s)
 
 attribute_hidden int R_live_execute(RLiveJob *job, RLiveStacks *s)
 {
-    RLiveStacks *previous = active_stacks;
-    RLiveInterpreter *outer = R_live;
-    RLiveHeap *heap = R_live_heap;
-    RLiveStreams *streams = R_live_streams;
-    R_thread_native_scope *native = R_thread_native_parent;
     if (!s->started) start_stacks(s);
     s->job = job;
     active_stacks = s;
     job->message = s->error;
     job->capacity = sizeof(s->error);
-    R_thread_native_parent = NULL;
 #ifdef LIVE_TSAN
     s->caller_fiber = __tsan_get_current_fiber();
     __tsan_switch_to_fiber(s->fiber, 0);
@@ -629,11 +623,13 @@ attribute_hidden int R_live_execute(RLiveJob *job, RLiveStacks *s)
 #ifdef LIVE_ASAN
     __sanitizer_finish_switch_fiber(s->caller_fake, NULL, NULL);
 #endif
-    active_stacks = previous;
-    R_live = outer;
-    R_live_heap = heap;
-    R_live_streams = streams;
-    R_thread_native_parent = native;
+    /* Only the worker loop may resume a stack. It owns no interpreter
+       or native scope between dispatches. */
+    active_stacks = NULL;
+    R_live = NULL;
+    R_live_heap = NULL;
+    R_live_streams = NULL;
+    R_thread_native_parent = NULL;
     s->job = NULL;
     if (job->interpreter) return -1;
     return job->result != NULL && !job->failed;

@@ -14,7 +14,6 @@ typedef struct RLiveInterpreter {
     RLiveHeap *heap;
     RLiveJob *job;
     struct RLiveMap *map; /* consumed by the outermost threadLapply */
-    struct RLiveInterpreter *outer; /* suspended on the same pthread */
     struct RCNTXT *global, *session, *exit;
     /* Qualify the lvalue selected by R_EXEC_STATE. Otherwise GCC can
        hoist a load of the session's top-level context out of a worker's

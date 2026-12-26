@@ -119,6 +119,7 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 	    /* Finish an item before claiming another. Return warnings
 	       promptly so a handler can resume or cancel the map. */
 	    if (R_live->warnings != R_NilValue || !R_live_heap) break;
+	    if (i) R_live_checkpoint();
 	    /* Admission already claimed the first input. Later claims
 	       need no pool lock and publish no data between workers. */
 	    at = i ? atomic_fetch_add_explicit(&map->next, 1, memory_order_relaxed)
