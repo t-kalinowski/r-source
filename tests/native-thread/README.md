@@ -92,7 +92,7 @@ TSAN_OPTIONS=halt_on_error=1:history_size=7 setarch x86_64 -R \
 | File | Purpose |
 | --- | --- |
 | `live-lookup.R`, `live-access.R`, `live-strings.R` | Direct lexical lookup, replacement callbacks, captured loop indices, interning and concurrent string reads. |
-| `live-ownership.R`, `live-publication.R`, `live-concurrent.R` | Private allocation, transfer, JIT and worker reuse. |
+| `live-ownership.R`, `live-publication.R`, `live-concurrent.R` | Private allocation, retirement of a job's allocations, reclamation of dead temporaries, JIT and worker reuse. |
 | `shared-heap.R`, `shared-pages.R` | Whole-heap accounting, local collection, reuse of slots beside earlier results and reuse of vector storage across types. |
 | `live-bindings.R`, `live-rebinding.R` | Shared assignment and removal, escaping closures, aliases, concurrent writers, hash growth and collection after rebinding. |
 | `live-options.R` | Session option access from R and C, previous values and validation errors. |

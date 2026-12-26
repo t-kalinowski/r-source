@@ -5,7 +5,7 @@ check <- function(values) {
     items <- as.list(rep(values, length.out = 32768L))
     future <- background(items)
     stopifnot(identical(wait(future), items))
-    stopifnot(thread_info(future)[["adopted_bytes"]] == 0,
+    stopifnot(thread_info(future)[["peak_heap_bytes"]] < length(items) * .Machine$sizeof.pointer,
               identical(mtlapply(items, identity), items))
 }
 check(c(1L, NA_integer_, -1L))
@@ -20,8 +20,7 @@ n <- 262144L
 items <- as.list(seq_len(n))
 job <- background({ stopifnot(items[[1L]] == 1L, items[[n]] == n); items })
 out <- wait(job)
-stopifnot(thread_info(job)[["adopted_bytes"]] == 0,
-          thread_info(job)[["peak_heap_bytes"]] < n * .Machine$sizeof.pointer)
+stopifnot(thread_info(job)[["peak_heap_bytes"]] < n * .Machine$sizeof.pointer)
 out[[1L]] <- 0L
 invisible(gc())
 stopifnot(identical(wait(job), items), out[[1L]] == 0L)

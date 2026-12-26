@@ -54,7 +54,7 @@ stopifnot(identical(mtlapply(1:12, inspect), expected),
 jobs <- lapply(1:6, function(i) background(getOption("worker.vector")))
 for (job in jobs) {
     stopifnot(identical(wait(job), getOption("worker.vector")),
-              thread_info(job)[["adopted_bytes"]] == 0)
+              thread_info(job)[["peak_heap_bytes"]] < 8 * length(getOption("worker.vector")))
 }
 stopifnot(identical(wait(background(getOption("worker.object"))), e))
 updated <- background({

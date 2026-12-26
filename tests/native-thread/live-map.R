@@ -105,6 +105,37 @@ closures <- mtlapply(1:37, function(i) function() i)
 invisible(gc())
 stopifnot(identical(vapply(closures, function(f) f(), 0L), 1:37))
 
+# Retain one alias from each result after the list itself is gone. Early
+# publication of one environment must leave the other environments and
+# temporary cells independent, even across mixed-page reuse.
+options(threads = 2L)
+published <- new.env(parent = emptyenv())
+build_value <- function(i) {
+    tmp <- vector("list", 127L)
+    e <- new.env(parent = emptyenv())
+    e$self <- e
+    e$x <- list(i, rep.int(i, 16L))
+    if (i == 1L) published$first <- e
+    tmp <- NULL
+    if (i %% 5L == 0L) invisible(gc(full = FALSE))
+    list(e, e, function() e$self$x)
+}
+results <- mtlapply(1:80, build_value)
+stopifnot(identical(results[[1L]][[1L]], published$first),
+          all(vapply(results, function(x) identical(x[[1L]], x[[2L]]), FALSE)))
+kept <- lapply(results, `[[`, 3L)
+rm(results)
+invisible(gc())
+for (pass in 1:3) {
+    invisible(mtlapply(1:80, function(i) list(i, rep.int(i + 1L, 16L))))
+    invisible(gc())
+    for (i in 1:80)
+        stopifnot(identical(kept[[i]](), list(i, rep.int(i, 16L))))
+}
+published$first$x <- "changed"
+stopifnot(identical(kept[[1L]](), "changed"))
+options(threads = 3L)
+
 # A worker can run its own apply loop. Have a [[ method keep the
 # first subscript in a private environment while later calls collect.
 `[[.indexed` <- function(x, i, ...) {

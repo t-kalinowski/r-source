@@ -124,8 +124,8 @@ attribute_hidden SEXP R_live_find_tr_symbol(SEXP);
 attribute_hidden SEXP R_live_option(SEXP);
 attribute_hidden void R_live_share(RLiveJob *);
 
-/* A worker detaches the escaping slots from its allocation lists. Only
-   the session splices these runs into the shared generations. */
+/* Each completed allocation range contributes one run per size class.
+   The session links them before following any pointers into them. */
 typedef struct {
     SEXP first, last;
     size_t count;
@@ -149,7 +149,7 @@ struct RLiveJob {
     SEXP preserved; /* private native roots until publication */
     /* thread_info() may sample these while the worker is running. */
     _Atomic size_t lookups, native_calls;
-    size_t collections, new_pages, vector_reuses, adopted_pages, adopted_bytes, bytecode;
+    size_t collections, new_pages, vector_reuses, bytecode;
     size_t requests, session_requests, timed_requests, peak_heap_bytes;
     double first_request_seconds, request_seconds, collection_seconds;
     DllInfo **libraries; /* membership and lifetime managed by the session */

@@ -47,8 +47,7 @@ check <- function(job, alone) {
               identical(result[[5]], 42), identical(result[[6]], shared),
               thread_info(job)[["collections"]] >= 4,
               thread_info(job)[["peak_heap_bytes"]] >= 8 * 500000L,
-              thread_info(job)[["peak_heap_bytes"]] < 8 * length(shared),
-              thread_info(job)[["adopted_bytes"]] < 8 * 500000L)
+              thread_info(job)[["peak_heap_bytes"]] < 8 * length(shared))
     if (alone)
         stopifnot(during["Vcells", "used"] >= before["Vcells", "used"] + 500000,
                   after["Vcells", "used"] < before["Vcells", "used"] + 500000,
@@ -77,12 +76,10 @@ options(threads = 3L)
 
 identity_job <- background(identity, shared)
 stopifnot(identical(wait(identity_job), shared),
-          thread_info(identity_job)[["peak_heap_bytes"]] < 8 * length(shared),
-          thread_info(identity_job)[["adopted_bytes"]] == 0)
+          thread_info(identity_job)[["peak_heap_bytes"]] < 8 * length(shared))
 result_job <- background(shared + 1)
 stopifnot(identical(wait(result_job), shared + 1),
-          thread_info(result_job)[["peak_heap_bytes"]] >= thread_info(result_job)[["adopted_bytes"]],
-          thread_info(result_job)[["adopted_bytes"]] >= 8 * length(shared))
+          thread_info(result_job)[["peak_heap_bytes"]] >= 8 * length(shared))
 
 # The torture interval belongs to the invocation, even on a reused OS thread.
 stress <- function(input, gap) {

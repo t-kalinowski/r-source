@@ -72,13 +72,13 @@ temporary lists while the other workers keep computing. This works
 because no other interpreter can use a private object concurrently.
 
 For example, suppose a worker returns a closure over a local variable.
-It traces the closure, its frame and everything reachable from that
-frame until it meets shared objects. It detaches the surviving slots
-from its allocation lists and queues them with the result. The worker
-can start another job on the same pages immediately. The session links
-the queued slots into its generations before exposing the closure or
-tracing it in a joint collection. An assignment to a shared binding
-publishes the reachable objects before updating the binding.
+It queues the allocated portions of its lists with the result. It can
+start another job on the same pages immediately. The session links
+the queued allocations into its young generation before exposing the
+closure or tracing it in a joint collection. That collection keeps
+the frame and its contents alive while reclaiming dead temporaries.
+An assignment to a shared binding still publishes just the reachable
+objects before updating the binding.
 
 Suppose a worker reads `x`, then the caller removes `x` while the worker
 is still using the value. The reference count tells R to copy before

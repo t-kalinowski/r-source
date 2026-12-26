@@ -145,7 +145,7 @@ generate <- function(start, end) start:end
 for (start in c(100000L, 3e9)) {
     job <- background(generate, start, start - 99999)
     range <- wait(job)
-    stopifnot(thread_info(job)[["adopted_bytes"]] < 100000)
+    stopifnot(thread_info(job)[["peak_heap_bytes"]] < 100000)
     rm(job)
     invisible(gc())
     stopifnot(!native_materialized(range), identical(range, start:(start - 99999)))

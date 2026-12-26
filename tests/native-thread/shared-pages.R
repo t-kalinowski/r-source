@@ -87,7 +87,10 @@ stopifnot(again$worker_collections - warm$worker_collections >= 4,
 held <- wait(background(rep.int, 2.5, 20000L))
 last <- compiler::cmpfun(function(value, n) {
     x <- rep.int(value, n)
-    x[[n]]
+    out <- x[[n]]
+    x <- NULL
+    invisible(gc())
+    out
 })
 stopifnot(identical(wait(background(last, 1.25, 20000L)), 1.25),
           identical(wait(background(last, 3L, 20000L)), 3L))

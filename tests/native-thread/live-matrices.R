@@ -65,7 +65,7 @@ for (job in jobs) {
     out <- wait(job)
     stopifnot(identical(out[[1L]], expected), out[[3L]][1L, 1L] == 3.5,
               identical(out[[2L]], colMeans(out[[3L]])),
-              thread_info(job)[["adopted_bytes"]] < 8 * length(large))
+              thread_info(job)[["peak_heap_bytes"]] < 8 * length(large))
 }
 stopifnot(large[1L, 1L] == -1)
 cat("Direct matrix products, summaries, reshaping and shared inputs passed\n")

@@ -223,10 +223,12 @@ after a fork.
 \section{Memory and collection}{
 All interpreters use one heap. Each evaluation has its own allocation
 area, even while suspended on a worker running another evaluation.
-A worker normally collects its temporary objects independently. When a
-worker returns an object or stores it in a shared binding, the object
-joins the shared generations at its original address. The worker can
-reuse other slots on the same page for later calls.
+A worker normally collects its temporary objects independently. On
+return its remaining allocations join the shared young generation
+at their original addresses. The next shared collection can reclaim
+dead temporaries. Assigning to a shared binding during a call transfers
+the objects reachable from the assigned value. The worker can reuse
+other slots on the same page for later calls.
 
 Calling \code{gc()} from any thread pauses active workers and collects
 across the heap, including suspended evaluations. Shared objects count
@@ -345,19 +347,15 @@ can finish entirely on the worker.
 scheduling delays. \code{collection_seconds} totals time in collections
 requested by this invocation, including time waiting for the session.
 These times for different jobs can overlap.
-After a successful call, \code{adopted_pages} counts distinct pages on
-which the job published small objects. \code{adopted_bytes} includes
-these pages and separate allocations for large vectors, including their
-headers. Two calls can publish objects on the same page, so adding these
-figures can count a page more than once.
 
 \code{peak_heap_bytes} estimates the job's peak local allocation from
 its Ncells and Vcells in the same units as \code{gc()}. It includes
 temporaries and excludes unused slots, borrowed objects, stacks,
-collector metadata and native library allocations. Each worker can keep
-up to 1 MiB of empty pages and a separate 1 MiB of reusable vector
-storage between calls. The latter holds blocks of at least 8 KiB and
-reuses a block only for a vector requiring the same number of bytes.
+collector metadata and native library allocations. A full collection
+retains up to 1 MiB of small-object pages and a separate 1 MiB of
+reusable vector storage per idle worker. The latter holds blocks
+of at least 8 KiB and reuses a block only for a vector requiring the
+same number of bytes.
 }
 \examples{
 \dontrun{
