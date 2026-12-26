@@ -82,3 +82,15 @@ stopifnot(identical(held, rep.int(2.5, 20000L)),
           identical(second, rep.int(1.5, 20000L)))
 
 cat("Worker allocation reuses slots alongside live results\n")
+
+# A batch can add more live nodes than remain before the next GC
+# trigger. Retain enough distinct results to cross that boundary.
+options(threads = 2L)
+make <- function(i) list(i, list(-i, i + 1L))
+held <- vector("list", 100L)
+invisible(gc())
+for (i in seq_along(held)) held[[i]] <- mtlapply(1:2000, make)
+report <- gc()
+stopifnot(all(vapply(held, identical, FALSE, lapply(1:2000, make))),
+          report["Ncells", "gc trigger"] >= report["Ncells", "used"])
+cat("Retained results can cross the session collection threshold\n")

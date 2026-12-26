@@ -1829,6 +1829,12 @@ static void AdjustHeapSize(R_size_t size_needed)
 
 	if (R_MaxNSize >= R_NSize + change)
 	    R_NSize += change;
+#ifdef R_LIVE_RUNTIME
+        /* A batch can leave more live cells than a single normal
+           growth step would accommodate. Respect mem.maxNSize(). */
+        if (R_NodesInUse >= R_NSize)
+            R_NSize = NNeeded < R_MaxNSize ? NNeeded : R_MaxNSize;
+#endif
     }
     else if (node_occup < R_NShrinkFrac) {
 	R_NSize -= (R_size_t)(R_NShrinkIncrMin + R_NShrinkIncrFrac * R_NSize);
@@ -2742,21 +2748,24 @@ static int RunGenCollect(R_size_t size_needed)
 
 
     /* update heap statistics */
-    R_Collected = R_NSize;
+    R_NodesInUse = 0;
     R_SmallVallocSize = 0;
     for (gen = 0; gen < NUM_OLD_GENERATIONS; gen++) {
 	for (i = 1; i < NUM_SMALL_NODE_CLASSES; i++)
 	    R_SmallVallocSize += R_OldHeap[i].OldCount[gen] * NodeClassSize[i];
 	for (i = 0; i < NUM_NODE_CLASSES; i++)
-	    R_Collected -= R_OldHeap[i].OldCount[gen];
+	    R_NodesInUse += R_OldHeap[i].OldCount[gen];
     }
-    R_NodesInUse = R_NSize - R_Collected;
+    /* A worker can add an entire batch between session allocations.
+       Clamp the free count so that overshooting the trigger requests
+       an older generation instead of wrapping to a large free count. */
+    R_Collected = R_NSize > R_NodesInUse ? R_NSize - R_NodesInUse : 0;
 
     if (num_old_gens_to_collect < NUM_OLD_GENERATIONS) {
 	if (R_Collected < R_MinFreeFrac * R_NSize ||
 	    VHEAP_FREE() < size_needed + R_MinFreeFrac * R_VSize) {
 	    num_old_gens_to_collect++;
-	    if (R_Collected <= 0 || VHEAP_FREE() < size_needed)
+	    if (!R_Collected || VHEAP_FREE() < size_needed)
 		goto again;
 	}
 	else num_old_gens_to_collect = 0;
@@ -2907,7 +2916,6 @@ attribute_hidden SEXP do_gc(SEXP call, SEXP op, SEXP args, SEXP rho)
     }
 #endif
     int reset_max = asLogical(CADR(args));
-    R_size_t onsize = R_NSize /* can change during collection */;
     int ogc = gc_reporting;
     gc_reporting = asLogical(CAR(args));
     if (asLogical(CADDR(args)))
@@ -2916,7 +2924,7 @@ attribute_hidden SEXP do_gc(SEXP call, SEXP op, SEXP args, SEXP rho)
         R_gc_lite();
 
     gc_reporting = ogc;
-    R_size_t used = onsize - R_Collected;
+    R_size_t used = R_NodesInUse;
 #ifdef R_LIVE_RUNTIME
     RHeapUsage traced = joint_usage;
 #endif
@@ -4096,7 +4104,6 @@ static void R_gc_internal(R_size_t size_needed)
     }
     gc_pending = FALSE;
 
-    R_size_t onsize = R_NSize /* can change during collection */;
     double ncells, vcells, vfrac, nfrac;
     SEXPTYPE first_bad_sexp_type = 0;
 #ifdef PROTECTCHECK
@@ -4154,7 +4161,7 @@ static void R_gc_internal(R_size_t size_needed)
     }
 
     if (gc_reporting) {
-	ncells = onsize - R_Collected;
+	ncells = R_NodesInUse;
 	vcells = R_VSize - VHEAP_FREE();
 #ifdef R_LIVE_RUNTIME
         if (joint_usage.nodes) {
