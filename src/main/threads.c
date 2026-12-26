@@ -1922,6 +1922,21 @@ static R_xlen_t wait_for_any(RTTask **tasks, R_xlen_t n)
             reap_main();
             return found;
         }
+        /* The caller may be forcing an argument of the map at the
+           head of the queue. Run a directly requested job before
+           admitting more inputs that could all need that argument. */
+        if (ready.head && ready.head->map) {
+            for (R_xlen_t i = 0; i < n; ++i) {
+                RTTask *task = tasks[i];
+                if (task->state != RT_QUEUED || task->blocked) continue;
+                dequeue_locked(&ready, task);
+                task->queue_next = ready.head;
+                ready.head->queue_previous = task;
+                ready.head = task;
+                dispatch_locked();
+                break;
+            }
+        }
         wait_for_progress(false);
     }
 }
