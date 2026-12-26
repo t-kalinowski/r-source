@@ -44,6 +44,14 @@ continuations in `nested-depth.R`, added at `71e5ee9db8`.
   65,536-entry allocation before faulting in an unmapped page.
 - Rebuilding R with `CPPFLAGS=-U_FORTIFY_SOURCE` to verify that the
   unchanged continuation regression passes with intercepted jumps.
+- A [debugger probe](submissions.gdb) at each `R_live_submit` entry
+  [records 24 additional frames per submission](submissions-fortify.txt).
+  The recorded depth is 12,920 at submission 512 and 62,072 at submission
+  2,560. It then faults at the 65,536-entry boundary. In the corrected
+  build, `context.o` calls `siglongjmp`.
+- The fresh regular build passed `nested-depth.R` and the isolated
+  4,096-continuation chain. AddressSanitizer and the corrected
+  ThreadSanitizer builds, and Memcheck execution, are in progress.
 
 ## Cause
 

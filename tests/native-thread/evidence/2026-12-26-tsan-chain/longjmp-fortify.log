@@ -1,0 +1,5 @@
+ThreadSanitizer:DEADLYSIGNAL
+==111305==ERROR: ThreadSanitizer: SEGV on unknown address 0x7ffff6200000 (pc 0x7ffff6eb3fb3 bp 0x7fffffffcca0 sp 0x7fffffffcc88 T111305)
+==111305==The signal is caused by a WRITE memory access.
+ThreadSanitizer:DEADLYSIGNAL
+ThreadSanitizer: nested bug in the same thread, aborting.

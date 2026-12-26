@@ -1,0 +1,21 @@
+SIGINT is used by the debugger.
+Are you sure you want to change it? (y or n) [answered Y; input not from terminal]
+SIGINT is used by the debugger.
+Are you sure you want to change it? (y or n) [answered Y; input not from terminal]
+Function "R_live_submit" not defined.
+Breakpoint 1 (R_live_submit) pending.
+[Thread debugging using libthread_db enabled]
+Using host libthread_db library "/lib/x86_64-linux-gnu/libthread_db.so.1".
+[New Thread 0x7fffef3056c0 (LWP 124772)]
+[New Thread 0x7fffeeb046c0 (LWP 124773)]
+Warning: the current language does not match this frame.
+submission 1, shadow stack depth 656
+submission 512, shadow stack depth 12920
+submission 1024, shadow stack depth 25208
+submission 1536, shadow stack depth 37496
+submission 2048, shadow stack depth 49784
+submission 2560, shadow stack depth 62072
+
+Thread 1 "R" received signal SIGSEGV, Segmentation fault.
+0x00007ffff6eb3fb3 in __tsan::FuncEntry (thr=0x7ffff61343c0, pc=140737329213434) at ../../../../src/libsanitizer/tsan/tsan_rtl.h:791
+warning: 791	../../../../src/libsanitizer/tsan/tsan_rtl.h: No such file or directory
