@@ -193,8 +193,18 @@ answers or crash R if a library shares mutable C state or requires a
 particular operating system thread. Raw addresses, \code{.C} and
 \code{.Fortran} still use the session thread.
 
+A concurrent native routine can call back into R on its worker.
+If the callback suspends in \code{wait} or \code{wait_any}, the worker
+can run another invocation of the same routine. The callback resumes
+on its original operating system thread. Routines allowing such waits
+must support reentry on that thread. Avoid holding a lock across a wait
+if another invocation might need it. An interrupt check alone does
+not switch evaluations while the native routine is active.
+
 Ordinary errors and warnings run worker-local handlers. An uncaught
 error runs exit actions and retains its message and classes at \code{wait}.
+The message saved by \code{try} for \code{geterrmessage} stays with
+the evaluation across a wait.
 Unhandled warnings are delivered at the first session wait. Cancellation and
 unsupported runtime operations terminate evaluation directly.
 The worker can format numeric and complex values and deparse ordinary
