@@ -770,6 +770,7 @@ static R_INLINE void live_claim(RLiveHeap *h, SEXP x)
    allocations against the session's allocation cursor or thresholds. */
 typedef struct { R_size_t nodes, vectors; } RHeapUsage;
 static RHeapUsage joint_usage;
+static RHeapUsage live_gc_limit;
 
 /* Reserve one mark entry per possible node before expanding this heap.
    A joint collection cannot allocate or raise an error on the worker. */
@@ -1820,8 +1821,18 @@ attribute_hidden void R_live_retired_usage(RLiveJob *job,
 attribute_hidden void R_live_refresh_gc_budget(void)
 {
     size_t vectors = R_SmallVallocSize + R_LargeVallocSize;
+    live_gc_limit = (RHeapUsage) { R_NSize, R_VSize };
     R_live_set_gc_budget(R_NSize > R_NodesInUse ? R_NSize - R_NodesInUse : 0,
                          R_VSize > vectors ? R_VSize - vectors : 0);
+}
+
+/* Shared assignments can publish and discard values repeatedly while
+   their producing invocation remains active. Adoption must not erase
+   the shared trigger by raising R_VSize to the current allocation. */
+attribute_hidden bool R_live_shared_gc_due(void)
+{
+    return R_NodesInUse >= live_gc_limit.nodes ||
+        R_SmallVallocSize + R_LargeVallocSize >= live_gc_limit.vectors;
 }
 
 attribute_hidden void R_live_collect_shared(void)

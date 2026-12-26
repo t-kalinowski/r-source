@@ -333,6 +333,7 @@ attribute_hidden void R_live_retired_usage(RLiveJob *, size_t *, size_t *);
 attribute_hidden void R_live_refresh_gc_budget(void);
 attribute_hidden void R_live_set_gc_budget(size_t, size_t);
 attribute_hidden void R_live_collect_shared(void);
+attribute_hidden bool R_live_shared_gc_due(void);
 attribute_hidden void R_live_checkpoint(void);
 attribute_hidden void R_live_service(void);
 typedef enum { LIVE_PAUSE_NATIVE, LIVE_PAUSE_GC, LIVE_PAUSE_MUTATION } RLivePause;

@@ -38,3 +38,28 @@ stopifnot(identical(answers[seq_len(n)], as.list(as.double(seq_len(n)))),
           peak < 3 * gate$trigger,
           collections > gate$collections)
 cat("Completed private allocations request collection before the map ends\n")
+
+# Shared writes publish each vector before the invocation finishes.
+# Overwritten vectors must not wait for a completed allocation prefix.
+options(threads = 1L)
+target <- new.env(parent = emptyenv())
+initial <- gc(reset = TRUE)
+before <- thread_info()$joint_collections
+writer <- background({
+    for (i in seq_len(n)) {
+        value <- numeric(262144L)
+        value[[1L]] <- i
+        target$value <- value
+    }
+    target$done <- TRUE
+    while (is.null(target$release)) {}
+    TRUE
+})
+while (is.null(target$done)) thread_poll()
+collections <- thread_info()$joint_collections
+report <- gc()
+target$release <- TRUE
+stopifnot(identical(wait(writer), TRUE), identical(target$value[[1L]], as.double(n)),
+          report["Vcells", "max used"] < 3 * initial["Vcells", "gc trigger"],
+          collections > before)
+cat("Shared overwrites request collection before the writer finishes\n")

@@ -667,7 +667,8 @@ static void reap_main(void)
         /* Completed allocations can arrive throughout this drain.
            Between publications every task has its permanent roots.
            Leave publication before collecting or running finalizers. */
-        if (atomic_load_explicit(&gc_requested, memory_order_acquire) &&
+        if ((atomic_load_explicit(&gc_requested, memory_order_acquire) ||
+             R_live_shared_gc_due()) &&
             !servicing && !R_in_gc && !shutting_down) {
             reaping = 0;
             R_live_collect_shared();
@@ -891,9 +892,17 @@ static void grant_exclusive(RLiveJob *job)
     R_live_resume();
 }
 
+static void service_shared_gc(void)
+{
+    if (pool_started && !reaping && !servicing && !R_in_gc && !shutting_down &&
+        R_live_shared_gc_due() && pool_pid == getpid())
+        R_live_collect_shared();
+}
+
 attribute_hidden void R_live_service(void)
 {
     if (R_live || R_live_writer) return;
+    service_shared_gc();
     if (atomic_load_explicit(&publication_pending, memory_order_acquire) &&
         !reaping) reap_main();
     if (!atomic_load_explicit(&requests_pending, memory_order_acquire) ||
@@ -921,6 +930,7 @@ attribute_hidden void R_live_service(void)
     }
     if (count) finish_requests(done, count);
     servicing = 0;
+    service_shared_gc();
 }
 
 /* Only the session changes tables_closed. Sequential consistency here
