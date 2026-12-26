@@ -30,11 +30,4 @@ for (compiled in c(FALSE, TRUE)) {
     stopifnot(thread_info()$pending == 0L, thread_info()$live_tasks == 0L)
 }
 
-# Ordinary recursion in one interpreter still consumes its C stack.
-# Leave room in the expression limit so the stack check is reached.
-options(expressions = 500000L)
-overflow <- function() overflow()
-err <- tryCatch(wait(background(overflow)), CStackOverflowError = identity)
-stopifnot(inherits(err, "CStackOverflowError"), inherits(err, "thread_error"),
-          identical(wait(background(recurse, 2L)), 42L))
-cat("Deep independent waits and recovery from C stack overflow passed\n")
+cat("Deep independent waits and continuation chains released all jobs\n")

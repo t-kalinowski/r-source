@@ -14,6 +14,14 @@ stopifnot(inherits(expected, "protectStackOverflowError"),
           identical(wait(background(overflow(use(limit)))), expected),
           identical(wait(background(use, fit)), 42L))
 
+# Actual recursion on one native stack still trips its C stack check,
+# independently of the configured protection and expression limits.
+recurse <- getDLLRegisteredRoutines("nativecompat")$.Call$native_recurse
+deep <- background(.Call(recurse, 100000L))
+err <- tryCatch(wait(deep), CStackOverflowError = identity)
+stopifnot(inherits(err, "CStackOverflowError"), inherits(err, "thread_error"),
+          identical(wait(background(.Call(recurse, 16L))), 16L))
+
 # Each evaluation keeps its own last error across a wait on this worker.
 remember <- function(message) {
     try(stop(message, call. = FALSE), silent = TRUE)

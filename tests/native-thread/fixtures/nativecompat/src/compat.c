@@ -47,6 +47,19 @@ static SEXP native_protect(SEXP count, SEXP f) {
     UNPROTECT(n + 2);
     return result;
 }
+/* Consume C stack without adding R expressions or protection entries.
+   Reading the local array after recursion keeps the frame live. */
+static int recurse(int n) {
+    if (n <= 0) return 0;
+    volatile char frame[4096];
+    int i = n % sizeof(frame);
+    frame[i] = 1;
+    R_CheckStack();
+    return recurse(n - 1) + frame[i];
+}
+static SEXP native_recurse(SEXP n) {
+    return Rf_ScalarInteger(recurse(Rf_asInteger(n)));
+}
 static SEXP native_checkpoint(SEXP before, SEXP after) {
     SEXP first = PROTECT(Rf_lang1(before));
     SEXP second = PROTECT(Rf_lang1(after));
@@ -231,6 +244,7 @@ const R_CallMethodDef attribute_visible R_ThreadSharedMethods_v1[] = {
     {"native_context", (DL_FUNC) &native_context, 1},
     {"native_apply", (DL_FUNC) &native_apply, 2},
     {"native_protect", (DL_FUNC) &native_protect, 2},
+    {"native_recurse", (DL_FUNC) &native_recurse, 1},
     {"native_checkpoint", (DL_FUNC) &native_checkpoint, 2},
     {"native_option", (DL_FUNC) &native_option, 1},
     {"native_read", (DL_FUNC) &native_read, 3},
@@ -268,6 +282,7 @@ static const R_CallMethodDef methods[] = {
     {"native_worker", (DL_FUNC) &native_worker, 1},
     {"native_apply", (DL_FUNC) &native_apply, 2},
     {"native_protect", (DL_FUNC) &native_protect, 2},
+    {"native_recurse", (DL_FUNC) &native_recurse, 1},
     {"native_checkpoint", (DL_FUNC) &native_checkpoint, 2},
     {"native_error", (DL_FUNC) &native_error, 0},
     {"native_pointer", (DL_FUNC) &native_pointer, 0},
