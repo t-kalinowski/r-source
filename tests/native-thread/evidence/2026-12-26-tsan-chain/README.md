@@ -65,6 +65,13 @@ continuations in `nested-depth.R`, added at `71e5ee9db8`.
   and resumed the build. The corrected ThreadSanitizer build has passed
   the earlier compiler failure and is still building the remaining
   packages. A full native-thread suite run is next.
+- Copied the completed base and compiler R libraries from the corrected
+  build into the initial failing build so both could run the original
+  `nested-depth.R`. That test [still fails](nested-depth-fortify.log)
+  with `SIGSEGV`, exit code 139. Both commands use
+  `R_DEFAULT_PACKAGES=NULL`. The SHA-256 of the failing `libR.so`
+  remained
+  `41eaa70e879263af2f9d692aaf2a3cf271d61dad24cda865ab17a55198ea83e5`.
 
 ## Cause
 

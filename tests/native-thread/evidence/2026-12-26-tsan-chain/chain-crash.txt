@@ -75,7 +75,7 @@ warning: 791	../../../../src/libsanitizer/tsan/tsan_rtl.h: No such file or direc
 #62 0x00007ffff67fa05a in R_CheckUserInterrupt () at /home/tomasz/github/wch/r-source/src/main/errors.c:156
 #63 0x00007ffff69dedd7 in wait_for_progress (runners=runners@entry=0) at /home/tomasz/github/wch/r-source/src/main/threads.c:1541
 #64 0x00007ffff69df481 in wait_for_any (tasks=tasks@entry=0x7fffffff8ef0, n=n@entry=1, runners=runners@entry=0) at /home/tomasz/github/wch/r-source/src/main/threads.c:1711
-  Id   Target Id                             Frame 
+  Id   Target Id                             Frame
 * 1    Thread 0x7ffff6134b40 (LWP 97024) "R" 0x00007ffff6eb3fb3 in __tsan::FuncEntry (thr=0x7ffff61343c0, pc=140737329213434) at ../../../../src/libsanitizer/tsan/tsan_rtl.h:791
   2    Thread 0x7fffef3056c0 (LWP 97049) "R" 0x00007ffff6ecff77 in __sanitizer::internal_usleep (useconds=useconds@entry=100000) at ../../../../src/libsanitizer/sanitizer_common/sanitizer_linux.cpp:519
   3    Thread 0x7fffeeb046c0 (LWP 97050) "R" 0x00007ffff6298b71 in __futex_abstimed_wait_common64 (private=0, cancel=true, abstime=0x0, op=393, expected=0, futex_word=0x7ffff6c6734c <live_wake+44>) at ./nptl/futex-internal.c:57

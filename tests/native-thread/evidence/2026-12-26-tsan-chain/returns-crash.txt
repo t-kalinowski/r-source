@@ -51,7 +51,7 @@ warning: 791	../../../../src/libsanitizer/tsan/tsan_rtl.h: No such file or direc
 #40 0x00007ffff68a7f84 in run_Rmainloop () at /home/tomasz/github/wch/r-source/src/main/main.c:1237
 #41 0x00007ffff68a7fe4 in Rf_mainloop () at /home/tomasz/github/wch/r-source/src/main/main.c:1244
 #42 0x000055555555522e in main (ac=5, av=0x7fffffffcbd8) at /home/tomasz/github/wch/r-source/src/main/Rmain.c:29
-  Id   Target Id                             Frame 
+  Id   Target Id                             Frame
 * 1    Thread 0x7ffff6134b40 (LWP 96968) "R" 0x00007ffff6eb3fb3 in __tsan::FuncEntry (thr=0x7ffff61343c0, pc=140737328272871) at ../../../../src/libsanitizer/tsan/tsan_rtl.h:791
 $1 = 65536
 $2 = 65536

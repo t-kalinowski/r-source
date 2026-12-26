@@ -45,8 +45,9 @@ AddressSanitizer and under Memcheck. ThreadSanitizer instead receives
 
 A separate process running only the continuation chain reproduces
 the crash. It does not need the preceding overflow. The
-[debugger trace](tsan-chain.txt) records the failure. Its cause remains
-unresolved, and the extended test has no passing ThreadSanitizer result.
+[debugger trace](tsan-chain.txt) records the failure. At the time of
+that check, its cause was unresolved and the extended test had no
+passing ThreadSanitizer result.
 
 The instrumented builds use GCC with `-O1 -g -fno-omit-frame-pointer`
 and `-fsanitize=thread` or `-fsanitize=address`. ThreadSanitizer runs
@@ -54,6 +55,15 @@ with `TSAN_OPTIONS=halt_on_error=1:history_size=7` and ASLR disabled
 using `setarch x86_64 -R`. Local builds and the isolated chain
 reproducer remain in `/tmp/r-threads-work/san/` and
 `/tmp/r-threads-work/validation/chain.R`.
+
+The [26 December investigation](../2026-12-26-tsan-chain/README.md)
+identified missed nonlocal jumps in the tested sanitizer runtime.
+Ubuntu GCC enables `_FORTIFY_SOURCE=3` implicitly and redirects jumps
+to `__longjmp_chk`, which that runtime does not intercept. Repeated
+jumps fill its recorded function stack. A fresh sanitizer build with
+`CPPFLAGS=-U_FORTIFY_SOURCE` passes the unchanged extended test in
+both interpreted and compiled execution. The follow-up includes a
+standalone C reproduction and before-and-after debugger measurements.
 
 ## Installer and packages
 

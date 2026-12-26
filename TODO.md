@@ -36,11 +36,14 @@
   package checks and 2,218 comparisons with stock R passed.
 - [x] Complete matching minimal builds with threading enabled and
   disabled. Both retain all 42 installed headers and 1,256 exports.
-- [ ] Investigate the [ThreadSanitizer crash](tests/native-thread/evidence/2026-12-25-7e18ceaeef/validation.md#pending-threadsanitizer-investigation)
+- [x] Investigate the [ThreadSanitizer crash](tests/native-thread/evidence/2026-12-26-tsan-chain/README.md)
   in the 4,096-continuation extension to `nested-depth.R` at
-  `71e5ee9db8`. It also reproduces without the preceding C stack
-  overflow. The session thread faults in `__tsan::FuncEntry`. Determine
-  the cause and rerun the extended test under ThreadSanitizer.
+  `71e5ee9db8`. Ubuntu GCC implicitly enables `_FORTIFY_SOURCE=3`,
+  redirecting nonlocal jumps to `__longjmp_chk`, which the tested
+  sanitizer runtime does not intercept. The recorded function stack
+  fills and faults in `__tsan::FuncEntry`. With
+  `CPPFLAGS=-U_FORTIFY_SOURCE`, the unchanged extended test passes,
+  including both interpreted and compiled execution.
 
 ## Shared heap, 23 December 2026
 
