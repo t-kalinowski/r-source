@@ -34,8 +34,8 @@ typedef struct RLiveMap {
 
 typedef struct RTTask RTTask;
 
-/* Worker roots and borrowed vector views use tables of object identities.
-   Tables have power-of-two capacity and are at most half full. */
+/* Borrowed vector views use a table of object identities. The table
+   has power-of-two capacity and is at most half full. */
 static R_INLINE size_t R_live_slot(SEXP *table, size_t n, SEXP x, SEXP empty)
 {
     uintptr_t key = (uintptr_t)x >> 4;
@@ -143,14 +143,12 @@ struct RLiveJob {
     SEXP native_policy;
     size_t host_calls;
     _Atomic bool promoted; /* session heap for the rest of this invocation */
-    SEXP *borrowed;
     SEXP pending_nodes; /* awaiting the session's generation lists */
     RLiveRun result_nodes[8]; /* indexed by R's three-bit node class */
     size_t result_vectors;
     SEXP preserved; /* private native roots until publication */
-    size_t count, slots;
-    /* thread_info() may sample these three while the worker is running. */
-    _Atomic size_t lookups, peak_roots, native_calls;
+    /* thread_info() may sample these while the worker is running. */
+    _Atomic size_t lookups, native_calls;
     size_t collections, new_pages, vector_reuses, adopted_pages, adopted_bytes, bytecode;
     size_t requests, session_requests, timed_requests, peak_heap_bytes;
     double first_request_seconds, request_seconds, collection_seconds;

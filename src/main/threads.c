@@ -535,9 +535,6 @@ static void publish_live(RTTask *task)
     job->call = job->parent_box = job->dots = job->native_policy = NULL;
     free(job->libraries);
     job->libraries = NULL;
-    free(job->borrowed);
-    job->borrowed = NULL;
-    job->count = 0;
     completed_requests += job->requests;
     completed_session_requests += job->session_requests;
     worker_pages += job->new_pages;
@@ -2140,7 +2137,7 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
     if (CAR(args) != R_NilValue) {
         RTTask *task = get_future(CAR(args));
         const char *labels[] = {"worker", "lookups", "collections", "adopted_pages",
-                               "adopted_bytes", "peak_roots", "bytecode", "native_calls",
+                               "adopted_bytes", "bytecode", "native_calls",
                                "requests", "first_request_seconds", "request_seconds",
                                "collection_seconds", "peak_heap_bytes", "waiting",
                                "session_requests", "exclusive", "promoted", "host_calls",
@@ -2157,20 +2154,19 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
         REAL(result)[2] = done ? (double)job->collections : NA_REAL;
         REAL(result)[3] = published ? (double)job->adopted_pages : NA_REAL;
         REAL(result)[4] = published ? (double)job->adopted_bytes : NA_REAL;
-        REAL(result)[5] = (double)job->peak_roots;
-        REAL(result)[6] = done ? (double)job->bytecode : NA_REAL;
-        REAL(result)[7] = (double)job->native_calls;
-        REAL(result)[8] = done ? (double)job->requests : NA_REAL;
-        REAL(result)[9] = done && job->timed_requests ? job->first_request_seconds : NA_REAL;
-        REAL(result)[10] = done ? job->request_seconds : NA_REAL;
-        REAL(result)[11] = done ? job->collection_seconds : NA_REAL;
-        REAL(result)[12] = done ? (double)job->peak_heap_bytes : NA_REAL;
-        REAL(result)[13] = task->waiting_for != NULL;
-        REAL(result)[14] = done ? (double)job->session_requests : NA_REAL;
-        REAL(result)[15] = job->promoted || job->host_calls;
-        REAL(result)[16] = job->promoted;
-        REAL(result)[17] = (double)job->host_calls;
-        REAL(result)[18] = done ? (double)job->timed_requests : NA_REAL;
+        REAL(result)[5] = done ? (double)job->bytecode : NA_REAL;
+        REAL(result)[6] = (double)job->native_calls;
+        REAL(result)[7] = done ? (double)job->requests : NA_REAL;
+        REAL(result)[8] = done && job->timed_requests ? job->first_request_seconds : NA_REAL;
+        REAL(result)[9] = done ? job->request_seconds : NA_REAL;
+        REAL(result)[10] = done ? job->collection_seconds : NA_REAL;
+        REAL(result)[11] = done ? (double)job->peak_heap_bytes : NA_REAL;
+        REAL(result)[12] = task->waiting_for != NULL;
+        REAL(result)[13] = done ? (double)job->session_requests : NA_REAL;
+        REAL(result)[14] = job->promoted || job->host_calls;
+        REAL(result)[15] = job->promoted;
+        REAL(result)[16] = (double)job->host_calls;
+        REAL(result)[17] = done ? (double)job->timed_requests : NA_REAL;
         pthread_mutex_unlock(&pool_mutex);
         setAttrib(result, R_NamesSymbol, names);
         UNPROTECT(2);

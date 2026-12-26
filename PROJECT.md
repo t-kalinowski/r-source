@@ -147,10 +147,9 @@ at that location. There is no need to predict the free variables.
 
 * Workers read ordinary bindings directly while the session evaluates R.
   Maps and futures use the same [binding reader](src/include/Rlivecontext.h).
-  The [search](src/main/envir.c) records borrowed objects as GC roots
-  unless they are already permanent. The root set is keyed by object
-  address. Rebinding a name changes the next lookup even if the
-  previous object is still in that set.
+  The [search](src/main/envir.c) marks borrowed objects as shared for
+  copy-on-modify. Rebinding a name changes the next lookup even if
+  the previous object is still on the worker's stack.
 * Before changing shared bindings or table links, the session closes
   reads and waits for readers to finish. It marks borrowed values as
   shared before a write or collection can remove their last binding.
@@ -188,8 +187,8 @@ without depending on elapsed time.
    selected value. It never retains a writable shared cell or a pointer
    into a hash chain.
 3. **Make live pointers visible to their collector.** Root the invocation
-   before enqueueing. Transfer each lookup result from a protected
-   session slot into the worker's roots without a gap. Cancellation is
+   before enqueueing. Keep each lookup result in a request record or
+   on the worker's stack across every checkpoint. Cancellation is
    a request, never proof that the last reader has stopped.
 4. **Publish only finished graphs.** A worker stops mutating its result
    before the session adopts it. Other interpreters may then borrow it

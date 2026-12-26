@@ -1500,10 +1500,6 @@ attribute_hidden void R_live_mark_job(RLiveJob *job, SEXP *list)
         live_mark_roots(job->interpreter);
     }
     else ForwardThreadRoot(job->result, list);
-    if (job->count) {
-        memset(job->borrowed, 0, job->slots * sizeof(SEXP));
-        job->count = 0;
-    }
 }
 
 static void collect_areas(void)
