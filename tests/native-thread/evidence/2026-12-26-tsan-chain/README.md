@@ -91,12 +91,21 @@ continuations in `nested-depth.R`, added at `71e5ee9db8`.
   check requires recommended packages absent from this minimal build.
 - All corrected ThreadSanitizer base packages completed. Started the
   full suite through the same launcher with signal defaults restored,
-  using the existing timeouts and the same stock-built fixtures. The
-  build is finishing its documentation and vignettes separately.
+  using the existing timeouts and the same stock-built fixtures, while
+  the build finished its documentation and vignettes separately.
 - The corrected ThreadSanitizer build then completed with exit code
   zero. All package databases have their matching index files. The
-  full regression suite is running with
+  full regression suite uses
   `TSAN_OPTIONS=halt_on_error=1:history_size=7` and ASLR disabled.
+- The corrected ThreadSanitizer suite passed all 133 required checks
+  and both available optional package checks. Its 135 check names
+  match the regular run exactly. No sanitizer reports appear in its
+  case logs. See [suite output](tsan-suite.log) and
+  [lifecycle output](tsan-lifecycle.log). The unchanged `nested-depth.R`
+  passed again with the default package startup.
+- The serial reproduction also [completed all 100,000 returns](returns-plain.log)
+  with the corrected interpreter and JIT disabled, matching the settings
+  of the original failing serial run.
 
 ## Cause
 
@@ -122,7 +131,7 @@ The serial and standalone C reproductions establish that worker
 scheduling is not required for this failure. Adding
 `CPPFLAGS=-U_FORTIFY_SOURCE` restores interception and passes the
 original continuation regression. No interpreter or test changes are
-needed.
+needed for that regression.
 
 ## Validation
 
@@ -138,14 +147,13 @@ functions.
 | ThreadSanitizer, `CPPFLAGS=-U_FORTIFY_SOURCE` | [Passed](tsan-nested-depth.log) |
 | Memcheck, `--leak-check=no --error-exitcode=42` | [Zero errors](memcheck-nested-depth.log) |
 
-Both sanitizer builds completed with exit code zero. The broader
-ThreadSanitizer suite is running.
-
-The [regular suite](normal-suite.log) passed 135 checks, including
-the 133 required checks and the optional `packages.R` and
-`live-packages.R`. Both fixtures were built by stock R 4.6.2 and loaded
-unchanged. The `library.R` package set was unavailable in the minimal
-build.
+Both sanitizer builds completed with exit code zero. The
+[regular suite](normal-suite.log) and
+[ThreadSanitizer suite](tsan-suite.log) each passed the same 135 checks,
+including the 133 required checks and the optional `packages.R` and
+`live-packages.R`. The ThreadSanitizer run produced no sanitizer
+reports. Both fixtures were built by stock R 4.6.2 and loaded unchanged.
+The `library.R` package set was unavailable in these minimal builds.
 
 ## Reproduce
 
@@ -155,6 +163,17 @@ The [ThreadSanitizer build instructions](../../README.md#threadsanitizer)
 add `CPPFLAGS=-U_FORTIFY_SOURCE` in a fresh directory. Both builds
 disable ASLR using `setarch x86_64 -R` and use
 `TSAN_OPTIONS=halt_on_error=1:history_size=7`.
+
+The full suite uses stock R to compile its fixtures. The signal reset
+also permits this command to run from a detached shell.
+
+```sh
+TSAN_OPTIONS=halt_on_error=1:history_size=7 \
+  OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \
+  env --default-signal=INT,QUIT setarch x86_64 -R \
+  tests/native-thread/run.sh /tmp/r-tsan-chain/tsan-no-fortify/bin/R \
+  /opt/R/4.6.2/bin/R /tmp/r-tsan-chain/results/tsan-suite
+```
 
 The standalone C reproduction uses the installed GCC and sanitizer
 runtime directly. Its fortified build fails with exit code 66 and a
@@ -198,3 +217,7 @@ temporary directories. The installed glibc is
 `2.39-0ubuntu8.14`. The SHA-256 of the tested
 `/usr/lib/x86_64-linux-gnu/libtsan.so.2.0.0` is
 `be955645da21c06e8a54c5eb835e389b2dc9b9dc431c5b29a066f3a9efe94556`.
+The corrected `tsan-no-fortify/lib/libR.so` has SHA-256
+`b86d83e927283d1e1d471ea0ae98f4ed58dfa4c5bebcd6cbb1df6a8c664a03fc`.
+It imports `siglongjmp` and `__tsan_func_entry`, and has no
+`__longjmp_chk` import.

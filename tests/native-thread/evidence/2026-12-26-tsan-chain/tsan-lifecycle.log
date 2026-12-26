@@ -1,0 +1,25 @@
+PASS environment
+PASS resize
+CANCEL_STAGE submitted
+CANCEL_STAGE first_cancelled
+CANCEL_STAGE chain_completed
+CANCEL_STAGE failure_propagated
+CANCEL_STAGE before_gc
+CANCEL_STAGE dropped_handles
+PASS cancellation
+EXIT_READY
+PASS shutdown
+PASS live_shutdown
+SIGNAL_READY
+PASS interrupt_select
+COMPLETION_FD=6
+PASS live_select
+SIGNAL_READY
+PASS interrupt_callback
+SIGNAL_READY
+PASS interrupt_nested
+COMPLETION_FD=6
+PASS interrupt_wait
+NOTIFICATION_FD=4
+PASS notification
+PASS fork
