@@ -136,9 +136,7 @@ attribute_hidden void R_thread_enter_native(R_thread_native_scope *scope)
     if (R_live_heap) R_live_fail("native callbacks are unsupported in a shared-heap worker");
     if (!R_live && !R_thread_native_parent) R_live_pause(LIVE_PAUSE_NATIVE);
 #endif
-    scope->context = R_GlobalContext;
-    scope->previous = R_thread_native_parent;
-    R_thread_native_parent = scope;
+    R_thread_push_native(scope, R_GlobalContext);
 }
 
 attribute_hidden void R_thread_leave_native(R_thread_native_scope *scope)

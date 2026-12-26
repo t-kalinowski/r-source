@@ -612,7 +612,8 @@ attribute_hidden SEXP do_External(SEXP call, SEXP op, SEXP args, SEXP env)
 
     R_thread_native_scope thread_scope;
 #ifdef R_LIVE_RUNTIME
-    if (!R_live)
+    if (R_live) R_thread_push_native(&thread_scope, R_GlobalContext);
+    else
 #endif
         R_thread_enter_native(&thread_scope);
     ExternalCall entry = { ofun, call, op, args, env };
@@ -622,9 +623,6 @@ attribute_hidden SEXP do_External(SEXP call, SEXP op, SEXP args, SEXP env)
     else
 #endif
         retval = invoke_external(&entry);
-#ifdef R_LIVE_RUNTIME
-    if (!R_live)
-#endif
     R_thread_leave_native(&thread_scope);
 
     R_try_clear_args_refcnt(args);
@@ -952,7 +950,10 @@ attribute_hidden SEXP R_doDotCall(R_DotCall entry, int nargs, SEXP *cargs,
         HostDotCall op = { fun, nargs, cargs, call };
         return R_live_host_native(host_dotcall, &op);
     }
-    if (R_live) ++R_live->job->native_calls;
+    if (R_live) {
+        ++R_live->job->native_calls;
+        R_thread_push_native(&thread_scope, R_GlobalContext);
+    }
     else
 #endif
         R_thread_enter_native(&thread_scope);
@@ -1610,13 +1611,13 @@ attribute_hidden SEXP R_doDotCall(R_DotCall entry, int nargs, SEXP *cargs,
     default:
 	errorcall(call, _("too many arguments, sorry"));
     }
+    R_thread_leave_native(&thread_scope);
 #ifdef R_LIVE_RUNTIME
     if (R_live) {
         if (!retval) R_live_fail("worker '.Call' returned a null pointer");
         return retval;
     }
 #endif
-    R_thread_leave_native(&thread_scope);
     return check_retval(call, retval);
 }
 

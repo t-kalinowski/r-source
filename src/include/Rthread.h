@@ -37,6 +37,16 @@ typedef struct R_thread_native_scope {
 } R_thread_native_scope;
 extern attribute_hidden R_FAST_THREAD_LOCAL R_thread_native_scope *R_thread_native_parent;
 
+/* Concurrent native calls also need a scope. Their R callbacks may wait
+   explicitly, but an interrupt check must not yield with a DLL lock held. */
+static R_INLINE void R_thread_push_native(R_thread_native_scope *scope,
+                                          struct RCNTXT *context)
+{
+    scope->context = context;
+    scope->previous = R_thread_native_parent;
+    R_thread_native_parent = scope;
+}
+
 attribute_hidden void R_thread_enter_native(R_thread_native_scope *);
 attribute_hidden void R_thread_leave_native(R_thread_native_scope *);
 
