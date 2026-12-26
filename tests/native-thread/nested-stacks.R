@@ -138,4 +138,27 @@ for (external in c(FALSE, TRUE)) for (fail in c(FALSE, TRUE)) {
     expected <- if (fail) "outer" else "returned"
     stopifnot(identical(wait(job), list(2, expected)), identical(gate$early, FALSE))
 }
+# One worker runs the producer, leaving one for the map. Two inputs can
+# park inside C on that worker before the third releases the producer.
+# The third must then yield to both callbacks before it can finish.
+options(threads = 2L)
+gate <- new.env(parent = emptyenv())
+producer <- background({ while (is.null(gate$go)) {} ; 40L })
+while (thread_status(producer) == "queued") thread_poll()
+later <- then(producer, identity)
+map <- function(i) {
+    if (i == 3L) {
+        invisible(gc())
+        gate$go <- TRUE
+        while (is.null(gate$first) || is.null(gate$second)) {}
+        return(i)
+    }
+    .Call(protect, fit, function() {
+        keep <- rep.int(i, 2048L)
+        value <- wait(later)
+        if (i == 1L) gate$first <- TRUE else gate$second <- TRUE
+        keep[[2048L]] + value
+    })
+}
+stopifnot(identical(mtlapply(1:3, map), list(41L, 42L, 3L)))
 cat("Independent protection stacks, native callback waits and recovery passed\n")

@@ -27,4 +27,27 @@ options(threads = 8L)
 add <- function(x) x + 1L
 stopifnot(identical(wait(background(add, 1L)), 2L),
           thread_info()$workers == 8L)
+
+# The second worker parks on a continuation of the first. Reduce the
+# width before cancelling the continuation. The first worker has to
+# yield the sole slot, then recover it when the second finishes.
+options(threads = 1L)
+gate <- new.env(parent = emptyenv())
+first <- background({ while (is.null(gate$go)) {} ; 42L })
+while (thread_status(first) == "queued") thread_poll()
+other <- then(first, identity)
+options(threads = 2L)
+second <- background({
+    i <- wait_any(list(other))
+    gate$go <- TRUE
+    i
+})
+while (!resolved(second) && !thread_info(second)[["waiting"]]) thread_poll()
+stopifnot(!resolved(second), thread_info(first)[["worker"]] == 1,
+          thread_info(second)[["worker"]] == 2)
+options(threads = 1L)
+invisible(thread_event_fd())
+invisible(gc())
+stopifnot(cancel(other), identical(wait(second), 1),
+          thread_info(second)[["worker"]] == 2, identical(wait(first), 42L))
 cat("Pool resized with all eight workers occupied\n")
