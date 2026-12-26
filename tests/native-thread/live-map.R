@@ -69,6 +69,7 @@ values <- withCallingHandlers(mtlapply(1:2, function(i) {
     i
 }), warning = function(w) {
     pending <<- thread_info()$pending
+    invisible(gc())
     invokeRestart("muffleWarning")
 })
 stopifnot(identical(values, as.list(1:2)), pending == 2L, cancel(held),
@@ -76,11 +77,46 @@ stopifnot(identical(values, as.list(1:2)), pending == 2L, cancel(held),
 rm(held)
 options(warn = 2L)
 
-# Force the other worker to claim every input. Discarding the results
-# must also release the unused capacity of the idle worker's index vector.
+# Force one worker to claim every input. A live map should need just
+# its result list, with no second copy of the answers or their indices.
 busy <- background(repeat {})
 while (thread_status(busy) == "queued") {}
 n <- 16384L
+inspect <- compiler::cmpfun(function(i) {
+    if (i == 1L) gc()["Vcells", "used"] else NULL
+})
+before <- gc()["Vcells", "used"]
+live <- mtlapply(seq_len(n), inspect)
+# At width two even a single auxiliary vector reserved for this runner
+# would require another n / 2 cells.
+stopifnot(live[[1L]] - before < n + n / 2,
+          all(vapply(live[-1L], is.null, FALSE)))
+rm(live)
+
+# Every preceding answer must survive local and shared collections,
+# including promotion of the runner while the list is still hidden.
+make <- function(i) {
+    switch(1L + i %% 4L, NULL, rep.int(i, 4096L), list(i, i + 1L),
+           function() i)
+}
+produce <- function(i) {
+    if (i == 1L) gctorture2(3L)
+    if (i %% 8L == 0L) invisible(gc(full = i %% 16L == 0L))
+    if (i == 39L) invisible(parse(text = "42L"))
+    make(i)
+}
+items <- setNames(1:81, paste0("slot", 1:81))
+kept <- mtlapply(items, produce)
+invisible(gc(full = FALSE))
+stopifnot(identical(names(kept), names(items)))
+for (i in items) {
+    if (i %% 4L == 3L)
+        stopifnot(identical(kept[[i]](), i))
+    else stopifnot(identical(kept[[i]], make(i)))
+}
+rm(kept)
+
+# Discarding a completed map releases the entire list.
 discard <- function() {
     invisible(mtlapply(seq_len(n), function(i) NULL))
     invisible(NULL)
@@ -385,6 +421,7 @@ failed <- tryCatch(mtlapply(1:3, function(i) {
     if (i == 2L) stop("map stopped")
     repeat {}
 }), thread_error = identity)
+invisible(gc())
 while (thread_info()$pending > 1L) thread_poll()
 stopifnot(identical(conditionMessage(failed), "map stopped"),
           thread_status(other) == "running", cancel(other),

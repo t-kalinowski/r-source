@@ -30,7 +30,13 @@ attribute_hidden void R_live_check_native_rng(void);
    until cancellation reaches every admitted runner. */
 typedef struct RLiveMap {
     _Atomic R_xlen_t next;
+    SEXP answer;
 } RLiveMap;
+
+attribute_hidden void R_live_map_start(RLiveMap *, SEXP);
+attribute_hidden void R_live_map_store(RLiveMap *, R_xlen_t, SEXP);
+attribute_hidden void R_live_map_finish(RLiveMap *);
+attribute_hidden void R_live_mark_map(RLiveMap *, SEXP *);
 
 typedef struct RTTask RTTask;
 
@@ -160,7 +166,7 @@ struct RLiveJob {
     size_t capacity;
     int expressions;
     RLiveMap *map;
-    R_xlen_t map_first, map_capacity;
+    R_xlen_t map_first;
     Rboolean partial_args, partial_dollar, partial_attr;
     MATPROD_TYPE matprod;
     int pcre_limit;

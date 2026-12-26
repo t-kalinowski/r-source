@@ -79,15 +79,8 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
         scope.cenddata = &streams;
         R_live_streams = &streams;
     }
-    R_xlen_t limit = n;
-    PROTECT_INDEX aidx, indices;
-    SEXP positions = R_NilValue;
-    if (map) n = R_live->job->map_capacity;
-    SEXP ans;
-    PROTECT_WITH_INDEX(ans = allocVector(VECSXP, n), &aidx);
-    if (map)
-	PROTECT_WITH_INDEX(positions = allocVector(REALSXP, n), &indices);
-    else
+    SEXP ans = PROTECT(map ? R_NilValue : allocVector(VECSXP, n));
+    if (!map)
 #else
     SEXP ans = PROTECT(allocVector(VECSXP, n));
 #endif
@@ -124,13 +117,7 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 	       need no pool lock and publish no data between workers. */
 	    at = i ? atomic_fetch_add_explicit(&map->next, 1, memory_order_relaxed)
 	           : R_live->job->map_first;
-	    if (at >= limit) break;
-	    if (i == n) {
-		n = n > limit / 2 ? limit : 2 * n;
-		REPROTECT(ans = xlengthgets(ans, n), aidx);
-		REPROTECT(positions = xlengthgets(positions, n), indices);
-	    }
-	    REAL(positions)[i] = (double) at;
+	    if (at >= n) break;
 	} else
 #endif
 	if (i == n) break;
@@ -146,7 +133,11 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 #endif
 	tmp = R_forceAndCall(R_fcall, 1, rho);
 	if (MAYBE_REFERENCED(tmp)) tmp = lazy_duplicate(tmp);
-	SET_VECTOR_ELT(ans, i, tmp);
+#ifdef R_LIVE_RUNTIME
+	if (map) R_live_map_store(map, at, tmp);
+	else
+#endif
+	    SET_VECTOR_ELT(ans, i, tmp);
 	if (ind != R_GetVarLocValue(loc) || MAYBE_SHARED(ind)) {
 	    /* ind has been captured or removed by FUN so fix it up */
 	    REPROTECT(ind = duplicate(ind), pidx);
@@ -161,15 +152,6 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
     if (serial) {
         end_map_streams(&streams);
         endcontext(&scope);
-    }
-    if (map) {
-	/* The collector in the receiving heap needs the full allocation
-	   even if this worker claimed fewer inputs than expected. */
-	SET_TRUELENGTH(positions, n);
-	SET_GROWABLE_BIT(positions);
-	SETLENGTH(positions, i);
-	ans = CONS(positions, ans);
-	UNPROTECT(1);
     }
 #endif
     UNPROTECT(6);

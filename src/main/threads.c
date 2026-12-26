@@ -102,6 +102,7 @@ struct RTTask {
    runner. Only admitted runners have an interpreter and a result. */
 struct RTMap {
     RLiveMap cursor;
+    RTMap *next, **previous;
     RTTask entry;
     RTTask *runners;
     RTQueue results;
@@ -138,6 +139,8 @@ static RTWorker *resume_head, *resume_tail;
 static atomic_bool rotate;
 static unsigned long completed_sequence;
 static RTTask *all_tasks, *reap_tasks;
+/* Remain registered through warnings, unwinding and the last writer. */
+static RTMap *all_maps;
 static RTQueue ready, handoffs;
 static atomic_int waiting_map;
 static int live_tasks;
@@ -356,6 +359,8 @@ static void queue_map_locked(RTMap *map)
 static void drop_map_locked(RTMap *map)
 {
     if (!--map->refs) {
+        *map->previous = map->next;
+        if (map->next) map->next->previous = map->previous;
         --R_live_jobs;
         free(map);
     }
@@ -1298,6 +1303,8 @@ attribute_hidden void R_live_visit_roots(SEXP *list, bool young)
     if (pool_pid != getpid()) return;
     ++joint_collections;
     if (young) ++young_collections;
+    for (RTMap *map = all_maps; map; map = map->next)
+        R_live_mark_map(&map->cursor, list);
     for (RTTask *task = all_tasks; task; task = task->next)
         if (task->job.call || (task->map && task->job.box))
             R_live_mark_job(&task->job, list);
@@ -1962,8 +1969,12 @@ static SEXP run_map(void *data)
     init_call(job, call, policy, seed);
     job->dots = dots;
     job->map = &map->cursor;
-    job->map_capacity = 1 + (n - 1) / width;
+    R_live_map_start(&map->cursor, result);
 
+    map->previous = &all_maps;
+    map->next = all_maps;
+    if (all_maps) all_maps->previous = &map->next;
+    all_maps = map;
     ++R_live_jobs;
     if (R_thread_native_parent && !pause_depth) R_live_pause(LIVE_PAUSE_NATIVE);
     pthread_mutex_lock(&pool_mutex);
@@ -1981,10 +1992,7 @@ static SEXP run_map(void *data)
         }
         dequeue_locked(&map->results, task);
         pthread_mutex_unlock(&pool_mutex);
-        SEXP part = read_result(caller->call, task);
-        SEXP indices = CAR(part), answers = CDR(part);
-        for (R_xlen_t j = 0; j < XLENGTH(indices); j++)
-            SET_VECTOR_ELT(result, (R_xlen_t)REAL(indices)[j], VECTOR_ELT(answers, j));
+        read_result(caller->call, task);
 
         pthread_mutex_lock(&pool_mutex);
         if (task->job.has_warnings) --map->stopped;
@@ -1996,6 +2004,7 @@ static SEXP run_map(void *data)
         queue_map_locked(map);
     }
     pthread_mutex_unlock(&pool_mutex);
+    R_live_map_finish(&map->cursor);
     SEXP labels = CADDDR(args);
     if (labels != R_NilValue) setAttrib(result, R_NamesSymbol, labels);
     UNPROTECT(7);

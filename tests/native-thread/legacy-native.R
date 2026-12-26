@@ -151,8 +151,7 @@ stopifnot(identical(mtlapply(1:24, check_host), expected),
           thread_info()$session_requests - before == 24)
 
 # Each of the first calls hands control to the host. A replacement
-# runner must be able to grow its output when the remaining calls stay
-# on workers, retaining both the answers and their original positions.
+# runner must keep writing to the correct positions in the same list.
 mixed <- function(i) {
     if (i <= 20L) .External(reg$.External$native_nargs, i)
     i

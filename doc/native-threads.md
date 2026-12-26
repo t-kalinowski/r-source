@@ -245,6 +245,12 @@ Large vectors keep their separate allocations. If local collection
 reclaims a vector, the worker can reuse its storage for another vector
 of the same byte size, even of a different type.
 
+For a parallel map the session allocates the result list once. Each
+worker stores its answers directly at the claimed indices. The list
+stays hidden until all workers finish. If the call fails or a warning
+handler exits early, the runtime keeps the list alive until the last
+runner stops using it.
+
 Every session collection pauses workers and traces all their stacks.
 A full collection also redistributes free slots on mixed pages. Calling
 `gc()` from any thread reports live cells across the heap and counts

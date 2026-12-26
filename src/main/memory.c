@@ -1996,6 +1996,59 @@ static R_INLINE void drop_stored_reference(SEXP old)
 #endif
 
 
+#ifdef R_LIVE_RUNTIME
+/* Hide all slots from the ordinary vector tracer until the last writer
+   exits. TRUELENGTH keeps the full vector charged even after unwind. */
+attribute_hidden void R_live_map_start(RLiveMap *map, SEXP answer)
+{
+    map->answer = answer;
+    SET_STDVEC_TRUELENGTH(answer, STDVEC_LENGTH(answer));
+    SET_GROWABLE_BIT(answer);
+    SET_STDVEC_LENGTH(answer, 0);
+}
+
+/* Only the runner claiming this index can write it. The slot starts
+   at NULL and no reader can inspect it while the runner is writing. */
+attribute_hidden void R_live_map_store(RLiveMap *map, R_xlen_t i, SEXP value)
+{
+    R_live_pin_result(value);
+    FIX_REFCNT(map->answer, R_NilValue, value);
+    SET_VECTOR_ELT_0(map->answer, i, value);
+}
+
+/* During a session pause the map owns published answers. Active
+   evaluations trace their private answers in their own areas. */
+attribute_hidden void R_live_mark_map(RLiveMap *map, SEXP *list)
+{
+    SEXP answer = map->answer;
+    if (!answer) return;
+    ForwardThreadRoot(answer, list);
+    for (R_xlen_t i = 0; i < STDVEC_TRUELENGTH(answer); ++i) {
+        SEXP x = VECTOR_ELT_0(answer, i);
+        if (x != R_NilValue && R_LIVE_FOREIGN(x))
+            ForwardThreadRoot(x, list);
+    }
+}
+
+/* The list can have aged before a runner stored a young value. Record
+   one old-to-young edge for the whole list once all writers are done. */
+attribute_hidden void R_live_map_finish(RLiveMap *map)
+{
+    SEXP answer = map->answer;
+    map->answer = NULL;
+    SET_STDVEC_LENGTH(answer, STDVEC_TRUELENGTH(answer));
+    SET_STDVEC_TRUELENGTH(answer, 0);
+    SETLEVELS(answer, LEVELS(answer) & ~GROWABLE_MASK);
+    if (NODE_IS_MARKED(answer)) {
+#ifdef EXPEL_OLD_TO_NEW
+        DO_CHILDREN(answer, AgeNodeAndChildren, NODE_GENERATION(answer));
+#else
+        old_to_new(answer, NULL);
+#endif
+    }
+}
+#endif
+
 /* Node Sorting.  SortNodes attempts to improve locality of reference
    by rearranging the free list to place nodes on the same place page
    together and order nodes within pages.  This involves a sweep of the

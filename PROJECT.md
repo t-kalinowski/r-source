@@ -60,21 +60,25 @@ before executing R.
 
 1. The session resolves `FUN`, prepares `X` and preserves the map
    arguments. Empty maps and width one use the ordinary `lapply` loop.
-2. For a parallel map, the session wakes up to one runner per available
-   slot. All runners use the same atomic next index. The
-   [worker loop](src/main/apply.c) claims one input each time it needs
+2. For a parallel map, the session allocates the final list and queues
+   one descriptor. A worker joins by claiming an input from the shared
+   atomic index. The [worker loop](src/main/apply.c) claims one input each time it needs
    work. A short input never has to wait for the rest of a fixed group.
    A long input already in progress cannot be split.
-3. Each runner owns its answer list and a vector of input indices.
-   The atomic index allocates work. No worker needs to read another
-   worker's answer list. The initial list capacity is an allocation
-   estimate and grows as needed.
-4. The session adopts each part and fills the final list in input order.
-   It restores names. A warning can return a partial list early so an
+3. Each runner writes directly into its claimed slot. The list has
+   length zero during construction, with its allocated size recorded
+   in `TRUELENGTH`. The worker keeps a private answer alive with one
+   bit on its page or in its large vector header. During a session
+   collection all writers stop and the collector also scans the
+   list's shared answers.
+4. Once the last runner exits the session restores the list's length
+   and names. If the list has aged, it records the list once for the
+   generational write barrier. A warning can end a runner early so an
    R handler can resume or unwind the map. A runner that acquired
    exclusive access yields at the end of its current input. The pool
    claims remaining indices from the same cursor. Leaving the map
-   cancels only its own unfinished work.
+   cancels only its own unfinished work. The map retains its list
+   through the last cancellation even if its caller has unwound.
 
 Each runner takes its cursor on entry to the outer loop. A nested
 `mtlapply()` runs locally with its own index and random streams, even
