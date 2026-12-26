@@ -27,6 +27,7 @@ batches, which may then finish before automatic collection.
 | `increment` | 200 integers incremented by one |
 | `balanced` | 40 inputs with 32,768 additions each |
 | `uneven` | Eight longer loops followed by 32 shorter ones, the same total work as `balanced` |
+| `native` | 40 inputs, each summing 262,144 sine values in native vector loops |
 | `distinct` | 2,000 nested lists from a named integer vector |
 | `named` | 200 nested lists from a named compact range, exercising ALTREP |
 | `vector` | One 8 MiB numeric vector |

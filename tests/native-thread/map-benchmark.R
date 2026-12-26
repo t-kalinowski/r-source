@@ -124,6 +124,8 @@ compute <- compiler::cmpfun(function(n) {
 })
 measure("balanced", rep(32768L, 40L), compute, 12L)
 measure("uneven", rep(c(131072L, 8192L), c(8L, 32L)), compute, 12L)
+native <- compiler::cmpfun(function(i) sum(sin(seq_len(262144L) + i)))
+measure("native", 1:40, native, 12L)
 many <- compiler::cmpfun(function(i) list(i, list(-i, i + 1L)))
 # A named compact range uses ALTREP wrappers. Measure that path separately
 # from the cost of returning distinct objects from ordinary integer inputs.
