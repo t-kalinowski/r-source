@@ -1213,6 +1213,11 @@ attribute_hidden SEXP R_live_lookup(SEXP env, SEXP symbol, RLiveLookup mode)
         R_live_fail("%s '%s' in a shared-heap worker", job->failure,
                         CHAR(PRINTNAME(symbol)));
     SEXP value = job->value;
+    if (job->mode == LIVE_ARGUMENT_ERROR) {
+        PROTECT(value);
+        job->env = job->symbol = job->value = NULL;
+        R_signalErrorCondition(value, R_NilValue);
+    }
     bool force = job->mode == LIVE_FORCE;
     if (force) R_live_exclusive();
     job->env = job->symbol = job->value = NULL;
@@ -1974,6 +1979,19 @@ SEXP attribute_hidden do_thread_wait_any(SEXP call, SEXP op, SEXP args, SEXP rho
     return ScalarReal((double) found + 1);
 }
 
+static SEXP force_map_argument(void *data)
+{
+    RLiveJob *job = data;
+    return eval(job->env, R_GlobalEnv);
+}
+
+static SEXP map_argument_error(SEXP condition, void *data)
+{
+    RLiveJob *job = data;
+    job->mode = LIVE_ARGUMENT_ERROR;
+    return condition;
+}
+
 /* Forward the original dots without matching their names against
    the loop helper's internal arguments. */
 static SEXP run_map(void *data)
@@ -2037,8 +2055,13 @@ static SEXP run_map(void *data)
                release_map() wakes every parked runner for cancellation.
                Each request refers to the same original promise, so a
                concurrent request can reuse the cached value. */
+            RLiveJob *job = &request->job;
             pthread_mutex_unlock(&pool_mutex);
-            SEXP value = eval(request->job.env, env);
+            /* Let a handler around the force in FUN see the caller's
+               condition. Otherwise an error unwinds this call directly. */
+            SEXP value = job->interpreter->handlers == R_NilValue ?
+                force_map_argument(job) :
+                R_tryCatchError(force_map_argument, job, map_argument_error, job);
             MARK_NOT_MUTABLE(value);
             pthread_mutex_lock(&pool_mutex);
             dequeue_locked(&map->forces, request);
