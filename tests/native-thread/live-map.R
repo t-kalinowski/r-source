@@ -43,7 +43,7 @@ busy <- background(while (!release) {})
 while (thread_status(busy) == "queued") {}
 observe <- function() {
     if (!started) return(threadpolicy::native_on_poll(NULL, observe))
-    active <<- thread_info()$pending
+    active <<- thread_info()
     release <<- TRUE
 }
 join <- function(i) {
@@ -55,7 +55,26 @@ join <- function(i) {
     i
 }
 values <- mtlapply(threadpolicy::native_on_poll(1:3, observe), join)
-stopifnot(identical(values, as.list(1:3)), is.null(wait(busy)), active == 2L)
+stopifnot(identical(values, as.list(1:3)), is.null(wait(busy)),
+          active$pending == 2L, active$live_tasks == 2L)
+
+# A warning can leave the map with no running interpreter. Until the
+# caller admits a new runner it still represents pending work.
+held <- background(repeat {})
+while (thread_status(held) == "queued") {}
+options(warn = 0L)
+pending <- NULL
+values <- withCallingHandlers(mtlapply(1:2, function(i) {
+    if (i == 1L) warning("continue")
+    i
+}), warning = function(w) {
+    pending <<- thread_info()$pending
+    invokeRestart("muffleWarning")
+})
+stopifnot(identical(values, as.list(1:2)), pending == 2L, cancel(held),
+          inherits(tryCatch(wait(held), error = identity), "thread_cancelled"))
+rm(held)
+options(warn = 2L)
 
 # Force the other worker to claim every input. Discarding the results
 # must also release the unused capacity of the idle worker's index vector.

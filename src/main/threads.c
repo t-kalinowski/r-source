@@ -115,7 +115,7 @@ struct RTWorker {
 static pthread_mutex_t pool_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t main_wake = PTHREAD_COND_INITIALIZER;
 static RTWorker workers[RT_MAX_WORKERS];
-static int worker_count, pool_limit, pool_started, outstanding, reaping, shutting_down;
+static int worker_count, pool_limit, pool_started, reaping, shutting_down;
 static unsigned long started_sequence, completed_sequence;
 static RTTask *all_tasks, *reap_tasks;
 static RTQueue ready, handoffs;
@@ -275,7 +275,6 @@ static void register_task_locked(RTTask *task)
     if (all_tasks) all_tasks->previous = &task->next;
     all_tasks = task;
     ++live_tasks;
-    ++outstanding;
 }
 
 static void close_map_locked(RTMap *map)
@@ -426,7 +425,6 @@ static void finish_task_locked(RTTask *task)
 {
     task->state = task->outcome;
     task->sequence = ++completed_sequence;
-    --outstanding;
     if (task->map && task->handle) enqueue_locked(&task->map->results, task);
     for (RTTask *child = task->consumers; child; child = child->next_sibling) {
         if (child->state >= RT_PUBLISHING) continue;
@@ -2192,9 +2190,9 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
     SET_VECTOR_ELT(result, 0, mkString("linux-glibc"));
     SET_VECTOR_ELT(result, 1, ScalarInteger(worker_count));
     pthread_mutex_lock(&pool_mutex);
-    int pending = outstanding, tasks = live_tasks;
+    int tasks = live_tasks;
     pthread_mutex_unlock(&pool_mutex);
-    SET_VECTOR_ELT(result, 2, ScalarInteger(pending));
+    SET_VECTOR_ELT(result, 2, ScalarInteger(R_live_jobs));
     SET_VECTOR_ELT(result, 3, ScalarInteger(RT_MAX_WORKERS));
     SET_VECTOR_ELT(result, 4, ScalarLogical(TRUE));
     SET_VECTOR_ELT(result, 5, ScalarInteger(tasks));

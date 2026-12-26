@@ -84,7 +84,8 @@ static R_INLINE SEXP R_GetGlobalCacheLoc(SEXP symbol)
     return R_UnboundValue;
 }
 
-/* Session-thread count, including queued and unpublished invocations. */
+/* Pending futures and maps. A map counts once, even while its
+   warning handler runs without an active interpreter. */
 extern attribute_hidden int R_live_jobs;
 /* Outermost operation that may have an in-place write in progress. */
 extern attribute_hidden struct RCNTXT *R_live_writer;

@@ -291,8 +291,10 @@ across futures. Registrations of one future retain their original order.
 \code{thread_poll} services pending requests and returns \code{NULL}
 invisibly. \code{thread_status} returns a status string.
 
-\code{thread_info()} reports pool size, pending work and live task
-records, including retained futures. While jobs are outstanding,
+\code{thread_info()} reports pool size and pending work. Each pending
+future or map counts once. \code{live_tasks} counts individual map
+runners and future records, including retained futures.
+While jobs are outstanding,
 \code{joint_collections} counts session collection passes that trace
 worker stacks. \code{young_collections} counts the subset that collect
 only the young generation. Both counts are cumulative across jobs.
