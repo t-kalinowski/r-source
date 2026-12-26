@@ -69,6 +69,10 @@ use can vary. Unused arguments stay unevaluated, including on empty
 input. A returned closure can first use an argument after the map
 returns. If the map exits early, R requests cancellation of its
 unfinished work.
+In a parallel map, warnings and messages from supplied expressions use
+the caller's condition handlers. Catch or suppress them in the supplied
+expression or around \code{mtlapply}. A handler inside \code{FUN} can
+catch an error from a supplied argument.
 
 \strong{Expressions and arguments.}
 In \code{background(f(x))}, the worker looks up both \code{f} and
