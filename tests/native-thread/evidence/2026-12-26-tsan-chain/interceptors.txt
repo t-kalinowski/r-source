@@ -1,0 +1,12 @@
+/usr/lib/x86_64-linux-gnu/libasan.so.8:00000000000f5d40 T ___interceptor___longjmp_chk
+/usr/lib/x86_64-linux-gnu/libasan.so.8:00000000000f5d70 T ___interceptor_siglongjmp
+/usr/lib/x86_64-linux-gnu/libasan.so.8:00000000000f5d40 W __interceptor___longjmp_chk
+/usr/lib/x86_64-linux-gnu/libasan.so.8:00000000000f5d70 W __interceptor_siglongjmp
+/usr/lib/x86_64-linux-gnu/libasan.so.8:0000000000054246 T __interceptor_trampoline___longjmp_chk
+/usr/lib/x86_64-linux-gnu/libasan.so.8:000000000005424b T __interceptor_trampoline_siglongjmp
+/usr/lib/x86_64-linux-gnu/libasan.so.8:0000000000054246 W __longjmp_chk
+/usr/lib/x86_64-linux-gnu/libasan.so.8:000000000005424b W siglongjmp
+/usr/lib/x86_64-linux-gnu/libtsan.so.2:0000000000053ee0 T ___interceptor_siglongjmp
+/usr/lib/x86_64-linux-gnu/libtsan.so.2:0000000000053ee0 W __interceptor_siglongjmp
+/usr/lib/x86_64-linux-gnu/libtsan.so.2:0000000000042f68 T __interceptor_trampoline_siglongjmp
+/usr/lib/x86_64-linux-gnu/libtsan.so.2:0000000000042f68 W siglongjmp

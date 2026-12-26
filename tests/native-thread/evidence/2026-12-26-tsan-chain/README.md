@@ -94,6 +94,11 @@ success. Successful submissions therefore also exercise nonlocal
 jumps. This explains why the session accumulates recorded frames while
 the worker creates its chain, before the chain finishes executing.
 
+The installed AddressSanitizer runtime exports an `__longjmp_chk`
+interceptor. The [symbol comparison](interceptors.txt) shows that
+difference from ThreadSanitizer. Its build passes the regression with
+the compiler's default `_FORTIFY_SOURCE` setting.
+
 The serial and standalone C reproductions establish that worker
 scheduling is not required for this failure. Adding
 `CPPFLAGS=-U_FORTIFY_SOURCE` restores interception and passes the
