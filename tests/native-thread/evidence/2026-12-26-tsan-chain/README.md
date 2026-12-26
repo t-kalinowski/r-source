@@ -54,6 +54,17 @@ continuations in `nested-depth.R`, added at `71e5ee9db8`.
   ThreadSanitizer builds, and Memcheck execution, are in progress.
 - Memcheck 3.22.0 passed the unchanged `nested-depth.R`, including both
   interpreted and compiled runs, with zero errors and no suppressions.
+- The corrected ThreadSanitizer build passed the unchanged
+  `nested-depth.R` and the isolated 4,096-continuation chain. The same
+  debugger probe [records a constant depth of 69](submissions-plain.txt)
+  from the first submission through submission 4,096. AddressSanitizer
+  also passed `nested-depth.R`. These initial sanitizer runs use
+  `R_DEFAULT_PACKAGES=NULL` while the remaining base packages build.
+- The AddressSanitizer build was interrupted by `SIGTERM` during
+  byte-compilation of `stats`. Moved its incomplete `stats.rdb` aside
+  and resumed the build. The corrected ThreadSanitizer build has passed
+  the earlier compiler failure and is still building the remaining
+  packages. A full native-thread suite run is next.
 
 ## Cause
 
@@ -64,8 +75,26 @@ which evaluates R code and can perform nonlocal jumps even on success.
 Eventually the next function entry writes outside that stack.
 
 The serial and standalone C reproductions establish that worker
-scheduling is not required for this failure. Verification of the full
-R build and `nested-depth.R` with the adjusted flags is still pending.
+scheduling is not required for this failure. Adding
+`CPPFLAGS=-U_FORTIFY_SOURCE` restores interception and passes the
+original continuation regression. No interpreter or test changes are
+needed.
+
+## Validation
+
+The original `nested-depth.R` passes in all four configurations. Each
+execution checks recovery after C stack overflow, the 4,096-continuation
+chain, and release of every task, with both interpreted and compiled
+functions.
+
+| Configuration | Result |
+| --- | --- |
+| Regular GCC build | [Passed](normal-nested-depth.log) |
+| AddressSanitizer, `detect_leaks=0` | [Passed](asan-nested-depth.log) |
+| ThreadSanitizer, `CPPFLAGS=-U_FORTIFY_SOURCE` | [Passed](tsan-nested-depth.log) |
+| Memcheck, `--leak-check=no --error-exitcode=42` | [Zero errors](memcheck-nested-depth.log) |
+
+Full build completion and the broader ThreadSanitizer suite are pending.
 
 ## Reproduce
 
