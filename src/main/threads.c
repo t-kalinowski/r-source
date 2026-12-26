@@ -134,13 +134,12 @@ static int live_readers, servicing, pause_depth, any_waiters;
 static atomic_int session_waiting, tables_closed, table_waiters;
 static _Atomic(SEXP) changing_promise;
 static pthread_cond_t readers_done = PTHREAD_COND_INITIALIZER;
-static int joint_required;
 static size_t young_collections, joint_collections, table_updates;
 static size_t completed_requests, completed_session_requests, exclusive_jobs;
 static size_t worker_pages, worker_collections, worker_vector_reuses;
 static size_t host_calls, promoted_jobs;
 static RLivePause pause_reason;
-static double parked_at, park_seconds, gc_pause_seconds, native_pause_seconds;
+static double parked_at, park_seconds, gc_wait_seconds, gc_pause_seconds, native_pause_seconds;
 static atomic_int live_paused, requests_pending, publication_pending;
 enum { LIVE_IDLE, LIVE_REQUEST, LIVE_RESULT };
 static RLiveJob *requests;
@@ -777,11 +776,6 @@ attribute_hidden void R_live_service(void)
             continue;
         }
         serve_request(job);
-        /* The producer may still hold individual nodes of a published
-           graph even after a subsequent write removes the binding. */
-        if (job->mode == LIVE_DEFINE || job->mode == LIVE_SET || job->mode == LIVE_SUBMIT ||
-            job->mode == LIVE_PROMISE_RESULT || job->mode == LIVE_OPTIONS)
-            joint_required = 1;
         done[count++] = job;
     }
     if (count) finish_requests(done, count);
@@ -1130,6 +1124,7 @@ static void pause_readers_locked(RLivePause reason)
     while (live_readers) pthread_cond_wait(&main_wake, &pool_mutex);
     parked_at = R_live_time();
     park_seconds += parked_at - start;
+    if (reason == LIVE_PAUSE_GC) gc_wait_seconds += parked_at - start;
 }
 
 static void resume_readers_locked(void)
@@ -1138,10 +1133,7 @@ static void resume_readers_locked(void)
        the time to reach a checkpoint separately from the time parked. */
     double duration = R_live_time() - parked_at;
     if (pause_reason == LIVE_PAUSE_GC) gc_pause_seconds += duration;
-    if (pause_reason == LIVE_PAUSE_NATIVE) {
-        native_pause_seconds += duration;
-        joint_required = R_live_jobs != 0;
-    }
+    if (pause_reason == LIVE_PAUSE_NATIVE) native_pause_seconds += duration;
     live_paused = 0;
     pthread_cond_broadcast(&live_wake);
     dispatch_locked();
@@ -1213,35 +1205,27 @@ attribute_hidden int R_thread_host_wait(void (*block)(void *), void *data)
     return 1;
 }
 
-/* An unaudited native writer can sever a path through a borrowed
-   aggregate. A joint trace restores the invariant after promotion. */
-attribute_hidden int R_live_prepare_gc(int old_generations)
+/* Stop admission and writers before following any pointers, including
+   during a young pass. A worker may already have reused its storage
+   while the previous result is waiting in the completion queue. */
+attribute_hidden void R_live_prepare_gc(void)
 {
-    /* The collector has closed table reads. Attach freshly interned
-       strings and groups before following any pointer into them. */
-    for (RTTask *task = task_snapshot(); task; task = task->next)
-        if (task->job.pending_nodes) R_live_adopt_pending(&task->job);
-    if (!old_generations && !pause_depth && !joint_required) return 0;
     R_live_pause(LIVE_PAUSE_GC);
-    /* The completion queue is stable while workers are parked. They
-       may already have reused their allocation areas. Link the pending
-       results before the collector follows any of their edges. */
+    for (RTTask *task = all_tasks; task; task = task->next)
+>>>>>>> 49475b2aed (Coordinate young and full collections across live evaluations)
+        if (task->job.pending_nodes) R_live_adopt_pending(&task->job);
     for (RTTask *task = handoffs.head; task; task = task->queue_next)
         R_live_adopt(&task->job);
-    joint_required = 0;
-    return 1;
 }
 
-/* Only the session removes tasks and clears the pending call. It
-   may inspect worker stacks only while paused. */
-attribute_hidden void R_live_visit_roots(SEXP *list)
+attribute_hidden void R_live_visit_roots(SEXP *list, bool young)
 {
     if (pool_pid != getpid()) return;
-    if (pause_depth) ++joint_collections;
-    else ++young_collections;
-    for (RTTask *task = task_snapshot(); task; task = task->next)
+    ++joint_collections;
+    if (young) ++young_collections;
+    for (RTTask *task = all_tasks; task; task = task->next)
         if (task->job.call || (task->map && task->job.box))
-            R_live_mark_job(&task->job, list, pause_depth != 0);
+            R_live_mark_job(&task->job, list);
 }
 
 static void shutdown_pool(void)
@@ -2211,7 +2195,7 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
                            "gc_pause_seconds", "native_pause_seconds",
                            "requests", "session_requests", "table_updates", "exclusive_jobs",
                            "promoted_jobs", "host_calls", "worker_pages", "worker_collections",
-                           "worker_vector_reuses"};
+                           "worker_vector_reuses", "gc_wait_seconds"};
     int n = (int) (sizeof(labels) / sizeof(*labels));
     SEXP result = PROTECT(allocVector(VECSXP, n));
     SEXP names = PROTECT(allocVector(STRSXP, n));
@@ -2240,6 +2224,7 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
     SET_VECTOR_ELT(result, 17, ScalarReal((double)worker_pages));
     SET_VECTOR_ELT(result, 18, ScalarReal((double)worker_collections));
     SET_VECTOR_ELT(result, 19, ScalarReal((double)worker_vector_reuses));
+    SET_VECTOR_ELT(result, 20, ScalarReal(gc_wait_seconds));
     UNPROTECT(2);
     return result;
 }

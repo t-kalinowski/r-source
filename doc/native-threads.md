@@ -244,15 +244,16 @@ can reuse its storage for another vector of the same byte size, even
 of a different type. Each worker can keep up to 1 MiB of such storage
 in addition to 1 MiB of empty small-object pages.
 
-A young session collection briefly closes reads of shared tables.
-An older-generation collection pauses active workers to trace their
-stacks. A full collection also redistributes free slots on mixed pages.
-In the session, `gc()` reports live cells across the heap. A worker's
-`gc()` normally reports only its own area. Compare `thread_info()`
-before and after a call to see new pages (`worker_pages`), local
-collections (`worker_collections`), reused vector blocks
-(`worker_vector_reuses`) and session passes with active jobs
-(`young_collections` and `joint_collections`).
+Every session collection pauses workers and traces all their stacks.
+A full collection also redistributes free slots on mixed pages. Calling
+`gc()` from any thread reports live cells across the heap and counts
+shared objects once. Calling `gc(reset = TRUE)` from any thread resets
+the same peaks. Compare `thread_info()` before and after a call to see
+new pages (`worker_pages`), worker requests for collection
+(`worker_collections`), reused vector blocks (`worker_vector_reuses`)
+and session passes with active jobs (`joint_collections`). The time
+waiting for workers to stop (`gc_wait_seconds`) and time spent collecting
+while they are stopped (`gc_pause_seconds`) are measured separately.
 
 ## Worker limits
 

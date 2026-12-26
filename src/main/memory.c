@@ -1436,10 +1436,8 @@ static void live_release_large(RLiveHeap *h)
     }
 }
 
-static void live_sweep(RLiveJob *job)
+static void live_sweep(RLiveHeap *h)
 {
-    RLiveHeap *h = job->heap;
-    live_peak(job);
     live_trace(h);
 
     /* The mark stack already enumerates every survivor. Gather these
@@ -1478,36 +1476,16 @@ attribute_hidden void R_live_collect(void)
     R_in_gc = TRUE;
     for (RLiveInterpreter *c = R_live; c; c = c->outer)
         live_mark_roots(c);
-    live_sweep(R_live->job);
+    live_peak(R_live->job);
+    live_sweep(R_live->heap);
     R_in_gc = FALSE;
     R_live->job->collection_seconds += R_live_time() - start;
 }
 
-/* Trace local roots without changing the parked thread's lists. */
-static void live_mark_parked(RLiveJob *job, SEXP *list)
-{
-    RLiveHeap *h = job->heap;
-    h->forwarded = list;
-    if (job->suspended) live_mark_roots(job->suspended);
-    live_mark_roots(job->interpreter);
-    live_trace(h);
-    joint_usage.nodes += h->used;
-    for (size_t i = 0; i < h->used; ++i) {
-        SEXP x = h->work[i];
-        int cls = NODE_CLASS(x);
-        joint_usage.vectors += cls == LARGE_NODE_CLASS ?
-            getVecSizeInVEC(x) : NodeClassSize[cls];
-        UNMARK_NODE(x);
-    }
-    h->used = 0;
-    h->forwarded = NULL;
-}
-
-/* The session owns these references until publication, including
-   while the call is queued without a handle. New session nodes reach
-   the worker through these roots, other session roots or a handoff.
-   Never read the worker's private heap on a young pass. */
-attribute_hidden void R_live_mark_job(RLiveJob *job, SEXP *list, int joint)
+/* The collector sees every live invocation. Group roots by allocation
+   area before tracing so a suspended caller and child cannot lose or
+   double-count reachable objects on the same pages. */
+attribute_hidden void R_live_mark_job(RLiveJob *job, SEXP *list)
 {
     ForwardThreadRoot(job->call, list);
     ForwardThreadRoot(job->box, list);
@@ -1515,15 +1493,34 @@ attribute_hidden void R_live_mark_job(RLiveJob *job, SEXP *list, int joint)
     ForwardThreadRoot(job->dots, list);
     ForwardThreadRoot(job->native_policy, list);
     ForwardThreadRoot(job->forcing, list);
-    if (joint && job->heap) live_mark_parked(job, list);
-    else if (joint || job->promoted) ForwardThreadRoot(job->result, list);
+    if (job->heap) {
+        live_peak(job);
+        job->heap->forwarded = list;
+        if (job->suspended) live_mark_roots(job->suspended);
+        live_mark_roots(job->interpreter);
+    }
+    else ForwardThreadRoot(job->result, list);
     if (job->count) {
-        if (!joint)
-            for (size_t i = 0; i < job->slots; i++)
-                if (job->borrowed[i]) ForwardThreadRoot(job->borrowed[i], list);
         memset(job->borrowed, 0, job->slots * sizeof(SEXP));
         job->count = 0;
     }
+}
+
+static void collect_areas(void)
+{
+    R_size_t nodes = R_NodesInUse, vectors = R_LargeVallocSize + R_SmallVallocSize;
+    for (int i = 0; i < RT_MAX_WORKERS; ++i) {
+        RLiveHeap *h = &R_Heap.local[i];
+        if (!h->forwarded) continue;
+        nodes += h->nodes;
+        vectors += h->large + h->small;
+        live_sweep(h);
+        h->forwarded = NULL;
+        joint_usage.nodes += h->nodes;
+        joint_usage.vectors += h->large + h->small;
+    }
+    if (nodes > R_N_maxused) R_N_maxused = nodes;
+    if (vectors > R_V_maxused) R_V_maxused = vectors;
 }
 
 /* Move an object out of its private heap. Only the session may link it
@@ -2439,8 +2436,8 @@ static void ForwardThreadRoot(SEXP root, SEXP *list)
 static int RunGenCollect(R_size_t size_needed)
 {
 #ifdef R_LIVE_RUNTIME
-    bool outer = R_begin_table_update();
-    int paused = 0;
+    bool paused = R_live_jobs != 0;
+    if (paused) R_live_prepare_gc();
 #endif
     int i, gen, gens_collected;
     RCNTXT *ctxt;
@@ -2465,10 +2462,6 @@ static int RunGenCollect(R_size_t size_needed)
 
  again:
     gens_collected = num_old_gens_to_collect;
-#ifdef R_LIVE_RUNTIME
-    /* A young collection can escalate within this same invocation. */
-    if (R_live_jobs && !paused) paused = R_live_prepare_gc(gens_collected);
-#endif
 
 #ifndef EXPEL_OLD_TO_NEW
     /* eliminate old-to-new references in generations to collect by
@@ -2597,7 +2590,10 @@ static int RunGenCollect(R_size_t size_needed)
     FORWARD_NODE(R_PreciousList);
 #ifdef R_LIVE_RUNTIME
     joint_usage.nodes = joint_usage.vectors = 0;
-    if (R_live_jobs) R_live_visit_roots(&forwarded_nodes);
+    if (paused) {
+        R_live_visit_roots(&forwarded_nodes, !gens_collected);
+        collect_areas();
+    }
 #endif
 
     for (i = 0; i < R_PPStackTop; i++)	   /* Protected pointers */
@@ -2786,7 +2782,6 @@ static int RunGenCollect(R_size_t size_needed)
 
 #ifdef R_LIVE_RUNTIME
     if (paused) R_live_resume();
-    R_end_table_update(outer);
 #endif
     return gens_collected;
 }
@@ -2900,35 +2895,31 @@ attribute_hidden SEXP do_gc(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     SEXP value;
     checkArity(op, args);
-    int reset_max = asLogical(CADR(args));
-    R_size_t used;
 #ifdef R_LIVE_RUNTIME
-    RHeapUsage traced = {0};
     if (R_private_heap()) {
-        /* Local collection does not run session finalizers. */
-        if (asLogical(CAR(args)) == TRUE)
-            R_live_fail("verbose gc is not supported in a shared-heap worker");
-        R_gc_internal(0);
-        used = R_NodesInUse;
+        /* The session runs the collector and updates the same peaks
+           regardless of which interpreter requested the report. */
+        double start = R_live_time();
+        SEXP report = R_live_lookup(args, op, LIVE_GC);
+        ++R_live->job->collections;
+        R_live->job->collection_seconds += R_live_time() - start;
+        return report;
     }
+#endif
+    int reset_max = asLogical(CADR(args));
+    R_size_t onsize = R_NSize /* can change during collection */;
+    int ogc = gc_reporting;
+    gc_reporting = asLogical(CAR(args));
+    if (asLogical(CADDR(args)))
+        R_gc();
     else
-#endif
-    {
-        R_size_t onsize = R_NSize /* can change during collection */;
-        int ogc = gc_reporting;
-        gc_reporting = asLogical(CAR(args));
-        int full = asLogical(CADDR(args));
-        if (full)
-            R_gc();
-        else
-            R_gc_lite();
+        R_gc_lite();
 
-        gc_reporting = ogc;
-        used = onsize - R_Collected;
+    gc_reporting = ogc;
+    R_size_t used = onsize - R_Collected;
 #ifdef R_LIVE_RUNTIME
-        traced = joint_usage;
+    RHeapUsage traced = joint_usage;
 #endif
-    }
     /*- now return the [used , gc trigger size] for cells and heap */
     PROTECT(value = allocVector(REALSXP, 14));
     R_size_t vectors = R_VSize - VHEAP_FREE();

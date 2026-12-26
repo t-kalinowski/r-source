@@ -61,7 +61,7 @@ typedef enum {
     LIVE_DEFINE, LIVE_SET,
     LIVE_REMOVE, LIVE_PROMISE_RESULT, LIVE_OPTIONS, LIVE_EXCLUSIVE, LIVE_NAMESPACE,
     LIVE_HOST_CALL, LIVE_FORCE, LIVE_PRESERVE, LIVE_RELEASE,
-    LIVE_NAMED_CLOSURE, LIVE_SUBMIT
+    LIVE_NAMED_CLOSURE, LIVE_SUBMIT, LIVE_GC
 } RLiveLookup;
 
 /* One binding location per slot. Only the session traces the cache. */
@@ -307,9 +307,9 @@ static R_INLINE bool R_live_on_host(void)
 {
     return R_live->job->host_call != NULL;
 }
-attribute_hidden void R_live_mark_job(RLiveJob *, SEXP *, int);
-attribute_hidden int R_live_prepare_gc(int);
-attribute_hidden void R_live_visit_roots(SEXP *);
+attribute_hidden void R_live_mark_job(RLiveJob *, SEXP *);
+attribute_hidden void R_live_prepare_gc(void);
+attribute_hidden void R_live_visit_roots(SEXP *, bool);
 attribute_hidden void R_live_init_evaluator(void);
 attribute_hidden void R_live_init_bytecode(void);
 attribute_hidden void R_live_collect(void);

@@ -2,8 +2,8 @@ library(threadpolicy)
 options(threads = 2L, warn = 2)
 invisible(compiler::enableJIT(0))
 
-# The only reference after rm() is in a worker. The session needs the
-# initial handoff for a young collection and the live roots for a full GC.
+# The only reference after rm() is in a worker. Even a young collection
+# must see that root after pausing the worker.
 gate <- TRUE
 fresh <- list(NULL)
 read <- function() {
@@ -27,7 +27,9 @@ jobs <- list(start(), start())
 rm(fresh)
 before <- thread_info()
 for (i in seq_len(3L)) invisible(gc(full = FALSE))
-stopifnot(isTRUE(thread_info()$young_collections > before$young_collections))
+stopifnot(isTRUE(thread_info()$young_collections > before$young_collections),
+          isTRUE(thread_info()$joint_collections >= before$joint_collections + 3L),
+          isTRUE(thread_info()$gc_wait_seconds >= before$gc_wait_seconds))
 before <- thread_info()
 invisible(gc())
 after <- thread_info()
@@ -62,7 +64,7 @@ stopifnot(thread_info()$joint_collections > before$joint_collections,
 gate <- TRUE
 stopifnot(identical(wait(job)$id, 123L))
 
-# Exercise private allocation and reads of shared strings during the
+# Interleave private allocation and shared string reads with the
 # session's marking and pruning of the CHARSXP table. Also run under Helgrind.
 compare <- compiler::cmpfun(function(x) {
     result <- x == "other"
@@ -135,4 +137,4 @@ for (fn in list(across_wait, compiler::cmpfun(across_wait))) {
     stopifnot(identical(result, list(a = rep(3.5, 65536L), none = "none",
                                      a = 42L, b = NULL)))
 }
-cat("Young session collections, promotion and joint collection after native writes passed\n")
+cat("Young and full joint collections before and after native writes passed\n")

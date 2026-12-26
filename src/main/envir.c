@@ -1499,6 +1499,10 @@ attribute_hidden void R_live_resolve(void *data)
 {
     RLiveJob *job = data;
     SEXP symbol = job->symbol, value = R_UnboundValue;
+    if (job->mode == LIVE_GC) {
+        job->value = do_gc(R_NilValue, symbol, job->env, R_BaseEnv);
+        return;
+    }
     if (job->mode == LIVE_PRESERVE || job->mode == LIVE_RELEASE) {
         /* A released object can still be on the caller's stack. */
         borrow_value(job, job->env);

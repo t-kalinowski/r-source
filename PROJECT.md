@@ -205,11 +205,10 @@ of information is sufficient. The session clears the byte at publication.
 The [worker collector](src/main/memory.c) marks from the private stacks,
 interpreter state, native preserves and active call. It stops at shared
 objects. A private collection can run on one worker without pausing
-the others. A young
-session collection can trace the job's shared roots while workers run.
-A joint collection parks workers and follows edges out of the live
-private heaps as well. The mark stack is sized when the heap grows so
-the joint trace needs no allocation on a parked thread.
+the others. Every session collection, including a worker's explicit
+`gc()`, parks workers and traces live roots across all allocation
+areas. Suspended callers remain visible. The mark stack is sized when
+the heap grows so the joint trace needs no allocation on a parked thread.
 
 A worker can write any value it produces to an ordinary binding in a
 shared environment. While that worker is parked the session takes
