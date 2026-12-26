@@ -953,6 +953,19 @@ static R_INLINE void POP_PENDING_PROMISE(RPRSTACK *cellptr)
     R_PendingPromises = cellptr->next;
 }
 
+#ifdef R_LIVE_RUNTIME
+static SEXP eval_map_dot(void *data)
+{
+    SEXP promise = data;
+    return eval(PRCODE(promise), PRENV(promise));
+}
+
+static void restore_map_stream(void *data)
+{
+    R_live_streams = data;
+}
+#endif
+
 static void forcePromise(SEXP e)
 {
     if (! PROMISE_IS_EVALUATED(e)) {
@@ -975,7 +988,17 @@ static void forcePromise(SEXP e)
 	RPRSTACK prstack;
 	PUSH_PENDING_PROMISE(e, &prstack);
 
-	SEXP val = eval(PRCODE(e), PRENV(e));
+	SEXP val;
+#ifdef R_LIVE_RUNTIME
+        /* A width-one or nested map runs on its caller. Use the
+           caller's generator while forcing a supplied argument. */
+        RLiveStreams *streams = R_live_streams;
+        if (streams && streams->dots && R_live_map_dot(streams->dots, e)) {
+            R_live_streams = streams->previous;
+            val = R_ExecWithCleanup(eval_map_dot, e, restore_map_stream, streams);
+        } else
+#endif
+            val = eval(PRCODE(e), PRENV(e));
 #ifdef R_LIVE_RUNTIME
         if (R_borrowed(e)) {
             /* The default argument published the frame containing it. */
@@ -1001,12 +1024,16 @@ static void forcePromise(SEXP e)
 }
 
 /* A shared dots list can contain promises even though ordinary shared
-   lookups return their evaluated values. A first force needs exclusive
-   access to the promise, just as it does for a named argument. */
+   lookups return their evaluated values. */
 static R_INLINE SEXP promiseValue(SEXP e)
 {
 #ifdef R_LIVE_RUNTIME
     if (R_borrowed(e)) return R_live_lookup(e, R_DotsSymbol, LIVE_PROMISE);
+    /* Promotion gives this interpreter the session allocator. The
+       original map promises still belong to the calling interpreter. */
+    if (R_live && !R_live_heap && R_live->job->map &&
+        !PROMISE_IS_EVALUATED(e) && R_live_map_dot(R_live->job->dots, e))
+        return R_live_lookup(e, R_DotsSymbol, LIVE_PROMISE);
 #endif
     ENSURE_PROMISE_IS_EVALUATED(e);
     return PRVALUE(e);
@@ -1957,17 +1984,6 @@ static R_INLINE SEXP jitBody(SEXP fun)
 attribute_hidden SEXP do_thread_prepare(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
-    /* Force in call order before choosing the width or starting a runner.
-       Keep the original promises for substitute() and forwarded missing
-       arguments for missing(). */
-    SEXP dots = PROTECT(R_findVarInFrame(rho, R_DotsSymbol));
-    for (SEXP p = dots; p != R_MissingArg && p != R_NilValue; p = CDR(p)) {
-        SEXP arg = CAR(p);
-        if (TYPEOF(arg) == PROMSXP && !PROMISE_IS_EVALUATED(arg) &&
-            !(isSymbol(PREXPR(arg)) && R_isMissing(PREXPR(arg), PRENV(arg))))
-            eval(arg, rho);
-    }
-    UNPROTECT(1);
     int width = R_thread_width();
     /* A worker may already occupy the last slot in the pool. */
     if (R_running_worker() || width == 1 || xlength(CADR(args)) == 0)

@@ -62,10 +62,12 @@ available index after finishing its current input. The order of execution
 can vary. The result has the same order and names as \code{X}.
 Inside a worker, \code{mtlapply} runs all its inputs on that worker.
 This leaves parallelism to the outer call and works with a full pool.
-Before processing any inputs, the caller evaluates all supplied
-arguments in \code{...} once in call order. This includes unused arguments,
-even at width one or with empty input. If an argument raises an error, no
-work is submitted. If the map exits early, R requests cancellation of its
+Arguments in \code{...} are lazy, as in \code{lapply}. When an input
+first needs a supplied argument, the caller evaluates the original
+promise. Other inputs share its value. The timing and order of first
+use can vary. Unused arguments stay unevaluated, including on empty
+input. A returned closure can first use an argument after the map
+returns. If the map exits early, R requests cancellation of its
 unfinished work.
 
 \strong{Expressions and arguments.}
@@ -110,6 +112,9 @@ cancelled. Each input position gets its own L'Ecuyer-CMRG stream.
 The assignment is independent of scheduling and worker count, including
 a map with one thread. It differs from drawing serially with \code{lapply}.
 An empty map consumes no draws.
+Random draws in a supplied argument use the caller's stream when that
+argument is evaluated. Separate arguments can be requested in either
+order.
 
 R and native routines using the R random number API draw from the same
 stream. A call to \code{set.seed(i)} inside the function resets its
@@ -142,6 +147,8 @@ ready to start. A busy worker can yield at evaluator checkpoints to
 resume a ready call. Selection with \code{wait_any} leaves the value,
 warnings and errors for \code{wait}. A worker holding exclusive access
 or calling back on the session thread can only read completed results.
+This restriction also applies while the caller evaluates a map
+argument requested under exclusive access.
 
 Circular waits can remain suspended indefinitely. The session or a
 worker can call \code{cancel} to interrupt a waiting job. Independently
@@ -193,8 +200,9 @@ particular operating system thread. Raw addresses, \code{.C} and
 \code{.Fortran} still use the session thread.
 
 A concurrent native routine can call back into R on its worker.
-If the callback suspends in \code{wait} or \code{wait_any}, the worker
-can run another invocation of the same routine. The callback resumes
+If the callback suspends in \code{wait}, \code{wait_any} or a request
+for a map argument, the worker can run another invocation of the same
+routine. The callback resumes
 on its original operating system thread. Routines allowing such waits
 must support reentry on that thread. Avoid holding a lock across a wait
 if another invocation might need it. An interrupt check alone does
@@ -235,7 +243,8 @@ area, even while suspended on a worker running another evaluation.
 A worker normally collects its temporary objects independently. On
 return its remaining allocations join the shared young generation
 at their original addresses. The next shared collection can reclaim
-dead temporaries. Assigning to a shared binding during a call transfers
+dead temporaries and return slots to an idle worker. Assigning to a
+shared binding during a call transfers
 the objects reachable from the assigned value. The worker can reuse
 other slots on the same page for later calls.
 

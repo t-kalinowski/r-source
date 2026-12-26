@@ -1,5 +1,33 @@
 options(threads = 3L, warn = 2)
 
+# Both map inputs reach the force before a new future exists. The
+# caller can wait on that future even when both workers ask for y.
+options(threads = 2L)
+for (compile in list(identity, compiler::cmpfun)) {
+    problem <- errorCondition("failed argument", class = "dot_error")
+    catch <- compile(function(i, y) tryCatch(y, dot_error = identity))
+    stopifnot(identical(mtlapply(1L, catch, y = stop(problem)),
+                        lapply(1L, catch, y = stop(problem))))
+
+    gate <- new.env(parent = emptyenv())
+    gate$one <- gate$two <- FALSE
+    read <- compile(function(i, y) {
+        if (i == 1L) gate$one <- TRUE else gate$two <- TRUE
+        while (!gate$one || !gate$two) {}
+        list(i, y, y)
+    })
+    count <- 0L
+    value <- new.env(parent = emptyenv())
+    answer <- mtlapply(1:2, read, y = {
+        stopifnot(gate$one, gate$two, thread_info()$pending == 1L)
+        count <- count + 1L
+        wait(background({ invisible(gc()); value }))
+    })
+    stopifnot(count == 1L, identical(answer, list(list(1L, value, value),
+                                                 list(2L, value, value))))
+}
+options(threads = 3L)
+
 # A factory can return a closure without touching an argument. The first
 # call forces it in its original environment. Subsequent calls just read.
 factory <- function(f) function(i) f(i)

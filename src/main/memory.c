@@ -686,6 +686,14 @@ typedef struct {
     RLiveHeap *idle;
 } RLiveAreas;
 
+/* These lists belong to the session's young generation. Grouping
+   published slots by allocator lets a partial collection return dead
+   slots in bulk, even when live answers remain on those same pages. */
+typedef struct RLiveYoung {
+    SEXPREC peg;
+    size_t count;
+} RLiveYoung;
+
 struct RLiveHeap {
     RLiveAreas *owner;
     RLiveHeap *next, *next_idle;
@@ -698,6 +706,7 @@ struct RLiveHeap {
     SEXP *work, *forwarded;
     size_t used, work_size;
     RLocalVector *spare;
+    RLiveYoung young[NUM_SMALL_NODE_CLASSES];
 };
 #endif
 
@@ -931,6 +940,20 @@ static R_INLINE struct sxpinfo_struct small_header(SEXP x, int cls,
     DO_CHILDREN4(__n__,dc__action__,dc__action__,dc__extra__)
 
 
+#ifdef R_LIVE_RUNTIME
+/* A slot leaves its allocator's young list exactly once, either when
+   traced or when aged through an old-to-new edge. */
+static R_INLINE void live_age_slot(SEXP x)
+{
+    if (x->sxpinfo.worker >= LIVE_SLOT_BASE) {
+        --R_live_page(x)->young->count;
+        x->sxpinfo.worker = 0;
+    }
+}
+#else
+#define live_age_slot(x) ((void)0)
+#endif
+
 /* Forwarding Nodes.  These macros mark nodes or children of nodes and
    place them on the forwarding list.  The forwarding list is assumed
    to be in a local variable of the caller named named
@@ -939,6 +962,7 @@ static R_INLINE struct sxpinfo_struct small_header(SEXP x, int cls,
 #define MARK_AND_UNSNAP_NODE(s) do {		\
 	SEXP mu__n__ = (s);			\
 	CHECK_FOR_FREE_NODE(mu__n__);		\
+	live_age_slot(mu__n__);			\
 	MARK_NODE(mu__n__);			\
 	UNSNAP_NODE(mu__n__);			\
     } while (0)
@@ -1149,7 +1173,9 @@ static void GetNewPage(int node_class)
         if (!page) R_live_fail("cannot allocate worker page");
         ++R_live->job->new_pages;
         ++R_live_heap->pages;
-        *R_live_page(page) = (RLocalPage) { .node_size = node_size };
+        *R_live_page(page) = (RLocalPage) {
+            .node_size = node_size, .young = &R_live_heap->young[node_class]
+        };
     } else
 #endif
     page = malloc(R_PAGE_SIZE);
@@ -1313,8 +1339,13 @@ attribute_hidden RLiveHeap *R_live_begin_job(int index)
             SET_PREV_NODE(c->New, c->New);
             SET_NEXT_NODE(c->New, c->New);
         }
+        for (int i = 0; i < NUM_SMALL_NODE_CLASSES; ++i) {
+            SEXP peg = &h->young[i].peg;
+            SET_PREV_NODE(peg, peg);
+            SET_NEXT_NODE(peg, peg);
+        }
     }
-    /* An idle area may have recovered slots during a full collection.
+    /* An idle area may have recovered slots during a collection.
        Its previous mark stack may also have been released. */
     live_reserve(h, 0);
     areas->idle = h->next_idle;
@@ -1752,11 +1783,6 @@ attribute_hidden void R_live_finish_job(RLiveJob *job)
     job->result_vectors = h->large;
     memset(h->occupied, 0, sizeof(h->occupied));
     h->nodes = h->large = h->small = 0;
-    if (h->work_size > LIVE_IDLE_BYTES / sizeof(SEXP)) {
-        free(h->work);
-        h->work = NULL;
-        h->work_size = 0;
-    }
     h->active = false;
     h->next_idle = h->owner->idle;
     h->owner->idle = h;
@@ -1771,21 +1797,53 @@ attribute_hidden void R_live_adopt(RLiveJob *job)
         RLiveRun *run = &job->result_nodes[i];
         if (!run->count) continue;
         RHeapClass *to = &R_GenHeap[i];
-        SEXP prev = PREV_NODE(to->Free);
+        SEXP end = to->Free;
+        if (i < NUM_SMALL_NODE_CLASSES) {
+            RLiveYoung *young = R_live_page(run->first)->young;
+            young->count += run->count;
+            end = &young->peg;
+            R_SmallVallocSize += run->count * NodeClassSize[i];
+        }
+        SEXP prev = PREV_NODE(end);
         SET_NEXT_NODE(prev, run->first);
         SET_PREV_NODE(run->first, prev);
-        SET_NEXT_NODE(run->last, to->Free);
-        SET_PREV_NODE(to->Free, run->last);
+        SET_NEXT_NODE(run->last, end);
+        SET_PREV_NODE(end, run->last);
         to->AllocCount += run->count;
         R_NodesInUse += run->count;
-        if (i < NUM_SMALL_NODE_CLASSES)
-            R_SmallVallocSize += run->count * NodeClassSize[i];
     }
     R_LargeVallocSize += job->result_vectors;
     if (R_VSize < R_SmallVallocSize + R_LargeVallocSize)
         R_VSize = R_SmallVallocSize + R_LargeVallocSize;
     if (job->preserved != R_NilValue) publish_preserved(job->preserved);
     job->preserved = NULL;
+}
+
+/* Only unmarked nodes remain. An idle area can take them back now.
+   Active areas have mark stacks sized for the slots they already own.
+   A full collection rebuilds all free lists from physical pages. */
+static void recycle_young_slots(bool full)
+{
+    for (int w = 0; w < RT_MAX_WORKERS; ++w) {
+        for (RLiveHeap *h = R_Heap.local[w].all; h; h = h->next) {
+            if (h->active && !full) continue;
+            for (int i = 0; i < NUM_SMALL_NODE_CLASSES; ++i) {
+                RLiveYoung *young = &h->young[i];
+                if (!young->count) continue;
+                if (full) {
+                    BULK_MOVE(&young->peg, R_GenHeap[i].New);
+                }
+                else {
+                    RHeapClass *c = &h->classes[i];
+                    BULK_MOVE(&young->peg, c->New);
+                    c->Free = NEXT_NODE(c->New);
+                    c->AllocCount += young->count;
+                    R_GenHeap[i].AllocCount -= young->count;
+                }
+                young->count = 0;
+            }
+        }
+    }
 }
 #endif
 
@@ -1901,8 +1959,10 @@ static void AdjustHeapSize(R_size_t size_needed)
   if (an__n__ && NODE_GEN_IS_YOUNGER(an__n__, an__g__)) { \
     if (NODE_IS_MARKED(an__n__)) \
        R_OldHeap[NODE_CLASS(an__n__)].OldCount[NODE_GENERATION(an__n__)]--; \
-    else \
+    else { \
+      live_age_slot(an__n__); \
       MARK_NODE(an__n__); \
+    } \
     SET_NODE_GENERATION(an__n__, an__g__); \
     UNSNAP_NODE(an__n__); \
     SET_NEXT_NODE(an__n__, forwarded_nodes); \
@@ -2124,7 +2184,13 @@ static void release_idle_areas(void)
 {
     for (int i = 0; i < RT_MAX_WORKERS; ++i) {
         RLiveAreas *areas = &R_Heap.local[i];
-        if (!areas->idle || !areas->idle->next_idle) continue;
+        if (!areas->idle) continue;
+        if (areas->idle->work_size > LIVE_IDLE_BYTES / sizeof(SEXP)) {
+            free(areas->idle->work);
+            areas->idle->work = NULL;
+            areas->idle->work_size = 0;
+        }
+        if (!areas->idle->next_idle) continue;
         areas->idle->next_idle = NULL;
         RLiveHeap **link = &areas->all;
         while (*link) {
@@ -2847,6 +2913,9 @@ static int RunGenCollect(R_size_t size_needed)
     }
 #endif
 
+#ifdef R_LIVE_RUNTIME
+    recycle_young_slots(gens_collected == NUM_OLD_GENERATIONS);
+#endif
     /* reset Free pointers */
     for (i = 0; i < NUM_NODE_CLASSES; i++)
 	R_GenHeap[i].Free = NEXT_NODE(R_GenHeap[i].New);

@@ -26,6 +26,24 @@ reference <- function(n) {
 }
 n <- 33L
 for (kind in c("Mersenne-Twister", "L'Ecuyer-CMRG")) {
+    # The map reserves six draws. The requested argument then uses
+    # the caller's generator, even during a width-one apply loop.
+    set.seed(78L, kind)
+    by_index <- reference(n)
+    shared <- runif(2L)
+    after <- runif(3L)
+    draw_dot <- function(i, y) {
+        first <- runif(1L)
+        list(y, c(first, runif(i %% 5L + 2L)))
+    }
+    for (width in c(1L, 2L, 4L)) {
+        options(threads = width)
+        set.seed(78L, kind)
+        actual <- mtlapply(seq_len(n), draw_dot, y = runif(2L))
+        stopifnot(identical(actual, lapply(by_index, function(x) list(shared, x))),
+                  identical(runif(3L), after))
+    }
+
     set.seed(47L, kind)
     expected <- reference(n)
     more <- reference(n)

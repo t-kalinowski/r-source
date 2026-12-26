@@ -85,13 +85,18 @@ Each runner takes its cursor on entry to the outer loop. A nested
 if all slots are busy. The [nested map tests](tests/native-thread/nested-map.R)
 cover native callbacks, errors and cancellation.
 
-The caller forces all supplied arguments in `...` once, in call order,
-before choosing the width. This includes unused arguments and empty
-maps. By default, the caller reserves six uniform draws for each
+Arguments in `...` stay lazy. A worker that needs an unevaluated map
+argument queues the original promise on the map and suspends. The
+caller evaluates it outside the pool mutex. This leaves slots available
+for work such as `wait(background(42L))` inside the argument. Later
+reads use the promise's cached value. A returned closure can first
+force an argument after the map has finished.
+
+By default, the caller reserves six uniform draws for each
 nonempty map, future or continuation. Each input receives its own
 [random stream](doc/native-thread-rng.md), indexed by position. It
 uses the same stream at width one or after a different worker claims
-that index.
+that index. Supplied arguments draw from the caller's stream.
 
 ### A future
 
@@ -132,8 +137,8 @@ with ready stacks take turns using the available slots. After a
 resume its own calls, even if it can no longer start new jobs.
 
 A busy worker can yield at an R interrupt check or a map boundary.
-Inside concurrent native code, only an explicit wait in an R callback
-can switch stacks. The same package routine may be entered again before
+Inside concurrent native code, an R callback can suspend on a future or
+request a map argument. The same package routine may be entered again before
 the first call returns. A worker holding exclusive access or calling
 back on the session thread can only read completed results.
 
@@ -230,8 +235,10 @@ At completion the worker clears private access once per touched page
 and once per large vector. It detaches each size class's allocated
 prefix and immediately reuses the remaining slots. The session links
 the prefixes into the young generation before reading the result or
-collecting. The worker never traverses the answer. The next shared
-collection reclaims dead temporaries. A full collection rebuilds free
+collecting. The worker never traverses the answer. Each allocator has
+a separate list in the young generation. Tracing removes live nodes,
+so a partial collection can return the rest to an idle allocator by
+relinking the list once. A full collection rebuilds free
 lists around old results and keeps one warm area of up to 1 MiB of
 small-object pages per idle worker. The [ownership tests](tests/native-thread/shared-pages.R)
 exercise both early publication and reuse of storage.

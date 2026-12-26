@@ -2,7 +2,7 @@ options(threads = 1L, warn = 2)
 invisible(compiler::enableJIT(0L))
 
 # A map inside a future must make progress even with the only slot in use.
-# The argument is forced once, before the first item, even for an empty map.
+# An unused argument stays lazy on both empty and nonempty inputs.
 inner <- function(x) {
     count <- 0L
     answer <- mtlapply(x, function(i, unused) list(i, count),
@@ -12,7 +12,9 @@ inner <- function(x) {
 for (fun in list(inner, compiler::cmpfun(inner))) {
     for (x in list(list(), list(a = 1L, b = NULL, c = 3L))) {
         job <- background(fun, x)
-        stopifnot(identical(wait(job), inner(x)), thread_info(job)[["exclusive"]] == 0)
+        expected <- list(lapply(x, function(i) list(i, 0L)), 0L)
+        stopifnot(identical(wait(job), expected), identical(inner(x), expected),
+                  thread_info(job)[["exclusive"]] == 0)
     }
 }
 stopifnot(thread_info()$workers == 1L)

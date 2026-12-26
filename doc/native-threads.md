@@ -48,10 +48,12 @@ stopifnot(identical(counts, lapply(1:4, count)))
 
 A worker claims one index, calls `FUN` and takes the next available
 index. A faster worker can process more inputs. Results keep the input
-order and names. Before processing any inputs, the caller evaluates
-all supplied arguments in `...` once in call order. This includes
-unused arguments, even at width one or with empty input. An argument
-can call `wait()`. If it raises an error, the map never starts.
+order and names. Arguments in `...` are lazy, as in `lapply()`. The
+caller evaluates a supplied argument when an input first needs it.
+Other inputs share its value. The order of first use can vary.
+Unused arguments stay unevaluated, including on empty input. An
+argument can call `wait()`, even when every input running so far needs
+that argument.
 
 The default width is two. Set `options(threads = n)` with `n` from 1
 through 8 to limit concurrent work. Reducing the limit affects dispatch.
@@ -140,7 +142,9 @@ waiting call resumes on the same OS worker, which may have run other
 jobs or map inputs in the meantime. A busy worker can yield at an R
 interrupt check or between map inputs. While holding exclusive access
 or calling back on the session thread, a worker can only read completed
-results.
+results. This restriction also applies to a map argument requested
+during that period. The caller still evaluates the argument on the
+session thread.
 
 Workers can handle errors from `wait()` with `tryCatch()`. A circular
 wait can last indefinitely. Use `cancel()` to interrupt a waiter.
@@ -252,7 +256,8 @@ handler exits early, the runtime keeps the list alive until the last
 runner stops using it.
 
 Every session collection pauses workers and traces all their stacks.
-A full collection also redistributes free slots on mixed pages. Calling
+A partial collection returns dead young slots to idle workers. A full
+collection also redistributes free slots on older pages. Calling
 `gc()` from any thread reports live cells across the heap and counts
 shared objects once. Calling `gc(reset = TRUE)` from any thread resets
 the same peaks. Compare `thread_info()` before and after a call to see

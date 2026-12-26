@@ -15,10 +15,18 @@ typedef struct {
 typedef struct RLiveStreams {
     RLiveSeed seed;
     R_xlen_t index;
+    SEXP dots; /* supplied promises use the caller's generator */
     bool session_rng;
     struct RLiveRNG *rng, *storage;
     struct RLiveStreams *previous;
 } RLiveStreams;
+
+static R_INLINE bool R_live_map_dot(SEXP dots, SEXP promise)
+{
+    for (SEXP p = dots; p != R_MissingArg && p != R_NilValue; p = CDR(p))
+        if (CAR(p) == promise) return true;
+    return false;
+}
 
 extern attribute_hidden _Thread_local RLiveStreams *R_live_streams
     __attribute__((tls_model("initial-exec")));
@@ -68,7 +76,7 @@ typedef enum {
     LIVE_DEFINE, LIVE_SET,
     LIVE_REMOVE, LIVE_PROMISE_RESULT, LIVE_OPTIONS, LIVE_EXCLUSIVE, LIVE_NAMESPACE,
     LIVE_HOST_CALL, LIVE_FORCE, LIVE_PRESERVE, LIVE_RELEASE,
-    LIVE_NAMED_CLOSURE, LIVE_SUBMIT, LIVE_GC
+    LIVE_NAMED_CLOSURE, LIVE_SUBMIT, LIVE_GC, LIVE_ARGUMENT_ERROR
 } RLiveLookup;
 
 /* One binding location per slot. Only the session traces the cache. */
