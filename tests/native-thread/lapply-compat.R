@@ -16,25 +16,25 @@ stopifnot(identical(mtlapply(list(a = 1L, b = 2L), function(x) NULL),
 stopifnot(identical(mtlapply(1:6, identity), lapply(1:6, identity)))
 stopifnot(identical(mtlapply(1:6, "identity"), lapply(1:6, "identity")))
 
-# Extra arguments run once in call order, before any input is processed.
-# This contract is independent of width, length and which arguments FUN uses.
+# Forwarded arguments remain promises. Parallel calls may first use
+# different arguments in either order, but each value is shared.
 pick <- function(i, a, b, unused) c(i, a, b)
 forward <- function(x, ...) mtlapply(x, pick, ...)
 for (width in c(1L, 4L)) {
     options(threads = width)
     for (x in list(1:6, integer())) {
         seen <- character()
-        record <- function(name) {
-            stopifnot(thread_info()$pending == 0L)
+        record <- function(name, value) {
+            if (width > 1L) stopifnot(thread_info()$pending > 0L)
             seen <<- c(seen, name)
-            length(seen)
+            value
         }
-        out <- forward(x, b = record("b"), unused = record("unused"), a = record("a"))
-        stopifnot(identical(seen, c("b", "unused", "a")),
-                  identical(out, lapply(x, pick, a = 3L, b = 1L, unused = stop("unused"))))
-        failure <- tryCatch(forward(x, unused = stop("unused dot")), error = identity)
-        stopifnot(identical(conditionMessage(failure), "unused dot"),
-                  thread_info()$pending == 0L)
+        out <- forward(x, b = record("b", 1L), unused = stop("unused"),
+                       a = record("a", 3L))
+        stopifnot(identical(sort(seen), if (length(x)) c("a", "b") else character()),
+                  identical(out, lapply(x, pick, a = 3L, b = 1L, unused = stop("unused"))),
+                  identical(mtlapply(x, function(i, y) substitute(y), y = stop("unused")),
+                            lapply(x, function(i, y) substitute(y), y = stop("unused"))))
     }
 }
-cat("mtlapply names, eager dots, empty inputs and NULL results passed\n")
+cat("mtlapply names, lazy dots, empty inputs and NULL results passed\n")

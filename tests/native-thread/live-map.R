@@ -5,14 +5,14 @@ visit <- function(i) calls <<- calls + 1L
 stopifnot(identical(mtlapply(1:3, visit), as.list(1:3)), calls == 3L,
           thread_info()$workers == 0L)
 
-# Check a failing argument before any runners have started. An earlier
-# failed map could still be cancelling its siblings.
+# The caller evaluates the original promise when an input requests it.
+# A failure unwinds the map and wakes parked runners for cancellation.
 options(threads = 2L)
 problem <- errorCondition("bad dot", class = "dot_error")
 bad <- tryCatch(mtlapply(1:20, function(i, y) y, y = stop(problem)),
                 error = identity)
-stopifnot(identical(bad, problem), thread_info()$pending == 0L,
-          thread_info()$workers == 0L)
+while (thread_info()$pending) thread_poll()
+stopifnot(identical(bad, problem), thread_info()$workers == 2L)
 
 # Each invocation sees the same mutable object through its own argument.
 target <- new.env(parent = emptyenv())
@@ -310,7 +310,7 @@ stopifnot(tree_cost(2L) == 0, tree_cost(64L) == 0)
 x <- setNames(1:137, rep(c("one", "", "one", NA), length.out = 137))
 f <- function(i, unused) if (i %% 3L) i + e$n else NULL
 for (input in list(x, as.list(x), list(), integer()))
-    stopifnot(identical(mtlapply(input, f, unused = NULL),
+    stopifnot(identical(mtlapply(input, f, unused = stop("unused")),
                         lapply(input, f, unused = stop("unused"))))
 
 # Dots belong to this call. Force each once in the caller, including GC.
@@ -318,7 +318,7 @@ calls <- 0L
 forward <- function(...) mtlapply(x, function(i, a, b, unused)
     if (i == 1L) NULL else list(i + a, b), ...)
 out <- forward(a = { calls <<- calls + 1L; gc(); 7L }, b = e,
-               unused = NULL)
+               unused = stop("unused"))
 stopifnot(calls == 1L, identical(out, lapply(x, function(i)
     if (i == 1L) NULL else list(i + 7L, e))))
 
@@ -354,8 +354,8 @@ out <- withCallingHandlers(mtlapply(1:12, deliver, first = e), warning = functio
 })
 stopifnot(gate, identical(out, c(list(e), as.list(2:12))), thread_info()$live_tasks == 0L)
 
-# When the first warning arrives, all the older workers are ahead of
-# the handler's work in the queue. They already have the value of y.
+# A warning handler starts work before another input can request y.
+# Parked inputs must release their slots for the handler's work.
 nested <- function(run) {
     open <- FALSE
     calls <- 0L
@@ -370,7 +370,7 @@ nested <- function(run) {
     out <- withCallingHandlers(
         mtlapply(1:12, runner, y = {calls <- calls + 1L; gc(); e}),
         warning = function(w) {
-            stopifnot(conditionMessage(w) == "first", calls == 1L)
+            stopifnot(conditionMessage(w) == "first", calls == 0L)
             open <<- TRUE
             stopifnot(identical(run(), as.list(1:3)))
             invokeRestart("muffleWarning")
@@ -392,7 +392,7 @@ late <- mtlapply(1:13, function(i, y) function() y, y = {
     e
 })
 invisible(gc())
-stopifnot(calls == 1L, identical(late[[1]](), e), identical(late[[13]](), e),
+stopifnot(calls == 0L, identical(late[[1]](), e), identical(late[[13]](), e),
           calls == 1L)
 
 # Captured dots refer to the original promise across every map position.
@@ -407,7 +407,7 @@ stopifnot(identical(mtlapply(1:20, `+`, 1L), as.list(2:21)))
 updated <- mtlapply(values, function(x) x$n <- 0L)
 stopifnot(identical(updated, rep(list(0L), length(values))), identical(e$n, 0L))
 
-# An argument may wait on another job before the map starts.
+# An argument can wait on an earlier job while the map is running.
 producer <- background(42L)
 stopifnot(identical(mtlapply(1:3, function(i, y) y, y = wait(producer)),
                     rep(list(42L), 3L)))
@@ -426,4 +426,4 @@ while (thread_info()$pending > 1L) thread_poll()
 stopifnot(identical(conditionMessage(failed), "map stopped"),
           thread_status(other) == "running", cancel(other),
           inherits(tryCatch(wait(other), error = identity), "thread_cancelled"))
-cat("Direct map identity, indexing, order, eager arguments and cancellation passed\n")
+cat("Direct map identity, indexing, order, lazy arguments and cancellation passed\n")
