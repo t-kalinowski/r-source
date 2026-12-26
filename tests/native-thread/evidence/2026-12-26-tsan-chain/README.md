@@ -93,6 +93,10 @@ continuations in `nested-depth.R`, added at `71e5ee9db8`.
   full suite through the same launcher with signal defaults restored,
   using the existing timeouts and the same stock-built fixtures. The
   build is finishing its documentation and vignettes separately.
+- The corrected ThreadSanitizer build then completed with exit code
+  zero. All package databases have their matching index files. The
+  full regression suite is running with
+  `TSAN_OPTIONS=halt_on_error=1:history_size=7` and ASLR disabled.
 
 ## Cause
 
@@ -134,7 +138,8 @@ functions.
 | ThreadSanitizer, `CPPFLAGS=-U_FORTIFY_SOURCE` | [Passed](tsan-nested-depth.log) |
 | Memcheck, `--leak-check=no --error-exitcode=42` | [Zero errors](memcheck-nested-depth.log) |
 
-Full build completion and the broader ThreadSanitizer suite are pending.
+Both sanitizer builds completed with exit code zero. The broader
+ThreadSanitizer suite is running.
 
 The [regular suite](normal-suite.log) passed 135 checks, including
 the 133 required checks and the optional `packages.R` and
