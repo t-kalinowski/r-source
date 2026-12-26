@@ -1154,8 +1154,11 @@ static RTState execute_locked(RTWorker *worker, RTTask *task)
     task->state = RT_RUNNING;
     task->started = ++started_sequence;
     pthread_mutex_unlock(&pool_mutex);
-    int ok = R_live_execute(&task->job, worker->stacks);
-    if (!ok) task->error = strdup(worker->stacks->error);
+    RLiveStacks *stacks = R_live ? R_live_new_stacks(worker->index) : worker->stacks;
+    int ok = stacks && R_live_execute(&task->job, stacks);
+    if (!ok) task->error = strdup(stacks ? task->job.message :
+                                  "cannot allocate worker execution stacks");
+    if (R_live && stacks) R_live_free_stacks(stacks);
     pthread_mutex_lock(&pool_mutex);
     end_lookups_locked(worker);
     RTState outcome = atomic_load(&task->cancel) ? RT_CANCELLED :
@@ -1191,7 +1194,7 @@ static void *worker_main(void *data)
         pthread_mutex_lock(&pool_mutex);
     }
     pthread_mutex_unlock(&pool_mutex);
-    free(worker->stacks);
+    R_live_free_stacks(worker->stacks);
     return NULL;
 }
 
@@ -1210,9 +1213,6 @@ static void grow_pool(int count)
     int status = pthread_sigmask(SIG_BLOCK, &blocked, &previous);
     if (status) error("cannot isolate worker signals: %s", strerror(status));
 
-    pthread_attr_t attr;
-    pthread_attr_init(&attr);
-    pthread_attr_setstacksize(&attr, 16 * 1024 * 1024);
     for (; worker_count < count; ++worker_count) {
         RTWorker *worker = &workers[worker_count];
         worker->index = worker_count;
@@ -1223,15 +1223,14 @@ static void grow_pool(int count)
         }
         status = pthread_cond_init(&worker->wake, NULL);
         if (!status) {
-            status = pthread_create(&worker->thread, &attr, worker_main, worker);
+            status = pthread_create(&worker->thread, NULL, worker_main, worker);
             if (status) pthread_cond_destroy(&worker->wake);
         }
         if (status) {
-            free(worker->stacks);
+            R_live_free_stacks(worker->stacks);
             break;
         }
     }
-    pthread_attr_destroy(&attr);
     pthread_sigmask(SIG_SETMASK, &previous, NULL);
     if (status) error("cannot create native thread: %s", strerror(status));
 }

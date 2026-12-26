@@ -342,18 +342,16 @@ attribute_hidden SEXP R_live_intern(const char *, int, cetype_t);
 attribute_hidden void R_live_resolve(void *);
 attribute_hidden SEXP R_thread_named_closure(SEXP, SEXP);
 attribute_hidden SEXP R_live_submit(void *);
-/* Storage belongs to the pthread. Each job starts with empty stacks
-   and a fresh interpreter. Neither collector visits unused slots. */
+/* The native, bytecode and protection stacks stay at fixed addresses
+   from first entry through unwind. Only the original worker resumes them. */
 #define RT_ERROR_SIZE 4096
-typedef struct {
-    uintptr_t start, limit;
-    int worker_index, protect_size;
-    char error[RT_ERROR_SIZE];
-    R_bcstack_t bytecode[R_BCNODESTACKSIZE];
-    SEXP protect[]; /* --max-ppsize plus the overflow handler's space */
-} RLiveStacks;
+typedef struct RLiveStacks RLiveStacks;
+attribute_hidden int R_live_protect_size(int *);
 attribute_hidden RLiveStacks *R_live_new_stacks(int);
+attribute_hidden void R_live_free_stacks(RLiveStacks *);
+/* Return -1 for a suspended evaluation, 0 on failure and 1 on success. */
 attribute_hidden int R_live_execute(RLiveJob *, RLiveStacks *);
+attribute_hidden void R_live_suspend(void);
 attribute_hidden int R_language_comparison(void);
 
 static R_INLINE int live_reference(SEXP x)

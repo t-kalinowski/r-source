@@ -14,7 +14,9 @@
 #include "arithmetic.h"
 
 #include "RBufferUtils.h"
-#include <pthread.h>
+#include <sys/mman.h>
+#include <ucontext.h>
+#include <unistd.h>
 #include <math.h>
 #include <errno.h>
 #include <time.h>
@@ -348,6 +350,50 @@ static SEXP thread_condition(RLiveJob *job, SEXP error)
     return cond;
 }
 
+/* One anonymous mapping per active evaluation. Unused stack pages do
+   not occupy physical memory. Leave a guard page past the native stack
+   and reserve another ten percent for R's overflow handler. */
+#define LIVE_STACK_SIZE (16 * 1024 * 1024)
+struct RLiveStacks {
+    ucontext_t caller, context;
+    void *mapping;
+    size_t length;
+    RLiveJob *job;
+    int worker_index, protect_size;
+    bool started;
+    char error[RT_ERROR_SIZE];
+    R_bcstack_t bytecode[R_BCNODESTACKSIZE];
+    SEXP protect[];
+};
+static R_FAST_THREAD_LOCAL RLiveStacks *active_stacks;
+
+attribute_hidden RLiveStacks *R_live_new_stacks(int index)
+{
+    int capacity, limit = R_live_protect_size(&capacity);
+    size_t page = sysconf(_SC_PAGESIZE);
+    size_t length = page + LIVE_STACK_SIZE + sizeof(RLiveStacks)
+        + capacity * sizeof(SEXP);
+    char *base = mmap(NULL, length, PROT_READ | PROT_WRITE,
+                      MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (base == MAP_FAILED) return NULL;
+    char *guard = R_CStackDir == 1 ? base : base + LIVE_STACK_SIZE;
+    if (mprotect(guard, page, PROT_NONE)) {
+        munmap(base, length);
+        return NULL;
+    }
+    RLiveStacks *s = (RLiveStacks *)(base + page + LIVE_STACK_SIZE);
+    s->mapping = base;
+    s->length = length;
+    s->worker_index = index;
+    s->protect_size = limit;
+    return s;
+}
+
+attribute_hidden void R_live_free_stacks(RLiveStacks *stacks)
+{
+    munmap(stacks->mapping, stacks->length);
+}
+
 static void run_call(RLiveJob *job, RLiveStacks *stacks)
 {
     RLiveInterpreter *c = R_live;
@@ -360,26 +406,11 @@ static void run_call(RLiveJob *job, RLiveStacks *stacks)
     c->limit = c->keep = job->expressions;
     c->gc_enabled = 1;
     c->visible = TRUE;
-    if (!stacks->start) {
-        pthread_attr_t attr;
-        void *stack;
-        size_t size;
-        if (pthread_getattr_np(pthread_self(), &attr))
-            R_live_fail("cannot inspect worker stack");
-        int error_code = pthread_attr_getstack(&attr, &stack, &size);
-        pthread_attr_destroy(&attr);
-        if (error_code) R_live_fail("cannot locate worker stack");
-        stacks->start = (uintptr_t)stack + size;
-        stacks->limit = size - size / 10;
-    }
-    c->start = stacks->start;
-    c->cstack = stacks->limit;
-    /* A child gets the unused tails of both stacks. The waiting caller
-       keeps its stack pointers, so a collection can trace both frames. */
-    RLiveInterpreter *outer = c->outer;
-    c->stack_size = outer ? outer->stack_size - outer->stack_top : stacks->protect_size;
-    c->stack = outer ? outer->stack + outer->stack_top : stacks->protect;
-    c->bcbase = outer ? outer->bctop : stacks->bytecode;
+    c->start = R_CStackDir == 1 ? (uintptr_t)stacks : (uintptr_t)stacks->mapping;
+    c->cstack = LIVE_STACK_SIZE - LIVE_STACK_SIZE / 10;
+    c->stack_size = stacks->protect_size;
+    c->stack = stacks->protect;
+    c->bcbase = stacks->bytecode;
     c->bctop = c->bcprotect = c->bccommitted = c->bcbase;
     c->bcend = stacks->bytecode + R_BCNODESTACKSIZE;
     R_live_heap = c->heap = job->heap = R_live_begin_job(stacks->worker_index);
@@ -458,7 +489,7 @@ static void evaluate_job(RLiveJob *job, RLiveStacks *stacks)
     if (!setjmp(escape)) run_call(job, stacks);
 }
 
-attribute_hidden int R_live_execute(RLiveJob *job, RLiveStacks *stacks)
+static void run_job(RLiveJob *job, RLiveStacks *stacks)
 {
     R_PrintData printing = {0};
     struct RLiveBuffers buffers = {
@@ -472,8 +503,6 @@ attribute_hidden int R_live_execute(RLiveJob *job, RLiveStacks *stacks)
     job->interpreter = R_live = &interpreter;
     RLiveStreams streams = { .seed = job->seed, .index = 1, .previous = R_live_streams };
     R_live_streams = &streams;
-    job->message = stacks->error;
-    job->capacity = sizeof(stacks->error);
     evaluate_job(job, stacks);
     R_FreeStringBuffer(&buffers.bind);
     R_FreeStringBuffer(&buffers.paste);
@@ -485,8 +514,71 @@ attribute_hidden int R_live_execute(RLiveJob *job, RLiveStacks *stacks)
     /* Also rewind the cursor after a nonlocal exit or cancellation. */
     if (job->heap) R_live_finish_job(job);
     job->interpreter = NULL;
-    R_live = interpreter.outer;
-    R_live_heap = R_live ? R_live->heap : NULL;
+}
+
+/* A parked job retains its interpreter and error targets on this stack.
+   A completed job returns to the same loop for reuse with a fresh state. */
+attribute_hidden void R_live_suspend(void)
+{
+    RLiveStacks *s = active_stacks;
+    RLiveInterpreter *c = s->job->interpreter;
+    RLiveStreams *streams = R_live_streams;
+    R_thread_native_scope *native = R_thread_native_parent;
+    int saved_errno = errno;
+    if (swapcontext(&s->context, &s->caller)) abort();
+    if (c) {
+        R_live = c;
+        R_live_heap = c->heap;
+        R_live_streams = streams;
+        R_thread_native_parent = native;
+        errno = saved_errno;
+    }
+}
+
+static void run_stacks(void)
+{
+    RLiveStacks *s = active_stacks;
+    for (;;) {
+        run_job(s->job, s);
+        R_live_suspend();
+    }
+}
+
+/* Initialize here so the execution context inherits its worker's
+   signal mask. Never transfer a saved R jump target to another worker. */
+static void start_stacks(RLiveStacks *s)
+{
+    if (getcontext(&s->context)) abort();
+    s->context.uc_stack.ss_sp = R_CStackDir == 1 ?
+        (char *)s - LIVE_STACK_SIZE : s->mapping;
+    s->context.uc_stack.ss_size = LIVE_STACK_SIZE;
+    s->context.uc_stack.ss_flags = 0;
+    s->context.uc_link = NULL;
+    makecontext(&s->context, run_stacks, 0);
+    s->started = true;
+}
+
+attribute_hidden int R_live_execute(RLiveJob *job, RLiveStacks *s)
+{
+    RLiveStacks *previous = active_stacks;
+    RLiveInterpreter *outer = R_live;
+    RLiveHeap *heap = R_live_heap;
+    RLiveStreams *streams = R_live_streams;
+    R_thread_native_scope *native = R_thread_native_parent;
+    if (!s->started) start_stacks(s);
+    s->job = job;
+    active_stacks = s;
+    job->message = s->error;
+    job->capacity = sizeof(s->error);
+    R_thread_native_parent = NULL;
+    if (swapcontext(&s->caller, &s->context)) abort();
+    active_stacks = previous;
+    R_live = outer;
+    R_live_heap = heap;
+    R_live_streams = streams;
+    R_thread_native_parent = native;
+    s->job = NULL;
+    if (job->interpreter) return -1;
     return job->result != NULL && !job->failed;
 }
 #endif

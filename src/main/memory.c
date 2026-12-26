@@ -3008,15 +3008,10 @@ NORET static void mem_err_malloc(R_size_t size)
 static int R_StandardPPStackSize, R_RealPPStackSize;
 
 #ifdef R_LIVE_RUNTIME
-attribute_hidden RLiveStacks *R_live_new_stacks(int index)
+attribute_hidden int R_live_protect_size(int *capacity)
 {
-    RLiveStacks *stacks = malloc(sizeof(*stacks) + R_RealPPStackSize * sizeof(SEXP));
-    if (stacks) {
-        stacks->start = 0;
-        stacks->worker_index = index;
-        stacks->protect_size = R_StandardPPStackSize;
-    }
-    return stacks;
+    *capacity = R_RealPPStackSize;
+    return R_StandardPPStackSize;
 }
 #endif
 
@@ -4310,16 +4305,8 @@ NORET void R_signal_protect_error(void)
     /* condition is pre-allocated and protected with R_PreserveObject */
     SEXP cond = R_getProtectStackOverflowError();
 
-    int limit = R_RealPPStackSize;
-#ifdef R_LIVE_RUNTIME
-    /* Each child addresses only the tail beyond its suspended callers.
-       All invocations on this stack share one emergency allowance. */
-    if (R_live)
-        for (RLiveInterpreter *c = R_live->outer; c; c = c->outer)
-            limit -= c->stack_top;
-#endif
-    if (R_PPStackSize < limit) {
-	R_PPStackSize = limit;
+    if (R_PPStackSize < R_RealPPStackSize) {
+	R_PPStackSize = R_RealPPStackSize;
 	/* allow calling handlers */
 	R_signalErrorCondition(cond, R_NilValue);
     }

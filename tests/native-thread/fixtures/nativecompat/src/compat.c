@@ -5,6 +5,7 @@
 #include <R_ext/Rdynload.h>
 #include <R_ext/Utils.h>
 #include <R_ext/Visibility.h>
+#include <pthread.h>
 
 static SEXP native_hold(SEXP x, SEXP f) {
     const double *p = REAL_RO(x);
@@ -34,11 +35,16 @@ static SEXP native_apply(SEXP f, SEXP x) {
     return out;
 }
 static SEXP native_protect(SEXP count, SEXP f) {
+    pthread_t owner = pthread_self();
     int n = Rf_asInteger(count);
     SEXP call = PROTECT(Rf_lang1(f));
+    SEXP token = PROTECT(Rf_ScalarInteger(n));
     for (int i = 0; i < n; ++i) PROTECT(R_NilValue);
     SEXP result = Rf_eval(call, R_GlobalEnv);
-    UNPROTECT(n + 1);
+    if (!pthread_equal(owner, pthread_self())) Rf_error("callback changed worker");
+    if (TYPEOF(token) != INTSXP || INTEGER(token)[0] != n)
+        Rf_error("lost a protected value during the callback");
+    UNPROTECT(n + 2);
     return result;
 }
 static SEXP native_context(SEXP env) {

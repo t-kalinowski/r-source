@@ -14,25 +14,64 @@ stopifnot(inherits(expected, "protectStackOverflowError"),
           identical(wait(background(overflow(use(limit)))), expected),
           identical(wait(background(use, fit)), 42L))
 
-# The child and caller fit separately. Together they exceed the limit.
-# Recover twice and keep a bytecode operand live across a successful wait.
+# The caller and child each have a full protection stack. Together they
+# exceed the limit. Collect with both stacks live, then overflow only the
+# child's stack and resume the native callback on its original worker.
+collect <- function(n) .Call(protect, n, function() {
+    invisible(gc())
+    42L
+})
 join <- function() .Call(protect, limit %/% 2L, function() {
     x <- rep.int(19L, 8192L)
-    first <- overflow(wait(background(use, fit)))
-    second <- overflow(wait(background(use, limit %/% 2L)))
-    y <- x[[1L]] + wait(background(use, limit %/% 3L))
+    first <- background(collect, fit)
+    y <- x[[1L]] + wait(first)
+    second <- background(collect, fit)
+    index <- wait_any(list(second, second))
+    z <- wait(second)
+    a <- overflow(wait(background(use, limit)))
+    b <- overflow(wait(background(use, limit)))
     invisible(gc())
-    list(first, second, y, x)
+    list(first, second, y, x, index, z, a, b)
 })
 for (f in list(join, compiler::cmpfun(join))) {
     job <- background(f)
     result <- wait(job)
-    stopifnot(inherits(result[[1L]], "protectStackOverflowError"),
-              inherits(result[[1L]], "thread_error"),
-              identical(result[[1L]], result[[2L]]),
+    worker <- thread_info(job)[["worker"]]
+    stopifnot(thread_info()[["workers"]] == 1L,
+              thread_info(result[[1L]])[["worker"]] == worker,
+              thread_info(result[[2L]])[["worker"]] == worker,
               identical(result[[3L]], 61L),
               identical(result[[4L]], rep.int(19L, 8192L)),
+              identical(result[[5L]], 1),
+              identical(result[[6L]], 42L),
+              inherits(result[[7L]], "protectStackOverflowError"),
+              inherits(result[[7L]], "thread_error"),
+              identical(result[[7L]], result[[8L]]),
               thread_info(job)[["exclusive"]] == 0,
               identical(wait(background(use, fit)), 42L))
 }
-cat("Worker protection limits and nested stack overflow recovery passed\n")
+
+# Cancel the child while its caller is waiting in a native callback.
+# Unwind through that callback, catch the error in R and enter C again.
+for (any in c(FALSE, TRUE)) {
+    gate <- new.env(parent = emptyenv())
+    job <- background({
+        failed <- tryCatch(.Call(protect, fit, function() {
+            gate$child <- background({
+                gate$active <- TRUE
+                repeat {}
+            })
+            if (any) wait_any(list(gate$child, gate$child))
+            wait(gate$child)
+        }), thread_cancelled = identity)
+        list(failed, use(fit))
+    })
+    while (is.null(gate$active) && !resolved(job)) thread_poll()
+    stopifnot(!resolved(job), thread_info(job)[["waiting"]] == 1)
+    invisible(gc())
+    stopifnot(cancel(gate$child))
+    result <- wait(job)
+    stopifnot(inherits(result[[1L]], "thread_cancelled"),
+              identical(result[[2L]], 42L))
+}
+cat("Independent protection stacks, native callback waits and recovery passed\n")
