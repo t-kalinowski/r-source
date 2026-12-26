@@ -1,5 +1,11 @@
 # ThreadSanitizer continuation investigation
 
+The tested Ubuntu compiler implicitly redirects R's nonlocal jumps to
+`__longjmp_chk`, which its ThreadSanitizer runtime does not intercept.
+The recorded function stack fills and faults. A fresh sanitizer build
+with `CPPFLAGS=-U_FORTIFY_SOURCE` passes the original 4,096-continuation
+regression.
+
 Investigation started on 2026-12-26 from `9f906c0c7c`.
 The working tree was clean. The reported failure is the chain of 4,096
 continuations in `nested-depth.R`, added at `71e5ee9db8`.
@@ -11,14 +17,10 @@ continuations in `nested-depth.R`, added at `71e5ee9db8`.
   The session receives `SIGSEGV` in `__tsan::FuncEntry` while servicing a
   worker's submission. A separate chain reproduced the failure without
   the preceding C stack overflow.
-- The earlier builds and reproducer under `/tmp/r-threads-work/` are no
-  longer present. Rebuilding outside the checkout under
-  `/tmp/r-tsan-chain/` with GCC 13.3.0 on Linux x86-64.
-- Preserve `nested-depth.R` as the existing public regression. First
-  reproduce its failure before changing interpreter code. Investigate
-  the scheduler and sanitizer call tracking, then rerun the regression
-  and related tests after any fix.
-
+- The earlier builds and reproducer under `/tmp/r-threads-work/` were no
+  longer present. Started fresh builds outside the checkout under
+  `/tmp/r-tsan-chain/` with GCC 13.3.0 on Linux x86-64. Kept
+  `nested-depth.R` as the existing public regression.
 - The first ThreadSanitizer build crashed while byte-compiling package
   `compiler`. Its partially built base library can still run with
   `R_DEFAULT_PACKAGES=NULL R_ENABLE_JIT=0`.
@@ -42,7 +44,7 @@ continuations in `nested-depth.R`, added at `71e5ee9db8`.
   `-U_FORTIFY_SOURCE` it completes all 1,000,000 jumps. The
   [C trace](longjmp-crash.txt) shows that its recorded stack passed its
   65,536-entry allocation before faulting in an unmapped page.
-- Rebuilding R with `CPPFLAGS=-U_FORTIFY_SOURCE` to verify that the
+- Started rebuilding R with `CPPFLAGS=-U_FORTIFY_SOURCE` to verify that the
   unchanged continuation regression passes with intercepted jumps.
 - A [debugger probe](submissions.gdb) at each `R_live_submit` entry
   [records 24 additional frames per submission](submissions-fortify.txt).
@@ -50,8 +52,8 @@ continuations in `nested-depth.R`, added at `71e5ee9db8`.
   2,560. It then faults at the 65,536-entry boundary. In the corrected
   build, `context.o` calls `siglongjmp`.
 - The fresh regular build passed `nested-depth.R` and the isolated
-  4,096-continuation chain. AddressSanitizer and the corrected
-  ThreadSanitizer builds, and Memcheck execution, are in progress.
+  4,096-continuation chain while the sanitizer builds and Memcheck
+  execution continued.
 - Memcheck 3.22.0 passed the unchanged `nested-depth.R`, including both
   interpreted and compiled runs, with zero errors and no suppressions.
 - The corrected ThreadSanitizer build passed the unchanged
@@ -62,9 +64,7 @@ continuations in `nested-depth.R`, added at `71e5ee9db8`.
   `R_DEFAULT_PACKAGES=NULL` while the remaining base packages build.
 - The AddressSanitizer build was interrupted by `SIGTERM` during
   byte-compilation of `stats`. Moved its incomplete `stats.rdb` aside
-  and resumed the build. The corrected ThreadSanitizer build has passed
-  the earlier compiler failure and is still building the remaining
-  packages. A full native-thread suite run is next.
+  and resumed the build.
 - Copied the completed base and compiler R libraries from the corrected
   build into the initial failing build so both could run the original
   `nested-depth.R`. That test [still fails](nested-depth-fortify.log)
@@ -72,14 +72,27 @@ continuations in `nested-depth.R`, added at `71e5ee9db8`.
   `R_DEFAULT_PACKAGES=NULL`. The SHA-256 of the failing `libR.so`
   remained
   `41eaa70e879263af2f9d692aaf2a3cf271d61dad24cda865ab17a55198ea83e5`.
+- Both build processes were later interrupted by `SIGTERM`. Resumed
+  them in separate process groups, moving the incomplete `tools.rdb`
+  aside before rebuilding that package. The AddressSanitizer build
+  then completed with exit code zero and no incomplete package
+  databases. It passed `nested-depth.R` and the isolated chain again
+  with the default package startup.
 
 ## Cause
 
 The installed ThreadSanitizer runtime misses glibc's fortified nonlocal
 jumps. Every skipped function exit leaves an entry on its recorded
-function stack. Repeated submissions call R's C condition interface,
-which evaluates R code and can perform nonlocal jumps even on success.
-Eventually the next function entry writes outside that stack.
+function stack. Eventually the next function entry writes outside
+that stack.
+
+[R_live_resolve](../../../../src/main/envir.c) wraps each worker
+submission in `R_tryCatchError`. That C interface evaluates R's
+[`tryCatch`](../../../../src/library/base/R/conditions.R), whose
+`doTryCatch(return(expr), ...)` call exits its enclosing helper on
+success. Successful submissions therefore also exercise nonlocal
+jumps. This explains why the session accumulates recorded frames while
+the worker creates its chain, before the chain finishes executing.
 
 The serial and standalone C reproductions establish that worker
 scheduling is not required for this failure. Adding
