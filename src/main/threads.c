@@ -643,6 +643,9 @@ static void host_boundary(RLiveHostCall *call)
         boundary.jumptarget = NULL;
     }
     else call->value = call->invoke(call->data);
+    /* The host is still using the worker's protection stack. Another
+       callback can collect before the worker receives this reply. */
+    PROTECT(call->value);
     endcontext(&boundary);
 }
 
@@ -985,6 +988,7 @@ static SEXP host_call(SEXP (*invoke)(void *), void *data, bool native)
     if (call.failed) longjmp(*R_live->escape, 1);
     if (call.target) R_jumpctxt(call.target, call.mask, call.value);
     checkpoint(job);
+    UNPROTECT(1); /* reply protected in host_boundary */
     return call.value;
 }
 
