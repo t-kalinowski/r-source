@@ -89,6 +89,10 @@ continuations in `nested-depth.R`, added at `71e5ee9db8`.
   lifecycle case. See [suite output](normal-suite.log) and
   [lifecycle output](normal-lifecycle.log). The optional `library.R`
   check requires recommended packages absent from this minimal build.
+- All corrected ThreadSanitizer base packages completed. Started the
+  full suite through the same launcher with signal defaults restored,
+  using the existing timeouts and the same stock-built fixtures. The
+  build is finishing its documentation and vignettes separately.
 
 ## Cause
 
