@@ -1,0 +1,132 @@
+SIGINT is used by the debugger.
+Are you sure you want to change it? (y or n) [answered Y; input not from terminal]
+SIGINT is used by the debugger.
+Are you sure you want to change it? (y or n) [answered Y; input not from terminal]
+[Thread debugging using libthread_db enabled]
+Using host libthread_db library "/lib/x86_64-linux-gnu/libthread_db.so.1".
+[New Thread 0x7fffef3056c0 (LWP 97049)]
+[New Thread 0x7fffeeb046c0 (LWP 97050)]
+
+Thread 1 "R" received signal SIGSEGV, Segmentation fault.
+0x00007ffff6eb3fb3 in __tsan::FuncEntry (thr=0x7ffff61343c0, pc=140737329213434) at ../../../../src/libsanitizer/tsan/tsan_rtl.h:791
+warning: 791	../../../../src/libsanitizer/tsan/tsan_rtl.h: No such file or directory
+#0  0x00007ffff6eb3fb3 in __tsan::FuncEntry (thr=0x7ffff61343c0, pc=140737329213434) at ../../../../src/libsanitizer/tsan/tsan_rtl.h:791
+#1  __tsan_func_entry (pc=0x7ffff683affa <Rf_eval+1264>) at ../../../../src/libsanitizer/tsan/tsan_interface.inc:168
+#2  0x00007ffff67d6dbc in R_findVar (symbol=symbol@entry=0x7290000043c0, rho=rho@entry=0x729000fa8b68) at /home/tomasz/github/wch/r-source/src/main/envir.c:2140
+#3  0x00007ffff683affa in Rf_eval (e=0x7290000043c0, rho=rho@entry=0x729000fa8b68) at /home/tomasz/github/wch/r-source/src/main/eval.c:1202
+#4  0x00007ffff683c406 in forcePromise (e=e@entry=0x729000b5abd8) at /home/tomasz/github/wch/r-source/src/main/eval.c:978
+#5  0x00007ffff683b180 in promiseValue (e=0x729000b5abd8) at /home/tomasz/github/wch/r-source/src/main/eval.c:1011
+#6  Rf_eval (e=e@entry=0x7290000043c0, rho=rho@entry=0x729000fa8d60) at /home/tomasz/github/wch/r-source/src/main/eval.c:1214
+#7  0x00007ffff6848e17 in Rf_evalList (el=el@entry=0x72900007d3b8, rho=rho@entry=0x729000fa8d60, call=call@entry=0x72900007d268, n=1, n@entry=0) at /home/tomasz/github/wch/r-source/src/main/eval.c:3836
+#8  0x00007ffff68de02f in do_internal (call=0x72900007d268, op=<optimized out>, args=0x72900007d3b8, env=0x729000fa8d60) at /home/tomasz/github/wch/r-source/src/main/names.c:1482
+#9  0x00007ffff683b93f in Rf_eval (e=e@entry=0x72900007d268, rho=rho@entry=0x729000fa8d60) at /home/tomasz/github/wch/r-source/src/main/eval.c:1256
+#10 0x00007ffff68419fd in R_execClosure (call=call@entry=0x72900012eeb0, newrho=newrho@entry=0x729000fa8d60, sysparent=<optimized out>, rho=rho@entry=0x729000fa8b68, arglist=arglist@entry=0x729000fa8cf0, op=op@entry=0x72900007d0a8) at /home/tomasz/github/wch/r-source/src/main/eval.c:2456
+#11 0x00007ffff6841d1f in applyClosure_core (call=call@entry=0x72900012eeb0, op=op@entry=0x72900007d0a8, arglist=arglist@entry=0x729000fa8cf0, rho=rho@entry=0x729000fa8b68, suppliedvars=suppliedvars@entry=0x729000005ee0, unpromise=unpromise@entry=TRUE) at /home/tomasz/github/wch/r-source/src/main/eval.c:2376
+#12 0x00007ffff68439de in Rf_applyClosure (call=call@entry=0x72900012eeb0, op=op@entry=0x72900007d0a8, arglist=arglist@entry=0x729000fa8cf0, rho=rho@entry=0x729000fa8b68, suppliedvars=0x729000005ee0, unpromise=unpromise@entry=TRUE) at /home/tomasz/github/wch/r-source/src/main/eval.c:2398
+#13 0x00007ffff683b4fa in Rf_eval (e=e@entry=0x72900012eeb0, rho=rho@entry=0x729000fa8b68) at /home/tomasz/github/wch/r-source/src/main/eval.c:1304
+#14 0x00007ffff6848e17 in Rf_evalList (el=0x72900012ee40, rho=rho@entry=0x729000fa8b68, call=call@entry=0x72900012ee08, n=1, n@entry=0) at /home/tomasz/github/wch/r-source/src/main/eval.c:3836
+#15 0x00007ffff683bbad in Rf_eval (e=0x72900012ee08, rho=rho@entry=0x729000fa8b68) at /home/tomasz/github/wch/r-source/src/main/eval.c:1275
+#16 0x00007ffff6843f52 in do_if (call=0x72900012ea50, op=0x72900000d1c0, args=0x72900012ea88, rho=0x729000fa8b68) at /home/tomasz/github/wch/r-source/src/main/eval.c:2807
+#17 0x00007ffff683b93f in Rf_eval (e=e@entry=0x72900012ea50, rho=rho@entry=0x729000fa8b68) at /home/tomasz/github/wch/r-source/src/main/eval.c:1256
+#18 0x00007ffff68419fd in R_execClosure (call=call@entry=0x729000fa8ac0, newrho=newrho@entry=0x729000fa8b68, sysparent=<optimized out>, rho=rho@entry=0x729000fa8708, arglist=arglist@entry=0x729000fa8660, op=op@entry=0x72900012e890) at /home/tomasz/github/wch/r-source/src/main/eval.c:2456
+#19 0x00007ffff6841d1f in applyClosure_core (call=call@entry=0x729000fa8ac0, op=op@entry=0x72900012e890, arglist=arglist@entry=0x729000fa8660, rho=rho@entry=0x729000fa8708, suppliedvars=suppliedvars@entry=0x729000fa8a50, unpromise=unpromise@entry=FALSE) at /home/tomasz/github/wch/r-source/src/main/eval.c:2376
+#20 0x00007ffff68439de in Rf_applyClosure (call=call@entry=0x729000fa8ac0, op=op@entry=0x72900012e890, arglist=arglist@entry=0x729000fa8660, rho=rho@entry=0x729000fa8708, suppliedvars=suppliedvars@entry=0x729000fa8a50, unpromise=unpromise@entry=FALSE) at /home/tomasz/github/wch/r-source/src/main/eval.c:2398
+#21 0x00007ffff68e12ae in applyMethod (call=call@entry=0x729000fa8ac0, op=op@entry=0x72900012e890, args=args@entry=0x729000fa8660, rho=rho@entry=0x729000fa8708, newvars=newvars@entry=0x729000fa8a50) at /home/tomasz/github/wch/r-source/src/main/objects.c:120
+#22 0x00007ffff68e32f2 in dispatchMethod (op=op@entry=0x72900012f0e0, sxp=sxp@entry=0x72900012e890, dotClass=<optimized out>, cptr=cptr@entry=0x7fffffff64e0, method=method@entry=0x72900012f0a8, generic=generic@entry=0x729000075880 "as.list", rho=0x729000fa8708, callrho=0x729000fa85b8, defrho=0x72900003e548) at /home/tomasz/github/wch/r-source/src/main/objects.c:476
+#23 0x00007ffff68e4537 in Rf_usemethod (generic=0x729000075880 "as.list", obj=obj@entry=0x729000fa8900, call=call@entry=0x72900012f2a0, args=args@entry=0x729000005ee0, rho=rho@entry=0x729000fa8708, callrho=callrho@entry=0x729000fa85b8, defrho=0x72900003e548, ans=0x7fffffff5e08) at /home/tomasz/github/wch/r-source/src/main/objects.c:526
+#24 0x00007ffff68e4957 in do_usemethod (call=0x72900012f2a0, op=<optimized out>, args=0x72900012f2d8, env=0x729000fa8708) at /home/tomasz/github/wch/r-source/src/main/objects.c:577
+#25 0x00007ffff683b93f in Rf_eval (e=e@entry=0x72900012f2a0, rho=rho@entry=0x729000fa8708) at /home/tomasz/github/wch/r-source/src/main/eval.c:1256
+#26 0x00007ffff68419fd in R_execClosure (call=call@entry=0x729000526388, newrho=newrho@entry=0x729000fa8708, sysparent=<optimized out>, rho=rho@entry=0x729000fa85b8, arglist=arglist@entry=0x729000fa8660, op=op@entry=0x72900012f0e0) at /home/tomasz/github/wch/r-source/src/main/eval.c:2456
+#27 0x00007ffff6841d1f in applyClosure_core (call=call@entry=0x729000526388, op=op@entry=0x72900012f0e0, arglist=arglist@entry=0x729000fa8660, rho=rho@entry=0x729000fa85b8, suppliedvars=suppliedvars@entry=0x729000005ee0, unpromise=unpromise@entry=TRUE) at /home/tomasz/github/wch/r-source/src/main/eval.c:2376
+#28 0x00007ffff68439de in Rf_applyClosure (call=call@entry=0x729000526388, op=op@entry=0x72900012f0e0, arglist=arglist@entry=0x729000fa8660, rho=rho@entry=0x729000fa85b8, suppliedvars=0x729000005ee0, unpromise=unpromise@entry=TRUE) at /home/tomasz/github/wch/r-source/src/main/eval.c:2398
+#29 0x00007ffff683b4fa in Rf_eval (e=e@entry=0x729000526388, rho=rho@entry=0x729000fa85b8) at /home/tomasz/github/wch/r-source/src/main/eval.c:1304
+#30 0x00007ffff69b7d1d in R_DispatchOrEvalSP (call=call@entry=0x7290005261c8, op=op@entry=0x72900000c8c8, generic=generic@entry=0x7ffff6acab0a "[", args=args@entry=0x729000526200, rho=rho@entry=0x729000fa85b8, ans=ans@entry=0x7fffffff6a60) at /home/tomasz/github/wch/r-source/src/main/subset.c:657
+#31 0x00007ffff69c04bb in do_subset (call=0x7290005261c8, op=0x72900000c8c8, args=0x729000526200, rho=0x729000fa85b8) at /home/tomasz/github/wch/r-source/src/main/subset.c:691
+#32 0x00007ffff683b93f in Rf_eval (e=e@entry=0x7290005261c8, rho=rho@entry=0x729000fa85b8) at /home/tomasz/github/wch/r-source/src/main/eval.c:1256
+#33 0x00007ffff68419fd in R_execClosure (call=call@entry=0x729000c98200, newrho=newrho@entry=0x729000fa85b8, sysparent=<optimized out>, rho=rho@entry=0x729000fa8238, arglist=arglist@entry=0x729000fa8510, op=op@entry=0x729000526008) at /home/tomasz/github/wch/r-source/src/main/eval.c:2456
+#34 0x00007ffff6841d1f in applyClosure_core (call=call@entry=0x729000c98200, op=op@entry=0x729000526008, arglist=arglist@entry=0x729000fa8510, rho=rho@entry=0x729000fa8238, suppliedvars=suppliedvars@entry=0x729000005ee0, unpromise=unpromise@entry=TRUE) at /home/tomasz/github/wch/r-source/src/main/eval.c:2376
+#35 0x00007ffff68439de in Rf_applyClosure (call=call@entry=0x729000c98200, op=op@entry=0x729000526008, arglist=arglist@entry=0x729000fa8510, rho=rho@entry=0x729000fa8238, suppliedvars=0x729000005ee0, unpromise=unpromise@entry=TRUE) at /home/tomasz/github/wch/r-source/src/main/eval.c:2398
+#36 0x00007ffff683b4fa in Rf_eval (e=0x729000c98200, rho=rho@entry=0x729000fa8238) at /home/tomasz/github/wch/r-source/src/main/eval.c:1304
+#37 0x00007ffff683c406 in forcePromise (e=e@entry=0x729000fa8318) at /home/tomasz/github/wch/r-source/src/main/eval.c:978
+#38 0x00007ffff683b180 in promiseValue (e=0x729000fa8318) at /home/tomasz/github/wch/r-source/src/main/eval.c:1011
+#39 Rf_eval (e=e@entry=0x7290000043c0, rho=rho@entry=0x729000fa8468) at /home/tomasz/github/wch/r-source/src/main/eval.c:1214
+#40 0x00007ffff6848e17 in Rf_evalList (el=el@entry=0x729000899038, rho=rho@entry=0x729000fa8468, call=call@entry=0x729000898e40, n=1, n@entry=0) at /home/tomasz/github/wch/r-source/src/main/eval.c:3836
+#41 0x00007ffff68de02f in do_internal (call=0x729000898e40, op=<optimized out>, args=0x729000899038, env=0x729000fa8468) at /home/tomasz/github/wch/r-source/src/main/names.c:1482
+#42 0x00007ffff683b93f in Rf_eval (e=e@entry=0x729000898e40, rho=rho@entry=0x729000fa8468) at /home/tomasz/github/wch/r-source/src/main/eval.c:1256
+#43 0x00007ffff68419fd in R_execClosure (call=call@entry=0x729000c9de38, newrho=newrho@entry=0x729000fa8468, sysparent=<optimized out>, rho=rho@entry=0x729000fa8238, arglist=arglist@entry=0x729000fa8350, op=op@entry=0x729000898c80) at /home/tomasz/github/wch/r-source/src/main/eval.c:2456
+#44 0x00007ffff6841d1f in applyClosure_core (call=call@entry=0x729000c9de38, op=op@entry=0x729000898c80, arglist=arglist@entry=0x729000fa8350, rho=rho@entry=0x729000fa8238, suppliedvars=suppliedvars@entry=0x729000005ee0, unpromise=unpromise@entry=TRUE) at /home/tomasz/github/wch/r-source/src/main/eval.c:2376
+#45 0x00007ffff68439de in Rf_applyClosure (call=call@entry=0x729000c9de38, op=op@entry=0x729000898c80, arglist=arglist@entry=0x729000fa8350, rho=rho@entry=0x729000fa8238, suppliedvars=0x729000005ee0, unpromise=unpromise@entry=TRUE) at /home/tomasz/github/wch/r-source/src/main/eval.c:2398
+#46 0x00007ffff683b4fa in Rf_eval (e=0x729000c9de38, rho=rho@entry=0x729000fa8238) at /home/tomasz/github/wch/r-source/src/main/eval.c:1304
+#47 0x00007ffff68489f4 in do_set (call=0x729000c9dd90, op=0x72900000ccf0, args=0x729000c9ddc8, rho=0x729000fa8238) at /home/tomasz/github/wch/r-source/src/main/eval.c:3738
+#48 0x00007ffff683b93f in Rf_eval (e=0x729000c9dd90, rho=rho@entry=0x729000fa8238) at /home/tomasz/github/wch/r-source/src/main/eval.c:1256
+#49 0x00007ffff6844873 in do_begin (call=0x729000c98350, op=0x72900000caf8, args=0x729000c9dd58, rho=0x729000fa8238) at /home/tomasz/github/wch/r-source/src/main/eval.c:3128
+#50 0x00007ffff683b93f in Rf_eval (e=e@entry=0x729000c98350, rho=rho@entry=0x729000fa8238) at /home/tomasz/github/wch/r-source/src/main/eval.c:1256
+#51 0x00007ffff68419fd in R_execClosure (call=call@entry=0x729000fadee0, newrho=newrho@entry=0x729000fa8238, sysparent=<optimized out>, rho=rho@entry=0x72900003e580, arglist=arglist@entry=0x729000fa8078, op=op@entry=0x729000c9ca50) at /home/tomasz/github/wch/r-source/src/main/eval.c:2456
+#52 0x00007ffff6841d1f in applyClosure_core (call=call@entry=0x729000fadee0, op=op@entry=0x729000c9ca50, arglist=arglist@entry=0x729000fa8078, rho=rho@entry=0x72900003e580, suppliedvars=suppliedvars@entry=0x729000005ee0, unpromise=unpromise@entry=TRUE) at /home/tomasz/github/wch/r-source/src/main/eval.c:2376
+#53 0x00007ffff68439de in Rf_applyClosure (call=call@entry=0x729000fadee0, op=op@entry=0x729000c9ca50, arglist=arglist@entry=0x729000fa8078, rho=rho@entry=0x72900003e580, suppliedvars=0x729000005ee0, unpromise=unpromise@entry=TRUE) at /home/tomasz/github/wch/r-source/src/main/eval.c:2398
+#54 0x00007ffff683b4fa in Rf_eval (e=e@entry=0x729000fadee0, rho=rho@entry=0x72900003e580) at /home/tomasz/github/wch/r-source/src/main/eval.c:1304
+#55 0x00007ffff67e8c55 in evalKeepVis (e=e@entry=0x729000fadee0, rho=0x72900003e580) at /home/tomasz/github/wch/r-source/src/main/errors.c:43
+#56 0x00007ffff67f246a in R_tryCatch (body=body@entry=0x7ffff69e0937 <R_live_submit>, bdata=bdata@entry=0x725c00000700, conds=<optimized out>, conds@entry=0x729001188c80, handler=handler@entry=0x7ffff67c708b <live_call_error>, hdata=hdata@entry=0x0, finally=finally@entry=0x0, fdata=0x0) at /home/tomasz/github/wch/r-source/src/main/errors.c:2662
+#57 0x00007ffff67f28e9 in R_tryCatchError (body=body@entry=0x7ffff69e0937 <R_live_submit>, bdata=bdata@entry=0x725c00000700, handler=handler@entry=0x7ffff67c708b <live_call_error>, hdata=hdata@entry=0x0) at /home/tomasz/github/wch/r-source/src/main/errors.c:2555
+#58 0x00007ffff67e480a in R_live_resolve (data=data@entry=0x725c00000700) at /home/tomasz/github/wch/r-source/src/main/envir.c:1519
+#59 0x00007ffff6757c9a in R_ToplevelExec (fun=0x7ffff67e460a <R_live_resolve>, data=data@entry=0x725c00000700) at /home/tomasz/github/wch/r-source/src/main/context.c:870
+#60 0x00007ffff69dabeb in serve_request (job=job@entry=0x725c00000700) at /home/tomasz/github/wch/r-source/src/main/threads.c:582
+#61 0x00007ffff69dc384 in R_live_service () at /home/tomasz/github/wch/r-source/src/main/threads.c:654
+#62 0x00007ffff67fa05a in R_CheckUserInterrupt () at /home/tomasz/github/wch/r-source/src/main/errors.c:156
+#63 0x00007ffff69dedd7 in wait_for_progress (runners=runners@entry=0) at /home/tomasz/github/wch/r-source/src/main/threads.c:1541
+#64 0x00007ffff69df481 in wait_for_any (tasks=tasks@entry=0x7fffffff8ef0, n=n@entry=1, runners=runners@entry=0) at /home/tomasz/github/wch/r-source/src/main/threads.c:1711
+  Id   Target Id                             Frame 
+* 1    Thread 0x7ffff6134b40 (LWP 97024) "R" 0x00007ffff6eb3fb3 in __tsan::FuncEntry (thr=0x7ffff61343c0, pc=140737329213434) at ../../../../src/libsanitizer/tsan/tsan_rtl.h:791
+  2    Thread 0x7fffef3056c0 (LWP 97049) "R" 0x00007ffff6ecff77 in __sanitizer::internal_usleep (useconds=useconds@entry=100000) at ../../../../src/libsanitizer/sanitizer_common/sanitizer_linux.cpp:519
+  3    Thread 0x7fffeeb046c0 (LWP 97050) "R" 0x00007ffff6298b71 in __futex_abstimed_wait_common64 (private=0, cancel=true, abstime=0x0, op=393, expected=0, futex_word=0x7ffff6c6734c <live_wake+44>) at ./nptl/futex-internal.c:57
+$1 = 65536
+$2 = 65536
+$3 = (__sanitizer::uptr *) 0x7ffff5a00000
+$4 = (__sanitizer::uptr *) 0x7ffff5a00000
+0x7ffff59fff40:	0x7ffff68439de <Rf_applyClosure+73>	0x7ffff6841d1f <applyClosure_core+324>
+0x7ffff59fff50:	0x7ffff68419fd <R_execClosure+1242>	0x7ffff683b93f <Rf_eval+3637>
+0x7ffff59fff60:	0x7ffff68e4957 <do_usemethod+706>	0x7ffff68e4537 <Rf_usemethod+1891>
+0x7ffff59fff70:	0x7ffff68e32f2 <dispatchMethod+1754>	0x7ffff68e12ae <applyMethod+1518>
+0x7ffff59fff80:	0x7ffff68439de <Rf_applyClosure+73>	0x7ffff6841d1f <applyClosure_core+324>
+0x7ffff59fff90:	0x7ffff68419fd <R_execClosure+1242>	0x7ffff683b93f <Rf_eval+3637>
+0x7ffff59fffa0:	0x7ffff6843f52 <do_if+105>	0x7ffff683bbad <Rf_eval+4259>
+0x7ffff59fffb0:	0x7ffff6848e17 <Rf_evalList+560>	0x7ffff683b4fa <Rf_eval+2544>
+0x7ffff59fffc0:	0x7ffff68439de <Rf_applyClosure+73>	0x7ffff6841d1f <applyClosure_core+324>
+0x7ffff59fffd0:	0x7ffff68419fd <R_execClosure+1242>	0x7ffff683b93f <Rf_eval+3637>
+0x7ffff59fffe0:	0x7ffff68de02f <do_internal+1139>	0x7ffff6848e17 <Rf_evalList+560>
+0x7ffff59ffff0:	0x7ffff683b180 <Rf_eval+1654>	0x7ffff683c406 <forcePromise+496>
+
+Thread 3 (Thread 0x7fffeeb046c0 (LWP 97050) "R"):
+#0  0x00007ffff6298b71 in __futex_abstimed_wait_common64 (private=0, cancel=true, abstime=0x0, op=393, expected=0, futex_word=0x7ffff6c6734c <live_wake+44>) at ./nptl/futex-internal.c:57
+#1  __futex_abstimed_wait_common (cancel=true, private=0, abstime=0x0, clockid=0, expected=0, futex_word=0x7ffff6c6734c <live_wake+44>) at ./nptl/futex-internal.c:87
+#2  __GI___futex_abstimed_wait_cancelable64 (futex_word=futex_word@entry=0x7ffff6c6734c <live_wake+44>, expected=expected@entry=0, clockid=clockid@entry=0, abstime=abstime@entry=0x0, private=private@entry=0) at ./nptl/futex-internal.c:139
+#3  0x00007ffff629b5ed in __pthread_cond_wait_common (abstime=0x0, clockid=0, mutex=0x7ffff6c67940 <pool_mutex>, cond=0x7ffff6c67320 <live_wake>) at ./nptl/pthread_cond_wait.c:503
+#4  ___pthread_cond_wait (cond=0x7ffff6c67320 <live_wake>, mutex=0x7ffff6c67940 <pool_mutex>) at ./nptl/pthread_cond_wait.c:627
+#5  0x00007ffff6ea7df3 in __tsan::call_pthread_cancel_with_cleanup (fn=fn@entry=0x7ffff6e4f490 <_FUN(void*)>, cleanup=cleanup@entry=0x7ffff6e56030 <_FUN(void*)>, arg=arg@entry=0x7fffeeaf9a70) at ../../../../src/libsanitizer/tsan/tsan_platform_linux.cpp:507
+#6  0x00007ffff6e5b147 in cond_wait<___interceptor_pthread_cond_wait(void*, void*)::<lambda()> > (thr=<optimized out>, pc=140737335635886, si=0x7fffeeaf9a50, fn=..., c=0x7ffff6c67320 <live_wake>, m=0x7ffff6c67940 <pool_mutex>) at ../../../../src/libsanitizer/tsan/tsan_interceptors_posix.cpp:1230
+#7  ___interceptor_pthread_cond_wait (c=<optimized out>, m=0x7ffff6c67940 <pool_mutex>) at ../../../../src/libsanitizer/tsan/tsan_interceptors_posix.cpp:1244
+#8  0x00007ffff69d808a in park_locked (job=job@entry=0x725c00000700, any=any@entry=0) at /home/tomasz/github/wch/r-source/src/main/threads.c:788
+#9  0x00007ffff69d8972 in session_request (job=job@entry=0x725c00000700) at /home/tomasz/github/wch/r-source/src/main/threads.c:843
+#10 0x00007ffff69db155 in dispatch_request (job=job@entry=0x725c00000700, read_attempted=read_attempted@entry=0) at /home/tomasz/github/wch/r-source/src/main/threads.c:936
+#11 0x00007ffff69db731 in R_live_lookup (env=env@entry=0x729000fadce8, symbol=0x729000005ee0, mode=mode@entry=LIVE_SUBMIT) at /home/tomasz/github/wch/r-source/src/main/threads.c:977
+
+Thread 2 (Thread 0x7fffef3056c0 (LWP 97049) "R"):
+#0  0x00007ffff6ecff77 in __sanitizer::internal_usleep (useconds=useconds@entry=100000) at ../../../../src/libsanitizer/sanitizer_common/sanitizer_linux.cpp:519
+#1  0x00007ffff6ec7bc2 in __sanitizer::SleepForMillis (millis=millis@entry=100) at ../../../../src/libsanitizer/sanitizer_common/sanitizer_common.cpp:379
+#2  0x00007ffff6eaed9a in __tsan::BackgroundThread (arg=<optimized out>) at ../../../../src/libsanitizer/tsan/tsan_rtl.cpp:473
+#3  0x00007ffff629c8a4 in start_thread (arg=<optimized out>) at ./nptl/pthread_create.c:447
+#4  0x00007ffff6329b0c in clone3 () at ../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+Thread 1 (Thread 0x7ffff6134b40 (LWP 97024) "R"):
+#0  0x00007ffff6eb3fb3 in __tsan::FuncEntry (thr=0x7ffff61343c0, pc=140737329213434) at ../../../../src/libsanitizer/tsan/tsan_rtl.h:791
+#1  __tsan_func_entry (pc=0x7ffff683affa <Rf_eval+1264>) at ../../../../src/libsanitizer/tsan/tsan_interface.inc:168
+#2  0x00007ffff67d6dbc in R_findVar (symbol=symbol@entry=0x7290000043c0, rho=rho@entry=0x729000fa8b68) at /home/tomasz/github/wch/r-source/src/main/envir.c:2140
+#3  0x00007ffff683affa in Rf_eval (e=0x7290000043c0, rho=rho@entry=0x729000fa8b68) at /home/tomasz/github/wch/r-source/src/main/eval.c:1202
+#4  0x00007ffff683c406 in forcePromise (e=e@entry=0x729000b5abd8) at /home/tomasz/github/wch/r-source/src/main/eval.c:978
+#5  0x00007ffff683b180 in promiseValue (e=0x729000b5abd8) at /home/tomasz/github/wch/r-source/src/main/eval.c:1011
+#6  Rf_eval (e=e@entry=0x7290000043c0, rho=rho@entry=0x729000fa8d60) at /home/tomasz/github/wch/r-source/src/main/eval.c:1214
+#7  0x00007ffff6848e17 in Rf_evalList (el=el@entry=0x72900007d3b8, rho=rho@entry=0x729000fa8d60, call=call@entry=0x72900007d268, n=1, n@entry=0) at /home/tomasz/github/wch/r-source/src/main/eval.c:3836
+#8  0x00007ffff68de02f in do_internal (call=0x72900007d268, op=<optimized out>, args=0x72900007d3b8, env=0x729000fa8d60) at /home/tomasz/github/wch/r-source/src/main/names.c:1482
+#9  0x00007ffff683b93f in Rf_eval (e=e@entry=0x72900007d268, rho=rho@entry=0x729000fa8d60) at /home/tomasz/github/wch/r-source/src/main/eval.c:1256
+#10 0x00007ffff68419fd in R_execClosure (call=call@entry=0x72900012eeb0, newrho=newrho@entry=0x729000fa8d60, sysparent=<optimized out>, rho=rho@entry=0x729000fa8b68, arglist=arglist@entry=0x729000fa8cf0, op=op@entry=0x72900007d0a8) at /home/tomasz/github/wch/r-source/src/main/eval.c:2456
+#11 0x00007ffff6841d1f in applyClosure_core (call=call@entry=0x72900012eeb0, op=op@entry=0x72900007d0a8, arglist=arglist@entry=0x729000fa8cf0, rho=rho@entry=0x729000fa8b68, suppliedvars=suppliedvars@entry=0x729000005ee0, unpromise=unpromise@entry=TRUE) at /home/tomasz/github/wch/r-source/src/main/eval.c:2376

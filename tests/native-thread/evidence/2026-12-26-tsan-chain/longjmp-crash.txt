@@ -1,0 +1,38 @@
+SIGINT is used by the debugger.
+Are you sure you want to change it? (y or n) [answered Y; input not from terminal]
+SIGINT is used by the debugger.
+Are you sure you want to change it? (y or n) [answered Y; input not from terminal]
+[Thread debugging using libthread_db enabled]
+Using host libthread_db library "/lib/x86_64-linux-gnu/libthread_db.so.1".
+
+Program received signal SIGSEGV, Segmentation fault.
+0x00007ffff6eb3fb3 in __tsan::FuncEntry (thr=0x7ffff7eb1780, pc=93824992236268) at ../../../../src/libsanitizer/tsan/tsan_rtl.h:791
+warning: 791	../../../../src/libsanitizer/tsan/tsan_rtl.h: No such file or directory
+#0  0x00007ffff6eb3fb3 in __tsan::FuncEntry (thr=0x7ffff7eb1780, pc=93824992236268) at ../../../../src/libsanitizer/tsan/tsan_rtl.h:791
+#1  __tsan_func_entry (pc=0x5555555552ec <_sub_I_00099_0>) at ../../../../src/libsanitizer/tsan/tsan_interface.inc:168
+#2  0x0000555555555239 in jump () at /home/tomasz/github/wch/r-source/tests/native-thread/evidence/2026-12-26-tsan-chain/longjmp.c:11
+#3  0x00005555555552ec in main () at /home/tomasz/github/wch/r-source/tests/native-thread/evidence/2026-12-26-tsan-chain/longjmp.c:19
+  Id   Target Id                                            Frame 
+* 1    Thread 0x7ffff7eb1f00 (LWP 104253) "longjmp-fortify" 0x00007ffff6eb3fb3 in __tsan::FuncEntry (thr=0x7ffff7eb1780, pc=93824992236268) at ../../../../src/libsanitizer/tsan/tsan_rtl.h:791
+$1 = 598528
+$2 = 65536
+$3 = (__sanitizer::uptr *) 0x7ffff6200000
+$4 = (__sanitizer::uptr *) 0x7ffff5def000
+0x7ffff61fff40:	0x5555555552ec <_sub_I_00099_0>	0x5555555552ec <_sub_I_00099_0>
+0x7ffff61fff50:	0x5555555552ec <_sub_I_00099_0>	0x5555555552ec <_sub_I_00099_0>
+0x7ffff61fff60:	0x5555555552ec <_sub_I_00099_0>	0x5555555552ec <_sub_I_00099_0>
+0x7ffff61fff70:	0x5555555552ec <_sub_I_00099_0>	0x5555555552ec <_sub_I_00099_0>
+0x7ffff61fff80:	0x5555555552ec <_sub_I_00099_0>	0x5555555552ec <_sub_I_00099_0>
+0x7ffff61fff90:	0x5555555552ec <_sub_I_00099_0>	0x5555555552ec <_sub_I_00099_0>
+0x7ffff61fffa0:	0x5555555552ec <_sub_I_00099_0>	0x5555555552ec <_sub_I_00099_0>
+0x7ffff61fffb0:	0x5555555552ec <_sub_I_00099_0>	0x5555555552ec <_sub_I_00099_0>
+0x7ffff61fffc0:	0x5555555552ec <_sub_I_00099_0>	0x5555555552ec <_sub_I_00099_0>
+0x7ffff61fffd0:	0x5555555552ec <_sub_I_00099_0>	0x5555555552ec <_sub_I_00099_0>
+0x7ffff61fffe0:	0x5555555552ec <_sub_I_00099_0>	0x5555555552ec <_sub_I_00099_0>
+0x7ffff61ffff0:	0x5555555552ec <_sub_I_00099_0>	0x5555555552ec <_sub_I_00099_0>
+
+Thread 1 (Thread 0x7ffff7eb1f00 (LWP 104253) "longjmp-fortify"):
+#0  0x00007ffff6eb3fb3 in __tsan::FuncEntry (thr=0x7ffff7eb1780, pc=93824992236268) at ../../../../src/libsanitizer/tsan/tsan_rtl.h:791
+#1  __tsan_func_entry (pc=0x5555555552ec <_sub_I_00099_0>) at ../../../../src/libsanitizer/tsan/tsan_interface.inc:168
+#2  0x0000555555555239 in jump () at /home/tomasz/github/wch/r-source/tests/native-thread/evidence/2026-12-26-tsan-chain/longjmp.c:11
+#3  0x00005555555552ec in main () at /home/tomasz/github/wch/r-source/tests/native-thread/evidence/2026-12-26-tsan-chain/longjmp.c:19
