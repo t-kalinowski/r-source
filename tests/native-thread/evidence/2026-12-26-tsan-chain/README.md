@@ -84,6 +84,11 @@ continuations in `nested-depth.R`, added at `71e5ee9db8`.
   startup, and the callback never caught the driver's signal.
   Confirmed the inherited disposition in Python and restarted the suite
   through `env --default-signal=INT,QUIT`. No test or timeout changed.
+- The corrected regular-suite invocation passed all 133 required
+  checks and two available optional package checks, including every
+  lifecycle case. See [suite output](normal-suite.log) and
+  [lifecycle output](normal-lifecycle.log). The optional `library.R`
+  check requires recommended packages absent from this minimal build.
 
 ## Cause
 
@@ -126,6 +131,12 @@ functions.
 | Memcheck, `--leak-check=no --error-exitcode=42` | [Zero errors](memcheck-nested-depth.log) |
 
 Full build completion and the broader ThreadSanitizer suite are pending.
+
+The [regular suite](normal-suite.log) passed 135 checks, including
+the 133 required checks and the optional `packages.R` and
+`live-packages.R`. Both fixtures were built by stock R 4.6.2 and loaded
+unchanged. The `library.R` package set was unavailable in the minimal
+build.
 
 ## Reproduce
 
