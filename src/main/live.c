@@ -20,6 +20,16 @@
 #include <math.h>
 #include <errno.h>
 #include <time.h>
+#ifdef __has_feature
+# if __has_feature(thread_sanitizer)
+#  define LIVE_TSAN
+# endif
+#elif defined(__SANITIZE_THREAD__)
+# define LIVE_TSAN
+#endif
+#ifdef LIVE_TSAN
+# include <sanitizer/tsan_interface.h>
+#endif
 
 attribute_hidden _Thread_local RLiveInterpreter *R_live;
 attribute_hidden _Thread_local RLiveHeap *R_live_heap;
@@ -357,6 +367,9 @@ static SEXP thread_condition(RLiveJob *job, SEXP error)
 #define LIVE_STACK_SIZE (16 * 1024 * 1024)
 struct RLiveStacks {
     ucontext_t caller, context;
+#ifdef LIVE_TSAN
+    void *caller_fiber, *fiber;
+#endif
     void *mapping;
     size_t length;
     RLiveJob *job;
@@ -393,6 +406,9 @@ attribute_hidden RLiveStacks *R_live_new_stacks(int index)
 
 attribute_hidden void R_live_free_stacks(RLiveStacks *stacks)
 {
+#ifdef LIVE_TSAN
+    if (stacks->started) __tsan_destroy_fiber(stacks->fiber);
+#endif
     munmap(stacks->mapping, stacks->length);
 }
 
@@ -528,6 +544,9 @@ attribute_hidden void R_live_suspend(void)
     RLiveStreams *streams = R_live_streams;
     R_thread_native_scope *native = R_thread_native_parent;
     int saved_errno = errno;
+#ifdef LIVE_TSAN
+    __tsan_switch_to_fiber(s->caller_fiber, 0);
+#endif
     if (swapcontext(&s->context, &s->caller)) abort();
     if (c) {
         R_live = c;
@@ -558,6 +577,10 @@ static void start_stacks(RLiveStacks *s)
     s->context.uc_stack.ss_flags = 0;
     s->context.uc_link = NULL;
     makecontext(&s->context, run_stacks, 0);
+#ifdef LIVE_TSAN
+    /* Keep the sanitizer's recorded frames with their native stack. */
+    s->fiber = __tsan_create_fiber(0);
+#endif
     s->started = true;
 }
 
@@ -574,6 +597,10 @@ attribute_hidden int R_live_execute(RLiveJob *job, RLiveStacks *s)
     job->message = s->error;
     job->capacity = sizeof(s->error);
     R_thread_native_parent = NULL;
+#ifdef LIVE_TSAN
+    s->caller_fiber = __tsan_get_current_fiber();
+    __tsan_switch_to_fiber(s->fiber, 0);
+#endif
     if (swapcontext(&s->caller, &s->context)) abort();
     active_stacks = previous;
     R_live = outer;
