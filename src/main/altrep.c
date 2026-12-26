@@ -1049,7 +1049,7 @@ static const void *altlist_Dataptr_or_null_default(SEXP x)
 extern attribute_hidden R_altrep_class_t R_deferred_string_class;
 
 /* Base attribute wrappers can replace their backing vector even on a
-   read-only pointer request. Get the vector from its owner and use only
+   read-only pointer request. Follow the link under read permission and use
    worker accessors on it. Keep the original wrapper for attributes. */
 static SEXP wrapped_data(SEXP x)
 {
@@ -1170,7 +1170,7 @@ static const RLiveMethods *live_methods(SEXP x)
         if (R_altrep_inherits(x, R_deferred_string_class)) return &wrapped[STRSXP];
         R_live_fail("unsupported private ALTREP class");
     }
-    wrapped_data(x); /* the session checks class identity before any method */
+    wrapped_data(x); /* check class identity before any method */
     return &wrapped[TYPEOF(x)];
 }
 #undef WRAPPED_NUMERIC

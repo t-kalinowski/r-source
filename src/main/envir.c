@@ -1292,6 +1292,24 @@ attribute_hidden int R_live_try_read(RLiveJob *job)
         return 1;
     case LIVE_FRAME_VALUES: case LIVE_MGET:
         return read_group(job);
+    case LIVE_STORAGE: {
+        SEXP owner;
+        value = R_thread_vector_data(env, &owner);
+        if (value == env) {
+            value = R_live_string_state(env);
+            if (!value) {
+                job->failure = "cannot dispatch on a shared ALTREP object";
+                return 1;
+            }
+            /* Full expansion drops the source and its print settings. */
+            if (TYPEOF(value) == LISTSXP) owner = value;
+        }
+        /* A locked wrapper must remain the sole owner of its storage.
+           Mark the owner before releasing the read slot. */
+        lend_value(job, env, owner);
+        job->value = value;
+        return 1;
+    }
     case LIVE_PROMISE:
         /* Map arguments are already forced. */
         value = read_promise(job, env, false);
@@ -1508,29 +1526,6 @@ attribute_hidden void R_live_resolve(void *data)
             R_isMissing(PREXPR(p), PRENV(p));
         MARK_NOT_MUTABLE(job->env);
         job->value = missing ? R_TrueValue : R_FalseValue;
-        return;
-    }
-    if (job->mode == LIVE_STORAGE) {
-        /* Only the session can follow the mutable link under a base
-           attribute wrapper. A locked wrapper must retain exclusive
-           ownership of its storage, including its reference count. */
-        SEXP owner;
-        value = R_thread_vector_data(job->env, &owner);
-        if (value == job->env && TYPEOF(value) == STRSXP) {
-            SEXP data = R_live_string_state(value);
-            if (data) {
-                value = data;
-                /* Full expansion drops the source and its print settings. */
-                if (TYPEOF(data) == LISTSXP) MARK_NOT_MUTABLE(data);
-            }
-        }
-        if (value == job->env) {
-            job->failure = "cannot dispatch on a shared ALTREP object";
-            return;
-        }
-        MARK_NOT_MUTABLE(job->env);
-        MARK_NOT_MUTABLE(owner);
-        job->value = value;
         return;
     }
     if (job->mode == LIVE_NAMED_CLOSURE)

@@ -126,6 +126,15 @@ gate$resume <- TRUE
 stopifnot(identical(wait(job), list(list(1, "1", 1L, stats::var(1:1000)),
                                     list(42, "replacement", NULL, stats::var(values)))))
 
+# Workers can read base wrappers without a session request for each
+# length or element. Keep the converted strings interned for this check.
+for (x in list(named(as.character(1:1000)), named(1:1000), named(as.double(1:1000)))) {
+    expected <- lapply(x, identity)
+    before <- thread_info()$session_requests
+    answer <- mtlapply(x, identity)
+    stopifnot(identical(answer, expected), thread_info()$session_requests == before)
+}
+
 read_names <- function(x) names(x)
 e$a <- 1L
 stopifnot(identical(wait(background(read_names, e)), "a"))
