@@ -7,6 +7,7 @@ quick <- args[2L] == "quick"
 cases <- args[-(1:2)]
 options(threads = max(1L, width), warn = 2L)
 invisible(compiler::enableJIT(0L))
+invisible(gc.time(TRUE))
 map <- if (width) mtlapply else lapply
 info <- if (width) thread_info else function() NULL
 records <- list()
@@ -88,7 +89,7 @@ measure <- function(name, x, fun, calls, retained = calls) {
             reclaim <- final$ms
             retained <- final$rss
         }
-        # The old and new runtimes expose different sets of counters.
+        # Revisions expose different sets of runtime counters.
         delta <- function(key) {
             if (is.null(before[[key]])) NA_real_ else after[[key]] - before[[key]]
         }

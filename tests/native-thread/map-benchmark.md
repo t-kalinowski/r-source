@@ -60,7 +60,8 @@ The script checks the retained results, names, order and caller RNG state
 outside each timed loop. An automatic nonempty map consumes six caller
 draws. `auto_gc` counts automatic session collections between the two
 explicit collections bracketing the batch, including any during checks.
-`gc_ms` measures the session's reported GC time during the timed loop.
+`gc_ms` measures the session's reported GC time during the timed loop,
+with collection timing enabled for every build.
 `reclaim_ms` times the subsequent full collection after dropping results.
 `rss_kib` and `retained_kib` measure resident memory before and after
 that collection. `peak_kib` is the process high-water mark across all
