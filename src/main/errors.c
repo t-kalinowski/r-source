@@ -67,6 +67,11 @@ static int inWarning = 0;
 static int inPrintWarnings = 0;
 static R_THREAD_LOCAL int immediateWarning = 0;
 static R_THREAD_LOCAL int noBreakWarning = 0;
+#ifdef R_LIVE_RUNTIME
+# define inError R_EXEC_STATE(inError, in_error)
+# define immediateWarning R_EXEC_STATE(immediateWarning, immediate_warning)
+# define noBreakWarning R_EXEC_STATE(noBreakWarning, no_break_warning)
+#endif
 
 static void try_jump_to_restart(void);
 // The next is crucial to the use of NORET attributes.
@@ -375,7 +380,7 @@ static char *Rstrncpy(char *dest, const char *src, size_t n)
     return dest;
 }
 
-#define BUFSIZE 8192
+#define BUFSIZE R_ERROR_BUFFER_SIZE
 static R_INLINE void RprintTrunc(char *buf, int truncated)
 {
     if (truncated) {
@@ -768,6 +773,9 @@ static SEXP GetSrcLoc(SEXP srcref)
 }
 
 static R_THREAD_LOCAL char errbuf[BUFSIZE + 1]; /* add 1 to leave room for a null byte */
+#ifdef R_LIVE_RUNTIME
+# define errbuf (*(R_running_worker() ? R_live->last_error : &errbuf))
+#endif
 
 #define ERRBUFCAT(txt) Rstrncat(errbuf, txt, BUFSIZE - strlen(errbuf))
 

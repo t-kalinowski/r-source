@@ -35,7 +35,8 @@ static const CCODE concurrent[] = {
     do_Math2, do_math2, do_math3, do_cum, do_complex, do_cmathfuns,
     do_subset, do_subset2, do_subset3, do_subassign, do_subassign2,
     do_subassign3, do_is, do_isna, do_isfinite, do_makevector, do_newenv,
-    do_envir, do_stop, do_dotsLength, do_dotsNames, do_dotsElt, do_lapply,
+    do_envir, do_stop, do_geterrmessage, do_seterrmessage,
+    do_dotsLength, do_dotsNames, do_dotsElt, do_lapply,
     do_isvector, do_typeof, do_inherits, do_asatomic, do_islistfactor,
     do_unlist, do_paste, do_filepath, do_sprintf, do_gettext, do_names,
     do_thread_prepare, do_thread_background, do_thread_then,
@@ -362,6 +363,7 @@ struct RLiveStacks {
     int worker_index, protect_size;
     bool started;
     char error[RT_ERROR_SIZE];
+    char last_error[R_ERROR_BUFFER_SIZE + 1];
     R_bcstack_t bytecode[R_BCNODESTACKSIZE];
     SEXP protect[];
 };
@@ -491,6 +493,7 @@ static void evaluate_job(RLiveJob *job, RLiveStacks *stacks)
 
 static void run_job(RLiveJob *job, RLiveStacks *stacks)
 {
+    stacks->last_error[0] = '\0';
     R_PrintData printing = {0};
     struct RLiveBuffers buffers = {
         .bind.defaultSize = MAXELTSIZE, .paste.defaultSize = MAXELTSIZE,
@@ -498,7 +501,7 @@ static void run_job(RLiveJob *job, RLiveStacks *stacks)
     };
     RLiveInterpreter interpreter = {
         .job = job, .map = job->map, .outer = R_live, .printing = &printing,
-        .decimal = job->outdec, .buffers = &buffers
+        .decimal = job->outdec, .buffers = &buffers, .last_error = &stacks->last_error
     };
     job->interpreter = R_live = &interpreter;
     RLiveStreams streams = { .seed = job->seed, .index = 1, .previous = R_live_streams };

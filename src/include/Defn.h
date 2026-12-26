@@ -115,6 +115,8 @@ bool Rf_asBool2(SEXP x,SEXP call);
    code should be re-installed when this changes */
 #define R_INTERNALS_UUID "2fdf6c18-697a-4ba7-b8ef-11c0d92f1327"
 
+#define R_ERROR_BUFFER_SIZE 8192
+
 #if defined(R_CORE_EXECUTION) && !defined(__MAIN__) && defined(R_NATIVE_THREADS)
 # define R_LIVE_RUNTIME 1
 # include <Rlive.h>

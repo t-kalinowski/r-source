@@ -14,6 +14,22 @@ stopifnot(inherits(expected, "protectStackOverflowError"),
           identical(wait(background(overflow(use(limit)))), expected),
           identical(wait(background(use, fit)), 42L))
 
+# Each evaluation keeps its own last error across a wait on this worker.
+remember <- function(message) {
+    try(stop(message, call. = FALSE), silent = TRUE)
+    geterrmessage()
+}
+outer <- remember("outer")
+inner <- remember("inner")
+job <- background({
+    first <- remember("outer")
+    second <- wait(background(remember, "inner"))
+    list(first, second, geterrmessage())
+})
+stopifnot(identical(wait(job), list(outer, inner, outer)),
+          identical(geterrmessage(), inner),
+          identical(wait(background(geterrmessage())), ""))
+
 # The caller and child each have a full protection stack. Together they
 # exceed the limit. Collect with both stacks live, then overflow only the
 # child's stack and resume the native callback on its original worker.
