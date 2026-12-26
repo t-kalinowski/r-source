@@ -2848,12 +2848,20 @@ attribute_hidden SEXP do_if(SEXP call, SEXP op, SEXP args, SEXP rho)
 #define IS_USER_DATABASE(rho)					\
     (OBJECT((rho)) && inherits((rho), "UserDefinedDatabase"))
 
-/* A previously private cell can escape through a published closure.
-   Its next use must then go through ordinary shared lookup. */
+/* GET_BINDING_CELL checks ownership before caching a cell. While this
+   evaluation is live, a cached private cell can escape only through
+   individual publication, which clears its tag in live_detach_node.
+   A page can be retired only after these caches go away. */
 static R_INLINE SEXP private_binding(SEXP cell)
 {
 #ifdef R_LIVE_RUNTIME
+# ifdef USE_RINTERNALS
+    if (R_private_heap() &&
+        __atomic_load_n(&cell->sxpinfo.worker, __ATOMIC_RELAXED) == 0)
+        return R_NilValue;
+# else
     if (R_borrowed(cell)) return R_NilValue;
+# endif
 #endif
     return cell;
 }
@@ -2867,8 +2875,11 @@ static R_INLINE SEXP GET_BINDING_CELL(SEXP symbol, SEXP rho)
 	return R_NilValue;
     else {
 	R_varloc_t loc = R_findVarLocInFrame(rho, symbol);
-	return (! R_VARLOC_IS_NULL(loc) && ! IS_ACTIVE_BINDING(loc.cell)) ?
-	    loc.cell : R_NilValue;
+	if (R_VARLOC_IS_NULL(loc)) return R_NilValue;
+#ifdef R_LIVE_RUNTIME
+	if (R_borrowed(loc.cell)) return R_NilValue;
+#endif
+	return IS_ACTIVE_BINDING(loc.cell) ? R_NilValue : loc.cell;
     }
 }
 
