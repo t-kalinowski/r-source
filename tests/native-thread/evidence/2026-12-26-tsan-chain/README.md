@@ -78,6 +78,12 @@ continuations in `nested-depth.R`, added at `71e5ee9db8`.
   then completed with exit code zero and no incomplete package
   databases. It passed `nested-depth.R` and the isolated chain again
   with the default package startup.
+- The regular native-thread suite passed all 132 standalone checks,
+  then timed out in `interrupt_callback`. Its detached shell launcher
+  inherited `SIGINT` as ignored. R preserves that disposition on
+  startup, and the callback never caught the driver's signal.
+  Confirmed the inherited disposition in Python and restarted the suite
+  through `env --default-signal=INT,QUIT`. No test or timeout changed.
 
 ## Cause
 
