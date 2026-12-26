@@ -21,6 +21,24 @@ stopifnot(identical(result[[2L]], 42),
 rm(parent, result)
 invisible(gc())
 
+# Partial collections should return dead worker allocations to this
+# same allocator. Keep a scalar on one page and drop the rest.
+build <- compiler::cmpfun(function(n) {
+    chain <- NULL
+    for (i in seq_len(n)) chain <- list(i, chain)
+    chain[[1L]]
+})
+initial <- thread_info()$worker_pages
+kept <- wait(background(build, 1024L))
+warm <- thread_info()$worker_pages
+for (i in 1:4) {
+    invisible(gc(full = FALSE))
+    stopifnot(identical(wait(background(build, 1024L)), 1024L))
+}
+stopifnot(identical(kept, 1024L),
+          thread_info()$worker_pages - warm < warm - initial)
+invisible(gc())
+
 # Keep every result live. A scalar should take one slot, leaving room
 # on the same page for the next invocation on this worker.
 increment <- compiler::cmpfun(function(i) i + 1L)

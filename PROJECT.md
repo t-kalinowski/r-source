@@ -230,8 +230,10 @@ At completion the worker clears private access once per touched page
 and once per large vector. It detaches each size class's allocated
 prefix and immediately reuses the remaining slots. The session links
 the prefixes into the young generation before reading the result or
-collecting. The worker never traverses the answer. The next shared
-collection reclaims dead temporaries. A full collection rebuilds free
+collecting. The worker never traverses the answer. Each allocator has
+a separate list in the young generation. Tracing removes live nodes,
+so a partial collection can return the rest to an idle allocator by
+relinking the list once. A full collection rebuilds free
 lists around old results and keeps one warm area of up to 1 MiB of
 small-object pages per idle worker. The [ownership tests](tests/native-thread/shared-pages.R)
 exercise both early publication and reuse of storage.

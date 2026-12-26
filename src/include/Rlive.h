@@ -66,6 +66,7 @@ typedef struct RLocalPage {
     uint64_t owned[LIVE_PAGE_WORDS];
     uint64_t pins[LIVE_PAGE_WORDS];
     struct RLocalPage *next;
+    struct RLiveYoung *young;
     int node_size;
     bool touched;
 } RLocalPage;

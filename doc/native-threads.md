@@ -252,7 +252,8 @@ handler exits early, the runtime keeps the list alive until the last
 runner stops using it.
 
 Every session collection pauses workers and traces all their stacks.
-A full collection also redistributes free slots on mixed pages. Calling
+A partial collection returns dead young slots to idle workers. A full
+collection also redistributes free slots on older pages. Calling
 `gc()` from any thread reports live cells across the heap and counts
 shared objects once. Calling `gc(reset = TRUE)` from any thread resets
 the same peaks. Compare `thread_info()` before and after a call to see

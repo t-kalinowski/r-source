@@ -235,7 +235,8 @@ area, even while suspended on a worker running another evaluation.
 A worker normally collects its temporary objects independently. On
 return its remaining allocations join the shared young generation
 at their original addresses. The next shared collection can reclaim
-dead temporaries. Assigning to a shared binding during a call transfers
+dead temporaries and return slots to an idle worker. Assigning to a
+shared binding during a call transfers
 the objects reachable from the assigned value. The worker can reuse
 other slots on the same page for later calls.
 
