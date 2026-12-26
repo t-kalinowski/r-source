@@ -62,13 +62,14 @@ extern attribute_hidden _Thread_local RLiveHeap *R_live_heap
 #define LIVE_LARGE 1
 #define LIVE_LARGE_PINNED 2
 #define LIVE_SLOT_BASE 3
+enum { LIVE_PAGE_SHARED, LIVE_PAGE_PRIVATE, LIVE_PAGE_MIXED };
 typedef struct RLocalPage {
     uint64_t owned[LIVE_PAGE_WORDS];
     uint64_t pins[LIVE_PAGE_WORDS];
     struct RLocalPage *next;
     struct RLiveYoung *young;
     int node_size;
-    bool touched;
+    unsigned char mode;
 } RLocalPage;
 
 extern R_INLINE __attribute__((gnu_inline, always_inline))

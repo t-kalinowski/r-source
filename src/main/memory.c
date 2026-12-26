@@ -702,7 +702,7 @@ struct RLiveHeap {
     RLocalPage *touched;
     R_size_t nodes, small, large, nsize, vsize;
     size_t pages;
-    bool active;
+    bool active, recycled;
     SEXP *work, *forwarded;
     size_t used, work_size;
     RLocalVector *spare;
@@ -741,16 +741,24 @@ _Static_assert(R_PAGE_SIZE + sizeof(RLocalPage) <= LIVE_PAGE_SIZE,
 _Static_assert((R_PAGE_SIZE - sizeof(PAGE_HEADER)) / sizeof(SEXPREC) + LIVE_SLOT_BASE
                <= 64 * LIVE_PAGE_WORDS, "worker page slot indices");
 
-/* A single writer can change the private slots on this page. Readers
-   only inspect bits for slots which have already been published. */
+/* Fresh pages and pages recovered by an idle area have no published
+   slots with physical tags. Reserve their free slots in one operation,
+   including slots the local collector will recycle during this job. */
+static R_INLINE void live_claim_page(RLiveHeap *h, RLocalPage *page, bool whole)
+{
+    page->next = h->touched;
+    h->touched = page;
+    page->mode = whole ? LIVE_PAGE_PRIVATE : LIVE_PAGE_MIXED;
+    if (whole) memset(page->owned, 0xff, sizeof(page->owned));
+}
+
+/* A single writer can change the private slots on a mixed page.
+   Readers only inspect bits for slots already published. */
 static R_INLINE void live_claim(RLiveHeap *h, SEXP x)
 {
     RLocalPage *page = R_live_page(x);
-    if (!page->touched) {
-        page->next = h->touched;
-        h->touched = page;
-        page->touched = true;
-    }
+    if (page->mode == LIVE_PAGE_SHARED) live_claim_page(h, page, h->recycled);
+    if (page->mode == LIVE_PAGE_PRIVATE) return;
     unsigned int tag = x->sxpinfo.worker;
     uint64_t *word = &page->owned[tag / 64];
     uint64_t bits = __atomic_load_n(word, __ATOMIC_RELAXED);
@@ -1176,6 +1184,7 @@ static void GetNewPage(int node_class)
         *R_live_page(page) = (RLocalPage) {
             .node_size = node_size, .young = &R_live_heap->young[node_class]
         };
+        live_claim_page(R_live_heap, R_live_page(page), true);
     } else
 #endif
     page = malloc(R_PAGE_SIZE);
@@ -1759,8 +1768,9 @@ attribute_hidden void R_live_finish_job(RLiveJob *job)
         for (int k = 0; k < LIVE_PAGE_WORDS; ++k)
             __atomic_store_n(&page->owned[k], 0, __ATOMIC_RELAXED);
         if (job->map) memset(page->pins, 0, sizeof(page->pins));
-        page->touched = false;
+        page->mode = LIVE_PAGE_SHARED;
     }
+    h->recycled = false;
     for (int i = 0; i < NUM_NODE_CLASSES; ++i) {
         RHeapClass *c = &h->classes[i];
         size_t count = i < NUM_SMALL_NODE_CLASSES ? h->occupied[i] : c->AllocCount;
@@ -1857,6 +1867,9 @@ static void recycle_young_slots(bool full)
     for (int w = 0; w < RT_MAX_WORKERS; ++w) {
         for (RLiveHeap *h = R_Heap.local[w].all; h; h = h->next) {
             if (h->active && !full) continue;
+            /* Every survivor has lost its physical tag in live_age_slot.
+               The next job in this area can claim entire pages again. */
+            if (!h->active) h->recycled = true;
             for (int i = 0; i < NUM_SMALL_NODE_CLASSES; ++i) {
                 RLiveYoung *young = &h->young[i];
                 if (!young->count) continue;
