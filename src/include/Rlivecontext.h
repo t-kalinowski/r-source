@@ -26,11 +26,10 @@ attribute_hidden RLiveSeed R_live_reserve_rng(void);
 attribute_hidden void R_live_end_streams(void *);
 attribute_hidden void R_live_check_native_rng(void);
 
-/* Workers claim one input at a time. Only the session changes refs.
-   The cursor can outlive the call until cancellation reaches its workers. */
+/* Workers claim one input at a time. The cursor can outlive the call
+   until cancellation reaches every admitted runner. */
 typedef struct RLiveMap {
     _Atomic R_xlen_t next;
-    int refs;
 } RLiveMap;
 
 typedef struct RTTask RTTask;
@@ -161,7 +160,7 @@ struct RLiveJob {
     size_t capacity;
     int expressions;
     RLiveMap *map;
-    R_xlen_t map_capacity;
+    R_xlen_t map_first, map_capacity;
     Rboolean partial_args, partial_dollar, partial_attr;
     MATPROD_TYPE matprod;
     int pcre_limit;

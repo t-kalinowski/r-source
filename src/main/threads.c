@@ -54,15 +54,11 @@ attribute_hidden int R_thread_width(void)
 #include <sys/eventfd.h>
 #include <R_ext/eventloop.h>
 
-static void drop_map(RLiveMap *map)
-{
-    if (map && !--map->refs) free(map);
-}
-
 typedef enum {
     RT_QUEUED, RT_RUNNING, RT_PUBLISHING, RT_SUCCESS, RT_FAILED, RT_CANCELLED
 } RTState;
 typedef struct RTWorker RTWorker;
+typedef struct RTMap RTMap;
 typedef struct RTWatch RTWatch;
 typedef struct {
     RTWatch *waiting, *ready, *spare;
@@ -78,6 +74,7 @@ struct RTWatch {
 typedef struct { RTTask *head, *tail; } RTQueue;
 struct RTTask {
     RLiveJob job;
+    RTMap *map;
     RTTask *next, **previous, *reap_next;
     RTTask *queue_next, *queue_previous;
     RTTask *parent, *consumers, *last_consumer;
@@ -91,6 +88,17 @@ struct RTTask {
     unsigned long sequence, started, submitted_by;
     RTWorker *worker;
     char *error;
+};
+/* The queue holds one entry with the immutable call shared by every
+   runner. Only admitted runners have an interpreter and a result. */
+struct RTMap {
+    RLiveMap cursor;
+    RTTask entry;
+    RTTask *runners;
+    RTQueue results;
+    R_xlen_t length;
+    int refs, running, stopped;
+    bool queued, failed;
 };
 struct RTWorker {
     pthread_t thread;
@@ -111,7 +119,7 @@ static int worker_count, pool_limit, pool_started, outstanding, reaping, shuttin
 static unsigned long started_sequence, completed_sequence;
 static RTTask *all_tasks, *reap_tasks;
 static RTQueue ready, handoffs;
-static atomic_int waiting_runners; /* map completions still needed by this wait */
+static atomic_int waiting_map;
 static int live_tasks;
 static int notification_pipe[2] = {-1, -1};
 static SEXP future_tag, events_tag;
@@ -221,11 +229,6 @@ static void wake_worker_locked(RTWorker *worker)
     if (state == SLEEPING) pthread_cond_signal(&worker->wake);
 }
 
-static RTTask *next_for_worker(RTWorker *worker)
-{
-    return worker->index < pool_limit && !live_paused ? ready.head : NULL;
-}
-
 /* A map or a completed predecessor can make several tasks ready at
    once. Wake the available workers together. No runner needs to wait
    for another to start before it can take work from the queue. */
@@ -233,11 +236,19 @@ static void dispatch_locked(void)
 {
     if (live_paused) return;
     RTTask *next = ready.head;
-    for (int i = 0; next && i < pool_limit; ++i)
-        if (workers[i].idle) {
-            wake_worker_locked(&workers[i]);
+    R_xlen_t unclaimed = 0;
+    for (int i = 0; i < pool_limit; ++i) {
+        if (!workers[i].idle) continue;
+        while (unclaimed <= 0) {
+            if (!next) return;
+            RTMap *map = next->map;
+            unclaimed = map ? map->length - atomic_load_explicit(
+                &map->cursor.next, memory_order_relaxed) : 1;
             next = next->queue_next;
         }
+        wake_worker_locked(&workers[i]);
+        --unclaimed;
+    }
 }
 
 static void enqueue_locked(RTQueue *queue, RTTask *task)
@@ -256,6 +267,89 @@ static void dequeue_locked(RTQueue *queue, RTTask *task)
     if (next) next->queue_previous = prev;
     else queue->tail = prev;
     task->queue_next = task->queue_previous = NULL;
+}
+
+static void register_task_locked(RTTask *task)
+{
+    task->previous = &all_tasks;
+    task->next = all_tasks;
+    if (all_tasks) all_tasks->previous = &task->next;
+    all_tasks = task;
+    ++live_tasks;
+    ++outstanding;
+}
+
+/* Only the session removes tasks. A runner added after this snapshot
+   starts from the caller's protected map arguments and cannot borrow
+   additional objects while table reads are closed. */
+static RTTask *task_snapshot(void)
+{
+    pthread_mutex_lock(&pool_mutex);
+    RTTask *head = all_tasks;
+    pthread_mutex_unlock(&pool_mutex);
+    return head;
+}
+
+static void close_map_locked(RTMap *map)
+{
+    if (!map->queued) return;
+    dequeue_locked(&ready, &map->entry);
+    map->queued = false;
+}
+
+static void queue_map_locked(RTMap *map)
+{
+    if (map->queued || map->stopped || map->failed ||
+        atomic_load_explicit(&map->cursor.next, memory_order_relaxed) >= map->length)
+        return;
+    enqueue_locked(&ready, &map->entry);
+    map->queued = true;
+    dispatch_locked();
+}
+
+/* Only the session releases references, under the same lock as
+   admission. Cancelled runners retain the cursor until they unwind. */
+static void drop_map_locked(RTMap *map)
+{
+    if (!--map->refs) {
+        --R_live_jobs;
+        free(map);
+    }
+}
+
+static RTTask *next_for_worker(RTWorker *worker)
+{
+    if (worker->index >= pool_limit || live_paused) return NULL;
+    while (ready.head && ready.head->map) {
+        RTMap *map = ready.head->map;
+        R_xlen_t at = atomic_fetch_add_explicit(&map->cursor.next, 1,
+                                               memory_order_relaxed);
+        if (at + 1 >= map->length) close_map_locked(map);
+        if (at >= map->length) continue;
+        RTTask *task = calloc(1, sizeof(*task));
+        if (!task) {
+            map->failed = true;
+            close_map_locked(map);
+            waiting_map = 0;
+            pthread_cond_signal(&main_wake);
+            continue;
+        }
+        task->job = map->entry.job;
+        task->job.task = task;
+        task->job.map_first = at;
+        task->map = map;
+        task->handle = 1;
+        task->event_fd = -1;
+        atomic_init(&task->cancel, 0);
+        task->next_sibling = map->runners;
+        if (map->runners) map->runners->previous_sibling = task;
+        map->runners = task;
+        ++map->refs;
+        ++map->running;
+        register_task_locked(task);
+        return task;
+    }
+    return ready.head;
 }
 
 static void schedule_reap_locked(RTTask *task)
@@ -314,7 +408,7 @@ static void signal_cancel_locked(RTTask *task)
 
 static void wake_main_locked(void)
 {
-    waiting_runners = 0;
+    waiting_map = 0;
     if (any_waiters) pthread_cond_broadcast(&live_wake);
     dispatch_locked();
     pthread_cond_signal(&main_wake);
@@ -345,6 +439,7 @@ static void finish_task_locked(RTTask *task)
     task->state = task->outcome;
     task->sequence = ++completed_sequence;
     --outstanding;
+    if (task->map && task->handle) enqueue_locked(&task->map->results, task);
     for (RTTask *child = task->consumers; child; child = child->next_sibling) {
         if (child->state >= RT_PUBLISHING) continue;
         if (task->state == RT_SUCCESS) {
@@ -421,7 +516,7 @@ static void enqueue_request_locked(RLiveJob *job)
    A worker parked for GC can still be inside an extension. */
 attribute_hidden int R_live_dll_busy(DllInfo *dll)
 {
-    for (RTTask *task = all_tasks; task; task = task->next) {
+    for (RTTask *task = task_snapshot(); task; task = task->next) {
         RLiveJob *job = &task->job;
         if (!job->call) continue;
         for (size_t i = 0; i < job->library_count; ++i)
@@ -437,7 +532,11 @@ static void publish_live(RTTask *task)
     for (SEXP p = job->forcing; p != R_NilValue; p = CDR(p))
         if (PRSEEN(CAR(p)) == 1) SET_PRSEEN(CAR(p), 2);
     job->forcing = R_NilValue;
-    if (job->box) {
+    if (task->map) {
+        /* No independent handle can read a map result. Keep the
+           returned value rooted here until the caller consumes it. */
+        job->box = task->handle ? job->result : NULL;
+    } else if (job->box) {
         if (job->has_warnings) {
             SET_VECTOR_ELT(job->box, 1, CDR(job->result));
             job->result = CAR(job->result);
@@ -452,12 +551,13 @@ static void publish_live(RTTask *task)
     job->libraries = NULL;
     free(job->borrowed);
     job->borrowed = NULL;
+    job->count = 0;
     completed_requests += job->requests;
     completed_session_requests += job->session_requests;
     worker_pages += job->new_pages;
     worker_collections += job->collections;
     worker_vector_reuses += job->vector_reuses;
-    --R_live_jobs;
+    if (!task->map) --R_live_jobs;
     pthread_mutex_lock(&pool_mutex);
     finish_task_locked(task);
     pthread_mutex_unlock(&pool_mutex);
@@ -485,8 +585,8 @@ static void reap_main(void)
             *task->previous = task->next;
             if (task->next) task->next->previous = task->previous;
             --live_tasks;
+            if (task->map) drop_map_locked(task->map);
             pthread_mutex_unlock(&pool_mutex);
-            drop_map(task->job.map);
             free(task->error);
             free(task);
         } else {
@@ -806,7 +906,7 @@ static void park_locked(RLiveJob *job, int any)
     unsigned long before = completed_sequence;
     end_lookups_locked(job->task->worker);
     --live_readers;
-    waiting_runners = 0;
+    waiting_map = 0;
     pthread_cond_signal(&main_wake);
     while ((live_paused && !job->promoted) ||
            (job->pending && (!any || before == completed_sequence)))
@@ -1119,7 +1219,7 @@ attribute_hidden int R_live_prepare_gc(int old_generations)
 {
     /* The collector has closed table reads. Attach freshly interned
        strings and groups before following any pointer into them. */
-    for (RTTask *task = all_tasks; task; task = task->next)
+    for (RTTask *task = task_snapshot(); task; task = task->next)
         if (task->job.pending_nodes) R_live_adopt_pending(&task->job);
     if (!old_generations && !pause_depth && !joint_required) return 0;
     R_live_pause(LIVE_PAUSE_GC);
@@ -1132,15 +1232,15 @@ attribute_hidden int R_live_prepare_gc(int old_generations)
     return 1;
 }
 
-/* Only the session adds or removes tasks, records handoffs and clears
-   the pending call. It may inspect worker stacks only while paused. */
+/* Only the session removes tasks and clears the pending call. It
+   may inspect worker stacks only while paused. */
 attribute_hidden void R_live_visit_roots(SEXP *list)
 {
     if (pool_pid != getpid()) return;
     if (pause_depth) ++joint_collections;
     else ++young_collections;
-    for (RTTask *task = all_tasks; task; task = task->next)
-        if (task->job.call)
+    for (RTTask *task = task_snapshot(); task; task = task->next)
+        if (task->job.call || (task->map && task->job.box))
             R_live_mark_job(&task->job, list, pause_depth != 0);
 }
 
@@ -1174,7 +1274,7 @@ static void shutdown_pool(void)
    same slot for a child, so the caller owns the live reader count. */
 static RTState execute_locked(RTWorker *worker, RTTask *task)
 {
-    dequeue_locked(&ready, task);
+    if (!task->map) dequeue_locked(&ready, task);
     task->worker = worker;
     task->state = RT_RUNNING;
     task->started = ++started_sequence;
@@ -1185,6 +1285,17 @@ static RTState execute_locked(RTWorker *worker, RTTask *task)
     end_lookups_locked(worker);
     RTState outcome = atomic_load(&task->cancel) ? RT_CANCELLED :
         ok ? RT_SUCCESS : RT_FAILED;
+    if (task->map) {
+        RTMap *map = task->map;
+        --map->running;
+        /* A handler may need this worker for nested work. Do not
+           admit another runner until the session delivers the warning. */
+        if (outcome != RT_SUCCESS || task->job.has_warnings)
+            ++map->stopped;
+        if (map->stopped ||
+            atomic_load_explicit(&map->cursor.next, memory_order_relaxed) >= map->length)
+            close_map_locked(map);
+    }
     handoff_locked(task, outcome);
     return outcome;
 }
@@ -1215,9 +1326,11 @@ static void *worker_main(void *data)
         /* A map runner has no independent observers. Only the last
            success has to wake a waiting map. Deliver warnings, failures
            and individual future completions immediately. */
-        if (waiting_runners && task->job.map && outcome == RT_SUCCESS &&
-            !task->job.has_warnings && --waiting_runners)
+        if (waiting_map && task->map) {
+            if (outcome != RT_SUCCESS || task->job.has_warnings || !task->map->running)
+                wake_main_locked();
             continue;
+        }
         wake_main_locked();
         pthread_mutex_unlock(&pool_mutex);
         notify_main();
@@ -1386,28 +1499,28 @@ attribute_hidden SEXP R_thread_named_closure(SEXP expr, SEXP env)
     return R_NilValue;
 }
 
-/* Workers share the next input index. Each has a separate
-   result box rooted in parts until the session collects it. */
-typedef struct {
-    SEXP call, args, parts, dots;
-    R_xlen_t length;
-    RLiveMap *cursor;
-    RLiveSeed seed;
-    SEXP native_policy;
-    int submitted, slot;
-    RTTask *tasks[RT_MAX_WORKERS];
-} RTMap;
+static void init_call(RLiveJob *job, SEXP call, SEXP policy, RLiveSeed seed)
+{
+    job->native_policy = policy;
+    job->seed = seed;
+    job->call = call;
+    job->forcing = R_NilValue;
+    job->expressions = R_Expressions;
+    job->partial_args = R_warn_partial_match_args;
+    job->partial_dollar = R_warn_partial_match_dollar;
+    job->partial_attr = R_warn_partial_match_attr;
+    job->matprod = R_Matprod;
+    job->pcre_limit = R_PCRE_limit_recursion;
+    strcpy(job->outdec, OutDec);
+}
 
-static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, RTMap *map,
-                        RLiveJob *caller)
+static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, RLiveJob *caller)
 {
     if (R_live_writer)
         error("cannot share values during an in-place replacement");
-    if (!map) {
-        initialize_pool(R_thread_width());
-        if (!caller) reap_main();
-    }
-    SEXP future = PROTECT(map ? R_NilValue : new_future());
+    initialize_pool(R_thread_width());
+    if (!caller) reap_main();
+    SEXP future = PROTECT(new_future());
     SEXP names = PROTECT(getAttrib(values, R_NamesSymbol));
     SEXP call = PROTECT(LCONS(fun, allocList(length(values) + (parent != NULL))));
     SEXP p = parent ? CDDR(call) : CDR(call);
@@ -1421,10 +1534,9 @@ static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, RTMap *map,
     /* Allocate the bookkeeping on this side. Returning an argument then
        needs no pages from the worker, even for a reference object. */
     SEXP box = PROTECT(allocVector(VECSXP, 2));
-    if (map) SET_VECTOR_ELT(map->parts, map->slot, box);
-    else R_SetExternalPtrProtected(future, box);
-    SEXP policy = PROTECT(map ? map->native_policy : R_live_native_policy());
-    RLiveSeed seed = map ? map->seed : caller ? caller->seed : R_live_reserve_rng();
+    R_SetExternalPtrProtected(future, box);
+    SEXP policy = PROTECT(R_live_native_policy());
+    RLiveSeed seed = caller ? caller->seed : R_live_reserve_rng();
     RTTask *task = calloc(1, sizeof(*task));
     if (!task) error("cannot allocate native thread task");
     RLiveJob *job = &task->job;
@@ -1434,46 +1546,18 @@ static SEXP submit_call(SEXP fun, SEXP values, RTTask *parent, RTMap *map,
     }
     job->task = task;
     if (caller) task->submitted_by = caller->task->started;
-    job->native_policy = policy;
-    job->seed = seed;
-    job->call = call;
+    init_call(job, call, policy, seed);
     job->box = box;
-    job->forcing = R_NilValue;
-    job->dots = map ? map->dots : NULL;
-    job->expressions = R_Expressions;
-    job->partial_args = R_warn_partial_match_args;
-    job->partial_dollar = R_warn_partial_match_dollar;
-    job->partial_attr = R_warn_partial_match_attr;
-    job->matprod = R_Matprod;
-    job->pcre_limit = R_PCRE_limit_recursion;
-    strcpy(job->outdec, OutDec);
     task->handle = 1;
     task->event_fd = -1;
     atomic_init(&task->cancel, 0);
-    if (map) {
-        /* Make the runners runnable together once the session can wait. */
-        job->map = map->cursor;
-        ++job->map->refs;
-        /* An exclusive call or warning may end every runner after
-           one item. Reserve a full share only on the first submission
-           per worker. The result vectors grow as more inputs arrive. */
-        job->map_capacity = map->slot == map->submitted ?
-            1 + (map->length - 1) / LENGTH(map->parts) : 1;
-        task->blocked = 1;
-        map->tasks[map->slot] = task;
-        if (map->slot == map->submitted) ++map->submitted;
-    } else R_SetExternalPtrAddr(future, task);
+    R_SetExternalPtrAddr(future, task);
     ++R_live_jobs;
     /* The outer native scope may have started with no jobs.
        Close admission before queueing its first one. */
     if (R_thread_native_parent && !pause_depth) R_live_pause(LIVE_PAUSE_NATIVE);
     pthread_mutex_lock(&pool_mutex);
-    task->previous = &all_tasks;
-    task->next = all_tasks;
-    if (all_tasks) all_tasks->previous = &task->next;
-    all_tasks = task;
-    ++live_tasks;
-    ++outstanding;
+    register_task_locked(task);
     schedule_task_locked(task);
     pthread_mutex_unlock(&pool_mutex);
     UNPROTECT(5);
@@ -1486,7 +1570,7 @@ attribute_hidden SEXP R_live_submit(void *data)
 {
     RLiveJob *caller = data;
     RTTask *parent = caller->env == R_NilValue ? NULL : future_task(caller->env);
-    return submit_call(CAR(caller->value), CDR(caller->value), parent, NULL, caller);
+    return submit_call(CAR(caller->value), CDR(caller->value), parent, caller);
 }
 
 static SEXP submit_future(SEXP call, SEXP fun, SEXP values, SEXP predecessor)
@@ -1494,7 +1578,7 @@ static SEXP submit_future(SEXP call, SEXP fun, SEXP values, SEXP predecessor)
     RTTask *parent = predecessor ? get_future(predecessor) : NULL;
     if (TYPEOF(fun) != CLOSXP && TYPEOF(fun) != BUILTINSXP)
         error("expected a closure or builtin for background evaluation");
-    if (!R_live) return submit_call(fun, values, parent, NULL, NULL);
+    if (!R_live) return submit_call(fun, values, parent, NULL);
     RLiveJob *job = R_live->job;
     job->seed = R_live_reserve_rng();
     job->value = CONS(fun, values);
@@ -1505,6 +1589,10 @@ static SEXP submit_future(SEXP call, SEXP fun, SEXP values, SEXP predecessor)
     return result;
 }
 
+typedef struct {
+    SEXP call, args;
+    RTMap *map;
+} RTMapCall;
 static SEXP run_map(void *);
 static void release_map(void *);
 
@@ -1514,13 +1602,10 @@ SEXP attribute_hidden do_thread_background(SEXP call, SEXP op, SEXP args, SEXP r
     if (PRIMVAL(op)) {
         R_xlen_t n = isVector(CADDR(args)) ? xlength(CADDR(args)) : 0;
         if (!n) error("invalid native thread map");
-        int width = R_thread_width();
-        int count = n < width ? (int)n : width;
-        RTMap map = { .call = call, .args = args, .length = n };
-        map.parts = PROTECT(allocVector(VECSXP, count));
+        RTMapCall map = { .call = call, .args = args };
         SEXP result = PROTECT(R_ExecWithCleanup(run_map, &map, release_map, &map));
         reap_main();
-        UNPROTECT(2);
+        UNPROTECT(1);
         return result;
     }
     SEXP expr = CAR(args), env = CADR(args), values = CADDR(args);
@@ -1548,7 +1633,7 @@ static SEXP task_status(RTState state, int name)
     return name ? mkString(names[state]) : ScalarLogical(terminal(state));
 }
 
-static void wait_for_progress(int runners)
+static void wait_for_progress(bool map)
 {
     if (R_live_writer) {
         pthread_mutex_unlock(&pool_mutex);
@@ -1560,16 +1645,16 @@ static void wait_for_progress(int runners)
     }
     if (!requests && !publication_pending) {
         static int spin;
-        waiting_runners = runners;
+        waiting_map = map;
         start_wait_locked();
-        if (runners) poll_locked(&waiting_runners, &spin);
-        if (!runners || waiting_runners) do {
+        if (map) poll_locked(&waiting_map, &spin);
+        if (!map || waiting_map) do {
             condition_wait(&main_wake);
             /* An idle interrupt poll need not interrupt a read. Hand
                control back for an interrupt, event hook or time limit. */
-        } while (waiting_runners && !R_interrupts_pending && !ptr_R_ProcessEvents &&
+        } while (waiting_map && !R_interrupts_pending && !ptr_R_ProcessEvents &&
                  !R_thread_has_polled_events() && cpuLimit <= 0 && elapsedLimit <= 0);
-        waiting_runners = 0;
+        waiting_map = 0;
         finish_wait_locked();
     }
     pthread_mutex_unlock(&pool_mutex);
@@ -1598,17 +1683,28 @@ static SEXP read_result(SEXP call, RTTask *task)
     }
     SEXP box = PROTECT(task->job.box);
     Rboolean visible = task->job.visible;
-    /* Cache first. A warning handler can wait on this same future or
-       leave by a nonlocal exit. Only the session delivers warnings. */
-    if (!R_live && VECTOR_ELT(box, 1) != R_NilValue) {
-        SEXP warnings = PROTECT(VECTOR_ELT(box, 1));
-        SET_VECTOR_ELT(box, 1, R_NilValue);
-        for (R_xlen_t i = 0; i < XLENGTH(warnings); i++)
-            R_signalWarningCondition(VECTOR_ELT(warnings, i));
-        UNPROTECT(1);
+    SEXP value;
+    if (task->map) {
+        /* The map's completion queue has a single consumer. */
+        value = task->job.has_warnings ? CAR(box) : box;
+        if (task->job.has_warnings) {
+            SEXP warnings = CDR(box);
+            for (R_xlen_t i = 0; i < XLENGTH(warnings); i++)
+                R_signalWarningCondition(VECTOR_ELT(warnings, i));
+        }
+    } else {
+        /* Cache first. A warning handler can wait on this same future
+           or leave by a nonlocal exit. Only the session delivers warnings. */
+        if (!R_live && VECTOR_ELT(box, 1) != R_NilValue) {
+            SEXP warnings = PROTECT(VECTOR_ELT(box, 1));
+            SET_VECTOR_ELT(box, 1, R_NilValue);
+            for (R_xlen_t i = 0; i < XLENGTH(warnings); i++)
+                R_signalWarningCondition(VECTOR_ELT(warnings, i));
+            UNPROTECT(1);
+        }
+        value = R_private_heap() ? R_live_lookup(box, R_NilValue, LIVE_WAIT) :
+            VECTOR_ELT(box, 0);
     }
-    SEXP value = R_private_heap() ? R_live_lookup(box, R_NilValue, LIVE_WAIT) :
-        VECTOR_ELT(box, 0);
     if (state == RT_FAILED) {
         if (XLENGTH(value) > 1 && isLanguage(VECTOR_ELT(value, 1)))
             call = VECTOR_ELT(value, 1);
@@ -1732,7 +1828,7 @@ static R_xlen_t worker_wait(RLiveJob *job, RTTask **tasks, R_xlen_t n)
     return first;
 }
 
-static R_xlen_t wait_for_any(RTTask **tasks, R_xlen_t n, int runners)
+static R_xlen_t wait_for_any(RTTask **tasks, R_xlen_t n)
 {
     if (R_live) return worker_wait(R_live->job, tasks, n);
     for (;;) {
@@ -1743,7 +1839,7 @@ static R_xlen_t wait_for_any(RTTask **tasks, R_xlen_t n, int runners)
             reap_main();
             return found;
         }
-        wait_for_progress(runners);
+        wait_for_progress(false);
     }
 }
 
@@ -1752,7 +1848,7 @@ SEXP attribute_hidden do_thread_wait(SEXP call, SEXP op, SEXP args, SEXP rho)
     checkArity(op, args);
     SEXP future = PROTECT(CAR(args));
     RTTask *task = get_future(future);
-    wait_for_any(&task, 1, 0);
+    wait_for_any(&task, 1);
     SEXP value = read_result(call, task);
     UNPROTECT(1);
     return value;
@@ -1775,7 +1871,7 @@ SEXP attribute_hidden do_thread_wait_any(SEXP call, SEXP op, SEXP args, SEXP rho
         SET_VECTOR_ELT(held, i, future);
         tasks[i] = future_task(future);
     }
-    R_xlen_t found = wait_for_any(tasks, n, 0);
+    R_xlen_t found = wait_for_any(tasks, n);
     UNPROTECT(1);
     return ScalarReal((double) found + 1);
 }
@@ -1784,17 +1880,16 @@ SEXP attribute_hidden do_thread_wait_any(SEXP call, SEXP op, SEXP args, SEXP rho
    the loop helper's internal arguments. */
 static SEXP run_map(void *data)
 {
-    RTMap *map = data;
-    SEXP expr = CAR(map->args), env = CADR(map->args), x = CADDR(map->args);
+    RTMapCall *caller = data;
+    SEXP args = caller->args;
+    SEXP expr = CAR(args), env = CADR(args), x = CADDR(args);
     if (TYPEOF(env) != ENVSXP) error("'envir' must be an environment");
-    initialize_pool(R_thread_width());
+    if (R_live_writer)
+        error("cannot share values during an in-place replacement");
+    int width = R_thread_width();
+    initialize_pool(width);
     reap_main();
-    R_xlen_t n = map->length;
-    int count = LENGTH(map->parts);
-    map->cursor = malloc(sizeof(*map->cursor));
-    if (!map->cursor) error("cannot allocate map cursor");
-    atomic_init(&map->cursor->next, 0);
-    map->cursor->refs = 1;
+    R_xlen_t n = XLENGTH(x);
     SEXP result = PROTECT(allocVector(VECSXP, n));
     SEXP formals = PROTECT(allocList(2));
     SET_TAG(formals, install("X"));
@@ -1802,68 +1897,81 @@ static SEXP run_map(void *data)
     SET_TAG(CDR(formals), install("FUN"));
     SETCADR(formals, R_MissingArg);
     SEXP loop = PROTECT(mkCLOSXP(formals, expr, R_BaseNamespace));
-    map->dots = PROTECT(R_findVarInFrame(env, R_DotsSymbol));
+    SEXP dots = PROTECT(R_findVarInFrame(env, R_DotsSymbol));
     /* An unwinding caller can leave cancelled runners holding the dots
        after the call frame would otherwise clear its arguments. */
-    if (TYPEOF(map->dots) == DOTSXP) MARK_NOT_MUTABLE(map->dots);
-    SEXP values = PROTECT(allocVector(VECSXP, 2));
-    SET_VECTOR_ELT(values, 0, x);
-    SET_VECTOR_ELT(values, 1, R_findVarInFrame(env, install("FUN")));
-    map->native_policy = PROTECT(R_live_native_policy());
-    map->seed = R_live_reserve_rng();
-    for (map->slot = 0; map->slot < count; ++map->slot)
-        submit_call(loop, values, NULL, map, NULL);
-    pthread_mutex_lock(&pool_mutex);
-    for (int i = 0; i < count; i++) {
-        RTTask *task = map->tasks[i];
-        task->blocked = 0;
-        enqueue_locked(&ready, task);
-    }
-    dispatch_locked();
-    wait_for_progress(count);
+    if (TYPEOF(dots) == DOTSXP) MARK_NOT_MUTABLE(dots);
+    SEXP fun = PROTECT(R_findVarInFrame(env, install("FUN")));
+    MARK_NOT_MUTABLE(x);
+    MARK_NOT_MUTABLE(fun);
+    SEXP call = PROTECT(lang3(loop, x, fun));
+    SEXP policy = PROTECT(R_live_native_policy());
+    RLiveSeed seed = R_live_reserve_rng();
+    RTMap *map = calloc(1, sizeof(*map));
+    if (!map) error("cannot allocate thread map");
+    caller->map = map;
+    atomic_init(&map->cursor.next, 0);
+    map->refs = 1;
+    map->length = n;
+    map->entry.map = map;
+    RLiveJob *job = &map->entry.job;
+    init_call(job, call, policy, seed);
+    job->dots = dots;
+    job->map = &map->cursor;
+    job->map_capacity = 1 + (n - 1) / width;
 
-    for (int left = count; left; ) {
-        int i = (int)wait_for_any(map->tasks, count, left);
-        RTTask *task = map->tasks[i];
-        SEXP part = read_result(map->call, task);
+    ++R_live_jobs;
+    if (R_thread_native_parent && !pause_depth) R_live_pause(LIVE_PAUSE_NATIVE);
+    pthread_mutex_lock(&pool_mutex);
+    queue_map_locked(map);
+    while (map->queued || map->runners || map->failed) {
+        if (map->failed) {
+            pthread_mutex_unlock(&pool_mutex);
+            error("cannot allocate map runner");
+        }
+        RTTask *task = map->results.head;
+        if (!task) {
+            wait_for_progress(true);
+            pthread_mutex_lock(&pool_mutex);
+            continue;
+        }
+        dequeue_locked(&map->results, task);
+        pthread_mutex_unlock(&pool_mutex);
+        SEXP part = read_result(caller->call, task);
         SEXP indices = CAR(part), answers = CDR(part);
         for (R_xlen_t j = 0; j < XLENGTH(indices); j++)
             SET_VECTOR_ELT(result, (R_xlen_t)REAL(indices)[j], VECTOR_ELT(answers, j));
+
         pthread_mutex_lock(&pool_mutex);
+        if (task->job.has_warnings) --map->stopped;
+        RTTask *prev = task->previous_sibling, *next = task->next_sibling;
+        if (prev) prev->next_sibling = next;
+        else map->runners = next;
+        if (next) next->previous_sibling = prev;
         drop_handle_locked(task);
-        map->tasks[i] = NULL;
-        pthread_mutex_unlock(&pool_mutex);
-        /* A warning or exclusive call handed control to the caller.
-           Reuse this slot if any items remain unclaimed. */
-        if (atomic_load_explicit(&map->cursor->next, memory_order_relaxed) < n) {
-            map->slot = i;
-            submit_call(loop, values, NULL, map, NULL);
-            pthread_mutex_lock(&pool_mutex);
-            task = map->tasks[i];
-            task->blocked = 0;
-            enqueue_locked(&ready, task);
-            dispatch_locked();
-            pthread_mutex_unlock(&pool_mutex);
-        } else --left;
+        queue_map_locked(map);
     }
-    SEXP labels = CADDDR(map->args);
+    pthread_mutex_unlock(&pool_mutex);
+    SEXP labels = CADDDR(args);
     if (labels != R_NilValue) setAttrib(result, R_NamesSymbol, labels);
-    UNPROTECT(6);
+    UNPROTECT(7);
     return result;
 }
 
-/* On a nonlocal exit this cancels only this map's unfinished jobs.
-   No R code runs here, including while unwinding a lazy argument. */
+/* Close admission before releasing the caller. On unwind the jobs
+   retain their shared arguments and cursor until their last use. */
 static void release_map(void *data)
 {
-    RTMap *map = data;
-    drop_map(map->cursor);
-    if (!map->submitted) return;
+    RTMap *map = ((RTMapCall *) data)->map;
+    if (!map) return;
     pthread_mutex_lock(&pool_mutex);
-    for (int i = 0; i < map->submitted; i++)
-        if (map->tasks[i]) drop_handle_locked(map->tasks[i]);
+    close_map_locked(map);
+    bool abandoned = map->runners != NULL;
+    for (RTTask *task = map->runners; task; task = task->next_sibling)
+        drop_handle_locked(task);
+    drop_map_locked(map);
     pthread_mutex_unlock(&pool_mutex);
-    notify_main();
+    if (abandoned) notify_main();
 }
 
 static int future_descriptor(SEXP future)
@@ -2112,12 +2220,12 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
     SET_VECTOR_ELT(result, 0, mkString("linux-glibc"));
     SET_VECTOR_ELT(result, 1, ScalarInteger(worker_count));
     pthread_mutex_lock(&pool_mutex);
-    int pending = outstanding;
+    int pending = outstanding, tasks = live_tasks;
     pthread_mutex_unlock(&pool_mutex);
     SET_VECTOR_ELT(result, 2, ScalarInteger(pending));
     SET_VECTOR_ELT(result, 3, ScalarInteger(RT_MAX_WORKERS));
     SET_VECTOR_ELT(result, 4, ScalarLogical(TRUE));
-    SET_VECTOR_ELT(result, 5, ScalarInteger(live_tasks));
+    SET_VECTOR_ELT(result, 5, ScalarInteger(tasks));
     SET_VECTOR_ELT(result, 6, ScalarReal((double)young_collections));
     SET_VECTOR_ELT(result, 7, ScalarReal((double)joint_collections));
     SET_VECTOR_ELT(result, 8, ScalarReal(park_seconds));

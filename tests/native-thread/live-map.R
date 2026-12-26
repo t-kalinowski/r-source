@@ -35,6 +35,28 @@ visit <- function(i) {
 }
 stopifnot(identical(mtlapply(1:37, visit), c(list(TRUE), as.list(2:37))))
 
+# Only the worker that joined this map has a live evaluation. Once the
+# unrelated job finishes, its worker must be able to take the next input.
+started <- release <- joined <- FALSE
+active <- NULL
+busy <- background(while (!release) {})
+while (thread_status(busy) == "queued") {}
+observe <- function() {
+    if (!started) return(threadpolicy::native_on_poll(NULL, observe))
+    active <<- thread_info()$pending
+    release <<- TRUE
+}
+join <- function(i) {
+    if (i == 1L) {
+        started <<- TRUE
+        while (!joined) {}
+    }
+    if (i == 2L) joined <<- TRUE
+    i
+}
+values <- mtlapply(threadpolicy::native_on_poll(1:3, observe), join)
+stopifnot(identical(values, as.list(1:3)), is.null(wait(busy)), active == 2L)
+
 # Force the other worker to claim every input. Discarding the results
 # must also release the unused capacity of the idle worker's index vector.
 busy <- background(repeat {})
