@@ -90,4 +90,44 @@ for (any in c(FALSE, TRUE)) {
     stopifnot(inherits(result[[1L]], "thread_cancelled"),
               identical(result[[2L]], 42L))
 }
+
+# The only worker starts the child while its caller waits. Cancelling
+# a blocked continuation makes the caller ready during a native call.
+# Poll for interrupts after unwinding a nested callback. The caller
+# must resume only once the outer native frame returns or unwinds.
+routines <- getDLLRegisteredRoutines("nativecompat")
+probe <- function(gate, external, fail) {
+    before <- function() {
+        gate$active <- TRUE
+        while (is.null(gate$poll)) {}
+        tryCatch(.Call(protect, 1L, function() stop("inner")), error = identity)
+    }
+    after <- function() {
+        gate$early <- !is.null(gate$resumed)
+        if (fail) stop("outer")
+        "returned"
+    }
+    answer <- tryCatch({
+        if (external) .External(routines$.External$external_checkpoint, before, after)
+        else .Call(routines$.Call$native_checkpoint, before, after)
+    }, error = conditionMessage)
+    while (is.null(gate$resumed)) {}
+    answer
+}
+for (external in c(FALSE, TRUE)) for (fail in c(FALSE, TRUE)) {
+    gate <- new.env(parent = emptyenv())
+    job <- background({
+        child <- background(probe, gate, external, fail)
+        gate$other <- then(child, identity)
+        index <- wait_any(list(child, gate$other))
+        gate$resumed <- TRUE
+        list(index, wait(child))
+    })
+    while (is.null(gate$active) && !resolved(job)) thread_poll()
+    stopifnot(!resolved(job), thread_info(job)[["waiting"]] == 1,
+              cancel(gate$other), wait_any(list(gate$other)) == 1)
+    gate$poll <- TRUE
+    expected <- if (fail) "outer" else "returned"
+    stopifnot(identical(wait(job), list(2, expected)), identical(gate$early, FALSE))
+}
 cat("Independent protection stacks, native callback waits and recovery passed\n")

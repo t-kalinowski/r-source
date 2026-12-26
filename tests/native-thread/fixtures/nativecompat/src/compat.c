@@ -47,6 +47,18 @@ static SEXP native_protect(SEXP count, SEXP f) {
     UNPROTECT(n + 2);
     return result;
 }
+static SEXP native_checkpoint(SEXP before, SEXP after) {
+    SEXP first = PROTECT(Rf_lang1(before));
+    SEXP second = PROTECT(Rf_lang1(after));
+    Rf_eval(first, R_GlobalEnv);
+    R_CheckUserInterrupt();
+    SEXP result = Rf_eval(second, R_GlobalEnv);
+    UNPROTECT(2);
+    return result;
+}
+static SEXP external_checkpoint(SEXP args) {
+    return native_checkpoint(CADR(args), CADDR(args));
+}
 static SEXP native_context(SEXP env) {
     return Rf_ScalarLogical(R_GetCurrentEnv() == env);
 }
@@ -219,6 +231,7 @@ const R_CallMethodDef attribute_visible R_ThreadSharedMethods_v1[] = {
     {"native_context", (DL_FUNC) &native_context, 1},
     {"native_apply", (DL_FUNC) &native_apply, 2},
     {"native_protect", (DL_FUNC) &native_protect, 2},
+    {"native_checkpoint", (DL_FUNC) &native_checkpoint, 2},
     {"native_option", (DL_FUNC) &native_option, 1},
     {"native_read", (DL_FUNC) &native_read, 3},
     {"native_bind", (DL_FUNC) &native_bind, 4},
@@ -255,6 +268,7 @@ static const R_CallMethodDef methods[] = {
     {"native_worker", (DL_FUNC) &native_worker, 1},
     {"native_apply", (DL_FUNC) &native_apply, 2},
     {"native_protect", (DL_FUNC) &native_protect, 2},
+    {"native_checkpoint", (DL_FUNC) &native_checkpoint, 2},
     {"native_error", (DL_FUNC) &native_error, 0},
     {"native_pointer", (DL_FUNC) &native_pointer, 0},
     {"native_trycatch", (DL_FUNC) &native_trycatch, 2},
@@ -263,6 +277,7 @@ static const R_CallMethodDef methods[] = {
     {NULL, NULL, 0}
 };
 const R_ExternalMethodDef attribute_visible R_ThreadSharedExternalMethods_v1[] = {
+    {"external_checkpoint", (DL_FUNC) &external_checkpoint, 2},
     {"native_nargs", (DL_FUNC) &native_nargs, -1},
     {NULL, NULL, 0}
 };
@@ -271,6 +286,7 @@ const R_ExternalMethodDef attribute_visible R_ThreadSharedExternal2Methods_v1[] 
     {NULL, NULL, 0}
 };
 static const R_ExternalMethodDef external[] = {
+    {"external_checkpoint", (DL_FUNC) &external_checkpoint, 2},
     {"native_nargs", (DL_FUNC) &native_nargs, -1},
     {"native_frame", (DL_FUNC) &native_frame, 0},
     {"native_unlisted", (DL_FUNC) &native_nargs, -1},
