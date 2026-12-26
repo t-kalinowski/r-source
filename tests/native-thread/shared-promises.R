@@ -4,6 +4,11 @@ options(threads = 3L, warn = 2)
 # caller can wait on that future even when both workers ask for y.
 options(threads = 2L)
 for (compile in list(identity, compiler::cmpfun)) {
+    problem <- errorCondition("failed argument", class = "dot_error")
+    catch <- compile(function(i, y) tryCatch(y, dot_error = identity))
+    stopifnot(identical(mtlapply(1L, catch, y = stop(problem)),
+                        lapply(1L, catch, y = stop(problem))))
+
     gate <- new.env(parent = emptyenv())
     gate$one <- gate$two <- FALSE
     read <- compile(function(i, y) {

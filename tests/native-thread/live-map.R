@@ -414,6 +414,32 @@ stopifnot(identical(mtlapply(1:3, function(i, y) y, y = wait(producer)),
 rm(producer)
 invisible(gc())
 
+# While one worker is occupied, the other starts two inputs needing
+# the same argument. A new job requested by that argument should run
+# before the third input. Open the second input's gate only after the
+# caller starts waiting for the new job.
+old <- options(threads = 2L)
+gate <- new.env(parent = emptyenv())
+gate$ready <- gate$active <- gate$child <- FALSE
+held <- background(repeat {})
+while (thread_status(held) == "queued") thread_poll()
+claim <- function(i, y) {
+    if (i == 2L) {
+        gate$active <- TRUE
+        while (!gate$ready) {}
+    }
+    if (i == 3L) return(gate$child)
+    y
+}
+out <- mtlapply(1:3, claim, y = {
+    while (!gate$active) thread_poll()
+    child <- background({ gate$child <- TRUE; 42L })
+    wait(native_on_poll(child, function() gate$ready <- TRUE))
+})
+stopifnot(cancel(held), identical(out, list(42L, 42L, TRUE)),
+          inherits(tryCatch(wait(held), error = identity), "thread_cancelled"))
+options(old)
+
 # A failed runner cancels its siblings even when another map slot spins.
 other <- background(repeat {})
 while (thread_status(other) == "queued") {}
