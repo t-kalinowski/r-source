@@ -44,6 +44,29 @@ for (kind in c("Mersenne-Twister", "L'Ecuyer-CMRG")) {
                   identical(runif(3L), after))
     }
 
+    # A nested map can first request an argument supplied to an outer
+    # map. Each argument still draws from the caller of its own map.
+    nested <- function(i, y) {
+        set.seed(100L + i, kind)
+        mtlapply(1:2, function(j, z) list(y, z, runif(j %% 5L + 3L)),
+                 z = runif(2L))
+    }
+    expected <- lapply(1:2, function(i) {
+        set.seed(100L + i, kind)
+        draws <- reference(2L)
+        z <- runif(2L)
+        lapply(draws, function(x) list(shared, z, x))
+    })
+    for (compile in list(identity, compiler::cmpfun)) {
+        run_nested <- compile(nested)
+        for (width in c(1L, 2L, 5L)) {
+            options(threads = width)
+            set.seed(78L, kind)
+            actual <- mtlapply(1:2, run_nested, y = runif(2L))
+            stopifnot(identical(actual, expected), identical(runif(3L), after))
+        }
+    }
+
     set.seed(47L, kind)
     expected <- reference(n)
     more <- reference(n)

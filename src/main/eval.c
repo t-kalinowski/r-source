@@ -990,11 +990,14 @@ static void forcePromise(SEXP e)
 
 	SEXP val;
 #ifdef R_LIVE_RUNTIME
-        /* A width-one or nested map runs on its caller. Use the
-           caller's generator while forcing a supplied argument. */
+        /* A nested map can first use an outer map's supplied argument.
+           Find that map before selecting its caller's generator. */
         RLiveStreams *streams = R_live_streams;
-        if (streams && streams->dots && R_live_map_dot(streams->dots, e)) {
-            R_live_streams = streams->previous;
+        RLiveStreams *owner = streams;
+        while (owner && !(owner->dots && R_live_map_dot(owner->dots, e)))
+            owner = owner->previous;
+        if (owner) {
+            R_live_streams = owner->previous;
             val = R_ExecWithCleanup(eval_map_dot, e, restore_map_stream, streams);
         } else
 #endif
