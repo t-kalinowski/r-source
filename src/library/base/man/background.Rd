@@ -51,6 +51,9 @@ thread_poll()
 Set the maximum number of active workers with \code{options(threads = n)}.
 The default is two. This prototype accepts integers from one to eight.
 Maps and futures use the same pool, which grows on demand.
+Waiting evaluations keep their stacks and release their worker slots.
+Each resumes on the operating system thread where it started, even
+if the width has since changed.
 
 \strong{Parallel application.}
 At one thread, \code{mtlapply} calls the ordinary \code{lapply} evaluator
@@ -131,22 +134,18 @@ succeeds.
 A worker can submit a child with \code{background} or \code{then}.
 The child can run alongside its caller or outlive it. The same rules
 for supplied arguments and enclosing environments apply at each level.
-When a worker waits for its own queued child, it can run the child in
-its own slot, even with only one worker. For a continuation, the wait
-follows unfinished predecessors first.
-
 Workers can inspect futures using \code{resolved} and \code{thread_status}
-and read any published result with \code{wait}. A worker can also wait
-for a result awaiting publication or a job that started before it.
-It cannot wait for itself, form a cycle, or wait for an unrelated job
-that is still queued or started later. A worker holding exclusive
-access cannot block on an unfinished job. If all inputs to \code{wait_any}
-are unfinished, at least one must be eligible for a wait. Selection
-leaves the value, warnings and errors for \code{wait}.
+and wait for any future, including one still in the queue. A worker
+that suspends a call in \code{wait} or \code{wait_any} can run another
+job or map input. The scheduler prefers a requested future that is
+ready to start. A busy worker can yield at evaluator checkpoints to
+resume a ready call. Selection with \code{wait_any} leaves the value,
+warnings and errors for \code{wait}. A worker holding exclusive access
+or calling back on the session thread can only read completed results.
 
-Both the session and workers can call \code{cancel}. Cancelling a
-waiting job also cancels a child it is running in the same slot.
-A child running on another worker continues independently.
+Circular waits can remain suspended indefinitely. The session or a
+worker can call \code{cancel} to interrupt a waiting job. Independently
+held children continue, including those running on the same worker.
 Cancellation is cooperative. A long primitive can delay it.
 }
 \section{Supported operations}{
@@ -326,9 +325,8 @@ An update counts even if no reader had to wait.
 subsequent time parked for session collections and native calls.
 A collection inside a native call counts towards that call once.
 \code{thread_info(future)} reports the one-based worker index.
-\code{waiting} is 1
-while the job is suspended in \code{wait} or \code{wait_any}, including
-while its worker runs a child. \code{lookups}
+\code{waiting} is 1 while the job is waiting for a result in
+\code{wait} or \code{wait_any}. \code{lookups}
 counts requests to resolve bindings in session environments. Local reads
 require no such request.
 \code{collections}

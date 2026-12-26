@@ -14,8 +14,8 @@ with `wait()` or pass to `then()`.
 
 R already knows how to keep two references to an ordinary vector and
 copy it when one side modifies it. The worker can use the same rule.
-Give each invocation its own call frames and each worker its own stacks
-and allocation pages. Keep the closure, its enclosing environment and
+Give each invocation its own stacks, call frames and allocation pages.
+Keep the closure, its enclosing environment and
 the objects it reads in the same address space. Workers can evaluate
 R code at the same time without a global interpreter lock.
 
@@ -115,27 +115,34 @@ queues the call. A [child](tests/native-thread/nested-futures.R) can
 then run alongside its caller or outlive it. A later assignment to a
 captured binding is visible through the same environment.
 
-A wait creates a dependency only when evaluation reaches it. A worker
-can read any published result, wait for publication in progress or wait
-for an earlier running job. It can also wait for its own child. For a
-queued continuation the scheduler follows unfinished predecessors to
-find the job that must run next. It rejects cycles and never takes
-unrelated queued work. A worker holding exclusive access cannot block.
+When a worker reaches `wait()` or `wait_any()`, it checks for a
+published result and subscribes to the requested futures under the
+pool mutex. The first completion detaches all of the caller's
+registrations and queues it on its original OS worker. The session
+determines completion order when it publishes each result. The
+scheduler never follows a chain of waits. A real cycle can remain
+suspended until someone cancels a participant.
 
-A worker can [run its own queued child](tests/native-thread/nested-wait.R)
-in the same slot even when the pool is full. For `wait_any()` the
-scheduler prefers an eligible job that already has a slot. Otherwise
-it takes the first eligible queued child in the list. The caller resumes
-after the child unwinds, even if another job completed first. The
-session determines completion order when it publishes each result.
+Each evaluation is a green thread pinned to its OS worker. A suspended
+call releases its slot. The worker can resume a ready evaluation, run
+a [requested future](tests/native-thread/nested-wait.R) or take more
+work from the queue, including another input of the same map. Workers
+with ready stacks take turns using the available slots. After a
+[width reduction](tests/native-thread/live-pool.R) a worker can still
+resume its own calls, even if it can no longer start new jobs.
 
-The child uses the remaining space on the worker's protection and
-bytecode stacks. [Nested calls](tests/native-thread/nested-stacks.R)
-share one `--max-ppsize` limit and one allowance for overflow handlers.
-The [full pool test](tests/native-thread/nested-pool.R) checks that
-the collector traces the active call and its suspended callers.
-Cancelling a waiter interrupts any children it is running on the
-same stack. A child on another worker continues independently.
+A busy worker can yield at an R interrupt check or a map boundary.
+Inside concurrent native code, only an explicit wait in an R callback
+can switch stacks. The same package routine may be entered again before
+the first call returns. A worker holding exclusive access or calling
+back on the session thread can only read completed results.
+
+[Each evaluation](tests/native-thread/nested-stacks.R) has a guarded
+C stack, bytecode stack and full `--max-ppsize` allowance. The worker
+reuses one set of stacks between jobs. The
+[full pool test](tests/native-thread/nested-pool.R) checks that the
+collector traces both running and suspended calls. Cancelling a
+waiter wakes it to unwind. Its independently held children continue.
 [Worker handlers](tests/native-thread/nested-conditions.R)
 can catch a child's original error. Only a session wait delivers the
 child's queued warnings.

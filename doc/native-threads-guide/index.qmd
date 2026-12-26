@@ -230,9 +230,9 @@ Use `then(f, fun, ...)` to pass a result to another job. The caller evaluates ex
 
 A worker can submit a child with `background()` or `then()` and return its future or wait for it. With one worker, a wait can run the child in the caller's slot. With more workers, the child may already be running elsewhere.
 
-A worker can also read any completed result, wait for publication or wait for a job that started earlier. R rejects cycles and waits on unrelated jobs that are still queued or started later. A worker with exclusive access cannot block on unfinished work.
+A worker can wait for any future, including one still in the queue. The waiting call keeps its stacks and releases its slot. It resumes on the same OS worker. A worker with exclusive access cannot block on unfinished work.
 
-The session or a worker can call `cancel(f)`. If `f` is running a child in its own slot, cancellation interrupts both. A child running on another worker continues. Keep the child's future if you want to cancel it separately.
+Circular waits can last indefinitely. The session or a worker can call `cancel(f)` to interrupt a waiter. A child with a live future keeps running, even on the same worker. Keep the child's future if you want to cancel it separately.
 :::
 
 ```{=html}

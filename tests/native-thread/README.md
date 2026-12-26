@@ -106,9 +106,9 @@ TSAN_OPTIONS=halt_on_error=1:history_size=7 setarch x86_64 -R \
 | `live-bytecode-replacement.R` | Local and enclosing assignments, nested replacements and shared call constants. |
 | `live-messages.R` | Direct failures through the base message builder, dots, `lapply` and type names. |
 | `live-dependencies.R` | One-worker continuations, cycles through result environments, shared identity, cancellation and error propagation. |
-| `live-wait.R` | Direct workers in `wait()` and `wait_any()`, completion order, event counts across a wait, handle lifetime during a host callback or worker suspension, cancellation and cycle rejection. |
+| `live-wait.R` | Direct workers in `wait()` and `wait_any()`, completion order, event counts across a wait, handle lifetime during a host callback or worker suspension, cancellation and cycles with another ready input. |
 | `nested-futures.R` | Worker submissions, captured frames that outlive or overlap their callers, continuations and random streams. |
-| `nested-wait.R`, `nested-conditions.R` | Waiting on children, cycle rejection, condition identity, warning delivery and cancellation on the same or another worker. |
+| `nested-wait.R`, `nested-conditions.R` | Waiting on children, cancellation of circular waits, condition identity, warning delivery and independent cancellation on the same or another worker. |
 | `nested-pool.R` | Collection with every worker running a child, including native callbacks and promotion to the session heap. |
 | `nested-depth.R` | Chains of 4,096 independent waits and continuations at width one, interpreted and compiled. |
 | `nested-stacks.R` | Native callback waits, interrupt polls, collection while parked, last-error state, cancellation and recovery from C and protection stack overflows at `--max-ppsize=30000` and `90000`. |

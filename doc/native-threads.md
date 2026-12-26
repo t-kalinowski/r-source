@@ -115,7 +115,7 @@ stopifnot(wait(job) == 2500000, sum(x) == 2500009,
 A worker can call `background()` and `then()`. The jobs it submits are
 its children. A child can run on another worker, and a caller can
 return a future for the session to wait on later. With one worker,
-the caller can run its own queued children when it reaches a wait.
+the caller releases its slot when it needs to wait for a result.
 
 ```r
 old <- options(threads = 1L)
@@ -134,23 +134,23 @@ up `x` in the enclosing frame and finds `2L`. To finish the wait, the
 worker runs the child first and the continuation once the session
 publishes the child's result.
 
-A worker can read any completed future and wait for its own children,
-an earlier running job or a result awaiting publication. It cannot
-wait for itself, create a cycle or block while it holds exclusive
-access. An unrelated queued job or one that started later is ineligible.
-For `wait_any()`, one eligible job suffices. If the worker starts a
-child itself, it finishes running that child before returning the index
-of the earliest completion.
+A worker can wait for any future, including a later submission.
+The scheduler prefers a requested job that is ready to start. A
+waiting call resumes on the same OS worker, which may have run other
+jobs or map inputs in the meantime. A busy worker can yield at an R
+interrupt check or between map inputs. While holding exclusive access
+or calling back on the session thread, a worker can only read completed
+results.
 
-Workers can handle errors from `wait()` with `tryCatch()` and request
-cancellation with `cancel()`. Cancelling a waiting caller also interrupts
-a child running in the caller's slot. A child on a different worker
-keeps running. Retain its future to cancel it separately or collect
-its result and warnings in the session.
+Workers can handle errors from `wait()` with `tryCatch()`. A circular
+wait can last indefinitely. Use `cancel()` to interrupt a waiter.
+A child with its own live future keeps running, even on the same
+worker. Retain its future to cancel it separately or collect its
+result and warnings in the session.
 
-Nested waits in the same slot share the worker's C stack and the
-protection stack set by `--max-ppsize`. Each suspended call keeps its
-entries. For a long sequence of dependent calls, build a chain with
+Each suspended call retains its own C and bytecode stacks, the
+protection stack set by `--max-ppsize` and all reachable R objects.
+For a long sequence of dependent calls, build a chain with
 `then()` and wait once on the last future. Each predecessor returns
 before the next call starts. The [stack test](../tests/native-thread/nested-depth.R)
 exercises both patterns with a single worker.
