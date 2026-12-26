@@ -70,8 +70,8 @@ invisible(gc())
 stopifnot(cancel(gate), identical(wait(left), 10L), identical(wait(right), e),
           inherits(tryCatch(wait(gone), error = identity), "thread_cancelled"))
 
-# With one worker, a dynamic wait for a queued successor would deadlock.
-# No scheduling dependency is exposed by an untaken branch.
+# At width one a dynamic wait releases the only slot. An untaken
+# branch still observes the original queued job without running it.
 gate <- background(spin)
 maybe <- function(take) {
     if (take) wait(later_job)
@@ -82,9 +82,7 @@ blocked <- background(maybe, TRUE)
 later_job <- background(echo, 42L)
 stopifnot(thread_status(status) == "queued", cancel(gate),
           identical(wait(status), list(FALSE, "queued")))
-err <- tryCatch(wait(blocked), error = identity)
-stopifnot(inherits(err, "thread_error"),
-          grepl("unresolved", conditionMessage(err), fixed = TRUE),
+stopifnot(identical(wait(blocked), 42L),
           identical(wait(later_job), 42L))
 err <- tryCatch(wait(background(read, gate)), error = identity)
 stopifnot(inherits(err, "thread_error"),

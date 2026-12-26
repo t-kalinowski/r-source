@@ -86,19 +86,29 @@ job <- background({
 stopifnot(identical(wait(job), list(TRUE, 1, TRUE, "cancelled")),
           identical(events$poll(), list(spin)), thread_info(job)[["exclusive"]] == 0)
 
-# Input errors and a wait cycle can be caught without losing the caller.
+# Input errors can be caught without losing the caller.
 gate <- new.env(parent = emptyenv())
 gate$job <- background({
-    while (is.null(gate$job)) {}
     handle <- function(e) conditionMessage(e)
-    list(tryCatch(wait(gate$job), error = handle),
-         tryCatch(wait(NULL), error = handle),
+    list(tryCatch(wait(NULL), error = handle),
          tryCatch(wait_any(list(NULL)), error = handle),
          tryCatch(thread_status(NULL), error = handle),
          wait(background(42L)))
 })
 result <- wait(gate$job)
-stopifnot(grepl("unresolved", result[[1L]]),
-          identical(result[2:4], rep(list("expected a live native thread future"), 3L)),
-          identical(result[[5L]], 42L))
+stopifnot(identical(result[1:3], rep(list("expected a live native thread future"), 3L)),
+          identical(result[[4L]], 42L))
+
+# A job can be cancelled while waiting on its own handle. Other jobs
+# continue to run, even if that is the only worker.
+options(threads = 1L)
+gate <- new.env(parent = emptyenv())
+gate$job <- background({
+    while (is.null(gate$job)) {}
+    wait(gate$job)
+})
+while (!resolved(gate$job) && !thread_info(gate$job)[["waiting"]]) thread_poll()
+stopifnot(!resolved(gate$job), identical(wait(background(42L)), 42L),
+          cancel(gate$job),
+          inherits(tryCatch(wait(gate$job), error = identity), "thread_cancelled"))
 cat("Worker handlers recover the published condition and preserve warnings\n")

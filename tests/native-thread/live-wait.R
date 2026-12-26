@@ -139,25 +139,26 @@ gate <- TRUE
 err <- tryCatch(wait(keep), error = identity)
 stopifnot(inherits(err, "thread_error"), grepl("producer failed", conditionMessage(err)))
 
-# An older producer must never park on a newer reader. The failing
-# edge breaks the cycle and both workers can leave the evaluator.
+# A genuine cycle can remain parked. Cancelling either waiter breaks
+# it and makes the other runnable without inspecting a chain of waits.
 gate <- FALSE
 older <- background({ while (!gate) {} ; wait(newer) })
 newer <- background(wait(older))
 parked(newer)
 gate <- TRUE
-for (f in list(older, newer)) {
-    err <- tryCatch(wait(f), error = identity)
-    stopifnot(inherits(err, "thread_error"), grepl("unresolved", conditionMessage(err)))
-}
+parked(older)
+invisible(gc())
+stopifnot(!resolved(newer), cancel(older),
+          inherits(tryCatch(wait(older), error = identity), "thread_cancelled"),
+          inherits(tryCatch(wait(newer), error = identity), "thread_cancelled"))
 
-# One earlier producer is sufficient for progress. A queued member
-# that is cancelled first can still win the selection.
+# A blocked continuation can win the selection by cancellation. The
+# reader gives up its slot while both targets are still pending.
 options(threads = 2L)
 start <- gate <- FALSE
 producer <- background({ while (!gate) {} ; 5L })
 reader <- background({ while (!start) {} ; wait_any(list(producer, queued)) })
-queued <- background(99L)
+queued <- then(producer, identity)
 start <- TRUE
 parked(reader)
 stopifnot(thread_status(queued) == "queued", cancel(queued),
@@ -193,10 +194,18 @@ gate <- FALSE
 reader <- background({ while (!gate) {} ; wait_any(list(later)) })
 later <- background(3L)
 gate <- TRUE
-err <- tryCatch(wait(reader), error = identity)
-stopifnot(inherits(err, "thread_error"), grepl("unresolved", conditionMessage(err)),
+stopifnot(identical(wait(reader), 1),
           identical(wait(later), 3L))
+
+# A waits on B and C. B waits on A. C finishes and releases A, which
+# can then release B. No participant has to choose a dependency path.
+start <- FALSE
+a <- background({ while (!start) {} ; wait_any(list(b, b, cjob)) })
+b <- background(wait(a) + 39L)
+cjob <- background(1L)
+start <- TRUE
+stopifnot(identical(wait(a), 3), identical(wait(b), 42))
 a <- background(15L)
 b <- background(27L)
 stopifnot(identical(wait(background(wait(a) + wait(b))), 42L))
-cat("Dynamic direct waits, suspended roots, cancellation and cycle rejection passed\n")
+cat("Dynamic waits, suspended roots, cancellation and recovery from cycles passed\n")

@@ -101,29 +101,40 @@ stopifnot(cancel(parent), inherits(tryCatch(wait(parent), error = identity), "th
 gate$release <- TRUE
 stopifnot(identical(wait(gate$child), 42L))
 
-# At width one, cancelling the caller must also interrupt the code it
-# is executing in its slot. A joint pass sees both interpreter stacks.
+# At width one, cancellation wakes the parked caller. Its child keeps
+# running on the same worker and yields so the caller can unwind.
 options(threads = 1L)
 gate <- new.env(parent = emptyenv())
 parent <- background({
-    gate$child <- background({ gate$active <- TRUE; repeat {} })
+    gate$child <- background({
+        gate$active <- TRUE
+        while (is.null(gate$finish)) {}
+        42L
+    })
     wait(gate$child)
 })
 while (is.null(gate$active) && !resolved(parent)) thread_poll()
 stopifnot(!resolved(parent), thread_info(parent)[["waiting"]] == 1)
 invisible(gc())
 stopifnot(cancel(parent), inherits(tryCatch(wait(parent), error = identity), "thread_cancelled"),
-          inherits(tryCatch(wait(gate$child), error = identity), "thread_cancelled"),
+          !resolved(gate$child))
+gate$finish <- TRUE
+stopifnot(identical(wait(gate$child), 42L),
           identical(wait(background(42L)), 42L))
 
-# Never enter a wait cycle through a child. The parent holds the slot.
+# Both jobs can park, including when the later job is the caller's child.
 gate <- new.env(parent = emptyenv())
 gate$parent <- background({
     while (is.null(gate$parent)) {}
-    wait(background(wait(gate$parent)))
+    gate$child <- background(wait(gate$parent))
+    wait(gate$child)
 })
-err <- tryCatch(wait(gate$parent), error = identity)
-stopifnot(inherits(err, "thread_error"), grepl("unresolved", conditionMessage(err)))
+while (is.null(gate$child) && !resolved(gate$parent)) thread_poll()
+while (!resolved(gate$child) && !thread_info(gate$child)[["waiting"]]) thread_poll()
+stopifnot(thread_info(gate$parent)[["waiting"]] == 1,
+          thread_info(gate$child)[["waiting"]] == 1,
+          identical(wait(background(7L)), 7L), cancel(gate$child),
+          inherits(tryCatch(wait(gate$parent), error = identity), "thread_cancelled"))
 rm(list = ls())
 invisible(gc())
 thread_poll()
