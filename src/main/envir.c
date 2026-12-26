@@ -1302,7 +1302,7 @@ attribute_hidden int R_live_try_read(RLiveJob *job)
         return 1;
     }
     case LIVE_PROMISE:
-        /* Map arguments are already forced. */
+        /* Once forced, including by the caller of a map, read directly. */
         value = read_promise(job, env, false);
         if (!value) return 0;
         break;

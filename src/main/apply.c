@@ -70,6 +70,7 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
     RLiveStreams streams;
     if (serial) {
         streams = (RLiveStreams) { .seed = R_live_reserve_rng(),
+                                   .dots = PROTECT(R_findVarInFrame(rho, R_DotsSymbol)),
                                    .previous = R_live_streams };
         begincontext(&scope, CTXT_CCODE, R_NilValue, R_BaseEnv, R_BaseEnv,
                      R_NilValue, R_NilValue);
@@ -152,6 +153,7 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
     if (serial) {
         end_map_streams(&streams);
         endcontext(&scope);
+        UNPROTECT(1);
     }
 #endif
     UNPROTECT(6);

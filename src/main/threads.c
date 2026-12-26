@@ -105,7 +105,7 @@ struct RTMap {
     RTMap *next, **previous;
     RTTask entry;
     RTTask *runners;
-    RTQueue results;
+    RTQueue results, forces;
     R_xlen_t length;
     int refs, running, stopped;
     bool queued, failed;
@@ -164,7 +164,7 @@ static size_t host_calls, promoted_jobs;
 static RLivePause pause_reason;
 static double parked_at, park_seconds, gc_wait_seconds, gc_pause_seconds, native_pause_seconds;
 static atomic_int live_paused, requests_pending, publication_pending;
-enum { LIVE_IDLE, LIVE_REQUEST };
+enum { LIVE_IDLE, LIVE_REQUEST, LIVE_MAP_ARGUMENT };
 static RLiveJob *requests;
 static pthread_cond_t live_wake = PTHREAD_COND_INITIALIZER;
 
@@ -457,6 +457,13 @@ static void signal_cancel_locked(RTTask *task)
         return;
     }
     RLiveJob *job = &task->job;
+    if (job->pending == LIVE_MAP_ARGUMENT) {
+        dequeue_locked(&task->map->forces, task);
+        job->pending = LIVE_IDLE;
+        resume_task_locked(task);
+        dispatch_locked();
+        return;
+    }
     if (!job->pending) {
         /* A replacement handler can cancel the worker that is waiting
            for that same replacement to finish. */
@@ -1044,6 +1051,27 @@ static void session_request(RLiveJob *job)
     pthread_mutex_unlock(&pool_mutex);
 }
 
+/* The map caller can run arbitrary R code while forcing a promise,
+   including wait(background(...)). Release the slot before asking
+   for the value so that even a full pool can run that future. */
+static void request_map_argument(RLiveJob *job)
+{
+    RTTask *task = job->task;
+    pthread_mutex_lock(&pool_mutex);
+    if (atomic_load(&task->cancel)) {
+        pthread_mutex_unlock(&pool_mutex);
+        return;
+    }
+    ++job->session_requests;
+    end_lookups_locked(task->worker);
+    job->pending = LIVE_MAP_ARGUMENT;
+    enqueue_locked(&task->map->forces, task);
+    waiting_map = 0;
+    pthread_cond_signal(&main_wake);
+    pthread_mutex_unlock(&pool_mutex);
+    R_live_suspend();
+}
+
 attribute_hidden void R_live_exclusive(void)
 {
     RLiveJob *job = R_live->job;
@@ -1132,8 +1160,12 @@ static void dispatch_request(RLiveJob *job, int read_attempted)
     /* Time dispatched requests for futures. Direct reads skip this. */
     double start = job->map ? 0 : R_live_time();
     if (!worker->reading) start_lookups(job);
-    if (read_attempted || !R_live_try_read(job))
-        session_request(job);
+    if (read_attempted || !R_live_try_read(job)) {
+        if (job->map && job->mode == LIVE_PROMISE &&
+            R_live_map_dot(job->dots, job->env))
+            request_map_argument(job);
+        else session_request(job);
+    }
     ++job->requests;
     if (!job->map) {
         double elapsed = R_live_time() - start;
@@ -1983,6 +2015,23 @@ static SEXP run_map(void *data)
         if (map->failed) {
             pthread_mutex_unlock(&pool_mutex);
             error("cannot allocate map runner");
+        }
+        RTTask *request = map->forces.head;
+        if (request) {
+            /* Keep the request linked through evaluation. On unwind
+               release_map() wakes every parked runner for cancellation.
+               Each request refers to the same original promise, so a
+               concurrent request can reuse the cached value. */
+            pthread_mutex_unlock(&pool_mutex);
+            SEXP value = eval(request->job.env, env);
+            MARK_NOT_MUTABLE(value);
+            pthread_mutex_lock(&pool_mutex);
+            dequeue_locked(&map->forces, request);
+            request->job.value = value;
+            request->job.pending = LIVE_IDLE;
+            resume_task_locked(request);
+            dispatch_locked();
+            continue;
         }
         RTTask *task = map->results.head;
         if (!task) {
