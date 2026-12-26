@@ -164,9 +164,13 @@ static size_t host_calls, promoted_jobs;
 static RLivePause pause_reason;
 static double parked_at, park_seconds, gc_wait_seconds, gc_pause_seconds, native_pause_seconds;
 static atomic_int live_paused, requests_pending, publication_pending;
+static atomic_bool gc_requested;
+static size_t retired_nodes, retired_vectors, gc_node_budget, gc_vector_budget;
 enum { LIVE_IDLE, LIVE_REQUEST, LIVE_MAP_ARGUMENT };
 static RLiveJob *requests;
 static pthread_cond_t live_wake = PTHREAD_COND_INITIALIZER;
+static void wake_main_locked(void);
+static void notify_main(void);
 
 static int terminal(RTState state) { return state >= RT_SUCCESS; }
 
@@ -446,6 +450,29 @@ static void handoff_locked(RTTask *task, RTState state)
     task->outcome = state;
     enqueue_locked(&handoffs, task);
     publication_pending = 1;
+    /* Account once per completed runner, independent of map length. */
+    size_t nodes, vectors;
+    R_live_retired_usage(&task->job, &nodes, &vectors);
+    retired_nodes += nodes;
+    retired_vectors += vectors;
+    if (!gc_requested && ((nodes && retired_nodes >= gc_node_budget) ||
+                          (vectors && retired_vectors >= gc_vector_budget))) {
+        gc_requested = true;
+        wake_main_locked();
+        notify_main();
+    }
+}
+
+/* Called by the session before admitting its first job and after each
+   shared collection, while every worker allocation area is stopped. */
+attribute_hidden void R_live_set_gc_budget(size_t nodes, size_t vectors)
+{
+    pthread_mutex_lock(&pool_mutex);
+    retired_nodes = retired_vectors = 0;
+    gc_node_budget = nodes;
+    gc_vector_budget = vectors;
+    gc_requested = false;
+    pthread_mutex_unlock(&pool_mutex);
 }
 
 static void signal_cancel_locked(RTTask *task)
@@ -637,6 +664,15 @@ static void reap_main(void)
     reaping = 1;
     R_live_service();
     for (;;) {
+        /* Completed allocations can arrive throughout this drain.
+           Between publications every task has its permanent roots.
+           Leave publication before collecting or running finalizers. */
+        if (atomic_load_explicit(&gc_requested, memory_order_acquire) &&
+            !servicing && !R_in_gc && !shutting_down) {
+            reaping = 0;
+            R_live_collect_shared();
+            reaping = 1;
+        }
         pthread_mutex_lock(&pool_mutex);
         RTTask *task = handoffs.head;
         if (task) {
@@ -1482,9 +1518,9 @@ static void *worker_main(void *data)
             pthread_cond_signal(&main_wake);
             continue;
         }
-        /* A map runner has no independent observers. Only the last
-           success has to wake a waiting map. Deliver warnings, failures
-           and individual future completions immediately. */
+        /* Below heap pressure, a map runner has no independent observers.
+           Only the last success has to wake a waiting map. Deliver
+           warnings, failures and individual future completions immediately. */
         if (waiting_map && task->map) {
             if (outcome != RT_SUCCESS || task->job.has_warnings || !task->map->running)
                 wake_main_locked();
@@ -1562,6 +1598,7 @@ static void initialize_pool(int count)
         R_regex_mark_bytes(1);
         pool_pid = getpid();
         pool_started = 1;
+        R_live_refresh_gc_budget();
     }
     if (count > worker_count) grow_pool(count);
     if (pool_limit != count) {

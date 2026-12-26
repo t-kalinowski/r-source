@@ -1789,6 +1789,36 @@ attribute_hidden void R_live_finish_job(RLiveJob *job)
     job->heap = NULL;
 }
 
+/* Count allocation prefixes, including dead temporaries, without
+   traversing a returned value. The scheduler holds the pool lock. */
+attribute_hidden void R_live_retired_usage(RLiveJob *job,
+                                         size_t *nodes, size_t *vectors)
+{
+    *nodes = *vectors = 0;
+    if (!job->preserved) return;
+    *vectors = job->result_vectors;
+    for (int i = 0; i < NUM_NODE_CLASSES; ++i) {
+        size_t count = job->result_nodes[i].count;
+        *nodes += count;
+        if (i < NUM_SMALL_NODE_CLASSES)
+            *vectors += count * NodeClassSize[i];
+    }
+}
+
+/* Adoption can raise the vector threshold before any session allocation
+   occurs. Keep the collection budget from the last actual collection. */
+attribute_hidden void R_live_refresh_gc_budget(void)
+{
+    size_t vectors = R_SmallVallocSize + R_LargeVallocSize;
+    R_live_set_gc_budget(R_NSize > R_NodesInUse ? R_NSize - R_NodesInUse : 0,
+                         R_VSize > vectors ? R_VSize - vectors : 0);
+}
+
+attribute_hidden void R_live_collect_shared(void)
+{
+    R_gc_lite();
+}
+
 attribute_hidden void R_live_adopt(RLiveJob *job)
 {
     if (job->pending_nodes) R_live_adopt_pending(job);
@@ -2964,6 +2994,7 @@ static int RunGenCollect(R_size_t size_needed)
 #endif
 
 #ifdef R_LIVE_RUNTIME
+    R_live_refresh_gc_budget();
     if (paused) R_live_resume();
 #endif
     return gens_collected;

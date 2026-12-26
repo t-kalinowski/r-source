@@ -43,7 +43,7 @@ done
 
 for test in live-lookup live-ownership live-boundaries live-conditions live-concurrent \
             live-native live-access live-publication live-strings live-roots live-completion \
-            live-bytecode live-bytecode-replacement live-generations live-gc shared-heap \
+            live-bytecode live-bytecode-replacement live-generations live-gc live-pressure shared-heap \
             shared-pages live-messages \
             live-dependencies live-wait nested-wait nested-depth nested-conditions nested-pool \
             live-idle live-host-events live-expressions nested-futures \
