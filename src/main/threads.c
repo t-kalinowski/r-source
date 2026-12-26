@@ -98,7 +98,8 @@ struct RTWorker {
     /* A reader writes only its own line. A writer visits all active slots. */
     _Alignas(64) atomic_int reading;
     _Atomic(SEXP) promise;
-    int index, idle;
+    int index, spin;
+    atomic_int idle;
     RLiveStacks *stacks;
 };
 
@@ -110,7 +111,7 @@ static int worker_count, pool_limit, pool_started, outstanding, reaping, shuttin
 static unsigned long started_sequence, completed_sequence;
 static RTTask *all_tasks, *reap_tasks;
 static RTQueue ready, handoffs;
-static int waiting_runners; /* map completions still needed by this wait */
+static atomic_int waiting_runners; /* map completions still needed by this wait */
 static int live_tasks;
 static int notification_pipe[2] = {-1, -1};
 static SEXP future_tag, events_tag;
@@ -189,11 +190,35 @@ static const char *task_error(const RTTask *task)
     return task->error ? task->error : "could not allocate worker error message";
 }
 
+enum { WORKING, POLLING, SLEEPING };
+
+/* A successful poll extends the next one, an idle interval shortens it.
+   The flag is only a hint outside the lock. Recheck it under the mutex
+   before sleeping so a submission cannot slip between the two waits. */
+static void poll_locked(atomic_int *flag, int *window)
+{
+    int us = *window ? *window : 32;
+    double until = R_live_time() + us * 1e-6;
+    pthread_mutex_unlock(&pool_mutex);
+    do {
+        for (int i = 0; i < 32; ++i) {
+            if (!atomic_load_explicit(flag, memory_order_relaxed)) goto done;
+#if defined(__i386__) || defined(__x86_64__)
+            __builtin_ia32_pause();
+#endif
+        }
+    } while (R_live_time() < until);
+done:
+    pthread_mutex_lock(&pool_mutex);
+    if (*flag) *window = us > 16 ? us / 2 : us;
+    else *window = us < 128 ? us * 2 : us;
+}
+
 static void wake_worker_locked(RTWorker *worker)
 {
-    if (!worker->idle) return;
-    worker->idle = 0;
-    pthread_cond_signal(&worker->wake);
+    int state = worker->idle;
+    worker->idle = WORKING;
+    if (state == SLEEPING) pthread_cond_signal(&worker->wake);
 }
 
 static RTTask *next_for_worker(RTWorker *worker)
@@ -1167,15 +1192,23 @@ static RTState execute_locked(RTWorker *worker, RTTask *task)
 static void *worker_main(void *data)
 {
     RTWorker *worker = data;
+    bool recent_map = false;
     pthread_mutex_lock(&pool_mutex);
     while (!shutting_down) {
         RTTask *task = next_for_worker(worker);
         if (!task) {
-            worker->idle = 1;
+            if (recent_map && !live_paused && worker->index < pool_limit) {
+                recent_map = false;
+                worker->idle = POLLING;
+                poll_locked(&worker->idle, &worker->spin);
+                if (!worker->idle) continue;
+            }
+            worker->idle = SLEEPING;
             pthread_cond_wait(&worker->wake, &pool_mutex);
-            worker->idle = 0;
+            worker->idle = WORKING;
             continue;
         }
+        recent_map = task->job.map != NULL;
         ++live_readers;
         RTState outcome = execute_locked(worker, task);
         --live_readers;
@@ -1526,9 +1559,11 @@ static void wait_for_progress(int runners)
         error("cannot block during publication of a background result");
     }
     if (!requests && !publication_pending) {
+        static int spin;
         waiting_runners = runners;
         start_wait_locked();
-        do {
+        if (runners) poll_locked(&waiting_runners, &spin);
+        if (!runners || waiting_runners) do {
             condition_wait(&main_wake);
             /* An idle interrupt poll need not interrupt a read. Hand
                control back for an interrupt, event hook or time limit. */
