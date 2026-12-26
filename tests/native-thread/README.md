@@ -58,6 +58,35 @@ make -C doc NEWS.rds NEWS.2.rds NEWS.3.rds
 make -j4 check
 ```
 
+## ThreadSanitizer
+
+For the tested Ubuntu GCC 13.3.0 and `libtsan2` 14.2.0 on Linux x86-64,
+use a fresh build directory so every C object receives
+`-U_FORTIFY_SOURCE`. This Ubuntu compiler enables
+`_FORTIFY_SOURCE=3` implicitly. This redirects nonlocal jumps to
+`__longjmp_chk`, which the installed ThreadSanitizer runtime does not
+intercept. Repeated jumps fill its recorded function stack and can crash
+in `__tsan::FuncEntry`, including during a build or serial R evaluation.
+The [continuation investigation](evidence/2026-12-26-tsan-chain/README.md)
+includes standalone reproductions and debugger traces.
+
+```sh
+thread_source=$PWD
+mkdir /tmp/r-thread-tsan
+cd /tmp/r-thread-tsan
+setarch x86_64 -R "$thread_source/configure" \
+  --enable-R-shlib --with-x=no --without-recommended-packages \
+  --with-readline=no --with-tcltk=no --without-aqua --disable-java \
+  CPPFLAGS=-U_FORTIFY_SOURCE \
+  CFLAGS='-O1 -g -fno-omit-frame-pointer -fsanitize=thread' \
+  FFLAGS='-O1 -g -fno-omit-frame-pointer -fsanitize=thread' \
+  CXXFLAGS='-O1 -g -fno-omit-frame-pointer -fsanitize=thread' \
+  LDFLAGS=-fsanitize=thread
+TSAN_OPTIONS=halt_on_error=1:history_size=7 setarch x86_64 -R make -j6
+TSAN_OPTIONS=halt_on_error=1:history_size=7 setarch x86_64 -R \
+  bin/Rscript --vanilla "$thread_source/tests/native-thread/nested-depth.R"
+```
+
 ## Coverage
 
 | File | Purpose |

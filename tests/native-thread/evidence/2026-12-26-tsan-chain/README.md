@@ -52,6 +52,8 @@ continuations in `nested-depth.R`, added at `71e5ee9db8`.
 - The fresh regular build passed `nested-depth.R` and the isolated
   4,096-continuation chain. AddressSanitizer and the corrected
   ThreadSanitizer builds, and Memcheck execution, are in progress.
+- Memcheck 3.22.0 passed the unchanged `nested-depth.R`, including both
+  interpreted and compiled runs, with zero errors and no suppressions.
 
 ## Cause
 
@@ -64,3 +66,55 @@ Eventually the next function entry writes outside that stack.
 The serial and standalone C reproductions establish that worker
 scheduling is not required for this failure. Verification of the full
 R build and `nested-depth.R` with the adjusted flags is still pending.
+
+## Reproduce
+
+Run from the repository root. The earlier failing R build uses the
+flags in the [25 December report](../2026-12-25-7e18ceaeef/validation.md#pending-threadsanitizer-investigation).
+The [ThreadSanitizer build instructions](../../README.md#threadsanitizer)
+add `CPPFLAGS=-U_FORTIFY_SOURCE` in a fresh directory. Both builds
+disable ASLR using `setarch x86_64 -R` and use
+`TSAN_OPTIONS=halt_on_error=1:history_size=7`.
+
+The standalone C reproduction uses the installed GCC and sanitizer
+runtime directly. Its fortified build fails with exit code 66 and a
+ThreadSanitizer fatal signal report. Its second build completes
+1,000,000 jumps with exit code zero.
+
+```sh
+study=$PWD/tests/native-thread/evidence/2026-12-26-tsan-chain
+gcc -O1 -g -fno-omit-frame-pointer -fsanitize=thread \
+  -D_FORTIFY_SOURCE=3 "$study/longjmp.c" -o /tmp/longjmp-fortify
+gcc -O1 -g -fno-omit-frame-pointer -fsanitize=thread \
+  -U_FORTIFY_SOURCE "$study/longjmp.c" -o /tmp/longjmp-plain
+TSAN_OPTIONS=halt_on_error=1:history_size=7 setarch x86_64 -R \
+  /tmp/longjmp-fortify
+TSAN_OPTIONS=halt_on_error=1:history_size=7 setarch x86_64 -R \
+  /tmp/longjmp-plain
+```
+
+The partial failing R build can run the isolated chain and serial
+reproduction without loading package `compiler`.
+
+```sh
+R_DEFAULT_PACKAGES=NULL R_ENABLE_JIT=0 \
+  TSAN_OPTIONS=halt_on_error=1:history_size=7 setarch x86_64 -R \
+  /tmp/r-tsan-chain/tsan/bin/R --vanilla --slave \
+  -f "$study/chain.R" --args 4096
+R_DEFAULT_PACKAGES=NULL R_ENABLE_JIT=0 \
+  TSAN_OPTIONS=halt_on_error=1:history_size=7 setarch x86_64 -R \
+  /tmp/r-tsan-chain/tsan/bin/R --vanilla --slave -f "$study/returns.R"
+```
+
+To capture the failure, add
+`-d "gdb -batch -x $study/crash.gdb"` to the R command. The separate
+`submissions.gdb` script records stack depth at submission boundaries.
+These scripts stop at internal functions for diagnosis. The R
+reproductions use the public API.
+
+Raw build and execution logs remain in `/tmp/r-tsan-chain/`. The
+tracked traces preserve the failing cases independently of those
+temporary directories. The installed glibc is
+`2.39-0ubuntu8.14`. The SHA-256 of the tested
+`/usr/lib/x86_64-linux-gnu/libtsan.so.2.0.0` is
+`be955645da21c06e8a54c5eb835e389b2dc9b9dc431c5b29a066f3a9efe94556`.
