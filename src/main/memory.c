@@ -1149,7 +1149,7 @@ static void GetNewPage(int node_class)
         if (!page) R_live_fail("cannot allocate worker page");
         ++R_live->job->new_pages;
         ++R_live_heap->pages;
-        *R_live_page(page) = (RLocalPage) {0};
+        *R_live_page(page) = (RLocalPage) { .node_size = node_size };
     } else
 #endif
     page = malloc(R_PAGE_SIZE);
@@ -1348,6 +1348,35 @@ static void live_trace(RLiveHeap *h)
     }
 }
 
+/* Until the runner finishes, the session cannot follow a private
+   answer through its output list. Keep one bit per distinct answer,
+   independent of how many map positions refer to it. */
+attribute_hidden void R_live_pin_result(SEXP x)
+{
+    if (R_LIVE_FOREIGN(x)) return;
+    unsigned int tag = x->sxpinfo.worker;
+    if (tag < LIVE_SLOT_BASE) x->sxpinfo.worker = LIVE_LARGE_PINNED;
+    else R_live_page(x)->pins[tag / 64] |= UINT64_C(1) << (tag % 64);
+}
+
+static void live_mark_pins(RLiveHeap *h)
+{
+    for (RLocalPage *page = h->touched; page; page = page->next) {
+        char *data = (char *)(page + 1) - LIVE_PAGE_SIZE + sizeof(PAGE_HEADER);
+        for (int k = 0; k < LIVE_PAGE_WORDS; ++k) {
+            uint64_t word = page->pins[k];
+            while (word) {
+                int slot = 64 * k + __builtin_ctzll(word) - LIVE_SLOT_BASE;
+                live_mark((SEXP)(data + slot * page->node_size), h);
+                word &= word - 1;
+            }
+        }
+    }
+    SEXP large = h->classes[LARGE_NODE_CLASS].New;
+    for (SEXP x = NEXT_NODE(large); x != large; x = NEXT_NODE(x))
+        if (x->sxpinfo.worker == LIVE_LARGE_PINNED) live_mark(x, h);
+}
+
 static void live_mark_roots(RLiveInterpreter *c)
 {
     RLiveHeap *h = c->heap;
@@ -1357,6 +1386,7 @@ static void live_mark_roots(RLiveInterpreter *c)
         live_mark(job->symbol, h);
         live_mark(job->value, h);
         live_mark(job->preserved, h);
+        if (job->map) live_mark_pins(h);
     }
     live_mark(c->current, h);
     live_mark(c->returned, h);
@@ -1540,6 +1570,10 @@ static void live_detach_node(RLiveJob *job, SEXP x)
 {
     RLiveHeap *h = job->heap;
     int cls = NODE_CLASS(x);
+    if (job->map && cls < NUM_SMALL_NODE_CLASSES) {
+        unsigned int tag = x->sxpinfo.worker;
+        R_live_page(x)->pins[tag / 64] &= ~(UINT64_C(1) << (tag % 64));
+    }
     x->sxpinfo.worker = 0;
     UNSNAP_NODE(x);
     h->classes[cls].AllocCount--;
@@ -1693,6 +1727,7 @@ attribute_hidden void R_live_finish_job(RLiveJob *job)
         h->touched = page->next;
         for (int k = 0; k < LIVE_PAGE_WORDS; ++k)
             __atomic_store_n(&page->owned[k], 0, __ATOMIC_RELAXED);
+        if (job->map) memset(page->pins, 0, sizeof(page->pins));
         page->touched = false;
     }
     for (int i = 0; i < NUM_NODE_CLASSES; ++i) {

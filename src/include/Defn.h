@@ -271,7 +271,7 @@ extern R_INLINE __attribute__((gnu_inline, always_inline))
 bool R_live_owned(SEXP x)
 {
     unsigned int tag = __atomic_load_n(&x->sxpinfo.worker, __ATOMIC_RELAXED);
-    if (tag < LIVE_SLOT_BASE) return tag == LIVE_LARGE;
+    if (tag < LIVE_SLOT_BASE) return tag != 0;
     uint64_t word = __atomic_load_n(&R_live_page(x)->owned[tag / 64],
                                     __ATOMIC_RELAXED);
     return (word >> (tag % 64)) & 1;

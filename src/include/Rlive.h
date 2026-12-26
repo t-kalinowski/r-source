@@ -60,10 +60,13 @@ extern attribute_hidden _Thread_local RLiveHeap *R_live_heap
 #define LIVE_PAGE_SIZE 8192
 #define LIVE_PAGE_WORDS 3
 #define LIVE_LARGE 1
-#define LIVE_SLOT_BASE 2
+#define LIVE_LARGE_PINNED 2
+#define LIVE_SLOT_BASE 3
 typedef struct RLocalPage {
     uint64_t owned[LIVE_PAGE_WORDS];
+    uint64_t pins[LIVE_PAGE_WORDS];
     struct RLocalPage *next;
+    int node_size;
     bool touched;
 } RLocalPage;
 

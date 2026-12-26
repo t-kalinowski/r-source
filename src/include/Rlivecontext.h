@@ -308,6 +308,7 @@ static R_INLINE bool R_live_on_host(void)
     return R_live->job->host_call != NULL;
 }
 attribute_hidden void R_live_mark_job(RLiveJob *, SEXP *);
+attribute_hidden void R_live_pin_result(SEXP);
 attribute_hidden void R_live_prepare_gc(void);
 attribute_hidden void R_live_visit_roots(SEXP *, bool);
 attribute_hidden void R_live_init_evaluator(void);
