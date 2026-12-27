@@ -110,3 +110,44 @@ cd "$work"
     --debugger-args="--tool=callgrind --instr-atstart=no --callgrind-out-file=$label"
 grep -E 'Trigger:|^summary:' "$label".[1-6]
 ```
+
+## Promise cleanup
+
+We left `clearPromise` unchanged. On `58ae7e40cb` the two guards below
+saved 36.8 of 5,619.2 instructions per input in the serial `increments`
+profile. With workers active, the session can also avoid scanning for
+readers of that promise. The timing results were inconclusive.
+
+| Readers | Argument | Elapsed | Session CPU (quartiles) | Process CPU |
+|---:|---|---:|---:|---:|
+| 0 | forced | 1.055 | 1.055 (0.946–1.286) | 1.052 |
+| 0 | unforced | 1.032 | 1.032 (0.964–1.104) | 1.032 |
+| 2 | forced | 0.912 | 1.027 (0.962–1.087) | 1.064 |
+| 2 | unforced | 0.957 | 0.977 (0.948–1.034) | 1.048 |
+
+These are median paired ratios of `skip` to control across eight rounds.
+Session CPU comes from `/proc/thread-self/schedstat`. Process CPU includes
+the readers. With two readers, `skip` took less elapsed time in 10 of 16
+pairs, less session CPU in eight and less process CPU in five. Other
+work used 26% of the three selected CPUs' capacity during the study.
+
+To reproduce `skip`, replace the calls to `SET_PRVALUE` and `SET_PRENV`
+in `clearPromise` in `src/main/eval.c` at `58ae7e40cb` with these lines.
+
+```c
+if (PROMISE_IS_EVALUATED(p)) SET_PRVALUE(p, R_UnboundValue);
+if (PRENV(p) != R_NilValue) SET_PRENV(p, R_NilValue);
+```
+
+Run a fresh process per row in [sample order](readers.csv) with the
+given `width` and `kind`. Set `build` to the control or skip build directory.
+The [script](readers.R) times one `lapply()` over 200,000 inputs after warmup.
+The callback increments its argument or ignores it to create an empty
+integer vector. Each active worker must advance its lookup count while
+reading the shared release flag. The script checks results outside the timer.
+
+```bash
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+probe=tests/native-thread/evidence/runtime-redesign/evaluator/readers.R
+taskset -c 3-5 "$build/bin/Rscript" --vanilla "$probe" "$build/lib" "$width" "$kind"
+```
