@@ -1,0 +1,142 @@
+---
+title: Benchmarks
+include-after-body: _measurements.html
+---
+
+Compare the same work on stock R 4.6.2 and one to five workers on a six-core machine. Try a loop, then a map of tiny calls. The cost of waking workers and returning results matters most when each call does little work.
+
+```{=html}
+<section>
+  <div class="results">
+    <div class="sched-controls">
+      <div class="switch" role="group" aria-label="Benchmark workload" data-controls="workload">
+        <button data-value="argument" aria-pressed="true">R loops</button>
+        <button data-value="lexical" aria-pressed="false">Lexical lookup</button>
+        <button data-value="allocate" aria-pressed="false">Allocation</button>
+        <button data-value="tiny" aria-pressed="false">Tiny maps</button>
+        <button data-value="gc" aria-pressed="false">Explicit GC</button>
+      </div>
+      <div class="switch" id="submission" role="group" aria-label="How to submit work" data-controls="submission">
+        <button data-value="map" aria-pressed="true">One map</button>
+        <button data-value="jobs" aria-pressed="false">60 futures</button>
+      </div>
+    </div>
+    <p id="workload" aria-live="polite"></p>
+    <table class="speed">
+      <caption class="visually-hidden">Elapsed time and process resident memory by worker count</caption>
+      <thead><tr><th>Workers</th><th id="bar-label">Speedup vs stock</th><th>Elapsed</th><th>RSS</th></tr></thead>
+      <tbody id="parallel"></tbody>
+    </table>
+    <p id="finding"></p>
+  </div>
+  <p class="note" id="run-note"></p>
+  <div class="reading">
+    <details>
+      <summary>How do the examples compare with stock R?</summary>
+      <p>Choose a worker count. Times are medians in milliseconds, including submission and retrieval. Stock runs <code>lapply()</code> in one session. “Before” uses the previous fork (<code>2005a248a3</code>). “Now” uses the shared heap. Speedup divides the stock time by the new time.</p>
+      <div class="switch" role="group" aria-label="Workers in the examples" data-controls="demowidth">
+        <button data-value="1" aria-pressed="false">1</button>
+        <button data-value="2" aria-pressed="false">2</button>
+        <button data-value="3" aria-pressed="false">3</button>
+        <button data-value="4" aria-pressed="false">4</button>
+        <button data-value="5" aria-pressed="true">5</button>
+      </div>
+      <table>
+        <caption>Median elapsed milliseconds for the examples</caption>
+        <thead><tr><th>Workload</th><th>Stock</th><th>Before</th><th>Now</th><th>Speedup</th></tr></thead>
+        <tbody id="example-times" aria-live="polite"></tbody>
+      </table>
+      <p id="example-method"></p>
+      <p>Each timing uses 30 samples from six processes. The two π rows run the same 60 simulations. The bootstrap resamples the 272 waiting times in <code>faithful</code> 200 times. The tiny maps example repeats a map over 200 integers 40 times.</p>
+      <h4>Can workers reuse the same pages?</h4>
+      <p>These separate batches hold every result until all jobs finish. The table counts new 8 KiB pages requested by workers. A zero means existing slots were enough for that batch. The counts exclude separate allocations for large vectors.</p>
+      <table>
+        <caption>Fresh pages per batch of futures</caption>
+        <thead><tr><th>Result or task</th><th>Jobs</th><th>Before</th><th>Now</th></tr></thead>
+        <tbody id="page-counts" aria-live="polite"></tbody>
+      </table>
+      <p>Each entry is the median of 20 warmed batches. For this comparison the previous allocator includes the new counters (<code>aa9ed9d3a2</code>). The large lists contain 32,768 integers each. The last row builds 16,384 temporary lists per job and returns a single number.</p>
+    </details>
+    <details>
+      <summary>CPU time and sample ranges</summary>
+      <p>Each range spans five elapsed times in milliseconds. Median process CPU time adds user and system time across all threads. It can exceed elapsed time when work overlaps.</p>
+      <table class="samples">
+        <caption class="visually-hidden">Warmed elapsed ranges and median process CPU time by worker count</caption>
+        <thead id="sample-head"><tr><th>Workers</th><th>Elapsed range</th><th>CPU</th></tr></thead>
+        <tbody id="samples"></tbody>
+      </table>
+      <p id="gc-note">Summed GC is the median total time spent in private collection across the 60 jobs. Collections can overlap. Select Explicit GC to see how long the session stopped readers during a full collection.</p>
+    </details>
+    <details>
+      <summary>Can the caller keep working?</summary>
+      <p>Yes. <span id="caller-build"></span> lets the worker read ordinary bindings directly while the caller runs R. One future added <code>weight</code> to a running total 2,097,152 times. Meanwhile the caller either waited or repeatedly summed a separate vector of 65,536 numbers. The worker received <code>weight</code> as an argument in the first row and looked it up in the enclosing environment on every iteration in the second. Times are medians of 30 runs.</p>
+      <table>
+        <caption>One future, 2,097,152 additions</caption>
+        <thead><tr><th>Input</th><th>Caller waits</th><th>Caller sums</th></tr></thead>
+        <tbody id="caller"></tbody>
+      </table>
+      <p>While the caller computes, the worker releases read permission as soon as it gets the value. The caller can then change the binding while the worker uses that value. The lookup itself runs on the worker.</p>
+      <p>In a separate test five workers repeatedly read one variable while the caller reassigned it. An assignment took <strong id="write-median"></strong> at the median and <strong id="write-p99"></strong> at the 99th percentile. These figures include clock overhead. Each is the median of 12 runs of 500 writes.</p>
+    </details>
+    <details>
+      <summary>When does GC stop all workers?</summary>
+      <p>When a worker fills its allocation area, it collects local objects independently. A young session collection blocks reads of shared tables while other computation can continue. To reclaim older objects, the session pauses workers and traces their stacks together. A native call that changes shared references can also require a joint trace.</p>
+      <p>We ran 30 batches at each width without calling <code>gc()</code>. Choose the number of workers.</p>
+      <div class="switch" role="group" aria-label="Workers during automatic GC" data-controls="gcwidth">
+        <button data-value="1" aria-pressed="false">1</button>
+        <button data-value="2" aria-pressed="false">2</button>
+        <button data-value="3" aria-pressed="false">3</button>
+        <button data-value="4" aria-pressed="false">4</button>
+        <button data-value="5" aria-pressed="true">5</button>
+      </div>
+      <table>
+        <caption class="visually-hidden">Automatic collections in 30 batches</caption>
+        <thead><tr><th>Workload</th><th>Private</th><th>Young</th><th>Joint</th><th>Paused</th></tr></thead>
+        <tbody id="collections" aria-live="polite"></tbody>
+      </table>
+      <p>Each batch submitted 60 futures, or 200 for the bootstrap. The list loop created temporary lists and returned one number per job. In “List loop + caller” the caller also allocated 60 MiB per batch. In the last row each job returned a new 1 MiB vector.</p>
+      <p>Private counts sum collections across workers. Young and joint counts cover session passes with jobs outstanding. Paused is the fraction of batch time the session held workers parked for joint GC. It excludes time spent closing shared tables or reaching a checkpoint. Young collections can also delay a binding read.</p>
+    </details>
+    <details>
+      <summary>Serial overhead</summary>
+      <p>In the earlier preview (<code>c6c8fefdf3</code>), the first three workloads took 33–40% longer than in stock R before the pool even started. The interpreter spent extra CPU time selecting the right stack and heap, reading thread-local counters and checking who owned each object.</p>
+      <p>The bytecode loop selects its stack once on entry. The allocator initializes the type, reference count and ownership together. These measurements include atomic reference updates even before the first worker starts.</p>
+      <p>Times are in milliseconds. Change compares the fork with no pool to stock R. A positive value means the fork took longer.</p>
+      <table class="serial">
+        <caption class="visually-hidden">Serial performance in milliseconds</caption>
+        <thead><tr><th>Workload</th><th>Stock</th><th>No pool</th><th>Four idle</th><th>Change</th></tr></thead>
+        <tbody id="serial"></tbody>
+      </table>
+      <p>Each time is the median of 14 warmed samples. We ran stock, the fork with no pool and the fork with four idle workers, then repeated in reverse order. Each run started a fresh process. Small differences can be noise.</p>
+    </details>
+    <details>
+      <summary>Scheduling and data movement</summary>
+      <p id="startup"></p>
+      <p id="transfer"></p>
+    </details>
+    <details>
+      <summary>How to reproduce the comparison</summary>
+      <p>Set STOCK and BUILD to the stock and experimental build directories. Each process could use one hardware thread per physical core on an Intel i7-8700K. Each width ran in a fresh process, in ascending order. These timings describe this host and workload.</p>
+      <pre><code>cd tests/native-thread
+export TZ=UTC OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+python3 run-serial-comparison.py "$STOCK/bin/Rscript" &#92;
+  "$BUILD/bin/Rscript" --idle-workers 4 --output serial
+python3 run-shared.py "$STOCK/bin/Rscript" &#92;
+  "$BUILD/bin/Rscript" parallel</code></pre>
+      <p>To reproduce the automatic GC table on CPUs 0–5, run the following from the repository root. To repeat the entire study, including the example and page tables, also set BEFORE and COUNTED to the two earlier build directories above. Use a fresh output directory.</p>
+      <pre><code>d=tests/native-thread/evidence/2026-12-22-6a0df430f3
+bash "$d/collections.sh" "$BUILD/bin/Rscript" &gt; collections.csv
+bash "$d/run.sh" "$STOCK" "$BEFORE" "$COUNTED" "$BUILD" results</code></pre>
+      <p>For the active caller tests, set PREVIOUS to a build of <code>af6c8ed70b</code> and BUILD to the revision shown in the active caller table. The script alternates the two builds.</p>
+      <pre><code>d=tests/native-thread/evidence/<span id="caller-run"></span>
+bash "$d/compare.sh" "$PREVIOUS" "$BUILD" results</code></pre>
+      <p>The CSV includes all 69 parallel workload and width combinations. Zero workers denotes stock R. Blank fields mean that counter was not measured. Times below the clock resolution can round to zero.</p>
+      <button class="download" id="download">Save benchmark medians as CSV</button>
+    </details>
+  </div>
+</section>
+```
+
+```{=html}
+<script defer src="benchmarks.js"></script>
+```

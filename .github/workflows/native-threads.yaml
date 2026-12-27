@@ -39,7 +39,7 @@ jobs:
         if: runner.arch == 'X64'
         with:
           version: 1.10.18
-      - name: Check both pages and run the homepage examples in the image
+      - name: Check the Quarto website and run the examples in the image
         if: runner.arch == 'X64'
         run: |
           tools/native-threads/site.sh "$VERSION" "$RUNNER_TEMP/site"
@@ -48,7 +48,7 @@ jobs:
           CHROME=$(command -v google-chrome)
           export CHROME
           node doc/native-threads-site/check.cjs "$RUNNER_TEMP/site" "$VERSION"
-          node doc/native-threads-guide/check.cjs
+          R_THREADS_SITE="$RUNNER_TEMP/site" node doc/native-threads-guide/check.cjs
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         if: runner.arch == 'X64' && github.ref_type == 'tag'
         with:

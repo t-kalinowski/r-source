@@ -10,10 +10,12 @@ const { chromium } = require("playwright");
 async function main() {
     const [site, version] = process.argv.slice(2);
     // Exercise real downloads and the Pages project path on a local origin.
-    const types = { html: "text/html", css: "text/css", js: "text/javascript", R: "text/plain" };
+    const types = { html: "text/html", css: "text/css", js: "text/javascript", R: "text/plain",
+        json: "application/json", svg: "image/svg+xml", woff: "font/woff" };
     const server = createServer(async (request, response) => {
-        const file = request.url.slice("/r-source/".length) || "index.html";
-        if (!request.url.startsWith("/r-source/") || file !== path.basename(file)) {
+        const pathname = new URL(request.url, "http://localhost").pathname;
+        const file = pathname.slice("/r-source/".length) || "index.html";
+        if (!pathname.startsWith("/r-source/") || !types[path.extname(file).slice(1)]) {
             response.writeHead(404).end();
             return;
         }
@@ -32,11 +34,40 @@ async function main() {
         const errors = [];
         page.on("pageerror", error => errors.push(error.message));
         const button = name => page.getByRole("button", { name, exact: true });
-        const link = name => page.getByRole("link", { name, exact: true });
+        const main = page.getByRole("main");
+        const link = name => main.getByRole("link", { name, exact: true });
         const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
         const url = "http://127.0.0.1:" + server.address().port + "/r-source/";
+        const sidebar = page.getByRole("navigation").filter({
+            has: page.getByRole("link", {name: "Overview", exact: true})
+        });
+        async function visit(name) {
+            if (await button("Toggle sidebar navigation").isVisible())
+                await button("Toggle sidebar navigation").click();
+            const target = sidebar.getByRole("link", { name, exact: true });
+            const destination = await target.evaluate(a => a.href);
+            await target.click();
+            await main.getByRole("heading", {name, level: 1, exact: true}).waitFor();
+            await page.waitForLoadState("load");
+            assert.equal(page.url(), destination);
+        }
         const release = "https://github.com/t-kalinowski/r-source/releases/download/native-threads-" + version;
+        for (const [query, title] of [["Shiny", "Limits and integration"], ["tracemem", "Background jobs"]]) {
+            await page.goto(url);
+            await page.getByRole("searchbox").fill(query);
+            await page.getByRole("option").filter({hasText: title}).click({timeout: 3000});
+            await main.getByRole("heading", {name: title, level: 1, exact: true}).waitFor();
+            await main.getByText(query, {exact: false}).first().waitFor({timeout: 3000});
+        }
         await page.goto(url);
+        await link("Get started").click();
+        await main.getByRole("heading", {name: "First steps", level: 1}).waitFor();
+        await page.waitForLoadState("load");
+        assert.equal(page.url(), url + "first-steps.html");
+        const lesson = await main.locator("pre code.r").allInnerTexts();
+        assert.equal(lesson.length, 4);
+        run(lesson.join("\n") + "\nstopifnot(identical(models, serial), identical(first, serial[[1]]))\n");
+        await visit("Packages");
         const overlap = page.getByText("Did the workers run at the same time?", { exact: true });
         assert.equal(await overlap.count(), 1);
         await overlap.click();
@@ -56,6 +87,9 @@ async function main() {
             ["No exclusive access", "Resumed after host calls", "Exclusive to the end", "Total jobs"]);
         assert.deepEqual(await access.getByRole("cell").allTextContents(),
             ["44", "82", "205", "41", "78", "190", "115", "188", "475", "200", "348", "870"]);
+        await visit("Parallel maps");
+        const random = await main.locator("pre code.r").innerText();
+        run(random + "\nstopifnot(identical(a, b))\n");
         const map = table("Estimate π with mtlapply");
         const futures = table("Estimate π with 60 futures");
         const bootstrap = table("Bootstrap 200 means");
@@ -67,11 +101,9 @@ async function main() {
             "/tests/native-thread/evidence/examples/README.md";
         assert.equal(await link("Samples and method").getAttribute("href"), data);
         assert.equal(await link("Bootstrap profile").getAttribute("href"), data + "#what-changed");
-        assert.equal(await link("Waiting and polling").getAttribute("href"),
-                     data + "#futures-and-the-foreground-session");
         assert.equal(await link("See the π example").count(), 1);
         await link("See the π example").click();
-        assert.equal(page.url(), url + "#simulation");
+        assert.equal(page.url(), url + "maps.html#simulation");
         for (const t of [map, bootstrap]) {
             assert.deepEqual(await t.getByRole("rowheader").allTextContents(), ["lapply", ...widths]);
         }
@@ -86,6 +118,7 @@ async function main() {
             return rows.map(line => Object.fromEntries(line.split(",").map((v, i) =>
                 [keys[i], text.includes(keys[i]) ? v : Number(v)])));
         };
+        await visit("Performance");
         const lookup = page.getByText("How workers find list()", { exact: true });
         assert.equal(await lookup.count(), 1);
         await lookup.click();
@@ -99,6 +132,7 @@ async function main() {
         assert.equal(await link("Lookup measurements").getAttribute("href"),
                      data.replace("README.md", "long-maps/shared-lookup.md"));
         await lookup.click();
+        await visit("Parallel maps");
         const extra = page.getByText("How much extra work do the threads do?", { exact: true });
         assert.equal(await extra.count(), 1);
         await extra.click();
@@ -154,6 +188,8 @@ async function main() {
             }
         };
         const metrics = ["loops", "lexical", "uneven", "tiny"];
+        await checkTimes(bootstrap, "bootstrap", 2);
+        await visit("Performance");
         assert.equal(await button("Speedup").count(), 1);
         await button("Speedup").click();
         const gains = table("Speedup over lapply in the fork");
@@ -174,7 +210,6 @@ async function main() {
         for (const n of widths.map(Number))
             assert.deepEqual(await compare(durationTable, n), metrics.map(key => median(n, key).toFixed(1)));
         assert.equal(await page.getByText("Why isn’t speedup linear?", {exact: true}).count(), 1);
-        await checkTimes(bootstrap, "bootstrap", 2);
         const samplesBySize = (await Promise.all(
             [1, 2, 3].map(i => samples("scaling" + i + ".csv")))).flat();
         const largerMedian = n => {
@@ -221,6 +256,7 @@ async function main() {
         await workload.selectOption("bootstrap");
         assert.equal(await publish.count(), 0);
         await breakdown.click();
+        await visit("Parallel maps");
         const writes = page.getByText("What changes when workers write?", {exact: true});
         assert.equal(await writes.count(), 1);
         await writes.click();
@@ -259,6 +295,7 @@ async function main() {
         const outside = work => middle(phases.filter(o => o.name === work && o.threads === 5)
             .map(o => 100 * (o.start + o.finish) / o.total)).toFixed(1) + "%";
         const visits = middle(jobs.filter(o => o.name === "pi" && o.mode === "futures").map(o => o.session));
+        await visit("Performance");
         const explanation = page.getByRole("status", { name: "Scaling interpretation" });
         assert.equal(await explanation.count(), 1);
         assert.equal(await button("Bootstrap").count(), 1);
@@ -314,6 +351,7 @@ async function main() {
         assert.equal(await link("How workers coordinate").getAttribute("href"),
             data + "#what-do-the-workers-have-to-coordinate");
         await breakdown.click();
+        await visit("Parallel maps");
         const cost = page.getByRole("status", {name: "Bootstrap scaling"});
         assert.equal(await cost.count(), 1);
         const timings = new Set();
@@ -366,15 +404,18 @@ async function main() {
             assert.equal(code.includes("mtlapply("), t === map);
             run(code + "\nstopifnot(length(values) == 60L, abs(mean(unlist(values)) - 3.141704) < 1e-10)\n");
         }
+        await visit("Background jobs");
+        const chain = await main.locator("pre code.r").innerText();
+        run(chain + "\nstopifnot(identical(wait(root), sqrt(5050)))\n");
+        assert.equal(await link("Waiting and polling").getAttribute("href"),
+                     data + "#futures-and-the-foreground-session");
         assert.equal(await button("Copy shared binding example").count(), 1);
-        assert.equal(await page.getByText("Trace the copy in the session").count(), 1);
-        await page.getByText("Trace the copy in the session").click();
+        await main.getByText("Trace the copy with tracemem()", {exact: true}).click();
         await page.getByText("tracemem(x)", {exact: true}).waitFor();
-        assert.equal(await link("Explore copy-on-modify").getAttribute("href"), "guide.html#ownership");
-        await link("Try the prototype").click();
-        assert.equal(page.url(), url + "#install");
-        await link("Packages").click();
-        assert.equal(page.url(), url + "#packages");
+        await link("Explore copy-on-modify").click();
+        assert.equal(page.url(), url + "memory.html");
+        await visit("Packages");
+        assert.equal(page.url(), url + "packages.html");
         const study = "https://github.com/t-kalinowski/r-source/blob/native-threads-" + version +
             "/tests/native-thread/compatibility/";
         assert.equal(await link("Test method").getAttribute("href"), study + "README.md");
@@ -417,6 +458,8 @@ async function main() {
         const effects = "https://github.com/t-kalinowski/r-source/blob/native-threads-" + version +
             "/doc/native-thread-effects.md";
         assert.equal(await link("Shared state and C calls").getAttribute("href"), effects);
+        await visit("Installation");
+        assert.equal(page.url(), url + "install.html");
         await button("macOS").click();
         assert.equal(await page.getByLabel("Processor").inputValue(), "arm64");
         assert.equal(await link("Download r-threads-" + version + "-arm64.tar.gz").count(), 1);
@@ -435,7 +478,9 @@ async function main() {
         assert.equal(mount.split("\n").length, 1);
         await button("Ubuntu 24.04").click();
         assert.equal(await button("Copy Docker mount command").count(), 0);
+        await visit("Parallel maps");
         await link("Time these examples yourself").click();
+        assert.equal(page.url(), url + "performance.html#timings");
         await link("Download compare.R").waitFor();
         const scaling = link("Download bootstrap-scaling.R");
         assert.equal(await scaling.count(), 1);
@@ -447,22 +492,16 @@ async function main() {
             assert.ok(bySize.includes("200 x " + sample + " "), sample);
         assert.ok(bySize.includes("2000 x 272 "));
         assert.ok(bySize.includes("One worker running lapply"));
-        await page.getByText("Install with rig", { exact: true }).click();
-
-        await baseline.click();
         for (const width of [1440, 820, 390, 320]) {
             await page.setViewportSize({ width, height: 900 });
-            const menu = await page.locator("header a").evaluateAll(links =>
-                links.map(a => a.getBoundingClientRect()));
-            const { top, bottom } = menu.at(-1);
-            assert.ok(menu.slice(0, -1).some(r => r.top < bottom && r.bottom > top),
-                "The GitHub link wrapped onto a line by itself");
+            await visit("Parallel maps");
+            await baseline.click();
             const figure = page.getByRole("figure");
             assert.equal(await figure.locator("#reference:visible").innerText(),
                 median(0, "pi_map").toFixed(1) + " ms");
             for (const [index, n] of widths.entries()) {
                 await button(n).click();
-                await page.getByText("options(threads = " + n + "L)", { exact: true }).waitFor();
+                await figure.getByText("options(threads = " + n + "L)", { exact: true }).waitFor();
                 const row = map.getByRole("row").nth(index + 2);
                 assert.equal(await row.getByRole("button").getAttribute("aria-pressed"), "true");
                 assert.deepEqual(await figure.locator("#duration:visible, #gain:visible").allTextContents(),
@@ -476,6 +515,9 @@ async function main() {
                 assert.deepEqual(labels.filter(x => x.startsWith("f(")).sort(),
                     Array.from({length: 60}, (_, i) => "f(" + (i + 1) + ")").sort());
             }
+            assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+            await visit("Installation");
+            await page.getByText("Install with rig", { exact: true }).click();
             for (const [platform, arch, format] of [
                 ["Ubuntu 24.04", "amd64", "deb"], ["Ubuntu 24.04", "arm64", "deb"],
                 ["macOS", "arm64", "tar.gz"], ["macOS", "amd64", "tar.gz"],
@@ -496,21 +538,24 @@ async function main() {
                     lines.filter(el => el.scrollWidth > el.clientWidth).map(el => el.innerText)), []);
             }
         }
-        await button("Windows").click();
+        await button("Ubuntu 24.04").click();
+        await page.getByText(/rig add .*r-threads-.*-amd64.deb/).waitFor();
+        await visit("Performance");
+        await button("Docker").click();
         await button("Copy timing command").click();
         assert.equal(await clipboard(),
             'docker run --rm -v "${PWD}:/work:ro" -w /work r-threads:' + version + ' Rscript --vanilla compare.R');
-        await button("Ubuntu 24.04").click();
-        await page.getByText(/rig add .*r-threads-.*-amd64.deb/).waitFor();
-        for (const [name, check] of [
-            ["Copy background example", "stopifnot(wait(job) == 1e6, sum(x) == 1000009)"],
-            ["Copy map example", "stopifnot(identical(means, lapply(1:200, resample)))"],
-            ["Copy shared binding example", "stopifnot(identical(out$values$x, 1:4), identical(out$read(), 2:5))"]
+        for (const [topic, name, check] of [
+            ["Background jobs", "Copy background example", "stopifnot(wait(job) == 1e6, sum(x) == 1000009)"],
+            ["Parallel maps", "Copy map example", "stopifnot(identical(means, lapply(1:200, resample)))"],
+            ["Background jobs", "Copy shared binding example", "stopifnot(identical(out$values$x, 1:4), identical(out$read(), 2:5))"]
         ]) {
+            await visit(topic);
             await button(name).click();
             const code = await clipboard();
             run(code + "\n" + check + "\n");
         }
+        await visit("Performance");
         const download = page.waitForEvent("download");
         await link("Download compare.R").click();
         const output = run(await readFile(await (await download).path()));
@@ -528,9 +573,10 @@ async function main() {
                 if (table === speedup) assert.equal(cells[0], 1);
             }
         }
-        await link("Interactive guide").click();
+        await visit("Runtime design");
         await page.getByRole("heading", { name: "When does R look up x?" }).waitFor();
         assert.deepEqual(errors, []);
+        console.log("Site navigation, search, installers, package data and timing scripts passed.");
     } finally {
         server.close();
         await browser.close();

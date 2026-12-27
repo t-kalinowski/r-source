@@ -1,0 +1,70 @@
+<div id="packages" class="chapter">
+<div>
+  <p>We tried one operation per package in stock R 4.6.2 and build <code>@MEASURED_BUILD@</code> on Ubuntu 24.04 x86-64. Both used the same packages built for R 4.6.0. All 102 shared libraries from 101 packages loaded without recompilation.</p>
+  <p class="fine">We selected the top 200 packages by <a href="https://cranlogs.r-pkg.org/">downloads from the RStudio CRAN mirror</a> from November 17 through December 16, 2026. Counts include automated installs and dependencies.</p>
+  <div class="links">
+    <a href="https://github.com/t-kalinowski/r-source/blob/@REF@/tests/native-thread/compatibility/README.md">Test method</a>
+    <a href="https://github.com/t-kalinowski/r-source/blob/@REF@/tests/native-thread/compatibility/results.csv">Results by package</a>
+    <a href="https://github.com/t-kalinowski/r-source/blob/@REF@/tests/native-thread/compatibility/workers.csv">Worker counts</a>
+    <a href="https://github.com/t-kalinowski/r-source/blob/@REF@/tests/native-thread/compatibility/README.md#did-the-workers-run-at-the-same-time">CPU measurements</a>
+  </div>
+  <div class="lookup">
+    <div class="lineup">
+      <label for="package">Look up a package</label>
+      <select id="package">
+@PACKAGES@
+      </select>
+    </div>
+    <div role="region" aria-label="Tested operation" aria-live="polite" aria-atomic="true">
+      <pre><code id="operation"></code></pre>
+      <p><strong>Session</strong> Matched stock R in all four scenarios.</p>
+      <p><strong>Worker</strong> <span id="in-worker"></span></p>
+      <p><strong>Repeated</strong> <span id="repeated"></span></p>
+      <p id="cpu-result" hidden><strong>CPU overlap</strong> <span id="overlap"></span></p>
+    </div>
+    <p class="fine">Each result covers this expression with the test setup described in the report.</p>
+  </div>
+</div>
+<div>
+  <table>
+    <caption>Matches with stock R</caption>
+    <thead><tr><th scope="col">Where the call ran</th><th scope="col">Matched</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">In the session, no job running</th><td>200 / 200</td></tr>
+      <tr><th scope="row">In the session, after <code>wait()</code> returned</th><td>200 / 200</td></tr>
+      <tr><th scope="row">In the session during a job, package already loaded</th><td>200 / 200</td></tr>
+      <tr><th scope="row">In the session during a job, first loading the package</th><td>200 / 200</td></tr>
+      <tr><th scope="row">Submitted as a job, package already loaded</th><td>200 / 200</td></tr>
+      <tr><th scope="row">Repeated on two and five workers</th><td>@REPEATED@ / @REPEATED@</td></tr>
+    </tbody>
+  </table>
+  <p class="fine">We left 26 operations out of the repeated tests because they could interfere with each other. For example, two calls could write to the same file.</p>
+  <table class="instructions" id="access">
+    <caption>Which jobs needed exclusive access?</caption>
+    <thead><tr><th scope="col">Batch size</th><th scope="col">1</th><th scope="col">2</th><th scope="col">5</th></tr></thead>
+    <tbody>
+@ACCESS@
+    </tbody>
+  </table>
+  <p class="fine">Each column counts jobs. The bars show each share of the column total. A host call pauses other workers while the session thread runs a native routine. Jobs that switch to the session heap keep exclusive access until they finish.</p>
+  <details>
+    <summary>Did the workers run at the same time?</summary>
+    <p>We timed 16 expressions that could finish without holding exclusive access. We saw workers using CPU simultaneously in @TWO_CPU@ of 48 runs with two workers and @FIVE_CPU@ of 48 with five. All @CPU_ANSWERS@ answers matched stock R.</p>
+    <p>When we repeated the study, all answers matched again. We observed overlap in @REPLAY_CPU@ of 96 runs. Two more runs of the short magrittr expression were inconclusive.</p>
+    <p>We compared the workers’ combined CPU time with elapsed time, allowing for the cost of the timers. Short calls were sometimes inconclusive. Even when the R code overlapped, individual native calls could still run one at a time on the session thread.</p>
+  </details>
+  <details>
+    <summary>Which calls need extra care?</summary>
+    <p>Keep the default <code>threads.native = "auto"</code> for existing packages. Some DLLs use shared buffers or need the thread that loaded them. Allowing every registered routine to run concurrently produced incorrect results in an integer formatting test.</p>
+    <p>Workers share the session’s files, directory and options. For example, two calls can try to create the same temporary directory.</p>
+    <p>If you attach <code>future</code> or <code>promises</code>, use <code>base::cancel()</code>, <code>base::resolved()</code> and <code>base::then()</code> with this fork’s futures to avoid name conflicts.</p>
+  </details>
+  <h2>Can I adapt my package?</h2>
+  <p>If you’ve reviewed a registered routine and its dependencies for concurrent use, you can select it in <code>options(threads.native = list(...))</code> without rebuilding the package. Authors can also declare routines in their DLL.</p>
+  <div class="links">
+    <a href="https://github.com/t-kalinowski/r-source/blob/@REF@/tests/native-thread/integration/packages/README.md">Native package examples</a>
+    <a href="https://github.com/t-kalinowski/r-source/blob/@REF@/doc/native-thread-effects.md">Shared state and C calls</a>
+    <a href="limits.html">Worker limits</a>
+  </div>
+</div>
+</div>

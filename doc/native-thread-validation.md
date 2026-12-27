@@ -72,7 +72,7 @@ or primitive offsets can break.
 
 ## How does it scale?
 
-The [homepage examples](../tests/native-thread/evidence/examples/README.md)
+The [timing examples](../tests/native-thread/evidence/examples/README.md)
 run fixed inputs on a six-core i7-8700K. Each number divides the median
 time of `lapply()` in the packaged fork by the median time at the given
 width. We took 15 measurements after warmup, including submission and

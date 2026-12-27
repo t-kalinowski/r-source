@@ -1,0 +1,23 @@
+<figure id="models" aria-label="Fitting four models in one R session">
+<div class="model-top">
+  <h2>Fit four models</h2>
+  <div id="method-models" class="choices" role="group" aria-label="How to fit the models">
+    <button aria-pressed="false">Sequential</button>
+    <button aria-pressed="true">Parallel</button>
+  </div>
+</div>
+<div class="model-diagram">
+  <code id="fit-code">mtlapply(1:4, fit)</code>
+  <svg class="branches" viewBox="0 0 800 60" preserveAspectRatio="none" aria-hidden="true">
+    <path d="M400 0C400 38 100 12 100 60"/>
+    <path d="M400 0C400 38 300 12 300 60"/>
+    <path d="M400 0C400 38 500 12 500 60"/>
+    <path d="M400 0C400 38 700 12 700 60"/>
+  </svg>
+  <div class="fits">
+@MODELS@
+  </div>
+</div>
+<figcaption id="fit-note" aria-live="polite"></figcaption>
+</figure>
+<script defer src="models.js"></script>

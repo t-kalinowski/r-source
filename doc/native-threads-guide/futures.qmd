@@ -1,0 +1,30 @@
+---
+title: Background jobs
+---
+
+Use `background()` when you want to start a calculation now and use its result later. You get a **future** back immediately. A future remembers either the answer or the error from that calculation.
+
+## Keep working in the session
+
+::: {data-fragment="futures"}
+:::
+
+## Use a result in another job
+
+Pass the future to `then()` to queue another call once the first succeeds. The new call receives the first result as its first argument.
+
+```r
+total <- background(sum, 1:100)
+root <- then(total, sqrt)
+wait(root)
+```
+
+If the first job fails, the second never runs. Calling `wait(root)` then signals a dependency error.
+
+## Check or cancel a job
+
+* `resolved(job)` tells you whether the job has finished, including failure or cancellation.
+* `wait_any(jobs)` gives you the index of the first completed job in a list. Collect its result with `wait()` and remove it from the list before waiting again.
+* `cancel(job)` requests cancellation. Work inside native code can continue until it returns or checks for interrupts. Cancellation leaves earlier writes in place.
+
+The [scheduling diagram](scheduling.qmd) shows what happens when a job waits for another job.

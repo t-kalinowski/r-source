@@ -1,0 +1,45 @@
+<h2>Download the prototype</h2>
+<p>The packages and images include R’s base and recommended packages and help. Choose your operating system and processor.</p>
+<div class="setup">
+  <div class="lineup">
+    <div class="choices" role="group" aria-label="Operating system" id="platform">
+      <button aria-pressed="true">Ubuntu 24.04</button><button>macOS</button><button>Windows</button><button>Other Linux</button>
+    </div>
+    <select aria-label="Processor" id="processor"></select>
+  </div>
+  <div>
+    <a id="download" class="download" aria-live="polite"><span aria-hidden="true">↓</span> <span id="filename"></span></a>
+    <p id="instructions"></p>
+    <div class="snippet">
+      <div class="lineup"><span>Terminal</span><button aria-label="Copy terminal commands">Copy</button></div>
+      <pre aria-label="Terminal commands"><code id="commands"></code></pre>
+    </div>
+    <details id="rig">
+      <summary>Install with rig</summary>
+      <p>If you already manage R with rig, you can install directly from the release. This creates a separate <code>4.6.2-threads</code> entry.</p>
+      <div class="snippet">
+        <div class="lineup"><span>Terminal</span><button aria-label="Copy rig commands">Copy</button></div>
+        <pre><code id="rig-commands"></code></pre>
+      </div>
+    </details>
+    <details id="mount" hidden>
+      <summary>Use local files in Docker</summary>
+      <p>Open a terminal in a folder with your script and data. After loading the image, start R with that folder mounted read-only. Run <code>source("analysis.R")</code> with your script’s filename.</p>
+      <div class="snippet">
+        <div class="lineup"><span>Terminal</span><button aria-label="Copy Docker mount command">Copy</button></div>
+        <pre><code id="mount-command"></code></pre>
+      </div>
+      <p>Use Linux packages inside the container. It can’t load macOS or Windows package binaries. Files saved inside the container disappear when you quit.</p>
+    </details>
+    <details>
+      <summary>How do I remove it?</summary>
+      <p id="remove"></p>
+    </details>
+  </div>
+</div>
+<div class="links">
+  <a id="release" data-version="@VERSION@" href="https://github.com/t-kalinowski/r-source/releases/tag/native-threads-@VERSION@">All downloads</a>
+  <a href="https://github.com/t-kalinowski/r-source/releases/download/@REF@/SHA256SUMS">SHA-256 checksums</a>
+  <a href="#source">Build from source</a>
+</div>
+<script defer src="install.js"></script>

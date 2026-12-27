@@ -1,0 +1,16 @@
+---
+title: Packages
+---
+
+On Ubuntu, check `.libPaths()` in the new session. The fork can use your existing R 4.6 user library. The Docker image has its own library and needs Linux packages.
+
+Load packages in the session before starting a job. Keep the default `threads.native = "auto"`. Native code can pause other workers. An operation that gives the right answer may still run one call at a time.
+
+## Check a package
+
+::: {data-fragment="packages"}
+:::
+
+```{=html}
+<script defer src="packages.js"></script>
+```

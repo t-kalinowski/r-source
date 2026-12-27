@@ -1,4 +1,4 @@
-# Render recorded times and package results without running the experiments.
+# Prepare HTML fragments for the Quarto pages from the recorded experiments.
 version <- commandArgs(trailingOnly = TRUE)
 results <- read.csv("tests/native-thread/compatibility/results.csv",
                     colClasses = "character", na.strings = character())
@@ -62,8 +62,34 @@ for (i in which(replay$observed != cpu$observed)) {
 options <- with(results, sprintf(
     '<option value="%s" data-call="%s" data-path="%s" data-repeat="%s" data-cpu="%s">%s %s</option>',
     package, escape(calls), escape(path), escape(repeated), overlap, package, version))
-page <- readLines("doc/native-threads-site/index.html")
+sections <- c("models", "install", "maps", "futures", "packages", "performance")
+files <- setNames(sections, sections)
+ref <- paste0("native-threads-", version)
+if (version == "dev") {
+    ref <- "native-threads-r-4.6.2"
+    version <- "0.0.0"
+    files["install"] <- "build"
+}
+templates <- lapply(files, function(name)
+    readLines(file.path("doc/native-threads-site", paste0(name, ".html"))))
+page <- unlist(templates, use.names = FALSE)
+page <- gsub("@REF@", ref, page, fixed = TRUE)
 page <- gsub("@VERSION@", version, page, fixed = TRUE)
+
+# Plot all four datasets on the same axes, using the fits from First steps.
+model <- function(i) {
+    x <- anscombe[[i]]
+    y <- anscombe[[i + 4]]
+    line <- coef(lm(y ~ x))
+    points <- sprintf('<circle cx="%.2f" cy="%.2f" r="3.8"/>', 10 + 7 * x, 106 - 7 * y)
+    ends <- 106 - 7 * (line[[1]] + c(2, 20) * line[[2]])
+    paste0('<div class="fit"><svg viewBox="0 0 160 112" role="img" ',
+           'aria-label="Anscombe dataset ', i, ' and its fitted line">',
+           '<path d="M14 6V100H156" class="axis"/>',
+           sprintf('<line x1="24" y1="%.2f" x2="150" y2="%.2f"/>', ends[1], ends[2]),
+           paste(points, collapse = ""), '</svg><code>fit(', i, ')</code></div>')
+}
+page[page == "@MODELS@"] <- paste(vapply(1:4, model, ""), collapse = "\n")
 page <- gsub("@REPEATED@", sum(tested), page, fixed = TRUE)
 access <- with(subset(workers, status == "match"),
                rowsum(cbind(matches - exclusive, exclusive - promoted, promoted, matches), width))
@@ -157,13 +183,14 @@ rows <- sprintf('<tr><th scope="row">%s</th><td>%.2f M</td><td>%s</td></tr>',
 page[page == "@INSTRUCTIONS@"] <- paste(rows, collapse = "\n")
 larger <- subset(scaling, n == 200L & size > 272L)
 stopifnot(all(with(larger, table(workers, size)) == 15L))
+sampleTimes <- function(n) {
+    if (n == 272L) return(times$bootstrap)
+    group <- aggregate(ms ~ workers, larger[larger$size == n, ], median)
+    stopifnot(identical(group$workers, widths))
+    group$ms
+}
 panels <- vapply(c(272L, 1088L, 4352L, 17408L), function(n) {
-    ms <- times$bootstrap
-    if (n > 272L) {
-        group <- aggregate(ms ~ workers, larger[larger$size == n, ], median)
-        stopifnot(identical(group$workers, widths))
-        ms <- group$ms
-    }
+    ms <- sampleTimes(n)
     solo <- median(control$ms[control$size == n])
     sprintf('<div data-size="%d" data-worker="%.2f" data-ms="%s"%s>%s</div>',
             n, solo, paste(ms, collapse = ","), if (n == 272L) "" else " hidden",
@@ -276,4 +303,18 @@ page[page == "@PERFORMANCE@"] <- paste(
                 c("Stock R", "lapply", widths[-1L]), ms, "%.1f"),
     performance("speedup", "Speedup over lapply in the fork", widths[-1L], gain, "%.2f×"),
     sep = "\n")
-writeLines(page)
+curves <- list(MAP = times$pi_map, JOBS = times$pi_futures,
+               SMALL = times$bootstrap, LARGE = sampleTimes(17408L),
+               LOOPS = times$loops, LEXICAL = times$lexical)
+for (name in names(curves)) {
+    elapsed <- curves[[name]]
+    values <- paste(sprintf("%.2f×", elapsed[1L] / elapsed[-1L]), collapse = ",")
+    page <- gsub(paste0("@", name, "@"), values, page, fixed = TRUE)
+}
+
+stopifnot(!any(grepl("@[A-Z_]+@", page)))
+fragments <- split(page, rep(names(templates), lengths(templates)))
+for (name in names(fragments)) {
+    output <- file.path("doc/native-threads-guide/_generated", paste0(name, ".html"))
+    writeLines(fragments[[name]], output)
+}

@@ -1,0 +1,162 @@
+<div id="examples">
+<figure class="map-demo" aria-label="One possible schedule for 60 calls">
+  <div class="lineup">
+    <code>mtlapply(1:60, f)</code>
+    <div class="lineup">
+      <span class="worker-label">Threads</span>
+      <div class="choices" role="group" aria-label="Thread count" id="workers">
+        <button>1</button><button>2</button><button>3</button><button aria-pressed="true">4</button><button>5</button>
+      </div>
+    </div>
+  </div>
+  <svg viewBox="0 0 540 284" role="img" id="schedule" aria-label="One possible schedule for 60 calls"></svg>
+  <figcaption>
+    <div class="result" aria-live="polite">
+      <div><code id="setting"></code><span id="explanation"></span></div>
+      <strong><span id="duration"></span><span id="gain"></span></strong>
+    </div>
+    <div class="lineup context">
+      <span>3 million points · <span id="reference"></span> with <code>lapply()</code></span>
+      <a href="#simulation">See the π example</a>
+    </div>
+  </figcaption>
+</figure>
+<p class="measure-note">Select a thread count to change the R code. The diagram shows one possible schedule. The times come from a six-core CPU and include all 60 calls. Speedup compares with <code>lapply()</code> in the fork. Above 1× is faster.</p>
+<details class="measure-note">
+  <summary>Compare these examples with stock R 4.6.2</summary>
+  <p>The fork can take longer to run serial code. Here’s how five workers compare with running the same map on stock R, using 60 calls for π and 200 resamples of the original 272 waiting times.</p>
+  <table class="instructions" aria-label="Simulation and bootstrap against stock R">
+    <thead><tr><th scope="col">Run</th><th scope="col">π</th><th scope="col">Bootstrap</th></tr></thead>
+    <tbody>
+@STOCK_COMPARISON@
+    </tbody>
+  </table>
+  <p>The last row divides the stock time by the five-worker time before rounding. Compiler settings can differ between distributions. The <a href="benchmarks.html">runtime guide</a> compares builds with matching settings and shows how interpreter changes affect serial R. The examples here use the earlier preview.</p>
+</details>
+<div class="chapter" id="simulation">
+  <div>
+    <h2>Estimate π with 60 calls</h2>
+    <p>Each call draws 50,000 random points in a unit square. Four times the fraction inside the quarter circle estimates π. Seeding by input keeps the answers the same at every worker count.</p>
+    <div class="choices" id="method" role="group" aria-label="Simulation method">
+      <button aria-pressed="true">One map</button><button>60 futures</button>
+    </div>
+    <div id="pi-map">
+@PI_MAP@
+    </div>
+    <div id="pi-futures" hidden>
+@PI_FUTURES@
+    </div>
+    <p class="fine" id="method-note"></p>
+  </div>
+  <div class="snippet">
+    <div class="lineup"><span>R console</span><button aria-label="Copy simulation example">Copy</button></div>
+    <pre><code>options(threads = <span class="count">4</span>L)
+
+f &lt;- function(i) {
+set.seed(i)
+x &lt;- runif(50000)
+y &lt;- runif(50000)
+4 * mean(x*x + y*y &lt;= 1)
+}
+
+<span id="map-call">values &lt;- <b>mtlapply</b>(1:60, f)</span><span id="future-calls" hidden>jobs &lt;- lapply(1:60, function(i) {
+<b>background</b>(f, i)
+})
+values &lt;- lapply(jobs, <b>wait</b>)</span>
+mean(unlist(values))</code></pre>
+    <pre class="output">[1] 3.141704</pre>
+  </div>
+</div>
+<div class="chapter">
+  <div>
+    <h2>Bootstrap a mean in parallel</h2>
+    <p>Take 200 resamples of the 272 waiting times between Old Faithful eruptions. Try a larger sample to see how much work each call needs to make parallelism worthwhile.</p>
+    <label class="sample-size">Values per resample
+      <select id="sample-size">
+        <option value="272" data-limits="69.38 72.54">272</option>
+        <option value="1088" data-limits="70.08 71.66">1,088</option>
+        <option value="4352" data-limits="70.47 71.29">4,352</option>
+        <option value="17408" data-limits="70.72 71.09">17,408</option>
+      </select>
+    </label>
+@BOOTSTRAP@
+    <p class="scaling" role="status" aria-label="Bootstrap scaling" id="scale-note"></p>
+    <p class="fine">
+      <span id="size-note">For short calls, setting up worker memory and returning 200 results takes a larger share of the time. Workers can look up <code>minutes</code> and dispatch <code>mean()</code> without waking the session.</span>
+      <span id="repeat-note" hidden>The larger samples repeat the data for timing. With more time spent sampling, setup and collection take a smaller share. Use the original 272 values for a confidence interval.</span>
+      <a href="https://github.com/t-kalinowski/r-source/blob/@REF@/@EXAMPLES@/README.md#what-changed">Bootstrap profile</a>
+    </p>
+  </div>
+  <div>
+    <div class="snippet">
+      <div class="lineup"><span>R console</span><button aria-label="Copy map example">Copy</button></div>
+      <pre><code>options(threads = <span class="count">4</span>L)
+minutes &lt;- faithful$waiting<span id="repeat-data"></span>
+resample &lt;- function(i) {
+set.seed(i)
+draw &lt;- sample(
+    minutes, replace = TRUE)
+mean(draw)
+}
+means &lt;- <b>mtlapply</b>(1:200,
+              resample)
+limits &lt;- quantile(unlist(means),
+               c(.025, .975))
+round(limits, 2)</code></pre>
+      <pre class="output" role="status" aria-label="Bootstrap output"> 2.5% 97.5%
+<span id="limits">69.38 72.54</span></pre>
+    </div>
+    <details>
+      <summary>Count requests to the main thread</summary>
+      <p>Run this after the bootstrap, with no other jobs running. At five threads we counted @BOOT_READS@ operations on session data (<code>requests</code>). Workers handled all of them directly, so <code>session_requests</code> was zero.</p>
+      <p>The first call can ask the session to load functions or create names. At one thread, the caller runs the whole map, so both counts are zero.</p>
+      <div class="snippet">
+        <div class="lineup"><span>R console</span><button aria-label="Copy request counts">Copy</button></div>
+        <pre><code>counts &lt;- function() {
+n &lt;- thread_info()
+fields &lt;- c("requests",
+    "session_requests")
+unlist(n[fields])
+}
+before &lt;- counts()
+means &lt;- mtlapply(1:200,
+              resample)
+counts() - before</code></pre>
+      </div>
+    </details>
+    <details>
+      <summary>What changes when workers write?</summary>
+      <p>In a separate example, each of 12 draws saves its score in a shared environment and sets a progress option. The last two rows compute the same scores without writing to shared state.</p>
+      <div class="lineup">
+        <div class="choices" role="group" aria-label="Compare 12 draws" id="draw-metric">
+          <button aria-pressed="true">Session requests</button><button>Time</button>
+        </div>
+        <strong id="request-width"></strong>
+      </div>
+      <div id="draw-requests">
+@SESSION_REQUESTS@
+      </div>
+      <div id="draw-times" hidden>
+@DRAW_TIMES@
+      </div>
+      <p id="request-note" role="status"></p>
+      <p>Both cache examples include a call to <code>gc()</code>. It still takes time even though the caller now runs it before dispatch. The table shows medians of 15 runs after warmup, before and after moving ordinary reads onto workers.</p>
+      <p><a href="downloads/coordination.R" download>Download coordination.R</a> · <a href="https://github.com/t-kalinowski/r-source/blob/@REF@/@EXAMPLES@/README.md#bootstrap-coordination-before-and-after">See the measurements</a></p>
+    </details>
+    <details>
+      <summary>How much extra work do the threads do?</summary>
+      <p>We used Callgrind on a separate build of <code>@MEASURED_BUILD@</code> to count CPU instructions across the process for 200 resamples of 272 values. The last column compares each median with the session doing all the work.</p>
+      <table class="instructions" aria-label="Instructions for 200 resamples of 272 values">
+        <thead><tr><th scope="col">Execution</th><th scope="col">Instructions</th><th scope="col">Extra</th></tr></thead>
+        <tbody>
+@INSTRUCTIONS@
+        </tbody>
+      </table>
+      <p>At one thread <code>mtlapply()</code> runs in the session. To measure one worker, we sent the entire <code>lapply()</code> call as a single item. All counts include dispatch and collection.</p>
+      <p>In the middle run by instruction count, five workers executed @WORKER_INS@ million instructions between them. The session executed another @SESSION_INS@ million. Workers still have to find shared bindings and keep the objects they read alive.</p>
+      <p>Waking a sleeping thread can take time even when it executes few instructions. <a href="https://github.com/t-kalinowski/r-source/blob/@REF@/@EXAMPLES@/README.md#instruction-counts">How we measured the work</a></p>
+    </details>
+  </div>
+</div>
+<p class="fine measure-note">Build <code>@MEASURED_BUILD@</code> · 22 December 2026 · Medians of 15 runs after warmup on Ubuntu 24.04, Intel i7-8700K, six cores and twelve hardware threads. Timings include submitting and collecting the results. <a href="https://github.com/t-kalinowski/r-source/blob/@REF@/@EXAMPLES@/README.md">Samples and method</a> · <a href="performance.html#timings">Time these examples yourself</a></p>
+</div>

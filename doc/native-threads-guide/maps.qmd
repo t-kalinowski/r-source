@@ -1,0 +1,37 @@
+---
+title: Parallel maps
+---
+
+When each call is independent, you can replace `lapply(X, FUN)` with `mtlapply(X, FUN)`. Workers take the next available input as they finish. The resulting list keeps the order and names of `X`.
+
+## Choose a thread count
+
+Start with the default of two workers. Set `options(threads = n)` to try a number from 1 to 8. At 1, the session runs the whole map itself. Try changing the count for the simulation below.
+
+::: {data-fragment="maps"}
+:::
+
+## Reproduce a random draw
+
+By default the fork gives each input its own random stream. Use `set.seed()` before each map to reproduce the draws when the number of workers changes.
+
+```r
+options(threads = 2L)
+set.seed(42)
+a <- mtlapply(1:4, runif)
+
+options(threads = 4L)
+set.seed(42)
+b <- mtlapply(1:4, runif)
+identical(a, b)
+```
+
+This returns `TRUE`. The examples above set a seed inside each call so you can also compare against ordinary `lapply()`.
+
+Extra arguments in `...` are lazy, as in `lapply()`. When a worker first needs one, the caller evaluates its original promise and shares the result. Unused arguments stay unevaluated, including on empty input. The timing and order of first use can vary. See [scheduling](scheduling.qmd) for nested calls.
+
+Warnings and messages from these expressions use the caller's handlers. Catch or suppress them in the supplied expression or around `mtlapply()`. An error can be caught inside `FUN`.
+
+```{=html}
+<script defer src="maps.js"></script>
+```

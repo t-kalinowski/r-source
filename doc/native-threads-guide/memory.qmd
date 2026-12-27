@@ -1,0 +1,76 @@
+---
+title: Memory management
+---
+
+A worker can read an existing vector in the session without duplicating its contents. If either side modifies the vector, R may need a copy. Try each operation and move through the four steps to see which object each thread can reach.
+
+## Who copies 32 MB?
+
+```{=html}
+<section id="ownership">
+  <div class="section-head">
+    <div class="switch" role="group" aria-label="How to handle the vector" data-controls="mode">
+      <button data-value="r" aria-pressed="true">R assignment</button>
+      <button data-value="edit" aria-pressed="false">Worker update</button>
+      <button data-value="rebind" aria-pressed="false">Rebind x</button>
+    </div>
+  </div>
+  <div class="lab">
+    <div class="lab-stage">
+      <div class="process-label"><span>One process</span><span id="payload-note"></span></div>
+      <div id="heaps"></div>
+      <div id="memory-state" aria-live="polite"></div>
+    </div>
+    <div class="lab-code">
+      <div class="code-top"><span>R console</span><button class="copy" data-copy="r-example">Copy code</button></div>
+      <pre id="r-example" class="code-steps"></pre>
+      <div class="step-controls" role="group" aria-label="Step through the example" data-controls="step">
+        <button data-value="1" aria-pressed="false"><span>1</span> Allocate</button>
+        <button data-value="2" aria-pressed="true"><span>2</span> Share</button>
+        <button data-value="3" aria-pressed="false"><span>3</span> Write</button>
+        <button data-value="4" aria-pressed="false"><span>4</span> Wait</button>
+      </div>
+    </div>
+  </div>
+  <p class="note">The sizes count the vector elements. The jobs also use memory for their call frames and return values.</p>
+</section>
+```
+
+::: {.reading}
+## What moves when a worker finishes?
+
+Returning an existing input requires no new storage for its contents. A new 32 MB vector keeps its allocation when it becomes a shared result. For smaller objects, a single page can hold results from several calls as well as temporary objects.
+
+```{=html}
+<div class="page-demo">
+  <div class="process-label"><span>Two calls on one worker</span><span>8 KiB page</span></div>
+  <div class="switch" role="group" aria-label="Follow the allocation slots" data-controls="slots">
+    <button data-value="start" aria-pressed="false">Build a</button>
+    <button data-value="publish" aria-pressed="false">Return a</button>
+    <button data-value="next" aria-pressed="true">Build b</button>
+    <button data-value="local" aria-pressed="false">Local GC</button>
+    <button data-value="full" aria-pressed="false">Full GC</button>
+  </div>
+  <ol id="slots" role="list" aria-label="Six slots on one page"></ol>
+  <p id="slot-note" aria-live="polite"></p>
+  <p class="note">Six slots from one size class. Each <code>tmp</code> is a temporary object.</p>
+</div>
+```
+
+`thread_info()$worker_pages` counts fresh pages allocated by completed jobs. In `thread_info(job)`, `peak_heap_bytes` estimates peak local allocation from the job's Ncells and Vcells. Completion publishes allocations in bulk. Shared GC then reclaims unreachable temporaries.
+
+A full collection keeps up to 1 MiB of small-object pages and another 1 MiB of freed vector storage per idle worker. A new vector can reuse a block of the same byte size, even when its element type differs. `thread_info()$worker_vector_reuses` counts these allocations. Live results remain reachable while free slots on the same page can be reused.
+
+<details>
+<summary>What if both workers assign to the same name?</summary>
+
+Each assignment updates a binding in the session. A worker that has already read the old value can keep using it safely under R's ordinary copy-on-modify rules. A fresh lookup can see the replacement. If the order matters, return the values and assign them in the caller after `wait()`.
+
+Environments have reference semantics. Passing an environment as an argument keeps the environment itself alive. Its bindings can still change.
+
+</details>
+:::
+
+```{=html}
+<script defer src="memory.js"></script>
+```
