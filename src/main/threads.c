@@ -1614,20 +1614,12 @@ static void grow_pool(int count)
     for (; worker_count < count; ++worker_count) {
         RTWorker *worker = &workers[worker_count];
         worker->index = worker_count;
-        worker->stacks = R_live_new_stacks(worker_count);
-        if (!worker->stacks) {
-            status = ENOMEM;
-            break;
-        }
         status = pthread_cond_init(&worker->wake, NULL);
         if (!status) {
             status = pthread_create(&worker->thread, NULL, worker_main, worker);
             if (status) pthread_cond_destroy(&worker->wake);
         }
-        if (status) {
-            R_live_free_stacks(worker->stacks);
-            break;
-        }
+        if (status) break;
     }
     pthread_sigmask(SIG_SETMASK, &previous, NULL);
     if (status) error("cannot create native thread: %s", strerror(status));
