@@ -392,8 +392,9 @@ typedef struct RLiveStacks RLiveStacks;
 attribute_hidden int R_live_protect_size(int *);
 attribute_hidden RLiveStacks *R_live_new_stacks(int);
 attribute_hidden void R_live_free_stacks(RLiveStacks *);
-/* Return -1 for a suspended evaluation, 0 on failure and 1 on success. */
-attribute_hidden int R_live_execute(RLiveJob *, RLiveStacks *);
+/* A stack can run several jobs before returning a suspended job or NULL. */
+attribute_hidden RLiveJob *R_live_execute(RLiveJob *, RLiveStacks *);
+attribute_hidden RLiveJob *R_thread_next_job(RLiveJob *);
 attribute_hidden void R_live_suspend(void);
 attribute_hidden int R_language_comparison(void);
 

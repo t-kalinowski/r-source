@@ -547,6 +547,8 @@ static void evaluate_job(RLiveJob *job, RLiveStacks *stacks)
 
 static void run_job(RLiveJob *job, RLiveStacks *stacks)
 {
+    job->message = stacks->error;
+    job->capacity = sizeof(stacks->error);
     struct RLiveBuffers *buffers = &stacks->buffers;
     buffers->last_error[0] = '\0';
     R_PrintData printing = {0};
@@ -570,12 +572,20 @@ static void run_job(RLiveJob *job, RLiveStacks *stacks)
     job->interpreter = NULL;
 }
 
+static void clear_interpreter(void)
+{
+    R_live = NULL;
+    R_live_heap = NULL;
+    R_live_streams = NULL;
+    R_thread_native_parent = NULL;
+}
+
 /* A parked job retains its interpreter and error targets on this stack.
    A completed job returns to the same loop for reuse with a fresh state. */
 attribute_hidden void R_live_suspend(void)
 {
     RLiveStacks *s = active_stacks;
-    RLiveInterpreter *c = s->job->interpreter;
+    RLiveInterpreter *c = R_live;
     RLiveStreams *streams = R_live_streams;
     R_thread_native_scope *native = R_thread_native_parent;
     int saved_errno = errno;
@@ -608,7 +618,11 @@ static void run_stacks(void)
 #endif
     for (;;) {
         run_job(s->job, s);
-        R_live_suspend();
+        clear_interpreter();
+        RLiveJob *completed = s->job;
+        s->job = NULL;
+        s->job = R_thread_next_job(completed);
+        if (!s->job) R_live_suspend();
     }
 }
 
@@ -630,13 +644,11 @@ static void start_stacks(RLiveStacks *s)
     s->started = true;
 }
 
-attribute_hidden int R_live_execute(RLiveJob *job, RLiveStacks *s)
+attribute_hidden RLiveJob *R_live_execute(RLiveJob *job, RLiveStacks *s)
 {
     if (!s->started) start_stacks(s);
     s->job = job;
     active_stacks = s;
-    job->message = s->error;
-    job->capacity = sizeof(s->error);
 #ifdef LIVE_TSAN
     s->caller_fiber = __tsan_get_current_fiber();
     __tsan_switch_to_fiber(s->fiber, 0);
@@ -648,15 +660,11 @@ attribute_hidden int R_live_execute(RLiveJob *job, RLiveStacks *s)
 #ifdef LIVE_ASAN
     __sanitizer_finish_switch_fiber(s->caller_fake, NULL, NULL);
 #endif
-    /* Only the worker loop may resume a stack. It owns no interpreter
-       or native scope between dispatches. */
+    /* The original job may already have been published and freed. */
     active_stacks = NULL;
-    R_live = NULL;
-    R_live_heap = NULL;
-    R_live_streams = NULL;
-    R_thread_native_parent = NULL;
+    clear_interpreter();
+    RLiveJob *parked = s->job;
     s->job = NULL;
-    if (job->interpreter) return -1;
-    return job->result != NULL && !job->failed;
+    return parked;
 }
 #endif

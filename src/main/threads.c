@@ -2024,36 +2024,11 @@ static void shutdown_pool(void)
     reap_main();
 }
 
-/* A suspended call retains its stacks. Keep a second completed set
-   until the worker sleeps so consecutive parents and children can
-   reuse both sets without mapping new stacks for each child. */
-static RTState execute_locked(RTWorker *worker, RTTask *task)
+static void leave_task_locked(RTWorker *worker, RTTask *task, bool ok)
 {
-    if (task->state == RT_QUEUED) {
-        if (!task->map) dequeue_locked(&ready, task);
-        task->worker = worker;
-        task->state = RT_RUNNING;
-        task->stacks = worker->stacks;
-        worker->stacks = worker->spare;
-        worker->spare = NULL;
-        if (task->priority) dispatch_locked();
-    } else dispatch_locked();
-    pthread_mutex_unlock(&pool_mutex);
-    if (!task->stacks) task->stacks = R_live_new_stacks(worker->index);
-    int ok = task->stacks ? R_live_execute(&task->job, task->stacks) : 0;
-    if (!ok) task->error = strdup(task->stacks ? task->job.message :
-                                  "cannot allocate worker execution stacks");
-    if (ok >= 0) {
-        if (worker->spare) R_live_free_stacks(task->stacks);
-        else {
-            worker->spare = worker->stacks;
-            worker->stacks = task->stacks;
-        }
-        task->stacks = NULL;
-    }
-    pthread_mutex_lock(&pool_mutex);
+    RTState outcome = RT_RUNNING;
     end_lookups_locked(worker);
-    if (ok < 0) {
+    if (task->job.interpreter) {
         RTTask *preferred = worker->preferred;
         worker->preferred = NULL;
         /* A collection can stop several workers between registering
@@ -2066,38 +2041,76 @@ static RTState execute_locked(RTWorker *worker, RTTask *task)
             ++preferred->priority;
             prefer_locked(preferred);
         }
-        return RT_RUNNING;
+    } else {
+        outcome = atomic_load(&task->cancel) ? RT_CANCELLED :
+            ok ? RT_SUCCESS : RT_FAILED;
+        if (task->map) {
+            RTMap *map = task->map;
+            --map->running;
+            /* A handler may need this worker for nested work. Do not
+               admit another runner until the session delivers the warning. */
+            if (outcome != RT_SUCCESS || task->job.has_warnings)
+                ++map->stopped;
+            if (map->stopped ||
+                atomic_load_explicit(&map->cursor.next, memory_order_relaxed) >= map->length)
+                close_map_locked(map);
+        }
+        handoff_locked(task, outcome);
     }
-    RTState outcome = atomic_load(&task->cancel) ? RT_CANCELLED :
-        ok ? RT_SUCCESS : RT_FAILED;
-    if (task->map) {
-        RTMap *map = task->map;
-        --map->running;
-        /* A handler may need this worker for nested work. Do not
-           admit another runner until the session delivers the warning. */
-        if (outcome != RT_SUCCESS || task->job.has_warnings)
-            ++map->stopped;
-        if (map->stopped ||
-            atomic_load_explicit(&map->cursor.next, memory_order_relaxed) >= map->length)
-            close_map_locked(map);
+    --live_readers;
+    --active_slots;
+    worker->running = false;
+    if (worker->resumable.head) request_slot_locked(worker);
+    if (outcome == RT_RUNNING) {
+        dispatch_locked();
+        pthread_cond_signal(&main_wake);
     }
-    handoff_locked(task, outcome);
-    return outcome;
+    /* Below heap pressure, a map runner has no independent observers.
+       Only the last success has to wake a waiting map. Deliver
+       warnings, failures and individual future completions immediately. */
+    else if (session_flags.progress == WAIT_MAP && task->map) {
+        if (outcome != RT_SUCCESS || task->job.has_warnings || !task->map->running)
+            wake_main_locked();
+        else dispatch_locked();
+    } else {
+        wake_main_locked();
+        notify_main_locked();
+    }
 }
 
-static void *worker_main(void *data)
+/* After a call returns its stack can run the next fresh job directly.
+   Leave that stack to resume a pinned call, sleep or shut down. */
+static RTTask *schedule_worker(RTWorker *worker, RTTask *previous, bool reuse)
 {
-    RTWorker *worker = data;
-    bool recent_work = false;
+    bool recent_work = previous != NULL;
+    bool ok = false;
+    if (reuse) {
+        ok = previous->job.result && !previous->job.failed;
+        if (!ok) previous->error = strdup(previous->job.message);
+        /* Keep two sets until the worker sleeps. The newest one is
+           still executing this loop, so only evict an older one. */
+        if (worker->spare) R_live_free_stacks(worker->spare);
+        worker->spare = worker->stacks;
+        worker->stacks = previous->stacks;
+        previous->stacks = NULL;
+    }
     pthread_mutex_lock(&pool_mutex);
+    if (previous) leave_task_locked(worker, previous, ok);
+    /* A poll can release the lock and let the session free previous. */
+    RTTask *task = NULL;
     while (!shutting_down || worker->resumable.head) {
-        RTTask *task = next_for_worker(worker);
+        if (reuse && worker->resumable.head) break;
+        task = next_for_worker(worker);
         if (!task) {
             if (recent_work && !live_paused && worker->index < pool_limit) {
                 recent_work = false;
                 set_pool_flag_locked(&worker->idle, POLLING);
                 poll_locked(&worker->idle, &worker->spin);
                 if (!worker->idle) continue;
+            }
+            if (reuse) {
+                set_pool_flag_locked(&worker->idle, WORKING);
+                break;
             }
             if (worker->spare) {
                 /* Only this worker owns the spare. Recheck the queue
@@ -2114,33 +2127,43 @@ static void *worker_main(void *data)
             set_pool_flag_locked(&worker->idle, WORKING);
             continue;
         }
-        recent_work = true;
         worker->running = true;
         ++active_slots;
         ++live_readers;
-        RTState outcome = execute_locked(worker, task);
-        --live_readers;
-        --active_slots;
-        worker->running = false;
-        if (worker->resumable.head) request_slot_locked(worker);
-        if (outcome == RT_RUNNING) {
-            dispatch_locked();
-            pthread_cond_signal(&main_wake);
-            continue;
-        }
-        /* Below heap pressure, a map runner has no independent observers.
-           Only the last success has to wake a waiting map. Deliver
-           warnings, failures and individual future completions immediately. */
-        if (session_flags.progress == WAIT_MAP && task->map) {
-            if (outcome != RT_SUCCESS || task->job.has_warnings || !task->map->running)
-                wake_main_locked();
-            else dispatch_locked();
-            continue;
-        }
-        wake_main_locked();
-        notify_main_locked();
+        if (task->state == RT_QUEUED) {
+            if (!task->map) dequeue_locked(&ready, task);
+            task->worker = worker;
+            task->state = RT_RUNNING;
+            task->stacks = worker->stacks;
+            worker->stacks = worker->spare;
+            worker->spare = NULL;
+            if (task->priority) dispatch_locked();
+        } else dispatch_locked();
+        break;
     }
     pthread_mutex_unlock(&pool_mutex);
+    return task;
+}
+
+attribute_hidden RLiveJob *R_thread_next_job(RLiveJob *job)
+{
+    RTTask *task = schedule_worker(job->task->worker, job->task, true);
+    return task ? &task->job : NULL;
+}
+
+static void *worker_main(void *data)
+{
+    RTWorker *worker = data;
+    RTTask *task = NULL;
+    while ((task = schedule_worker(worker, task, false))) {
+        if (!task->stacks) task->stacks = R_live_new_stacks(worker->index);
+        if (!task->stacks) {
+            task->error = strdup("cannot allocate worker execution stacks");
+            continue;
+        }
+        RLiveJob *parked = R_live_execute(&task->job, task->stacks);
+        task = parked ? parked->task : NULL;
+    }
     if (worker->stacks) R_live_free_stacks(worker->stacks);
     if (worker->spare) R_live_free_stacks(worker->spare);
     return NULL;
