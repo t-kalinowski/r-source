@@ -1580,7 +1580,7 @@ attribute_hidden void R_live_mark_argument(SEXP promise, SEXP reply, SEXP *list)
 
 /* Each live invocation owns a distinct allocation area, including
    suspended callers sharing a worker with their children. */
-attribute_hidden void R_live_mark_job(RLiveJob *job, SEXP *list)
+attribute_hidden void R_live_mark_job(RLiveJob *job, SEXP *list, bool defer_result)
 {
     ForwardThreadRoot(job->call, list);
     ForwardThreadRoot(job->box, list);
@@ -1594,7 +1594,7 @@ attribute_hidden void R_live_mark_job(RLiveJob *job, SEXP *list)
         if (job->suspended) live_mark_roots(job->suspended);
         live_mark_roots(job->interpreter);
     }
-    else ForwardThreadRoot(job->result, list);
+    else if (!defer_result) ForwardThreadRoot(job->result, list);
 }
 
 static void collect_areas(void)
@@ -1680,6 +1680,20 @@ attribute_hidden void R_live_adopt_pending(RLiveJob *job)
 }
 
 static void publish_preserved(SEXP);
+
+static R_INLINE RLiveLimit heap_limit(size_t nodes, size_t vectors)
+{
+    if (nodes >= R_MaxNSize) return LIVE_NODE_LIMIT;
+    if (vectors >= R_MaxVSize) return LIVE_VECTOR_LIMIT;
+    return LIVE_FITS;
+}
+
+static R_INLINE size_t vector_cells(SEXP x)
+{
+    int cls = NODE_CLASS(x);
+    if (cls == LARGE_NODE_CLASS) return getVecSizeInVEC(x);
+    return cls < NUM_SMALL_NODE_CLASSES ? NodeClassSize[cls] : 0;
+}
 
 /* The worker is parked and the mark stack is sized for all its nodes.
    No allocation or collection can interrupt this. */
@@ -1855,10 +1869,10 @@ attribute_hidden void R_live_collect_shared(void)
         mem_err_heap(0);
 }
 
-attribute_hidden void R_live_adopt(RLiveJob *job)
+attribute_hidden RLiveLimit R_live_adopt(RLiveJob *job)
 {
     if (job->pending_nodes) R_live_adopt_pending(job);
-    if (!job->preserved) return;
+    if (!job->preserved) return LIVE_FITS;
     for (int i = 0; i < NUM_NODE_CLASSES; i++) {
         RLiveRun *run = &job->result_nodes[i];
         if (!run->count) continue;
@@ -1883,6 +1897,7 @@ attribute_hidden void R_live_adopt(RLiveJob *job)
         R_VSize = R_SmallVallocSize + R_LargeVallocSize;
     if (job->preserved != R_NilValue) publish_preserved(job->preserved);
     job->preserved = NULL;
+    return heap_limit(R_NodesInUse, R_SmallVallocSize + R_LargeVallocSize);
 }
 
 /* Only unmarked nodes remain. An idle area can take them back now.
@@ -2695,16 +2710,67 @@ static void ForwardThreadRoot(SEXP root, SEXP *list)
     *list = forwarded_nodes;
 }
 
+#ifdef R_LIVE_RUNTIME
+/* At a finite limit, trace unpublished answers after the other roots.
+   Count only cells not already retained by those roots or earlier answers. */
+static void mark_answer(RLiveAnswer *answer)
+{
+    SEXP forwarded_nodes = NULL;
+    if (answer->map) R_live_mark_map(answer->map, &forwarded_nodes);
+    else FORWARD_NODE(answer->value);
+    while (forwarded_nodes) {
+        SEXP x = forwarded_nodes;
+        forwarded_nodes = NEXT_NODE(x);
+        ++answer->nodes;
+        answer->vectors += vector_cells(x);
+        PROCESS_ONE_NODE(x);
+        DO_CHILDREN(x, FC_FORWARD_NODE, 0);
+    }
+}
+
+static bool reject_answers(RLiveAnswer *answers)
+{
+    size_t nodes = R_NodesInUse, vectors = R_SmallVallocSize + R_LargeVallocSize;
+    if (!heap_limit(nodes, vectors)) return false;
+    for (RLiveAnswer *a = answers; a; a = a->next) {
+        nodes -= a->nodes;
+        vectors -= a->vectors;
+    }
+    /* Already published objects cannot be withdrawn. */
+    if (heap_limit(nodes, vectors)) return false;
+    bool rejected = false;
+    for (RLiveAnswer *a = answers; a; a = a->next) {
+        RLiveLimit limit = heap_limit(nodes + a->nodes, vectors + a->vectors);
+        if (!limit) {
+            nodes += a->nodes;
+            vectors += a->vectors;
+            continue;
+        }
+        if (a->map) {
+            /* Writers are stopped. Keep the hidden list rooted until
+               the last one exits, but remove every completed store. */
+            SEXP result = a->value;
+            for (R_xlen_t i = 0; i < STDVEC_TRUELENGTH(result); ++i) {
+                FIX_REFCNT(result, VECTOR_ELT_0(result, i), R_NilValue);
+                SET_VECTOR_ELT_0(result, i, R_NilValue);
+            }
+        }
+        R_live_reject_answer(a->task, limit);
+        rejected = true;
+    }
+    return rejected;
+}
+#endif
+
 static int RunGenCollect(R_size_t size_needed)
 {
 #ifdef R_LIVE_RUNTIME
     bool paused = R_live_jobs != 0;
     if (paused) R_live_prepare_gc();
     R_live_clear_thread_options();
-    /* Adoption can fill the heap before the session allocates again.
-       Reclaim older garbage before enforcing a finite vector limit. */
-    if (R_SmallVallocSize + R_LargeVallocSize >= R_MaxVSize)
-        num_old_gens_to_collect = NUM_OLD_GENERATIONS;
+    /* Reclaim older garbage before enforcing a finite heap limit. */
+    bool limited = heap_limit(R_NodesInUse, R_SmallVallocSize + R_LargeVallocSize);
+    if (limited) num_old_gens_to_collect = NUM_OLD_GENERATIONS;
 #endif
     int i, gen, gens_collected;
     RCNTXT *ctxt;
@@ -2857,8 +2923,9 @@ static int RunGenCollect(R_size_t size_needed)
     FORWARD_NODE(R_PreciousList);
 #ifdef R_LIVE_RUNTIME
     joint_usage.nodes = joint_usage.vectors = 0;
+    RLiveAnswer *answers = NULL;
     if (paused) {
-        R_live_visit_roots(&forwarded_nodes, !gens_collected);
+        answers = R_live_visit_roots(&forwarded_nodes, !gens_collected, limited);
         collect_areas();
     }
 #endif
@@ -2877,6 +2944,9 @@ static int RunGenCollect(R_size_t size_needed)
 
     /* main processing loop */
     PROCESS_NODES();
+#ifdef R_LIVE_RUNTIME
+    for (RLiveAnswer *a = answers; a; a = a->next) mark_answer(a);
+#endif
 
     /* identify weakly reachable nodes */
     {
@@ -3025,6 +3095,9 @@ static int RunGenCollect(R_size_t size_needed)
        an older generation instead of wrapping to a large free count. */
     R_Collected = R_NSize > R_NodesInUse ? R_NSize - R_NodesInUse : 0;
 #ifdef R_LIVE_RUNTIME
+    /* Free rejected answers before signalling any error. Another
+       result may still keep part of a rejected answer alive. */
+    if (answers && reject_answers(answers)) goto again;
     /* Undo the temporary increase made during adoption once the live
        vectors fit again. VHEAP_FREE() uses unsigned subtraction. */
     if (R_VSize > R_MaxVSize && R_SmallVallocSize + R_LargeVallocSize < R_MaxVSize)
@@ -3235,36 +3308,59 @@ attribute_hidden SEXP do_gc(SEXP call, SEXP op, SEXP args, SEXP rho)
     return value;
 }
 
+#define NODE_LIMIT_MSG _("cons memory limit of %llu nodes reached, see mem.maxNSize()")
+#define VECTOR_LIMIT_MSG _("vector memory limit of %0.1f %s reached, see mem.maxVSize()")
+
+static double vector_limit(const char **unit)
+{
+    double l = R_GetMaxVSize() / 1024.0;
+    *unit = "Kb";
+    if (l > 1024.0*1024.0) {
+        l /= 1024.0*1024.0;
+        *unit = "Gb";
+    } else if (l > 1024.0) {
+        l /= 1024.0;
+        *unit = "Mb";
+    }
+    return l;
+}
+
+#ifdef R_LIVE_RUNTIME
+attribute_hidden void R_live_limit_message(char *buf, RLiveLimit limit)
+{
+    if (limit == LIVE_NODE_LIMIT)
+        snprintf(buf, RT_ERROR_SIZE, NODE_LIMIT_MSG, (unsigned long long)R_MaxNSize);
+    else {
+        const char *unit;
+        double l = vector_limit(&unit);
+        snprintf(buf, RT_ERROR_SIZE, VECTOR_LIMIT_MSG, l, unit);
+    }
+}
+#endif
+
 NORET static void mem_err_heap(R_size_t size)
 {
     if (R_MaxVSize == R_SIZE_T_MAX)
 	errorcall(R_NilValue, _("vector memory exhausted"));
-    else {
-	double l = R_GetMaxVSize() / 1024.0;
-	const char *unit = "Kb";
-
-	if (l > 1024.0*1024.0) {
-	    l /= 1024.0*1024.0;
-	    unit = "Gb";
-	} else if (l > 1024.0) {
-	    l /= 1024.0;
-	    unit = "Mb";
-	}
-	errorcall(R_NilValue,
-	          _("vector memory limit of %0.1f %s reached, see mem.maxVSize()"),
-	          l, unit);
-    }
+    const char *unit;
+    double l = vector_limit(&unit);
+    errorcall(R_NilValue, VECTOR_LIMIT_MSG, l, unit);
 }
 
 NORET static void mem_err_cons(void)
 {
     if (R_MaxNSize == R_SIZE_T_MAX)
         errorcall(R_NilValue, _("cons memory exhausted"));
-    else
-        errorcall(R_NilValue,
-	          _("cons memory limit of %llu nodes reached, see mem.maxNSize()"),
-	          (unsigned long long)R_MaxNSize);
+    errorcall(R_NilValue, NODE_LIMIT_MSG, (unsigned long long)R_MaxNSize);
 }
+
+#ifdef R_LIVE_RUNTIME
+NORET attribute_hidden void R_live_signal_limit(RLiveLimit limit)
+{
+    if (limit == LIVE_NODE_LIMIT) mem_err_cons();
+    mem_err_heap(0);
+}
+#endif
 
 NORET static void mem_err_malloc(R_size_t size)
 {

@@ -292,6 +292,15 @@ the worker before running pending finalizers. The worker can resume
 before those finalizers finish.
 The session's collection thresholds apply to its own allocations and
 published objects. Local allocations have independent thresholds.
+
+The limits set by \code{\link{mem.maxVSize}} and \code{\link{mem.maxNSize}}
+apply to the session heap, including published results. A worker's
+temporary allocations can exceed these limits while it runs. When
+the session publishes results, it can collect unreachable objects
+before deciding which results fit. If keeping a result would exceed
+a limit, the map or future fails. The error can be caught at
+\code{mtlapply()} or \code{wait()}. Repeated waits on that future
+signal the error again.
 }
 \section{Event loops}{
 \code{thread_event_fd(future)} returns a borrowed integer file descriptor.

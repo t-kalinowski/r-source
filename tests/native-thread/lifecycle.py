@@ -99,6 +99,8 @@ def run(rscript: str, scenario: str, tmpdir: str, timeout: int = 25) -> None:
         message = output.decode(errors="replace")
         if scenario in ("vector_limit", "node_limit"):
             kind = "vector" if scenario == "vector_limit" else "cons"
+            if f"Recovered from {scenario}\n" not in message:
+                raise RuntimeError(f"{scenario}: did not recover from the first error\n{message}")
             if status != 1 or f"{kind} memory limit of ".encode() not in diagnostics:
                 raise RuntimeError(f"{scenario}: expected a memory-limit error, got {status}\n{message}")
             print(f"PASS {scenario}")

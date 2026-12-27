@@ -168,6 +168,15 @@ typedef struct {
     size_t count;
 } RLiveRun;
 
+typedef enum { LIVE_FITS, LIVE_NODE_LIMIT, LIVE_VECTOR_LIMIT } RLiveLimit;
+typedef struct RLiveAnswer {
+    struct RLiveAnswer *next;
+    RTTask *task;
+    RLiveMap *map;
+    SEXP value;
+    size_t nodes, vectors;
+} RLiveAnswer;
+
 struct RLiveJob {
     RTTask *task;
     RLiveSeed seed; /* copied to the interpreter on entry, then used for child reservations */
@@ -181,7 +190,12 @@ struct RLiveJob {
     size_t host_calls;
     _Atomic bool promoted; /* session heap for the rest of this invocation */
     SEXP pending_nodes; /* awaiting the session's generation lists */
-    RLiveRun result_nodes[8]; /* indexed by R's three-bit node class */
+    union {
+        RLiveRun result_nodes[8]; /* indexed by R's three-bit node class */
+        /* After adoption a collection at the heap limit can measure
+           what keeping this unpublished answer would cost. */
+        RLiveAnswer answer;
+    };
     size_t result_vectors;
     SEXP preserved; /* private native roots until publication */
     /* thread_info() may sample these while the worker is running. */
@@ -334,7 +348,7 @@ extern attribute_hidden CCODE R_live_dispatch[];
 attribute_hidden SEXP R_live_radixsort(SEXP, SEXP, SEXP, SEXP);
 
 attribute_hidden RLiveHeap *R_live_begin_job(int);
-attribute_hidden void R_live_adopt(RLiveJob *);
+attribute_hidden RLiveLimit R_live_adopt(RLiveJob *);
 attribute_hidden void R_live_promote(RLiveJob *, RLiveInterpreter *);
 attribute_hidden void R_live_publish_preserved(RLiveJob *);
 attribute_hidden void R_live_exclusive(void);
@@ -344,10 +358,13 @@ static R_INLINE bool R_live_on_host(void)
 {
     return R_live->job->host_call != NULL;
 }
-attribute_hidden void R_live_mark_job(RLiveJob *, SEXP *);
+attribute_hidden void R_live_mark_job(RLiveJob *, SEXP *, bool);
 attribute_hidden void R_live_pin_result(SEXP);
 attribute_hidden void R_live_prepare_gc(void);
-attribute_hidden void R_live_visit_roots(SEXP *, bool);
+attribute_hidden void R_live_reject_answer(RTTask *, RLiveLimit);
+attribute_hidden void R_live_limit_message(char *, RLiveLimit);
+attribute_hidden void R_live_signal_limit(RLiveLimit);
+attribute_hidden RLiveAnswer *R_live_visit_roots(SEXP *, bool, bool);
 attribute_hidden void R_live_init_evaluator(void);
 attribute_hidden void R_live_init_bytecode(void);
 attribute_hidden void R_live_collect(void);

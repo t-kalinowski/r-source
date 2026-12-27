@@ -223,21 +223,60 @@ if (scenario == "environment") {
     close(input)
     thread_poll()
     stopifnot(resolved(future), identical(wait(future), 42L))
-} else if (scenario == "vector_limit") {
-    limit <- ceiling(gc()["Vcells", "gc trigger"] * 8 / 1048576)
-    invisible(mem.maxVSize(limit))
-    cells <- as.integer((limit + 8) * 1048576 / 8)
-    wait(background(numeric, cells))
-    stop("worker result exceeded the vector heap limit")
-} else if (scenario == "node_limit") {
-    limit <- gc()["Ncells", "gc trigger"]
-    invisible(mem.maxNSize(limit))
-    wait(background({
-        x <- NULL
-        for (i in seq_len(as.integer(limit + 10000L))) x <- list(x)
-        x
-    }))
-    stop("worker result exceeded the node heap limit")
+} else if (scenario %in% c("vector_limit", "node_limit")) {
+    # Queue the continuation before the oversized answer can be published.
+    options(threads = 1L)
+    block <- background(repeat {})
+    while (thread_status(block) == "queued") {}
+    if (scenario == "vector_limit") {
+        per_mb <- 1048576 / 8
+        limit <- ceiling(gc()["Vcells", "gc trigger"] / per_mb)
+        stopifnot(mem.maxVSize(limit) == limit)
+        # The result fits alone. Even after collecting the dead allocation,
+        # keeping the other live vector puts the session over the limit.
+        keep <- numeric(16 * per_mb)
+        dead <- numeric(24 * per_mb)
+        rm(dead)
+        build <- numeric
+        n <- as.integer((limit - 8) * per_mb)
+        text <- "mem.maxVSize()"
+    } else {
+        limit <- gc()["Ncells", "gc trigger"]
+        stopifnot(mem.maxNSize(limit) == limit)
+        n <- as.integer(limit + 10000L)
+        build <- function(n) {
+            x <- NULL
+            for (i in seq_len(n)) x <- list(x)
+            x
+        }
+        text <- "mem.maxNSize()"
+    }
+    job <- background(build, n)
+    child <- then(job, identity)
+    other <- background(42L)
+    first <- expect_error({
+        stopifnot(cancel(block))
+        wait(job)
+    }, text)
+    stopifnot(inherits(first, "thread_error"), thread_status(job) == "failed",
+              inherits(expect_error(wait(child), text), "thread_dependency_error"),
+              identical(wait(other), 42L), identical(wait(background(6L * 7L)), 42L))
+    options(threads = 2L)
+    if (scenario == "vector_limit") {
+        stopifnot(keep[[1L]] == 0, gc()["Vcells", "gc trigger"] <= limit * per_mb)
+        rm(keep)
+        n <- as.integer((limit + 8) * per_mb)
+        expect_error(wait(background(build, n)), text)
+    }
+    invisible(gc())
+    expect_error(mtlapply(n, build), text)
+    if (scenario == "vector_limit")
+        stopifnot(numeric(8 * per_mb)[[1L]] == 0,
+                  gc()["Vcells", "gc trigger"] <= limit * per_mb)
+    stopifnot(identical(mtlapply(1:2, identity), list(1L, 2L)))
+    cat("Recovered from ", scenario, "\n", sep = "")
+    wait(job)
+    stop("second wait returned an oversized result")
 } else if (scenario == "gc_inhibited") {
     library(threadpolicy)
     options(threads = 1L)

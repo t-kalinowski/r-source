@@ -117,6 +117,7 @@ struct RTTask {
     RTWatch *watches;
     atomic_int cancel;
     RTState state, outcome;
+    RLiveLimit limit;
     int handle; /* held by an R future or the active map */
     int blocked, reap_queued, event_fd, dependency_failed;
     unsigned long sequence;
@@ -136,6 +137,7 @@ struct RTMap {
     R_xlen_t length;
     int refs, running, stopped;
     bool queued, failed;
+    RLiveAnswer pending;
 };
 struct RTWorker {
     pthread_t thread;
@@ -810,10 +812,49 @@ attribute_hidden int R_live_dll_busy(DllInfo *dll)
     return 0;
 }
 
+static bool can_collect(void)
+{
+    return !servicing && R_GCEnabled && !R_in_gc && !shutting_down;
+}
+
+attribute_hidden void R_live_reject_answer(RTTask *task, RLiveLimit limit)
+{
+    task->limit = limit;
+    task->job.result = task->job.box = NULL;
+    task->outcome = RT_FAILED;
+    RTMap *map = task->map;
+    if (!map) return;
+    pthread_mutex_lock(&pool_mutex);
+    map->entry.limit = limit;
+    map->failed = true;
+    close_map_locked(map);
+    for (RTTask *p = map->runners; p; p = p->next_sibling)
+        cancel_task_locked(p);
+    pthread_mutex_unlock(&pool_mutex);
+}
+
 static void publish_live(RTTask *task)
 {
     RLiveJob *job = &task->job;
-    R_live_adopt(job);
+    RLiveLimit limit = R_live_adopt(job);
+    if (limit && can_collect()) {
+        /* Session allocations can use the worker's original budget.
+           Keep the answer pending for the next pressure collection. */
+        pthread_mutex_lock(&pool_mutex);
+        task->queue_next = handoffs.head;
+        if (handoffs.head) handoffs.head->queue_previous = task;
+        else handoffs.tail = task;
+        handoffs.head = task;
+        gc_requested = true;
+        pthread_mutex_unlock(&pool_mutex);
+        return;
+    }
+    if (limit) R_live_reject_answer(task, limit);
+    if (task->limit && !task->map) {
+        free(task->error);
+        task->error = malloc(RT_ERROR_SIZE);
+        if (task->error) R_live_limit_message(task->error, task->limit);
+    }
     for (SEXP p = job->forcing; p != R_NilValue; p = CDR(p))
         if (PRSEEN(CAR(p)) == 1) SET_PRSEEN(CAR(p), 2);
     job->forcing = R_NilValue;
@@ -885,8 +926,7 @@ static void reap_main(void)
         /* Completed allocations can arrive throughout this drain.
            Between publications every task has its permanent roots.
            Leave publication before collecting or running finalizers. */
-        if (collection_pending() && !servicing && R_GCEnabled &&
-            !R_in_gc && !shutting_down) {
+        if (collection_pending() && can_collect()) {
             reaping = 0;
             R_live_collect_shared();
             reaping = 1;
@@ -1310,8 +1350,7 @@ static void service_shared_gc(void)
 {
     /* ALTREP callbacks temporarily inhibit GC. Keep pressure pending
        until they restore the ordinary collection state. */
-    if (pool_started && !reaping && !servicing && R_GCEnabled &&
-        !R_in_gc && !shutting_down &&
+    if (pool_started && !reaping && can_collect() &&
         collection_pending() && pool_pid == getpid())
         R_live_collect_shared();
 }
@@ -1994,18 +2033,39 @@ attribute_hidden void R_live_prepare_gc(void)
         R_live_adopt(&task->job);
 }
 
-attribute_hidden void R_live_visit_roots(SEXP *list, bool young)
+/* All workers are stopped. At a finite limit defer unpublished answers
+   so that ordinary roots and aliases are accounted for first. */
+attribute_hidden RLiveAnswer *R_live_visit_roots(SEXP *list, bool young, bool limited)
 {
-    if (pool_pid != getpid()) return;
+    if (pool_pid != getpid()) return NULL;
     ++joint_collections;
     if (young) ++young_collections;
-    for (RTMap *map = all_maps; map; map = map->next)
-        R_live_mark_map(&map->cursor, list);
+    RLiveAnswer *answers = NULL;
+    for (RTMap *map = all_maps; map; map = map->next) {
+        if (limited && map->cursor.answer && !map->entry.limit) {
+            map->pending = (RLiveAnswer){ .next = answers, .task = &map->entry,
+                .map = &map->cursor, .value = map->cursor.answer };
+            answers = &map->pending;
+        } else R_live_mark_map(&map->cursor, list);
+    }
     for (RTArgument *a = argument_requests; a; a = a->next)
         R_live_mark_argument(a->promise, a->value, list);
     for (RTTask *task = all_tasks; task; task = task->next)
         if (task->job.call || (task->map && task->job.box))
-            R_live_mark_job(&task->job, list);
+            R_live_mark_job(&task->job, list, limited && task->state == RT_PUBLISHING);
+    if (!limited) return NULL;
+
+    /* Prepend completed calls in handoff order. The collector has
+       already adopted their ranges, so the run records are available. */
+    for (RTTask *task = handoffs.tail; task; task = task->queue_previous) {
+        RLiveJob *job = &task->job;
+        if (task->outcome == RT_CANCELLED || (!task->handle && !task->consumers))
+            job->result = NULL;
+        if (!job->result || job->result == R_NilValue) continue;
+        job->answer = (RLiveAnswer){ .next = answers, .task = task, .value = job->result };
+        answers = &job->answer;
+    }
+    return answers;
 }
 
 static void shutdown_pool(void)
@@ -2746,6 +2806,7 @@ static SEXP run_map(void *data)
     while (map->queued || map->runners || map->failed) {
         if (map->failed) {
             pthread_mutex_unlock(&pool_mutex);
+            if (map->entry.limit) R_live_signal_limit(map->entry.limit);
             error("cannot allocate map runner");
         }
         if (argument_requests && service_argument_locked(map)) continue;
@@ -2783,6 +2844,7 @@ static void release_map(void *data)
     bool abandoned = map->runners != NULL;
     for (RTTask *task = map->runners; task; task = task->next_sibling)
         drop_handle_locked(task);
+    map->runners = NULL;
     if (map->arguments.dots) close_arguments_locked(&map->arguments);
     drop_map_locked(map);
     if (abandoned) notify_main_locked();
