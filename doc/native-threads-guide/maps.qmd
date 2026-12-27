@@ -30,7 +30,7 @@ This returns `TRUE`. The examples above set a seed inside each call so you can a
 
 Extra arguments in `...` are lazy, as in `lapply()`. When a worker first needs one, the caller evaluates its original promise and shares the result. Unused arguments stay unevaluated, including on empty input. The timing and order of first use can vary. See [scheduling](scheduling.qmd) for nested calls.
 
-Warnings and messages from these expressions use the caller's handlers. Catch or suppress them in the supplied expression or around `mtlapply()`. An error can be caught inside `FUN`.
+Warnings and messages from these expressions normally use the caller's handlers. If a host callback or a worker with exclusive access first requests the argument, handle warnings and messages inside the supplied expression. The session uses a separate handler stack for that request. An error can be caught inside `FUN`.
 
 ```{=html}
 <script defer src="maps.js"></script>

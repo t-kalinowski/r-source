@@ -38,6 +38,13 @@ call of `FUN` makes its other draw from that input's stream. Two
 different arguments can be requested in either order. Evaluate them
 in the caller before the map if the order matters.
 
+A child can first request an argument through a shared closure. While
+the map is active, the draw still belongs to the caller. For a map
+started in the session, this also holds when a native callback first
+reads the argument while the session is waiting inside another map.
+See the [stream checks](../tests/native-thread/rng-streams.R) and the
+[limits on exclusive access](native-threads.md#futures-inside-a-worker).
+
 ```r
 set.seed(42)
 a <- background(runif(3))

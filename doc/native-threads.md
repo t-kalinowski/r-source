@@ -153,7 +153,14 @@ jobs or map inputs in the meantime. A busy worker can yield at an R
 interrupt check or between map inputs. While holding exclusive access
 or calling back on the session thread, a worker can only read completed
 results. This restriction also applies to a map argument requested
-during that period. Checking `resolved()` or `thread_status()` can
+during that period. If the session owns the argument, it can evaluate
+it on its own random stream with a separate handler stack. Handle
+warnings and messages inside the supplied expression in this case.
+If another worker owns the argument, that worker is paused. A first
+read raises an error that the reader can catch. Reading a value the
+owner has already computed still works.
+
+Checking `resolved()` or `thread_status()` can
 serve an argument request but keeps the worker's slot occupied.
 
 Workers can handle errors from `wait()` with `tryCatch()`. A circular
