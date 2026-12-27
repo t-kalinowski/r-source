@@ -123,7 +123,8 @@ TSAN_OPTIONS=halt_on_error=1:history_size=7 setarch x86_64 -R \
 | `startup.R`, `width.R` | Launchers, eight workers and configured pool width. |
 | `thread-core.R`, `scheduler.R`, `live-dependencies.R`, `completion.R` | Concurrent R evaluation, dependency graphs, errors and completion ordering. |
 | `visibility.R`, `warnings.R`, `conditions.R` | Result visibility, reentrant warning delivery and typed errors. |
-| `lapply-compat.R`, `map.R` | Serial and parallel mapping, alias identity, names, dots, dependency lifetime, nested warning handlers and cleanup on exit. |
+| `live-matching.R` | Positional and named matching, missing defaults, worker handlers and unused-argument errors through forwarded dots. |
+| `lapply-compat.R`, `map.R` | Serial and parallel mapping, alias identity, names, dots, duplicate readers, active bindings, dependency lifetime, nested warning handlers and cleanup on exit. |
 | `jit.R` | First-call compilation of background functions, loops and maps, including disabled JIT and lazy bindings. |
 | `lookups.R` | Literal lexical lookups, function lookup past data, explicit environments, promises and masked operators. |
 | `dots.R` | Enclosing variadic arguments in expressions, maps and returned closures. |
@@ -170,8 +171,12 @@ Cancellation before evaluation leaves the argument lazy. If the map
 returns first, an independent child can still evaluate its captured
 promise under the ordinary shared binding rules.
 
-Only active map arguments and their forwarding promises use this
-protocol. An ordinary shared promise can require exclusive access.
+For duplicate readers, the caller follows promise wrappers. The
+session can also recognize two names for the same pending promise
+in the immediate call frame, as in `x = arg, y = arg`. It does not
+invoke active bindings, search enclosing environments or evaluate
+expressions to predict dependencies. Other shared promises can
+require exclusive access.
 A worker with exclusive access or in a callback on the session cannot
 wait for an unresolved future. Status checks can serve an argument
 request but do not release a slot for queued work. Circular waits

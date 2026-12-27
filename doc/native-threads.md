@@ -59,6 +59,10 @@ or worker that called it evaluates the argument on its own random
 stream. If a restart or interrupt leaves the expression before it
 returns, the requesting child receives an error.
 
+If argument matching rejects an extra argument forwarded through
+`...`, the error reports the original expression without forcing
+the promise. This also applies to ordinary serial calls in this build.
+
 The default width is two. Set `options(threads = n)` with `n` from 1
 through 8 to limit concurrent work. Increasing the width lets queued
 jobs start without another submission. A smaller width takes effect
