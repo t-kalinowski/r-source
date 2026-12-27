@@ -33,6 +33,26 @@ batches, which may then finish before automatic collection.
 | `vector` | One 8 MiB numeric vector |
 | `temporary` | 20 inputs, each building a chain of 8,192 lists and returning a scalar |
 
+To compare futures and shared writes in a separate run, add
+`--cases future batch write_scalar write_list` to the command above and
+choose a new output directory. The default set of map workloads stays
+the same.
+
+| Workload | One timed call |
+| --- | --- |
+| `future` | Submit `identity(1L)` and immediately wait for the answer |
+| `batch` | Submit 128 futures, then wait for all 128 in input order |
+| `write_scalar` | Map over eight environments, assigning 512 successive integers to one binding in each |
+| `write_list` | Repeat the same 4,096 writes with two-element lists |
+
+Widths one and above use real futures for `future` and `batch`. Width
+zero runs the same callbacks directly with `lapply()`. Compare
+`speedup_baseline` to measure changes in the cost of futures.
+For both write workloads, each input uses its own environment, shared
+with the caller. The script resets the bindings before each timed sample
+and checks their final values afterward. Divide wall time per call by
+4,096 for the average cost per write including dispatch.
+
 ## Interpreting the output
 
 Each raw CSV records wall time for the whole sample, microseconds per
@@ -49,8 +69,9 @@ reports the median of 101 empty intervals. Use the batch timings to
 check results near the clock's resolution. CPU time can round to zero for
 short calls.
 
-- `first` includes pool startup on the two-input map. `idle` measures
-  the first map after 100 ms of inactivity and records CPU use during
+- `first` includes pool startup on the two-input map or single future
+  when it starts the run. `idle` measures
+  the first call after 100 ms of inactivity and records CPU use during
   that interval.
 - `warm` times one call after a warmup. `burst` times 40 consecutive
   calls after a warmup.
@@ -62,8 +83,8 @@ short calls.
   cells.
 
 The script checks the retained results, names, order and caller RNG state
-outside each timed loop. An automatic nonempty map consumes six caller
-draws. `auto_gc` counts automatic session collections between the two
+outside each timed loop. An automatic nonempty map or individual future
+consumes six caller draws. `auto_gc` counts automatic session collections between the two
 explicit collections bracketing the batch, including any during checks.
 `gc_ms` measures the session's reported GC time during the timed loop,
 with collection timing enabled for every build.

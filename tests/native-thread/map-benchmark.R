@@ -39,21 +39,24 @@ collect <- function() {
     list(count = count, ms = ms, rss = memory()[["rss"]])
 }
 
-measure <- function(name, x, fun, calls, retained = calls) {
+measure <- function(name, x, fun, calls, retained = calls, operation = map,
+                    submissions = 1L, bindings = FALSE) {
     if (length(cases) && !name %in% cases) return(invisible(NULL))
     expected <- lapply(x, fun)
+    force(operation)
     sample <- function(phase, i, n = 1L) {
         continuous <- phase %in% c("keep", "drop")
         keep <- phase == "keep"
         warm <- phase %in% c("warm", "idle", "burst")
         set.seed(47L)
-        if (width) invisible(runif(6L * (n + warm)))
+        if (width) invisible(runif(6L * submissions * (n + warm)))
         target <- .Random.seed
         set.seed(47L)
         if (keep) results <- vector("list", n)
         if (continuous) initial <- collect()
         idle <- NA_real_
-        if (warm) invisible(map(x, fun))
+        if (warm) invisible(operation(x, fun))
+        if (bindings) for (e in x) e$value <- NULL
         if (phase == "idle") {
             cpu <- proc.time()
             Sys.sleep(0.1)
@@ -64,13 +67,13 @@ measure <- function(name, x, fun, calls, retained = calls) {
         cpu <- proc.time()
         if (n == 1L) {
             start <- Sys.time()
-            answer <- map(x, fun)
+            answer <- operation(x, fun)
         } else if (keep) {
             start <- Sys.time()
-            for (j in seq_len(n)) results[[j]] <- map(x, fun)
+            for (j in seq_len(n)) results[[j]] <- operation(x, fun)
         } else {
             start <- Sys.time()
-            for (j in seq_len(n)) answer <- map(x, fun)
+            for (j in seq_len(n)) answer <- operation(x, fun)
         }
         finish <- Sys.time()
         cpu <- proc.time() - cpu
@@ -81,6 +84,7 @@ measure <- function(name, x, fun, calls, retained = calls) {
         stopifnot(identical(.Random.seed, target))
         if (keep) stopifnot(all(vapply(results, identical, FALSE, expected)))
         else stopifnot(identical(answer, expected))
+        if (bindings) stopifnot(identical(lapply(x, function(e) e$value), expected))
         answer <- results <- NULL
         collections <- reclaim <- retained <- NA_real_
         if (continuous) {
@@ -104,8 +108,8 @@ measure <- function(name, x, fun, calls, retained = calls) {
             park_ms = 1000 * delta("park_seconds"), gc_wait_ms = 1000 * delta("gc_wait_seconds"),
             gc_pause_ms = 1000 * delta("gc_pause_seconds"))
     }
-    if (name == "identity") sample("first", 1L)
-    small <- name %in% c("identity", "increment")
+    if (!length(records) && name %in% c("identity", "future")) sample("first", 1L)
+    small <- name %in% c("identity", "increment", "future")
     if (small) for (i in seq_len(if (quick) 1L else 5L)) sample("idle", i)
     reps <- if (small) 21L else if (quick) 3L else 7L
     for (i in seq_len(reps)) sample("warm", i)
@@ -139,6 +143,37 @@ temporary <- compiler::cmpfun(function(n) {
     x[[1L]]
 })
 measure("temporary", rep(8192L, 20L), temporary, 12L)
+
+# Opt in with --cases. The serial references apply the same callback
+# directly, without creating futures. Each submitted future reserves its
+# own stream. The two write workloads use the ordinary map operation.
+if ("future" %in% cases) {
+    roundtrip <- function(x, fun) list(wait(background(fun, x[[1L]])))
+    measure("future", 1L, identity, 10000L,
+            operation = if (width) roundtrip else lapply)
+}
+if ("batch" %in% cases) {
+    batch <- function(x, fun) {
+        jobs <- lapply(x, function(i) background(fun, i))
+        lapply(jobs, wait)
+    }
+    x <- 1:128
+    measure("batch", x, identity, 100L,
+            operation = if (width) batch else lapply, submissions = length(x))
+}
+if (any(c("write_scalar", "write_list") %in% cases)) {
+    slots <- lapply(1:8, function(i) new.env(parent = emptyenv()))
+    scalar <- compiler::cmpfun(function(e) {
+        for (i in seq_len(512L)) e$value <- i
+        e$value
+    })
+    lists <- compiler::cmpfun(function(e) {
+        for (i in seq_len(512L)) e$value <- list(i, i + 1L)
+        e$value
+    })
+    measure("write_scalar", slots, scalar, 12L, bindings = TRUE)
+    measure("write_list", slots, lists, 12L, bindings = TRUE)
+}
 data <- do.call(rbind, records)
 stopifnot(length(records) > 0L, all(cases %in% data$workload))
 write.csv(data, row.names = FALSE)
