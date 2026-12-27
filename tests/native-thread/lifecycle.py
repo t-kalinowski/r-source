@@ -19,7 +19,7 @@ import time
 
 
 SCENARIOS = (
-    "environment", "resize", "cancellation", "shutdown", "live_shutdown",
+    "environment", "resize", "cancellation", "quit_cancel", "shutdown", "live_shutdown",
     "promoted_shutdown", "host_shutdown", "host_promoted_shutdown", "interrupt_select",
     "live_select", "argument_select", "interrupt_callback", "interrupt_nested", "interrupt_wait",
     "notification", "fork", "vector_limit", "node_limit", "gc_inhibited",
@@ -28,8 +28,13 @@ SCENARIOS = (
 
 def run(rscript: str, scenario: str, tmpdir: str, timeout: int = 25) -> None:
     program = Path(__file__).with_suffix(".R")
+    if scenario == "quit_cancel":
+        command = [str(Path(rscript).with_name("R")), "--vanilla", "--no-echo",
+                   "--no-readline", "--interactive"]
+    else:
+        command = [rscript, "--vanilla", str(program), scenario]
     process = subprocess.Popen(
-        [rscript, "--vanilla", str(program), scenario],
+        command,
         env=dict(os.environ, TMPDIR=tmpdir),
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         start_new_session=True,
@@ -45,6 +50,9 @@ def run(rscript: str, scenario: str, tmpdir: str, timeout: int = 25) -> None:
     completion: Path | None = None
     notified = False
     try:
+        if scenario == "quit_cancel":
+            process.stdin.write(program.with_name("quit-cancel.R").read_bytes())
+            process.stdin.close()
         while selector.get_map():
             now = time.monotonic()
             if now > deadline:

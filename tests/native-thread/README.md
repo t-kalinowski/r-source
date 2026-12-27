@@ -143,7 +143,7 @@ TSAN_OPTIONS=halt_on_error=1:history_size=7 setarch x86_64 -R \
 | `native-workers.R`, `exports.R` | Stock-built opt-in native routines, C condition APIs and package exports. |
 | `legacy-native.R`, `concurrent-native.R`, `native-dots.R` | Unmodified DLLs, short host calls, preserved objects shared through C storage, simultaneous C API calls, and promise metadata before and after forcing. |
 | `events.R`, `event-sets.R`, `event-load.R` | Completion notifications, duplicate subscriptions, cancellation and collection of abandoned sets. |
-| `lifecycle.py`, `lifecycle.R` | Shutdown with parked readers or while the session evaluates a map argument for a promoted worker or host callback, SIGINT, notifications and fork rejection. |
+| `lifecycle.py`, `lifecycle.R`, `quit-cancel.R` | Cancelled interactive quits, errors in `.Last`, shutdown with parked readers or while the session evaluates a map argument for a promoted worker or host callback, SIGINT, notifications and fork rejection. |
 | `gc-torture.R`, `custom-resource-gates.R` | GC, custom native resources and input/result lifetime. |
 | `packages.R`, `library.R` | Existing package binaries and a loaded package library during work. |
 
