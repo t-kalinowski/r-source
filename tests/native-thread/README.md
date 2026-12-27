@@ -202,8 +202,10 @@ The tiny case runs 40 maps of 200 items. JIT is off and the same
 functions are explicitly compiled on both builds.
 
 For individual futures the script checks worker bytecode and records
-the median first timed request in microseconds, total dispatch and local
-GC time across jobs, and bytes adopted on return. A direct binding read
+the median first timed request in microseconds and total dispatch and
+local GC time across jobs. For complete batches, `worker_pages` counts
+new small-object pages. Submission and retrieval overlap, so neither
+partial measurement reports that count. A direct binding read
 counts toward `requests` and skips the timer if the worker holds
 permission or can regain it immediately. `timed_requests` counts the
 operations covered by `request_ms`. Worker times can overlap.

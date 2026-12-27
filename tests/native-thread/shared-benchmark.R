@@ -6,6 +6,7 @@ stopifnot(width %in% 0:5)
 options(threads = max(1L, width), warn = 2)
 invisible(compiler::enableJIT(0))
 map <- if (width) mtlapply else lapply
+pool <- if (width) thread_info else function() NULL
 samples <- 5L
 records <- list()
 
@@ -21,7 +22,7 @@ record <- function(workload, sample, elapsed, units, jobs = NULL, before = NULL,
     total <- function(key) {
         if (length(jobs) && key %in% colnames(info)) sum(info[, key]) else NA_real_
     }
-    if (width) after <- thread_info()
+    after <- pool()
     delta <- function(key) {
         if (is.null(before[[key]])) NA_real_ else after[[key]] - before[[key]]
     }
@@ -36,7 +37,7 @@ record <- function(workload, sample, elapsed, units, jobs = NULL, before = NULL,
         collections = total("collections"), collection_ms = 1000 * total("collection_seconds"),
         peak_job_bytes = if (length(jobs) && "peak_heap_bytes" %in% colnames(info))
             max(info[, "peak_heap_bytes"]) else NA_real_,
-        adopted_bytes = total("adopted_bytes"), park_ms = 1000 * delta("park_seconds"),
+        worker_pages = delta("worker_pages"), park_ms = 1000 * delta("park_seconds"),
         gc_wait_ms = 1000 * delta("gc_wait_seconds"),
         gc_pause_ms = 1000 * delta("gc_pause_seconds"),
         native_pause_ms = 1000 * delta("native_pause_seconds"), pending_before_gc
@@ -71,11 +72,12 @@ measure <- function(name, fn, n, expected) {
     submit <- if (explicit) function(n) background(fn, n, weight) else function(n) background(fn, n)
     for (i in 0:samples) {
         invisible(gc())
+        before <- pool()
         start <- proc.time()
         values <- if (explicit) map(sizes, fn, weight) else map(sizes, fn)
         elapsed <- proc.time() - start
         stopifnot(identical(values, answer))
-        if (i) record(paste0("map_", name), i, elapsed, length(sizes))
+        if (i) record(paste0("map_", name), i, elapsed, length(sizes), before = before)
         if (!width) next
         invisible(gc())
         before <- thread_info()
@@ -94,22 +96,24 @@ measure("lexical", lexical, 131072L, 131072 * weight)
 measure("allocate", allocate, 16384L, 16384 * (16384 + 2))
 for (i in 0:samples) {
     invisible(gc())
+    before <- pool()
     start <- proc.time()
     for (j in 1:40) result <- map(1:200, tiny)
     elapsed <- proc.time() - start
     stopifnot(identical(result, as.list(2:201)))
-    if (i) record("map_tiny", i, elapsed, 40L)
+    if (i) record("map_tiny", i, elapsed, 40L, before = before)
 }
 
 if (width) {
     echo <- function(x) x
     for (i in seq_len(samples)) {
         invisible(gc())
+        before <- thread_info()
         start <- proc.time()
         for (j in 1:500) value <- wait(background(echo, j))
         elapsed <- proc.time() - start
         stopifnot(identical(value, 500L))
-        record("round_trip", i, elapsed, 500L)
+        record("round_trip", i, elapsed, 500L, before = before)
         start <- proc.time()
         jobs <- lapply(1:1000, function(j) background(echo, j))
         submitted <- proc.time()
@@ -166,18 +170,20 @@ if (width) {
     add <- compiler::cmpfun(function(x) x + 2)
     for (i in seq_len(samples)) {
         invisible(gc())
+        before <- thread_info()
         start <- proc.time()
         jobs <- lapply(1:100, function(j) background(echo, x))
         values <- lapply(jobs, wait)
         elapsed <- proc.time() - start
         stopifnot(all(vapply(values, identical, FALSE, x)))
-        record("borrow_32MB", i, elapsed, length(jobs), jobs)
+        record("borrow_32MB", i, elapsed, length(jobs), jobs, before)
+        before <- thread_info()
         start <- proc.time()
         job <- background(add, x)
         value <- wait(job)
         elapsed <- proc.time() - start
         stopifnot(identical(value, x + 2))
-        record("produce_32MB", i, elapsed, 1L, list(job))
+        record("produce_32MB", i, elapsed, 1L, list(job), before)
         rm(value, job, jobs, values)
     }
 }

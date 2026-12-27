@@ -264,8 +264,8 @@ A worker normally collects its temporary objects independently. On
 return its remaining allocations join the shared young generation
 at their original addresses. The next shared collection can reclaim
 dead temporaries and return slots to an idle worker. Assigning to a
-shared binding during a call transfers
-the objects reachable from the assigned value. The worker can reuse
+shared binding during a call makes the objects reachable from the
+assigned value shared immediately. The worker can reuse
 other slots on the same page for later calls.
 
 Calling \code{gc()} from any thread pauses active workers and collects
@@ -292,7 +292,7 @@ shared writes, evaluate arguments supplied to a session map and
 publish results.
 An event loop must also watch \code{thread_event_fd()} and call
 \code{thread_poll()} on readability. A job's own descriptor and its event
-set signal completion after the session has adopted or discarded the result.
+set signal completion after the session has published or discarded the result.
 
 Use \code{events <- thread_events()} to watch many futures with a single
 descriptor per set. Watch \code{events$fd} for readability. Register
@@ -342,7 +342,8 @@ worker stacks. \code{young_collections} counts the subset that collect
 only the young generation. Both counts are cumulative across jobs.
 \code{worker_collections} counts collections requested by workers,
 including automatic local collections. \code{worker_pages}
-counts newly allocated 8 KiB small-object pages, excluding reused pages.
+counts new small-object pages, aligned on 8 KiB boundaries. Reused
+pages do not increase this count.
 \code{worker_vector_reuses} counts allocations served from the worker's
 reserve of vector storage.
 These totals include completed futures and \code{mtlapply} workers.
