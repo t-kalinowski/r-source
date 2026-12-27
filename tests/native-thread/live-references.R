@@ -27,6 +27,31 @@ lockEnvironment(e)
 done <- TRUE
 stopifnot(wait(job) > 0L, !called)
 
+# Each worker writes a distinct binding. Neither owns the environment's
+# S4 flag. Start both before the replacements to exercise concurrent writes.
+publish <- function(i) {
+    gate[[i]] <- TRUE
+    while (length(gate) < 2L) {}
+    if (i == "a") for (j in 1:256) shared$a <- j
+    else for (j in 1:256) shared$b <- j
+    isS4(shared)
+}
+for (fn in list(publish, compiler::cmpfun(publish))) {
+    gate <- new.env(parent = emptyenv())
+    shared <- asS4(new.env(parent = emptyenv()))
+    stopifnot(identical(mtlapply(c("a", "b"), fn), list(TRUE, TRUE)),
+              isS4(shared), shared$a == 256L, shared$b == 256L)
+}
+
+# An active setter on the caller can change that flag. The replacement
+# restores it when returning the original environment.
+makeActiveBinding("clear", function(value) {
+    invisible(asS3(shared, complete = FALSE))
+    stopifnot(!isS4(shared))
+}, shared)
+shared$clear <- TRUE
+stopifnot(isS4(shared))
+
 # Enumerating the frame must not read a binding's value.
 read_frame <- function(x) list(length(x), names(x), ls(x), attributes(x))
 attr(e, "version") <- 1L
