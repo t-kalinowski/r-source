@@ -115,3 +115,42 @@ stopifnot(identical(wait(writer), TRUE), length(target$value[[1L]]) == cells,
           identical(target$value[[1L]], target$value[[2L]]),
           gc()["Vcells", "gc trigger"] <= limit * cells_per_mb)
 cat("A failed shared write leaves the previous binding intact\n")
+
+# Forcing a shared promise needs exclusive access. Its worker would
+# have to move the entire live frame onto the session heap first.
+target$value <- 42L
+delayedAssign("marker", 1L)
+publish <- compiler::cmpfun(function(n) {
+    x <- numeric(n)
+    marker
+    target$value <- x
+    TRUE
+})
+cells <- as.integer((limit + 8) * cells_per_mb)
+before <- thread_info()$exclusive_jobs
+writer <- background(publish, cells)
+failed <- tryCatch(wait(writer), error = identity)
+stopifnot(inherits(failed, "thread_error"),
+          grepl("mem.maxVSize()", conditionMessage(failed), fixed = TRUE),
+          identical(thread_status(writer), "failed"),
+          identical(target$value, 42L), thread_info(writer)[["exclusive"]] == 0,
+          thread_info()$exclusive_jobs == before)
+
+# A failed seed replacement must not switch the worker to the caller's
+# generator. Releasing the private vector then lets the same job retry.
+set.seed(47L)
+draw <- wait(background(runif(1L)))
+previous <- .Random.seed
+set.seed(47L)
+before <- thread_info()$exclusive_jobs
+writer <- background({
+    x <- numeric(cells)
+    message <- tryCatch(.Random.seed <<- previous, error = conditionMessage)
+    stopifnot(grepl("mem.maxVSize()", message, fixed = TRUE), x[[1L]] == 0)
+    x <- NULL
+    list(runif(1L), marker)
+})
+stopifnot(identical(wait(writer), list(draw, 1L)), identical(.Random.seed, previous),
+          thread_info()$exclusive_jobs == before + 1,
+          gc()["Vcells", "gc trigger"] <= limit * cells_per_mb)
+cat("A worker can retry exclusive access after releasing a large value\n")

@@ -1695,6 +1695,18 @@ static R_INLINE size_t vector_cells(SEXP x)
     return cls < NUM_SMALL_NODE_CLASSES ? NodeClassSize[cls] : 0;
 }
 
+/* Collect before marking any part of a transfer. The parked worker's
+   frame and the value being shared are still roots of its private area. */
+static bool check_transfer_limit(RLiveJob *job)
+{
+    RLiveHeap *h = job->heap;
+    live_peak(job);
+    bool check = heap_limit(R_NodesInUse + h->nodes, R_SmallVallocSize +
+                            R_LargeVallocSize + h->small + h->large);
+    if (check && R_GCEnabled && !R_in_gc) R_gc_no_finalizers(0);
+    return check;
+}
+
 /* The worker is parked and the mark stack is sized for all its nodes.
    No allocation or collection can interrupt this. */
 static bool transfer_marked(RLiveJob *job, bool check_limit)
@@ -1747,8 +1759,11 @@ attribute_hidden void R_live_publish_preserved(RLiveJob *job)
 /* The session is about to sleep. A collection on the worker must also
    trace the suspended caller's registers and stacks. These are pointers
    into the original stack, valid until the session resumes. */
-attribute_hidden void R_live_promote(RLiveJob *job, RLiveInterpreter *session)
+attribute_hidden bool R_live_promote(RLiveJob *job, RLiveInterpreter *session)
 {
+    bool check = check_transfer_limit(job);
+    live_mark_roots(job->interpreter);
+    if (!transfer_marked(job, check)) return false;
     *session = (RLiveInterpreter) {
         .heap = job->heap, .stack = R_PPStack, .stack_top = R_PPStackTop,
         .bcbase = R_BCNodeStackBase, .bctop = R_BCNodeStackTop,
@@ -1759,9 +1774,7 @@ attribute_hidden void R_live_promote(RLiveJob *job, RLiveInterpreter *session)
         .vstack = R_VStack
     };
     job->suspended = session;
-    live_peak(job);
-    live_mark_roots(job->interpreter);
-    transfer_marked(job, false);
+    return true;
 }
 
 /* Transfer the graph reachable from the right-hand side. The worker is
@@ -1774,12 +1787,7 @@ attribute_hidden bool R_live_share(RLiveJob *job)
         MARK_NOT_MUTABLE(job->value);
         if (job->preserved == R_NilValue) return true;
     }
-    live_peak(job);
-    /* A collection must precede marking. While the worker is parked
-       the collector keeps job->value rooted in its private area. */
-    bool check = heap_limit(R_NodesInUse + h->nodes, R_SmallVallocSize +
-                            R_LargeVallocSize + h->small + h->large);
-    if (check && R_GCEnabled && !R_in_gc) R_gc_no_finalizers(0);
+    bool check = check_transfer_limit(job);
     live_mark(job->value, h);
     if (!transfer_marked(job, check)) return false;
 

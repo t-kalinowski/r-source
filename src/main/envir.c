@@ -1051,12 +1051,12 @@ static R_INLINE void note_seed(SEXP env, SEXP symbol)
 static R_INLINE void write_seed(SEXP env, SEXP symbol, SEXP value)
 {
     if (symbol == R_SeedsSymbol && env == R_GlobalEnv && R_live_streams) {
-        R_live_streams->session_rng = true;
         if (R_live_heap) {
             PROTECT(value);
             R_live_exclusive();
             UNPROTECT(1);
         }
+        R_live_streams->session_rng = true;
     }
 }
 

@@ -349,7 +349,7 @@ attribute_hidden SEXP R_live_radixsort(SEXP, SEXP, SEXP, SEXP);
 
 attribute_hidden RLiveHeap *R_live_begin_job(int);
 attribute_hidden RLiveLimit R_live_adopt(RLiveJob *);
-attribute_hidden void R_live_promote(RLiveJob *, RLiveInterpreter *);
+attribute_hidden bool R_live_promote(RLiveJob *, RLiveInterpreter *);
 attribute_hidden void R_live_publish_preserved(RLiveJob *);
 attribute_hidden void R_live_exclusive(void);
 attribute_hidden SEXP R_live_host_call(SEXP (*)(void *), void *);

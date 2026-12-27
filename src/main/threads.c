@@ -1304,21 +1304,22 @@ static void serve_request(RLiveJob *job)
 /* The host can run ordinary package code with the caller's private
    pages. Transfer ownership only when an operation needs the session
    heap, including one reached inside the foreign call. */
-static void promote(RLiveJob *job, RLiveInterpreter *session)
+static bool promote(RLiveJob *job, RLiveInterpreter *session)
 {
-    R_live_promote(job, session);
+    if (!R_live_promote(job, session)) return false;
     job->promoted = true;
     ++promoted_jobs;
+    return true;
 }
 
 static void grant_exclusive(RLiveJob *job)
 {
     RLiveInterpreter session;
     R_live_pause(LIVE_PAUSE_NATIVE);
-    if (!job->host_calls) ++exclusive_jobs;
     RLiveHostCall *call = job->host_call;
-    if (!call || !call->native) promote(job, &session);
-    if (call) {
+    bool granted = (call && call->native) || promote(job, &session);
+    if (granted && !job->host_calls) ++exclusive_jobs;
+    if (granted && call) {
         call->session = &session;
         serve_host_call(job);
     }
@@ -1687,6 +1688,14 @@ static void request_map_argument(RLiveJob *job)
     }
 }
 
+/* Build the condition in the worker's allocation area. The session
+   may not have room for another allocation. */
+NORET static void share_error(RLiveJob *job)
+{
+    job->env = job->symbol = job->value = NULL;
+    errorcall(R_NilValue, "%s", job->message);
+}
+
 attribute_hidden void R_live_exclusive(void)
 {
     RLiveJob *job = R_live->job;
@@ -1696,12 +1705,17 @@ attribute_hidden void R_live_exclusive(void)
         R_live = NULL;
         promote(job, job->host_call->session);
         R_live = job->interpreter;
-        return;
     }
-    job->mode = LIVE_EXCLUSIVE;
-    ++job->requests;
-    session_request(job);
-    if (!job->promoted) R_live_fail("background computation cancelled");
+    else {
+        job->mode = LIVE_EXCLUSIVE;
+        ++job->requests;
+        session_request(job);
+    }
+    if (!job->promoted) {
+        if (job->mode != LIVE_SHARE_ERROR) R_live_fail("background computation cancelled");
+        R_live_heap = job->heap;
+        share_error(job);
+    }
     R_live_heap = NULL;
 }
 
@@ -1738,6 +1752,7 @@ static SEXP host_call(SEXP (*invoke)(void *), void *data, bool native)
         c->global = context;
         R_live_fail("background computation cancelled");
     }
+    if (!native && !job->promoted) share_error(job);
     if (call.failed) longjmp(*R_live->escape, 1);
     if (call.target) R_jumpctxt(call.target, call.mask, call.value);
     checkpoint(job);
@@ -1878,12 +1893,7 @@ attribute_hidden SEXP R_live_lookup(SEXP env, SEXP symbol, RLiveLookup mode)
     job->mode = mode;
     job->failure = NULL;
     dispatch_request(job, direct);
-    if (job->mode == LIVE_SHARE_ERROR) {
-        /* Build the condition in the worker's allocation area. The
-           session may not have room for another allocation. */
-        job->env = job->symbol = job->value = NULL;
-        errorcall(R_NilValue, "%s", job->message);
-    }
+    if (job->mode == LIVE_SHARE_ERROR) share_error(job);
     if (job->failure && !isSymbol(symbol))
         R_live_fail("%s", job->failure);
     if (job->failure)
