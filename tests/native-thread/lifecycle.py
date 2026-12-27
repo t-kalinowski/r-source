@@ -30,13 +30,15 @@ def run(rscript: str, scenario: str, tmpdir: str, timeout: int = 25) -> None:
     process = subprocess.Popen(
         [rscript, "--vanilla", str(program), scenario],
         env=dict(os.environ, TMPDIR=tmpdir),
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         start_new_session=True,
     )
     selector = selectors.DefaultSelector()
     selector.register(process.stdout, selectors.EVENT_READ)
+    selector.register(process.stderr, selectors.EVENT_READ)
     deadline = time.monotonic() + timeout
     output = bytearray()
+    diagnostics = bytearray()
     buffered = bytearray()
     notification_fd = None
     completion: Path | None = None
@@ -64,6 +66,11 @@ def run(rscript: str, scenario: str, tmpdir: str, timeout: int = 25) -> None:
                 if not chunk:
                     selector.unregister(key.fileobj)
                     continue
+                # R can write a marker in parts while a worker reports a
+                # diagnostic. Only stdout carries the control protocol.
+                if key.fileobj is process.stderr:
+                    diagnostics.extend(chunk)
+                    continue
                 output.extend(chunk)
                 buffered.extend(chunk)
                 while b"\n" in buffered:
@@ -83,7 +90,7 @@ def run(rscript: str, scenario: str, tmpdir: str, timeout: int = 25) -> None:
         message = output.decode(errors="replace")
         if scenario in ("vector_limit", "node_limit"):
             kind = "vector" if scenario == "vector_limit" else "cons"
-            if status != 1 or f"{kind} memory limit of " not in message:
+            if status != 1 or f"{kind} memory limit of ".encode() not in diagnostics:
                 raise RuntimeError(f"{scenario}: expected a memory-limit error, got {status}\n{message}")
             print(f"PASS {scenario}")
             return
@@ -104,11 +111,14 @@ def run(rscript: str, scenario: str, tmpdir: str, timeout: int = 25) -> None:
             print(output.decode(errors="replace"), end="", file=sys.stderr)
         raise
     finally:
+        if diagnostics:
+            print(diagnostics.decode(errors="replace"), end="", file=sys.stderr)
         if notification_fd is not None:
             os.close(notification_fd)
         selector.close()
         process.stdin.close()
         process.stdout.close()
+        process.stderr.close()
 
 
 if __name__ == "__main__":
