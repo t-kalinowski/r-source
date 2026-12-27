@@ -1,0 +1,21 @@
+width <- as.integer(commandArgs(TRUE)[1L])
+options(threads = max(width, 1L), warn = 2L)
+invisible(compiler::enableJIT(0L))
+dll <- normalizePath(Sys.getenv("EXPECTED_LIBR"), mustWork = TRUE)
+stopifnot(any(endsWith(readLines("/proc/self/maps"), dll)))
+invisible(dyn.load(file.path(Sys.getenv("W"), "heap-callgrind.so")))
+map <- if (width) mtlapply else lapply
+x <- 1:200
+fun <- compiler::cmpfun(function(i) i + 1L)
+target <- as.list(2:201)
+stopifnot(identical(map(x, fun), target))
+set.seed(47L)
+if (width) invisible(runif(6L * 20L))
+seed <- .Random.seed
+set.seed(47L)
+invisible(gc())
+invisible(.Call("start_profile"))
+for (k in 1:20) value <- map(x, fun)
+invisible(.Call("stop_profile"))
+stopifnot(identical(value, target), identical(.Random.seed, seed))
+cat("Verified 4,000 increments under", dll, "\n")

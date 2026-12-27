@@ -1,0 +1,11 @@
+--- a/src/main/threads.c
++++ b/src/main/threads.c
+@@ -155,7 +155,7 @@
+ };
+ 
+ /* Pool state transitions are under pool_mutex. Cancellation is atomic. */
+-static pthread_mutex_t pool_mutex = PTHREAD_MUTEX_INITIALIZER;
++static pthread_mutex_t pool_mutex = PTHREAD_ADAPTIVE_MUTEX_INITIALIZER_NP;
+ static pthread_cond_t main_wake = PTHREAD_COND_INITIALIZER;
+ static RTWorker workers[RT_MAX_WORKERS];
+ static int worker_count, pool_limit, pool_started, reaping, shutting_down;

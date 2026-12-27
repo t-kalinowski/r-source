@@ -1,0 +1,7 @@
+series,expression,width,scope,calls,total,do_subset2,inline,inclusive
+control,lapply,0,stock,4000,19329969,5688000,0,5688000
+control,lapply,0,session,4000,22166889,6836000,0,6836000
+control,mtlapply,2,workers,4000,25933356,7602771,0,7602771
+fast,lapply,0,stock,4000,19329969,5688000,0,5688000
+fast,lapply,0,session,4000,20222990,4564000,328000,4892000
+fast,mtlapply,2,workers,4000,23724707,5025727,380000,5405727

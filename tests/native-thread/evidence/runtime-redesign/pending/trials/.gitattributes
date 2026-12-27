@@ -1,0 +1,2 @@
+*.patch -whitespace
+indexing/checks/length-*.txt -whitespace

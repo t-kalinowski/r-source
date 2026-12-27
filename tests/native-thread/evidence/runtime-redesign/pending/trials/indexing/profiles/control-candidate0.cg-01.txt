@@ -1,0 +1,26 @@
+creator: callgrind-3.22.0
+thread: 1
+events: Ir
+totals: 22166889
+fn=(636) do_subset2
+cfn=(636) do_subset2
+calls=4000 937
+* 6836000
+Annotated
+22,166,889  PROGRAM TOTALS
+21,035,296  src/main/eval.c:R_forceAndCall
+20,831,296  src/main/eval.c:R_forceAndCall [libR.so]
+6,836,000  src/main/subset.c:do_subset2
+6,836,000  src/main/subset.c:do_subset2 [libR.so]
+3,668,000  src/main/subset.c:R_DispatchOrEvalSP [libR.so]
+3,044,000  src/main/subset.c:do_subset2_dflt [libR.so]
+2,296,000  src/main/eval.c:Rf_evalListKeepMissing
+2,068,000  src/main/eval.c:Rf_evalListKeepMissing [libR.so]
+1,652,000  src/include/Rinlinedfuns.h:do_subset2_dflt
+449,020  src/main/memory.c:CONS_NR
+449,020  src/main/memory.c:CONS_NR [libR.so]
+204,000  src/include/Rinlinedfuns.h:R_forceAndCall
+132,000  src/include/Rinlinedfuns.h:Rf_evalListKeepMissing
+104,000  src/include/Rinlinedfuns.h:R_DispatchOrEvalSP
+96,000  src/include/Defn.h:Rf_evalListKeepMissing
+28,000  src/include/Defn.h:R_DispatchOrEvalSP
