@@ -82,10 +82,13 @@ still use the captured promise. This can require exclusive access.
 If cancellation or a nonlocal exit interrupts the caller's evaluation
 of the argument, the child receives an error at the point of use.
 Other child futures remain independent.
-In a parallel map, warnings and messages from supplied expressions use
-the caller's condition handlers. Catch or suppress them in the supplied
-expression or around \code{mtlapply}. A handler inside \code{FUN} can
-catch an error from a supplied argument.
+In a parallel map, warnings and messages from supplied expressions
+normally use the caller's condition handlers. When an input or child
+first reads an argument during a host callback or with exclusive
+access, the session evaluates it with a separate handler stack.
+Catch or suppress warnings and messages inside the supplied expression
+in that case. A handler inside \code{FUN} can catch an error from a
+supplied argument.
 
 \strong{Expressions and arguments.}
 In \code{background(f(x))}, the worker looks up both \code{f} and
@@ -166,7 +169,10 @@ resume a ready call. Selection with \code{wait_any} leaves the value,
 warnings and errors for \code{wait}. A worker holding exclusive access
 or calling back on the session thread can only read completed results.
 This restriction also applies while the caller evaluates a map
-argument requested under exclusive access. A worker that takes
+argument requested under exclusive access. An input or child with
+exclusive access cannot force an argument owned by a different
+worker, since that worker is paused. It can read the value if the
+argument has already been evaluated. A worker that takes
 exclusive access while evaluating another argument cannot continue
 waiting for an outstanding reply.
 

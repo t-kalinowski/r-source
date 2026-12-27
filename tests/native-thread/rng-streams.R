@@ -26,6 +26,42 @@ reference <- function(n) {
 }
 n <- 33L
 
+# A child holding exclusive access can reach the map's promise through
+# a shared closure. Keep the draw on the caller even if ... was forwarded.
+host_child <- function(i, y) {
+    child <- background({
+        value <- native_callback(function() y)
+        wait(background(value))
+    })
+    list(wait(child), child)
+}
+promoted_child <- function(i, y) {
+    child <- background({ invisible(parse(text = "1L")); y })
+    list(wait(child), child)
+}
+forward <- function(x, f, ...) mtlapply(x, f, ...)
+for (kind in c("Mersenne-Twister", "L'Ecuyer-CMRG")) {
+    set.seed(47L, kind)
+    invisible(runif(6L))
+    expected <- runif(1L)
+    after <- runif(2L)
+    for (width in c(1L, 2L)) {
+        options(threads = width)
+        for (map in list(mtlapply, forward)) for (read in list(host_child, promoted_child)) {
+            set.seed(47L, kind)
+            answer <- map(1:2, read, y = runif(1L))
+            stopifnot(identical(runif(2L), after))
+            for (item in answer) {
+                info <- thread_info(item[[2L]])
+                stopifnot(identical(item[[1L]], expected))
+                if (identical(read, host_child))
+                    stopifnot(info[["host_calls"]] == 1, info[["promoted"]] == 0)
+                else stopifnot(info[["promoted"]] == 1)
+            }
+        }
+    }
+}
+
 # Switch to a serial map inside the first supplied argument. The second
 # argument still draws from the outer caller while the serial input waits,
 # including on a host callback or after promotion. A caught error must

@@ -963,6 +963,33 @@ static bool forwarded_map_argument(SEXP promise, SEXP dots)
     return false;
 }
 
+/* The registry is stable under the pool lock or with exclusive access.
+   Match the promise itself, since a shared closure can outlive its map. */
+static RLiveArguments *argument_scope(RTTask *task, SEXP promise)
+{
+    for (RLiveArguments *args = active_arguments; args; args = args->next)
+        if (args->owner != task && !R_LIVE_PRIVATE(args->dots) &&
+            forwarded_map_argument(promise, args->dots))
+            return args;
+    return NULL;
+}
+
+/* A promoted job and a host callback can ask the session directly.
+   Other workers cannot resume until this invocation releases them. */
+attribute_hidden SEXP R_live_exclusive_argument(SEXP promise)
+{
+    RLiveArguments *args = argument_scope(R_live->job->task, promise);
+    if (!args) return NULL;
+    if (args->owner) {
+        /* A wrapper can still be unforced after its owner evaluated
+           the original argument. Reading the cached value is local. */
+        for (SEXP p = promise; TYPEOF(p) == PROMSXP; p = PRCODE(p))
+            if (PROMISE_IS_EVALUATED(p)) return NULL;
+        error("cannot force a map argument on another worker with exclusive access");
+    }
+    return R_live_lookup(promise, R_DotsSymbol, LIVE_CALLER_ARGUMENT);
+}
+
 static SEXP force_map_argument(void *data)
 {
     RTArgument *request = data;
@@ -1104,9 +1131,9 @@ static void serve_request(RLiveJob *job)
        callback or promoted input first needs an outer argument.
        The exclusive handoff keeps the calling map open. Restore the
        interrupted stream even if the argument jumps. */
-    bool argument = map_argument(job);
+    bool argument = job->mode == LIVE_CALLER_ARGUMENT;
     RLiveStreams *streams = R_live_streams;
-    if (argument) R_live_streams = job->task->map->arguments.streams;
+    if (argument) R_live_streams = argument_scope(job->task, job->env)->streams;
     if (!R_ToplevelExec(argument ? resolve_host_argument : R_live_resolve, job))
         job->failure = "session could not resolve";
     if (argument) R_live_streams = streams;
@@ -1423,19 +1450,10 @@ static void request_map_argument(RLiveJob *job)
         pthread_mutex_unlock(&pool_mutex);
         return;
     }
-    RLiveArguments *args;
-    if (map) args = &map->arguments;
-    else {
-        /* The closure may have passed through a shared binding. Match
-           the actual promise rather than retaining its submitter. */
-        args = active_arguments;
-        while (args && (args->owner == task || R_LIVE_PRIVATE(args->dots) ||
-                        !forwarded_map_argument(job->value, args->dots)))
-            args = args->next;
-        if (!args) {
-            pthread_mutex_unlock(&pool_mutex);
-            return;
-        }
+    RLiveArguments *args = map ? &map->arguments : argument_scope(task, job->value);
+    if (!args) {
+        pthread_mutex_unlock(&pool_mutex);
+        return;
     }
     RTArgument *request = malloc(sizeof(*request));
     if (!request) {
@@ -1564,7 +1582,7 @@ static void dispatch_request(RLiveJob *job, int read_attempted)
     if (job->promoted) {
         if (job->mode != LIVE_NAMESPACE && job->mode != LIVE_SUBMIT &&
             job->mode != LIVE_PROMISE_RESULT &&
-            !map_argument(job))
+            job->mode != LIVE_CALLER_ARGUMENT)
             R_live_fail("cannot request session work during exclusive execution");
         ++job->requests;
         if (R_live_on_host()) host_request(job);
@@ -1676,7 +1694,10 @@ attribute_hidden SEXP R_live_lookup(SEXP env, SEXP symbol, RLiveLookup mode)
             job->env = job->symbol = job->value = NULL;
             return NULL;
         }
-        if (!R_live_on_host() && !job->promoted) {
+        if (R_live_on_host()) {
+            SEXP value = R_live_exclusive_argument(job->value);
+            if (value) job->value = value;
+        } else if (!job->promoted) {
             owner = R_live_streams;
             while (owner && !(owner->dots && forwarded_map_argument(job->value, owner->dots)))
                 owner = owner->previous;

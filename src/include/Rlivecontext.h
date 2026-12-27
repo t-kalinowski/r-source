@@ -62,6 +62,7 @@ typedef struct RLiveArguments {
 attribute_hidden void R_live_open_arguments(RLiveArguments *, SEXP);
 attribute_hidden void R_live_close_arguments(RLiveArguments *);
 attribute_hidden SEXP R_live_argument_binding(SEXP);
+attribute_hidden SEXP R_live_exclusive_argument(SEXP);
 
 /* Borrowed vector views use a table of object identities. The table
    has power-of-two capacity and is at most half full. */
@@ -92,7 +93,8 @@ typedef enum {
     LIVE_REMOVE, LIVE_PROMISE_RESULT, LIVE_OPTIONS, LIVE_EXCLUSIVE, LIVE_NAMESPACE,
     LIVE_HOST_CALL, LIVE_FORCE, LIVE_PRESERVE, LIVE_RELEASE,
     LIVE_NAMED_CLOSURE, LIVE_SUBMIT, LIVE_GC, LIVE_ARGUMENT_ERROR,
-    LIVE_MISSING_ARGUMENT, LIVE_PROMISE_BEGIN, LIVE_ARGUMENT_RESULT
+    LIVE_MISSING_ARGUMENT, LIVE_PROMISE_BEGIN, LIVE_ARGUMENT_RESULT,
+    LIVE_CALLER_ARGUMENT
 } RLiveLookup;
 
 /* One binding location per slot. Only the session traces the cache. */

@@ -93,6 +93,33 @@ for (kind in c("Mersenne-Twister", "L'Ecuyer-CMRG")) {
     }
 }
 
+# An exclusive child cannot resume a different worker to force its
+# argument. The owner can still force it, and a deferred wrapper can
+# then read the cached value.
+options(threads = 1L)
+for (index in 1:2) {
+    job <- background(mtlapply(index, function(i, ...) {
+        capture <- function(y) function() y
+        value <- capture(...)
+        read <- if (i == 1L) function() { invisible(parse(text = "1L")); value() }
+                else function() threadpolicy::native_callback(value)
+        first <- tryCatch(wait(background(read)), error = conditionMessage)
+        list(first, ..1, wait(background(read)))
+    }, 47L))
+    stopifnot(identical(wait(job), list(list(
+        "cannot force a map argument on another worker with exclusive access", 47L, 47L))))
+}
+
+# The owner may itself hold exclusive access. A child that starts after
+# the map returns can force the captured argument as an ordinary promise.
+stopifnot(identical(wait(background(mtlapply(1L, function(i, y) {
+    invisible(parse(text = "1L"))
+    y
+}, y = 47L))), list(47L)))
+later <- wait(background(mtlapply(1L, function(i, y)
+    background({ invisible(parse(text = "1L")); y }), y = 47L)))[[1L]]
+stopifnot(identical(wait(later), 47L))
+
 # Distinct copies of ... forwarded by a worker refer to one promise.
 twice <- function(...) mtlapply(1L, function(i, x, y) {
     first <- background(x)

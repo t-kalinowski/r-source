@@ -970,6 +970,14 @@ static void forcePromise(SEXP e)
 {
     if (! PROMISE_IS_EVALUATED(e)) {
 	PROTECT(e);
+#ifdef R_LIVE_RUNTIME
+        /* Promotion changes the allocator, but the caller of an active
+           map still owns its supplied arguments, even in a child job. */
+        if (R_live && !R_live_heap && R_live_exclusive_argument(e)) {
+            UNPROTECT(1);
+            return;
+        }
+#endif
 	if(PRSEEN(e)) {
 	    if (PRSEEN(e) == 1)
 		errorcall(R_GlobalContext->call,
@@ -1032,11 +1040,6 @@ static R_INLINE SEXP promiseValue(SEXP e)
 {
 #ifdef R_LIVE_RUNTIME
     if (R_borrowed(e)) return R_live_lookup(e, R_DotsSymbol, LIVE_PROMISE);
-    /* Promotion gives this interpreter the session allocator. The
-       original map promises still belong to the calling interpreter. */
-    if (R_live && !R_live_heap && R_live->job->map &&
-        !PROMISE_IS_EVALUATED(e) && R_live_map_dot(R_live->job->dots, e))
-        return R_live_lookup(e, R_DotsSymbol, LIVE_PROMISE);
 #endif
     ENSURE_PROMISE_IS_EVALUATED(e);
     return PRVALUE(e);
