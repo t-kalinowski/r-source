@@ -18,6 +18,29 @@ for (fn in list(arguments, compiler::cmpfun(arguments))) {
               identical(mtlapply(rep(1L, 6L), fn), rep(list(expected), 6L)))
 }
 
+# Formatting an unused argument should not force it through forwarded dots.
+details <- function(e) list(class(e), conditionMessage(e), call = conditionCall(e))
+forced <- FALSE
+touch <- function(x) {
+    forced <<- TRUE
+    x
+}
+forward <- function(i, ...) {
+    relay <- function(...) identity(i, ...)
+    tryCatch(relay(...), error = details)
+}
+expected <- tryCatch(identity(1L, extra = touch(1L), `other name` = touch(2L)),
+                     error = details)
+expected$call <- quote(identity(i, ...))
+options(threads = 1L)
+for (fn in list(forward, compiler::cmpfun(forward))) {
+    for (map in list(lapply, mtlapply)) {
+        result <- map(1:6, fn, extra = touch(1L), `other name` = touch(2L))
+        stopifnot(!forced, identical(result, rep(list(expected), 6L)))
+    }
+}
+options(threads = 3L)
+
 select <- function(type = c("pearson", "spearman", "kendall")) {
     type <- match.arg(type)
     switch(type, pearson = 1L, spearman = , kendall = 2L, stop("unselected"))

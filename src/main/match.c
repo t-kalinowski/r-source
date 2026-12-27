@@ -375,9 +375,10 @@ attribute_hidden SEXP matchArgs_NR(SEXP formals, SEXP supplied, SEXP call)
                 R_live_fail("unused argument");
             }
 #endif
-            /* show bad arguments in call without evaluating them */
+            /* Each pass through ... can add a promise. Give the deparser
+               the original expression so it cannot force an unused argument. */
 	    SEXP carB = CAR(b);
-	    if (TYPEOF(carB) == PROMSXP) carB = PREXPR(carB);
+	    while (TYPEOF(carB) == PROMSXP) carB = PREXPR(carB);
 	    SEXP unused = PROTECT(CONS(carB, R_NilValue));
 	    SET_TAG(unused, TAG(b));
 	    SEXP last = unused;
@@ -385,7 +386,7 @@ attribute_hidden SEXP matchArgs_NR(SEXP formals, SEXP supplied, SEXP call)
             for (b = CDR(b), i++; b != R_NilValue; b = CDR(b), i++)
 		if (!used[i]) {
 		    SEXP carB = CAR(b);
-		    if (TYPEOF(carB) == PROMSXP) carB = PREXPR(carB);
+		    while (TYPEOF(carB) == PROMSXP) carB = PREXPR(carB);
 		    SETCDR(last, CONS(carB, R_NilValue));
 		    last = CDR(last);
 		    SET_TAG(last, TAG(b));
