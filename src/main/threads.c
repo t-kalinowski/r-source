@@ -673,6 +673,12 @@ static void publish_live(RTTask *task)
     pthread_mutex_unlock(&pool_mutex);
 }
 
+static bool collection_pending(void)
+{
+    return atomic_load_explicit(&gc_requested, memory_order_acquire) ||
+        R_live_shared_gc_due();
+}
+
 static void reap_main(void)
 {
     if (pool_started && pool_pid != getpid()) return;
@@ -684,9 +690,8 @@ static void reap_main(void)
         /* Completed allocations can arrive throughout this drain.
            Between publications every task has its permanent roots.
            Leave publication before collecting or running finalizers. */
-        if ((atomic_load_explicit(&gc_requested, memory_order_acquire) ||
-             R_live_shared_gc_due()) &&
-            !servicing && R_GCEnabled && !R_in_gc && !shutting_down) {
+        if (collection_pending() && !servicing && R_GCEnabled &&
+            !R_in_gc && !shutting_down) {
             reaping = 0;
             R_live_collect_shared();
             reaping = 1;
@@ -926,7 +931,7 @@ static void service_shared_gc(void)
        until they restore the ordinary collection state. */
     if (pool_started && !reaping && !servicing && R_GCEnabled &&
         !R_in_gc && !shutting_down &&
-        R_live_shared_gc_due() && pool_pid == getpid())
+        collection_pending() && pool_pid == getpid())
         R_live_collect_shared();
 }
 
@@ -2118,7 +2123,7 @@ static SEXP run_map(void *data)
     SEXP call = PROTECT(R_live_map_call(caller->call, env, x));
     SEXP labels = PROTECT(getAttrib(x, R_NamesSymbol));
     initialize_pool(caller->width);
-    reap_main();
+    R_live_service();
     R_xlen_t n = caller->length;
     SEXP result = PROTECT(allocVector(VECSXP, n));
     SEXP dots = PROTECT(R_findVarInFrame(env, R_DotsSymbol));
@@ -2214,7 +2219,7 @@ attribute_hidden SEXP R_thread_map(SEXP call, SEXP env, SEXP x, R_xlen_t n, int 
 {
     RTMapCall map = { .call = call, .env = env, .x = x, .length = n, .width = width };
     SEXP result = PROTECT(R_ExecWithCleanup(run_map, &map, release_map, &map));
-    reap_main();
+    R_live_service();
     UNPROTECT(1);
     return result;
 }
