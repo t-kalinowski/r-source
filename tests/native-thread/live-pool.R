@@ -30,7 +30,7 @@ stopifnot(identical(wait(background(add, 1L)), 2L),
 
 # The second worker parks on a continuation of the first. Reduce the
 # width before cancelling the continuation. The first worker has to
-# yield the sole slot, then recover it when the second finishes.
+# yield the sole slot, then recover it at a checkpoint on the second.
 options(threads = 1L)
 gate <- new.env(parent = emptyenv())
 first <- background({ while (is.null(gate$go)) {} ; 42L })
@@ -40,7 +40,9 @@ options(threads = 2L)
 second <- background({
     i <- wait_any(list(other))
     gate$go <- TRUE
-    i
+    while (is.null(gate$start)) {}
+    gate$child <- background(43L)
+    list(i, wait(gate$child))
 })
 while (!resolved(second) && !thread_info(second)[["waiting"]]) thread_poll()
 stopifnot(!resolved(second), thread_info(first)[["worker"]] == 1,
@@ -48,6 +50,15 @@ stopifnot(!resolved(second), thread_info(first)[["worker"]] == 1,
 options(threads = 1L)
 invisible(thread_event_fd())
 invisible(gc())
-stopifnot(cancel(other), identical(wait(second), 1),
-          thread_info(second)[["worker"]] == 2, identical(wait(first), 42L))
+stopifnot(cancel(other), identical(wait(first), 42L))
+
+# Only worker one can start fresh jobs. When worker two parks again,
+# its requested child should get the slot ahead of an unrelated job.
+queued <- background(44L)
+stopifnot(thread_status(queued) == "queued")
+gate$start <- TRUE
+stopifnot(identical(wait(second), list(1, 43L)),
+          thread_info(second)[["worker"]] == 2,
+          identical(wait_any(list(gate$child, queued)), 1),
+          identical(wait(queued), 44L))
 cat("Pool resized with all eight workers occupied\n")

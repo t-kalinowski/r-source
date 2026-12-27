@@ -304,6 +304,17 @@ static void dequeue_locked(RTQueue *queue, RTTask *task)
     task->queue_next = task->queue_previous = NULL;
 }
 
+/* The next slot can belong to a different worker after a width change.
+   Give it the requested job without reserving either the job or the slot. */
+static void prefer_locked(RTTask *task)
+{
+    if (task == ready.head) return;
+    dequeue_locked(&ready, task);
+    task->queue_next = ready.head;
+    ready.head->queue_previous = task;
+    ready.head = task;
+}
+
 static void request_slot_locked(RTWorker *worker)
 {
     if (resume_tail) resume_tail->next = worker;
@@ -375,7 +386,6 @@ static RTTask *next_for_worker(RTWorker *worker)
     if (live_paused || active_slots >= pool_limit) return NULL;
     if (resume_head) {
         if (worker != resume_head) return NULL;
-        worker->preferred = NULL;
         resume_head = worker->next;
         if (!resume_head) resume_tail = NULL;
         worker->next = NULL;
@@ -385,11 +395,7 @@ static RTTask *next_for_worker(RTWorker *worker)
                               memory_order_relaxed);
         return task;
     }
-    RTTask *preferred = worker->preferred;
-    worker->preferred = NULL;
     if (worker->index >= pool_limit || shutting_down) return NULL;
-    if (preferred && preferred->state == RT_QUEUED && !preferred->blocked)
-        return preferred;
     while (ready.head && ready.head->map) {
         RTMap *map = ready.head->map;
         R_xlen_t at = atomic_fetch_add_explicit(&map->cursor.next, 1,
@@ -1481,7 +1487,13 @@ static RTState execute_locked(RTWorker *worker, RTTask *task)
     }
     pthread_mutex_lock(&pool_mutex);
     end_lookups_locked(worker);
-    if (ok < 0) return RT_RUNNING;
+    if (ok < 0) {
+        RTTask *preferred = worker->preferred;
+        worker->preferred = NULL;
+        if (task->waiting && preferred && preferred->state == RT_QUEUED)
+            prefer_locked(preferred);
+        return RT_RUNNING;
+    }
     RTState outcome = atomic_load(&task->cancel) ? RT_CANCELLED :
         ok ? RT_SUCCESS : RT_FAILED;
     if (task->map) {
@@ -1956,7 +1968,6 @@ static R_xlen_t first_completed(RTTask **tasks, R_xlen_t n)
 {
     R_xlen_t first = -1;
     for (R_xlen_t i = 0; i < n; ++i) {
-        if (!tasks[i]) continue; /* an already collected map runner */
         if (terminal(tasks[i]->state) &&
             (first < 0 || tasks[i]->sequence < tasks[first]->sequence))
             first = i;
@@ -2023,10 +2034,7 @@ static R_xlen_t wait_for_any(RTTask **tasks, R_xlen_t n)
             for (R_xlen_t i = 0; i < n; ++i) {
                 RTTask *task = tasks[i];
                 if (task->state != RT_QUEUED || task->blocked) continue;
-                dequeue_locked(&ready, task);
-                task->queue_next = ready.head;
-                ready.head->queue_previous = task;
-                ready.head = task;
+                prefer_locked(task);
                 dispatch_locked();
                 break;
             }
