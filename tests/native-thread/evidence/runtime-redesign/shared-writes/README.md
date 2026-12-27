@@ -134,3 +134,6 @@ scalar writes. In drop, `release` took less wall and CPU time in all
 12 scalar pairs at each width. List writes improved less at five
 workers. Their warm wall time ratios had an interquartile range of
 0.956–1.017 and the median CPU ratio was 1.000.
+
+A [later experiment](signals.md) varied the placement of the request
+and progress flags.
