@@ -337,6 +337,29 @@ if (scenario == "environment") {
               all(grepl("after fork", answer, fixed = TRUE)),
               file.exists(fd), identical(wait(future), 42L),
               identical(wait(background(21L * 2L)), 42L))
+
+    # Only the parent has a worker holding the LAPACK module.
+    gate <- FALSE
+    job <- background({
+        value <- solve(diag(2L))
+        while (!gate) {}
+        value
+    })
+    while (!resolved(job) && !thread_info(job)[["native_calls"]]) thread_poll()
+    if (resolved(job)) wait(job)
+    path <- getLoadedDLLs()[["lapack"]][["path"]]
+    child <- parallel::mcparallel({
+        expect_error(cancel(job), "after fork")
+        dyn.unload(path)
+        options(threads = 1L)
+        stopifnot(identical(mtlapply(1:2, function(i, x) i + x, x = 40L),
+                            list(41L, 42L)))
+        !"lapack" %in% names(getLoadedDLLs())
+    }, silent = TRUE)
+    answer <- parallel::mccollect(child)[[1L]]
+    expect_error(dyn.unload(path), "in use by a worker")
+    gate <- TRUE
+    stopifnot(identical(wait(job), diag(2L)), identical(answer, TRUE))
 } else stop("unknown lifecycle scenario: ", scenario)
 
 cat("PASS ", scenario, "\n", sep = "")

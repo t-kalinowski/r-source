@@ -469,6 +469,11 @@ static void close_arguments_locked(RLiveArguments *args)
 
 attribute_hidden void R_live_open_arguments(RLiveArguments *args, SEXP dots)
 {
+    /* No worker can request an argument from a serial map after fork. */
+    if (pool_inherited) {
+        *args = (RLiveArguments){ .streams = R_live_streams };
+        return;
+    }
     pthread_mutex_lock(&pool_mutex);
     open_arguments_locked(args, dots);
     pthread_mutex_unlock(&pool_mutex);
@@ -1983,9 +1988,26 @@ attribute_hidden void R_live_pause(RLivePause reason)
     pthread_mutex_unlock(&pool_mutex);
 }
 
+/* No worker can change its allocation lists during adoption. */
+static void adopt_worker_allocations(void)
+{
+    for (RTTask *task = all_tasks; task; task = task->next)
+        if (task->job.pending_nodes) R_live_adopt_pending(&task->job);
+    for (RTTask *task = handoffs.head; task; task = task->queue_next)
+        R_live_adopt(&task->job);
+}
+
 attribute_hidden void R_live_resume(void)
 {
     if (!pause_depth || --pause_depth) return;
+    if (pool_inherited) {
+        /* parallel::mcparallel() returns from the outer native call
+           before running R in the child. The child has no workers,
+           but the session can already see strings they interned. */
+        R_live_jobs = 0;
+        adopt_worker_allocations();
+        return;
+    }
     pthread_mutex_lock(&pool_mutex);
     resume_readers_locked();
     pthread_mutex_unlock(&pool_mutex);
@@ -2040,10 +2062,7 @@ attribute_hidden int R_thread_host_wait(void (*block)(void *), void *data)
 attribute_hidden void R_live_prepare_gc(void)
 {
     R_live_pause(LIVE_PAUSE_GC);
-    for (RTTask *task = all_tasks; task; task = task->next)
-        if (task->job.pending_nodes) R_live_adopt_pending(&task->job);
-    for (RTTask *task = handoffs.head; task; task = task->queue_next)
-        R_live_adopt(&task->job);
+    adopt_worker_allocations();
 }
 
 /* All workers are stopped. At a finite limit defer unpublished answers
