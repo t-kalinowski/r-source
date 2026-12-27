@@ -117,10 +117,12 @@ only after success, use \code{out$result <- wait(job)} in the caller.
 
 \code{getOption} and \code{options} read and update the session's
 options. This includes \code{warn}. Negative values suppress unhandled
-warnings, values of two or more convert them to errors, and zero and
-one queue them for delivery at \code{wait}. The expression limit and
-partial matching warning settings used by the evaluator are copied at
-submission. Changes to the working directory or process environment
+warnings and values of two or more convert them to errors. With zero or
+one, the session delivers unhandled warnings as workers return results
+in a parallel map or when it first calls \code{wait} on a future.
+The expression limit and partial matching warning settings used by the
+evaluator are copied at submission.
+Changes to the working directory or process environment
 with \code{setwd} or \code{Sys.setenv} affect the whole process.
 
 \strong{Random numbers.}
@@ -132,9 +134,9 @@ cancelled. Each input position gets its own L'Ecuyer-CMRG stream.
 The assignment is independent of scheduling and worker count, including
 a map with one thread. It differs from drawing serially with \code{lapply}.
 An empty map consumes no draws.
-Random draws in a supplied argument use the caller's stream when that
-argument is evaluated. Separate arguments can be requested in either
-order.
+Random draws in a supplied argument use the caller's stream if the
+argument is first evaluated while the map is active. Separate arguments
+can be requested in either order.
 
 R and native routines using the R random number API draw from the same
 stream. A call to \code{set.seed(i)} inside the function resets its
@@ -238,11 +240,11 @@ if another invocation might need it. An interrupt check alone does
 not switch evaluations while the native routine is active.
 
 Ordinary errors and warnings run worker-local handlers. An uncaught
-error runs exit actions and retains its message and classes at \code{wait}.
-The message saved by \code{try} for \code{geterrmessage} stays with
-the evaluation across a wait.
-Unhandled warnings are delivered at the first session wait. Cancellation and
-unsupported runtime operations terminate evaluation directly.
+error runs exit actions and retains its message and classes at \code{wait}
+or in \code{mtlapply}. The message saved by \code{try} for
+\code{geterrmessage} stays with the evaluation across a wait.
+Cancellation and unsupported runtime operations terminate evaluation
+directly.
 The worker can format numeric and complex values and deparse ordinary
 expressions. It leaves messages untranslated by default. Calls to
 \code{Sys.time()} read the wall clock. \code{proc.time()} reports

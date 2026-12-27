@@ -451,10 +451,11 @@ The following operations have direct coverage in the public API tests.
 * `Rf_error`, `Rf_errorcall`, `Rf_warning`, `Rf_warningcall` and
   `Rf_warningcall_immediate` run worker condition handlers. For an
   unhandled warning, a negative `warn` suppresses it and `warn >= 2`
-  converts it to an error. Otherwise the session receives it on first
-  wait, including immediate warnings. `R_CheckUserInterrupt` checks cancellation and allows the
-  session to park this worker. `R_CheckStack` and `R_CheckStack2`
-  use the current worker's stack bounds.
+  converts it to an error. Otherwise the session delivers the warning
+  as workers return results in a parallel map or when it first calls
+  `wait()` on a future. This includes immediate warnings. `R_CheckUserInterrupt`
+  checks cancellation and allows the session to park this worker.
+  `R_CheckStack` and `R_CheckStack2` use the current worker's stack bounds.
 * The constants `R_NilValue` and `NA_INTEGER` have session identity.
   External routines can traverse the evaluated argument list with
   `CAR` and `CDR`. The first element identifies the routine.

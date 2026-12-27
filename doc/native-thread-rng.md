@@ -30,8 +30,8 @@ map reserves six draws from the enclosing invocation and uses a separate
 stream for each inner position. The outer stream resumes after those
 six draws, even when the caller catches an error from the inner map.
 
-Random draws in `...` use the caller's generator when a supplied
-argument is first evaluated. For example, in
+Random draws in `...` use the caller's generator if a supplied
+argument is first evaluated while the map is active. For example, in
 `mtlapply(1:2, function(i, y) c(y, runif(1L)), y = runif(1L))`, the
 caller reserves six draws, then draws `y` once for both inputs. Each
 call of `FUN` makes its other draw from that input's stream. Two
@@ -152,12 +152,13 @@ replay <- function(seeds, x) {
 }
 ```
 
-R evaluates a supplied argument on first use in the caller, even for a
-one-worker map. If you pass `x = runif(1)`, all calls that use `x` share
-one draw. If none use it, the expression makes no draw. Put the draw
-inside `FUN` for separate values. Results can still
-depend on scheduling if the code reads changing bindings or submits
-new work in completion order.
+Even in a one-worker map, the caller evaluates a supplied argument
+when an input first needs it. If you pass `x = runif(1)`, all calls
+that use `x` share one draw. An unused argument consumes no draws.
+A closure that first uses `x` after the map returns forces
+an ordinary promise. Put the draw inside `FUN` for separate values.
+Results can still depend on scheduling if the code reads changing
+bindings or submits new work in completion order.
 
 ## What other implementations do
 
