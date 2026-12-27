@@ -34,6 +34,28 @@ for (fun in list(capture, compiler::cmpfun(capture))) {
     options(threads = 1L)
 }
 
+# Assigning the next index can itself publish the apply frame. The
+# active setter restores an ordinary binding before exposing the frame.
+publish_index <- function(item, box) {
+    frame <- parent.frame()
+    if (item == 1L) {
+        rm("i", envir = frame)
+        makeActiveBinding("i", function(value) {
+            rm("i", envir = frame)
+            assign("i", value, envir = frame)
+            box$published <- frame
+        }, frame)
+    }
+    item
+}
+for (fun in list(publish_index, compiler::cmpfun(publish_index))) {
+    for (apply_fun in list(lapply, mtlapply)) {
+        box <- new.env(parent = emptyenv())
+        stopifnot(identical(wait(background(apply_fun(1:3, fun, box))), as.list(1:3)),
+                  identical(box$published$i, 3L))
+    }
+}
+
 # Publishing a frame before reading a supplied argument must preserve
 # both the caller's generator and its ability to wait for a new child.
 published <- function(i, y) {

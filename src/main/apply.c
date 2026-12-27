@@ -156,7 +156,11 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 	if (bind) {
 	    defineVar(isym, ind, rho);
 	    INCREMENT_NAMED(ind);
-	    if (!shared) {
+#ifdef R_LIVE_RUNTIME
+	    /* defineVar can run an active setter that shares rho. */
+	    if (!R_borrowed(rho))
+#endif
+	    {
 		loc = R_findVarLocInFrame(rho, isym);
 		REPROTECT(loc.cell, cidx);
 	    }
