@@ -64,7 +64,7 @@ A worker can submit a child with `background()` or `then()` and return its futur
 
 Changing `options(threads = n)` changes how many evaluations can run at once, including work already in the queue. A worker with a parked evaluation can still resume it after a width reduction.
 
-Each parked evaluation keeps its stacks and the objects it needs. On Linux, the runtime reserves 16 MiB of address space for each evaluation's C stack, plus space for bytecode and protected objects. Stack pages use physical memory as the evaluation touches them. A worker can reuse one set of stacks after a call finishes.
+Each parked evaluation keeps its stacks and the objects it needs. On Linux, the runtime reserves 16 MiB of address space for each evaluation's C stack, plus space for bytecode and protected objects. Stack pages use physical memory as the evaluation touches them. A busy worker can reuse two sets of stacks after calls finish. Before sleeping, it releases the spare and keeps one set.
 
 A worker can wait for any future, including an unrelated queued job. A circular wait can remain parked. Cancel one of the jobs to break it. The session remains responsive while waiting. A worker with exclusive access cannot block on unfinished work.
 
