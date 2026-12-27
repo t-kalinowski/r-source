@@ -1,11 +1,12 @@
 <div id="packages" class="chapter">
 <div>
-  <p>We tried one operation per package in stock R 4.6.2 and build <code>@MEASURED_BUILD@</code> on Ubuntu 24.04 x86-64. Both used the same packages built for R 4.6.0. All 102 shared libraries from 101 packages loaded without recompilation.</p>
+  <p>We tried one operation per package in stock R 4.6.2 and build <code>edd2341600</code> on Ubuntu 24.04 x86-64. Across 1,548 fresh processes, all 2,218 answers matched stock R byte for byte.</p>
+  <p>Both used the same R 4.6.0 package binaries. All 102 shared libraries from 101 packages loaded without recompilation.</p>
   <p class="fine">We selected the top 200 packages by <a href="https://cranlogs.r-pkg.org/">downloads from the RStudio CRAN mirror</a> from November 17 through December 16, 2026. Counts include automated installs and dependencies.</p>
   <div class="links">
     <a href="https://github.com/t-kalinowski/r-source/blob/@REF@/tests/native-thread/compatibility/README.md">Test method</a>
     <a href="https://github.com/t-kalinowski/r-source/blob/@REF@/tests/native-thread/compatibility/results.csv">Results by package</a>
-    <a href="https://github.com/t-kalinowski/r-source/blob/@REF@/tests/native-thread/compatibility/workers.csv">Worker counts</a>
+    <a href="https://github.com/t-kalinowski/r-source/blob/@REF@/tests/native-thread/evidence/runtime-redesign/package-workers.csv">Worker counts</a>
     <a href="https://github.com/t-kalinowski/r-source/blob/@REF@/tests/native-thread/compatibility/README.md#did-the-workers-run-at-the-same-time">CPU measurements</a>
   </div>
   <div class="lookup">
@@ -20,7 +21,7 @@
       <p><strong>Session</strong> Matched stock R in all four scenarios.</p>
       <p><strong>Worker</strong> <span id="in-worker"></span></p>
       <p><strong>Repeated</strong> <span id="repeated"></span></p>
-      <p id="cpu-result" hidden><strong>CPU overlap</strong> <span id="overlap"></span></p>
+      <p id="cpu-result" hidden><strong>CPU overlap</strong> (earlier build <code>c6c8fefdf3</code>) <span id="overlap"></span></p>
     </div>
     <p class="fine">Each result covers this expression with the test setup described in the report.</p>
   </div>
@@ -46,10 +47,10 @@
 @ACCESS@
     </tbody>
   </table>
-  <p class="fine">Each column counts jobs. The bars show each share of the column total. A host call pauses other workers while the session thread runs a native routine. Jobs that switch to the session heap keep exclusive access until they finish.</p>
+  <p class="fine">The bars show each category’s share of the jobs in that column. The counts alone cannot tell us whether jobs ran at the same time. A host call pauses other workers while the session thread runs a native routine. Jobs that switch to the session heap keep exclusive access until they finish.</p>
   <details>
     <summary>Did the workers run at the same time?</summary>
-    <p>We timed 16 expressions that could finish without holding exclusive access. We saw workers using CPU simultaneously in @TWO_CPU@ of 48 runs with two workers and @FIVE_CPU@ of 48 with five. All @CPU_ANSWERS@ answers matched stock R.</p>
+    <p>In an earlier study on build <code>c6c8fefdf3</code>, we timed 16 expressions that could finish without holding exclusive access. We saw workers using CPU simultaneously in @TWO_CPU@ of 48 runs with two workers and @FIVE_CPU@ of 48 with five. All @CPU_ANSWERS@ answers matched stock R.</p>
     <p>When we repeated the study, all answers matched again. We observed overlap in @REPLAY_CPU@ of 96 runs. Two more runs of the short magrittr expression were inconclusive.</p>
     <p>We compared the workers’ combined CPU time with elapsed time, allowing for the cost of the timers. Short calls were sometimes inconclusive. Even when the R code overlapped, individual native calls could still run one at a time on the session thread.</p>
   </details>

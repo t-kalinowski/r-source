@@ -68,10 +68,13 @@ async function main() {
         assert.equal(lesson.length, 4);
         run(lesson.join("\n") + "\nstopifnot(identical(models, serial), identical(first, serial[[1]]))\n");
         await visit("Packages");
+        assert.match(await main.innerText(), /stock R 4\.6\.2 and build edd2341600/);
+        assert.match(await main.innerText(), /2,218 answers matched stock R byte for byte/);
         const overlap = page.getByText("Did the workers run at the same time?", { exact: true });
         assert.equal(await overlap.count(), 1);
         await overlap.click();
         const evidence = await overlap.locator("..").innerText();
+        assert.match(evidence, /earlier study on build c6c8fefdf3/);
         assert.match(evidence, /16 expressions/);
         assert.match(evidence, /36 of 48 runs with two workers/);
         assert.match(evidence, /48 of 48 with five/);
@@ -86,7 +89,7 @@ async function main() {
         assert.deepEqual(await access.getByRole("rowheader").allTextContents(),
             ["No exclusive access", "Resumed after host calls", "Exclusive to the end", "Total jobs"]);
         assert.deepEqual(await access.getByRole("cell").allTextContents(),
-            ["44", "82", "205", "41", "78", "190", "115", "188", "475", "200", "348", "870"]);
+            ["45", "84", "210", "41", "78", "191", "114", "186", "469", "200", "348", "870"]);
         await visit("Parallel maps");
         const random = await main.locator("pre code.r").innerText();
         run(random + "\nstopifnot(identical(a, b))\n");
@@ -448,11 +451,13 @@ async function main() {
         assert.equal(page.url(), url + "memory.html");
         await visit("Packages");
         assert.equal(page.url(), url + "packages.html");
-        const study = "https://github.com/t-kalinowski/r-source/blob/native-threads-" + version +
-            "/tests/native-thread/compatibility/";
+        const suite = "https://github.com/t-kalinowski/r-source/blob/native-threads-" + version +
+            "/tests/native-thread/";
+        const study = suite + "compatibility/";
         assert.equal(await link("Test method").getAttribute("href"), study + "README.md");
         assert.equal(await link("Results by package").getAttribute("href"), study + "results.csv");
-        assert.equal(await link("Worker counts").getAttribute("href"), study + "workers.csv");
+        assert.equal(await link("Worker counts").getAttribute("href"),
+            suite + "evidence/runtime-redesign/package-workers.csv");
         assert.equal(await link("CPU measurements").getAttribute("href"),
             study + "README.md#did-the-workers-run-at-the-same-time");
         const packages = page.getByRole("combobox", { name: "Look up a package" });
@@ -460,6 +465,7 @@ async function main() {
         const result = page.getByRole("region", { name: "Tested operation" });
         const cpu = result.getByText("CPU overlap", { exact: true });
         assert.equal(await packages.inputValue(), "vctrs");
+        assert.match(await cpu.locator("..").innerText(), /CPU overlap \(earlier build c6c8fefdf3\)/);
         assert.match(await cpu.locator("..").innerText(), /Inconclusive at two workers\. Observed in 3 of 3 runs at five\./);
         await packages.selectOption("magrittr");
         assert.match(await cpu.locator("..").innerText(), /Repeat.*1 of 3.*five/);
@@ -467,6 +473,7 @@ async function main() {
         assert.match(await cpu.locator("..").innerText(), /Observed in 3 of 3 runs at two workers and 3 of 3 at five\./);
         const both = /Matched at 2 and 5 workers/;
         for (const [name, call, worker, repeats] of [
+            ["clipr", /clipr::clipr_available\(\)/, /no exclusive access/, both],
             ["withr", /withr::with_options/, /no exclusive access/, /digits option/],
             ["dplyr", /dplyr::summarise/, /exclusive access through completion/, /summarise contexts/],
             ["lubridate", /lubridate::ymd\("2024-02-29"\)/, /exclusive access through completion/, /LC_TIME/],
