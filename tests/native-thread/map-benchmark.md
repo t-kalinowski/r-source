@@ -94,8 +94,10 @@ explicit collections bracketing the batch, including any during checks.
 with collection timing enabled for every build.
 `reclaim_ms` times the subsequent full collection after dropping results.
 `rss_kib` and `retained_kib` measure resident memory before and after
-that collection. `peak_kib` is the process high-water mark across all
-cases so far. Use `--cases` with one workload to isolate its peak.
+that collection. `peak_kib` is the largest `VmHWM` read from
+`/proc/self/status` across all cases so far. The reading can fall
+after releasing a large vector. Use `--cases` with one workload to
+isolate its peak.
 
 Runtime counters absent from a build appear as `NA`. Where available,
 `gc_wait_ms` measures the time waiting for readers to stop and

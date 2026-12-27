@@ -17,13 +17,16 @@ timer_us <- median(replicate(101L, {
     1e6 * (as.double(finish) - as.double(start))
 }))
 
+peak_rss <- 0
 memory <- function() {
     status <- readLines("/proc/self/status")
     kib <- function(key) {
         field <- status[startsWith(status, paste0(key, ":"))]
         as.double(strsplit(field, "[[:space:]]+")[[1L]][2L])
     }
-    c(rss = kib("VmRSS"), peak = kib("VmHWM"))
+    # A later VmHWM reading can be lower after releasing a large vector.
+    peak_rss <<- max(peak_rss, kib("VmHWM"))
+    c(rss = kib("VmRSS"), peak = peak_rss)
 }
 
 # Read the cumulative collection number only at the ends of a continuous
