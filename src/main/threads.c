@@ -1100,11 +1100,16 @@ static void serve_request(RLiveJob *job)
     /* Namespace initialization can register methods and initialize
        native libraries. Keep these hooks on the host thread. */
     if (job->mode == LIVE_NAMESPACE) R_live_pause(LIVE_PAUSE_NATIVE);
-    /* A host callback or promoted evaluation already owns the session.
-       Run its argument with the caller's interpreter and RNG restored,
-       keeping nonlocal exits inside this service boundary. */
-    if (!R_ToplevelExec(map_argument(job) ? resolve_host_argument : R_live_resolve, job))
+    /* The session can be waiting inside a serial map when a host
+       callback or promoted input first needs an outer argument.
+       The exclusive handoff keeps the calling map open. Restore the
+       interrupted stream even if the argument jumps. */
+    bool argument = map_argument(job);
+    RLiveStreams *streams = R_live_streams;
+    if (argument) R_live_streams = job->task->map->arguments.streams;
+    if (!R_ToplevelExec(argument ? resolve_host_argument : R_live_resolve, job))
         job->failure = "session could not resolve";
+    if (argument) R_live_streams = streams;
     if (job->mode == LIVE_NAMESPACE) R_live_resume();
 }
 

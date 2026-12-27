@@ -27,10 +27,13 @@ reference <- function(n) {
 n <- 33L
 
 # Switch to a serial map inside the first supplied argument. The second
-# argument still draws from the outer caller while the serial input waits.
-change_width <- function(kind) {
+# argument still draws from the outer caller while the serial input waits,
+# including on a host callback or after promotion. A caught error must
+# also restore the suspended serial input's stream.
+change_width <- function(kind, route, fail) {
     old <- options(threads = 2L)
     on.exit(options(old))
+    force(route) # An unforced shared promise could itself cause promotion.
     gate <- new.env(parent = emptyenv())
     gate$ready <- gate$open <- gate$done <- FALSE
     mtlapply(1:2, function(i, y, z) {
@@ -40,7 +43,11 @@ change_width <- function(kind) {
         }
         gate$ready <- TRUE
         while (!gate$open) {}
-        z
+        tryCatch(switch(route,
+                        worker = z,
+                        host = native_callback(function() z),
+                        promoted = { invisible(parse(text = "1L")); z }),
+                 draw_error = function(e) e$value)
     }, y = {
         options(threads = 1L)
         mtlapply(1L, function(i) {
@@ -52,7 +59,9 @@ change_width <- function(kind) {
         })[[1L]]
     }, z = {
         gate$done <- TRUE
-        runif(2L)
+        value <- runif(2L)
+        if (fail) stop(errorCondition("draw", class = "draw_error", value = value))
+        value
     })
 }
 for (kind in c("Mersenne-Twister", "L'Ecuyer-CMRG")) {
@@ -64,9 +73,11 @@ for (kind in c("Mersenne-Twister", "L'Ecuyer-CMRG")) {
     invisible(runif(12L))
     outer <- runif(2L)
     after <- runif(3L)
-    set.seed(17L, kind)
-    stopifnot(identical(change_width(kind), list(inner, outer)),
-              identical(runif(3L), after))
+    for (route in c("worker", "host", "promoted")) for (fail in c(FALSE, TRUE)) {
+        set.seed(17L, kind)
+        stopifnot(identical(change_width(kind, route, fail), list(inner, outer)),
+                  identical(runif(3L), after))
+    }
 
     # The map reserves six draws. The requested argument then uses
     # the caller's generator, even during a width-one apply loop.
