@@ -117,7 +117,7 @@ interpreted loop.
 
 Use the same benchmark and CPU settings with `full increment balanced
 distinct temporary` at widths zero and two. For the second series, insert
-the following calls just before `data <- do.call(rbind, records)` in a
+the following call just before `if ("interpreted" %in% cases)` in a
 copy of the benchmark. Run it with `2 full increment balanced temporary
 allocate interpreted`.
 
@@ -130,11 +130,6 @@ measure("allocate", rep.int(8192L, 4L), compiler::cmpfun(function(n) {
     }
     total
 }), 24L)
-measure("interpreted", rep.int(4096L, 4L), function(n) {
-    total <- 0
-    for (j in seq_len(n)) total <- total + (j %% 97L)
-    total
-}, 24L)
 ```
 
 ## Reproducing the page allocation and release measurements

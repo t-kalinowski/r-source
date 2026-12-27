@@ -33,6 +33,10 @@ batches, which may then finish before automatic collection.
 | `vector` | One 8 MiB numeric vector |
 | `temporary` | 20 inputs, each building a chain of 8,192 lists and returning a scalar |
 
+Use `--cases interpreted` to measure an uncompiled R loop. Each map has
+four inputs. For each input, the callback sums `j %% 97L` for `j` from
+1 to 4,096. The full profile runs 24 maps in each continuous phase.
+
 To compare futures and shared writes in a separate run, add
 `--cases future batch write_scalar write_list` to the command above and
 choose a new output directory. The default set of map workloads stays

@@ -174,6 +174,13 @@ if (any(c("write_scalar", "write_list") %in% cases)) {
     measure("write_scalar", slots, scalar, 12L, bindings = TRUE)
     measure("write_list", slots, lists, 12L, bindings = TRUE)
 }
+if ("interpreted" %in% cases) {
+    measure("interpreted", rep.int(4096L, 4L), function(n) {
+        total <- 0
+        for (j in seq_len(n)) total <- total + (j %% 97L)
+        total
+    }, 24L)
+}
 data <- do.call(rbind, records)
 stopifnot(length(records) > 0L, all(cases %in% data$workload))
 write.csv(data, row.names = FALSE)
