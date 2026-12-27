@@ -824,6 +824,17 @@ static bool map_argument(RLiveJob *job)
         R_live_map_dot(job->dots, job->env);
 }
 
+/* Passing ... through a call wraps each supplied promise in another
+   promise. After FUN shares its frame, a binding lookup can encounter
+   the wrapper before the evaluator reaches the original argument. */
+static bool forwarded_map_argument(RLiveJob *job)
+{
+    if (!job->map || R_live_on_host()) return false;
+    for (SEXP p = PRCODE(job->value); TYPEOF(p) == PROMSXP; p = PRCODE(p))
+        if (R_live_map_dot(job->dots, p)) return true;
+    return false;
+}
+
 static SEXP force_map_argument(void *data)
 {
     RLiveJob *job = data;
@@ -1312,25 +1323,37 @@ attribute_hidden SEXP R_live_lookup(SEXP env, SEXP symbol, RLiveLookup mode)
     if (job->failure)
         R_live_fail("%s '%s' in a shared-heap worker", job->failure,
                         CHAR(PRINTNAME(symbol)));
+    bool force = job->mode == LIVE_FORCE;
+    if (force) {
+        /* Continue a grouped read at its current key. Each promise
+           then follows the same rules as a single binding lookup. */
+        if (mode == LIVE_MGET || mode == LIVE_FRAME_VALUES) {
+            job->env = job->symbol = job->value = NULL;
+            return NULL;
+        }
+        if (forwarded_map_argument(job)) {
+            job->env = job->value;
+            job->mode = LIVE_PROMISE;
+            request_map_argument(job);
+            checkpoint(job);
+        }
+    }
     SEXP value = job->value;
     if (job->mode == LIVE_ARGUMENT_ERROR) {
         PROTECT(value);
         job->env = job->symbol = job->value = NULL;
         R_signalErrorCondition(value, R_NilValue);
     }
-    bool force = job->mode == LIVE_FORCE;
-    if (force) R_live_exclusive();
+    bool exclusive = job->mode == LIVE_FORCE;
+    if (exclusive) R_live_exclusive();
     job->env = job->symbol = job->value = NULL;
-    if (force) {
-        /* A group must continue from its current key in ordinary R.
-           No later name can be read ahead of this promise's effects. */
-        if (mode == LIVE_MGET || mode == LIVE_FRAME_VALUES) return NULL;
+    if (exclusive) {
         PROTECT(value);
         value = eval(value, R_GlobalEnv);
         UNPROTECT(1);
-        if (mode == LIVE_FUNCTION && !isFunction(value) && value != R_MissingArg)
-            return findFun(symbol, env);
     }
+    if (force && mode == LIVE_FUNCTION && !isFunction(value) && value != R_MissingArg)
+        return findFun(symbol, env);
     return value;
 }
 

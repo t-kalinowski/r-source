@@ -3319,6 +3319,7 @@ attribute_hidden SEXP do_mget(SEXP call, SEXP op, SEXP args, SEXP rho)
 	    SETCADDR(query, ScalarInteger(i));
 	    group = R_live_lookup(env, query, LIVE_MGET);
 	    if (group) SETCADDDR(query, group);
+	    else query = NULL; /* continue with individual lookups after a promise */
 	}
 	if (group) {
 	    value = VECTOR_ELT(group, i);

@@ -25,6 +25,28 @@ for (compile in list(identity, compiler::cmpfun)) {
     })
     stopifnot(count == 1L, identical(answer, list(list(1L, value, value),
                                                  list(2L, value, value))))
+
+    # Submitting a child shares FUN's frame, including the promise
+    # forwarding y. Its first use must still release this runner's slot.
+    after_child <- compile(function(i, y) {
+        child <- background(i + 1L)
+        c(wait(child), y)
+    })
+    grouped <- compile(function(i, ...) {
+        read <- function(y) {
+            j <- wait(background(i + 1L))
+            unname(unlist(mget(c("j", "y"), environment())))
+        }
+        read(...)
+    })
+    for (fun in list(after_child, grouped)) {
+        count <- 0L
+        answer <- mtlapply(1:4, fun, y = {
+            count <- count + 1L
+            wait(background(42L))
+        })
+        stopifnot(count == 1L, identical(answer, lapply(2:5, c, 42L)))
+    }
 }
 options(threads = 3L)
 
