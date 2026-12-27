@@ -86,6 +86,7 @@ typedef struct RTLocalArgument {
     SEXP promise, value;
     RLiveStreams *streams;
     struct RTLocalArgument *previous;
+    bool allow_name; /* at most one local name after the ... wrappers */
 } RTLocalArgument;
 /* A task can answer a child while waiting for its own argument. Keep
    the outstanding promise and reply separate from the current lookup. */
@@ -197,6 +198,9 @@ static RLiveJob *requests;
 static pthread_cond_t live_wake = PTHREAD_COND_INITIALIZER;
 static void wake_main_locked(void);
 static bool service_argument_locked(RTMap *);
+static bool try_start_lookups(RTWorker *, bool);
+static void start_lookups(RLiveJob *);
+static void end_lookups_locked(RTWorker *);
 static void notify_main_locked(void);
 
 static int terminal(RTState state) { return state >= RT_SUCCESS; }
@@ -1052,34 +1056,33 @@ static void finish_nested_argument(void *data)
 /* Two copies of ... can have different wrappers and the same original
    promise. Park duplicate readers, but let R diagnose recursion when
    the caller was already evaluating this promise on entry to the map. */
-static bool argument_in_progress(RTArgument *request, RTTask *owner)
+typedef enum { ARG_READY, ARG_PENDING, ARG_RETRY } RTArgumentState;
+static RTArgumentState argument_state(RTArgument *request, RTTask *owner)
 {
     for (SEXP p = request->promise; TYPEOF(p) == PROMSXP; p = PRCODE(p)) {
-        SEXP pending = p;
-        if (owner) {
-            /* Only the session reads PRSEEN on shared promises. */
+        /* Only the session reads PRSEEN on shared promises. */
+        if (!owner && PRSEEN(p) == 1) {
+            for (RPRSTACK *s = request->scope->pending; s; s = s->next)
+                if (s->promise == p) return ARG_READY;
+            return ARG_PENDING;
+        }
+        if (!owner && R_PendingPromises == request->scope->pending) continue;
+        /* In f(x = arg, y = arg), look up arg anew. Its binding may
+           have changed while the other reader was parked. */
+        SEXP pending = TYPEOF(PRCODE(p)) == PROMSXP ? R_NilValue :
+            R_live_argument_binding(p);
+        if (!pending) return ARG_RETRY;
+        if (owner)
             for (RTLocalArgument *a = owner->forcing; a != request->scope->forcing;
                  a = a->previous)
-                if (a->promise == p) return true;
-        } else if (PRSEEN(p) == 1) {
-            for (RPRSTACK *s = request->scope->pending; s; s = s->next)
-                if (s->promise == p) return false;
-            return true;
-        } else {
-            /* In f(x = arg, y = arg), both arguments can forward one
-               local promise. Leave expressions to the evaluator. */
-            if (TYPEOF(PRCODE(p)) == PROMSXP ||
-                R_PendingPromises == request->scope->pending) continue;
-            pending = R_live_argument_binding(p);
-            if (!pending || TYPEOF(pending) != PROMSXP) return false;
-        }
+                if (a->promise == p || a->promise == pending) return ARG_PENDING;
         /* A worker force begun before publication is also on the
            ordinary pending stack, even after the promise is shared. */
         for (RPRSTACK *s = R_PendingPromises; s && s != request->scope->pending;
              s = s->next)
-            if (s->promise == pending) return true;
+            if (s->promise == p || s->promise == pending) return ARG_PENDING;
     }
-    return false;
+    return ARG_READY;
 }
 
 static bool service_argument_locked(RTMap *map)
@@ -1097,8 +1100,26 @@ static bool service_argument_locked(RTMap *map)
            a slot when the owner polls, including from a native callback. */
         if (atomic_load(&request->task->cancel)) continue;
         if (map && request->map == map) break;
-        if (!argument_in_progress(request, owner)) break;
+        if (owner && owner->forcing == request->scope->forcing &&
+            R_PendingPromises == request->scope->pending) break;
+        if (owner && !owner->worker->reading &&
+            !try_start_lookups(owner->worker, true)) {
+            /* A writer needs the pool lock to reopen reads. Recheck
+               the wait condition and the queue after dropping it. */
+            pthread_mutex_unlock(&pool_mutex);
+            start_lookups(&owner->job);
+            pthread_mutex_lock(&pool_mutex);
+            end_lookups_locked(owner->worker);
+            return true;
+        }
+        RTArgumentState state = argument_state(request, owner);
+        if (state == ARG_READY) break;
+        if (state == ARG_RETRY) {
+            end_lookups_locked(owner->worker);
+            return true;
+        }
     }
+    if (owner) end_lookups_locked(owner->worker);
     if (!request) return false;
     request->started = true;
     pthread_mutex_unlock(&pool_mutex);
@@ -1132,10 +1153,18 @@ static void serve_request(RLiveJob *job)
        The exclusive handoff keeps the calling map open. Restore the
        interrupted stream even if the argument jumps. */
     bool argument = job->mode == LIVE_CALLER_ARGUMENT;
+    bool lookup = job->mode == LIVE_VALUE;
     RLiveStreams *streams = R_live_streams;
     if (argument) R_live_streams = argument_scope(job->task, job->env)->streams;
     if (!R_ToplevelExec(argument ? resolve_host_argument : R_live_resolve, job))
         job->failure = "session could not resolve";
+    if (lookup && job->mode == LIVE_FORCE && !job->failure) {
+        /* Report a direct formal while the session still owns this
+           lookup. Do not follow arbitrary expression dependencies. */
+        RTLocalArgument *a = job->task->forcing;
+        job->length = a && a->allow_name &&
+            R_live_argument_binding(a->promise) == job->value;
+    }
     if (argument) R_live_streams = streams;
     if (job->mode == LIVE_NAMESPACE) R_live_resume();
 }
@@ -1307,12 +1336,13 @@ static R_INLINE void end_lookups(RTWorker *worker)
 
 /* Skip the announcement if a writer already owns the tables. The
    second check pairs with the writer's scan in R_live_close_reads. */
-static R_INLINE bool try_start_lookups(RTWorker *worker)
+static R_INLINE bool try_start_lookups(RTWorker *worker, bool locked)
 {
     if (tables_closed) return false;
     worker->reading = 1;
     if (!tables_closed) return true;
-    end_lookups(worker);
+    if (locked) end_lookups_locked(worker);
+    else end_lookups(worker);
     return false;
 }
 
@@ -1322,7 +1352,7 @@ static R_INLINE bool try_start_lookups(RTWorker *worker)
 static void start_lookups(RLiveJob *job)
 {
     RTWorker *worker = job->task->worker;
-    while (!try_start_lookups(worker)) {
+    while (!try_start_lookups(worker, false)) {
         pthread_mutex_lock(&pool_mutex);
         --live_readers;
         ++table_waiters;
@@ -1646,7 +1676,9 @@ static SEXP local_argument(SEXP promise, RLiveStreams *owner)
         errorcall(R_GlobalContext->call,
                   _("promise already under evaluation: recursive default argument reference or earlier problems?"));
     RTTask *task = R_live->job->task;
-    RTLocalArgument call = { promise, NULL, R_live_streams, task->forcing };
+    RTLocalArgument *a = task->forcing;
+    bool allow_name = owner || (a && a->allow_name && PRCODE(a->promise) == promise);
+    RTLocalArgument call = { promise, NULL, R_live_streams, a, allow_name };
     task->forcing = &call;
     if (owner && R_live_map_dot(owner->dots, promise)) R_live_streams = owner->previous;
     return R_ExecWithCleanup(force_local_argument, &call, finish_local_argument, &call);
@@ -1665,7 +1697,7 @@ attribute_hidden SEXP R_live_lookup(SEXP env, SEXP symbol, RLiveLookup mode)
         !atomic_load_explicit(&live_paused, memory_order_relaxed) &&
         !atomic_load(&job->task->cancel) &&
         (worker->reading || (job->requests && !job->promoted &&
-                             !R_live_on_host() && try_start_lookups(worker)));
+                             !R_live_on_host() && try_start_lookups(worker, false)));
     if (direct) {
         SEXP value = R_live_read_binding(job, env, symbol, mode);
         if (value) {
@@ -1703,13 +1735,14 @@ attribute_hidden SEXP R_live_lookup(SEXP env, SEXP symbol, RLiveLookup mode)
                 owner = owner->previous;
             if (owner) local = true;
             else {
+                bool named = mode == LIVE_VALUE && job->length;
                 request_map_argument(job);
                 checkpoint(job);
-                /* Forwarding ... can put another promise immediately
-                   inside the map's supplied one. Keep the same caller
-                   and stream unless an enclosing map owns that promise. */
+                /* Keep direct wrappers and a named formal on the same
+                   caller and stream unless an enclosing map owns it. */
                 RTLocalArgument *a = job->task->forcing;
-                local = mode == LIVE_PROMISE && a && PRCODE(a->promise) == job->value;
+                local = named ||
+                    (mode == LIVE_PROMISE && a && PRCODE(a->promise) == job->value);
             }
         }
     }

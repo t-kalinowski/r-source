@@ -1076,16 +1076,23 @@ static R_INLINE SEXP read_binding(SEXP env, SEXP symbol, bool inherit)
     return CAR0(cell);
 }
 
-/* On the session, recognize a supplied argument that forwards a local
-   name. Inspect only the immediate cell, without invoking a getter,
-   consulting the search path or touching the caller's random stream. */
+/* Recognize a supplied argument that forwards a local name. Workers
+   hold a read slot. Inspect only the immediate cell, without invoking
+   a getter, boxing an inline scalar or looking up an inherited name. */
 attribute_hidden SEXP R_live_argument_binding(SEXP promise)
 {
-    if (PROMISE_IS_EVALUATED(promise)) return NULL;
-    SEXP env = PRENV(promise), name = PREXPR(promise);
-    if (env == R_NilValue || !isSymbol(name) || DDVAL(name) ||
-        name == R_DotsSymbol || name == R_SeedsSymbol) return NULL;
-    return read_binding(env, name, false);
+    SEXP name = PREXPR(promise);
+    if (!isSymbol(name) || DDVAL(name) ||
+        name == R_DotsSymbol || name == R_SeedsSymbol) return R_NilValue;
+    R_BindingType_t type;
+    SEXP env = promise_field(promise, BIND_ENV, &type);
+    if (!env) return NULL; /* a concurrent promise update, retry */
+    if (type == R_BindingTypeForced || env == R_NilValue ||
+        database_frame(env)) return R_NilValue;
+    SEXP cell = lookup_frame_location(env, name, NULL);
+    if (cell == R_NilValue || IS_ACTIVE_BINDING(cell)) return R_NilValue;
+    if (cell == name) return SYMVALUE(name);
+    return BNDCELL_TAG(cell) ? R_NilValue : CAR0(cell);
 }
 
 static SEXP method_argument(RLiveJob *job, SEXP frame, const char *key)

@@ -74,6 +74,7 @@ inside <- function(fun, map) {
     list(answer, count, runif(3L))
 }
 forward <- function(x, fun, ...) mtlapply(x, fun, ...)
+named <- function(x, fun, y) mtlapply(x, fun, y = y)
 reference <- function() {
     invisible(runif(6L))
     draw <- runif(2L)
@@ -85,7 +86,8 @@ for (kind in c("Mersenne-Twister", "L'Ecuyer-CMRG")) {
     expected <- wait(background(reference))
     for (width in c(1L, 2L)) for (compile in list(identity, compiler::cmpfun)) {
         options(threads = width)
-        for (map in list(mtlapply, forward)) for (read in list(published, child_first)) {
+        maps <- list(mtlapply, forward, compile(named))
+        for (map in maps) for (read in list(published, child_first)) {
             set.seed(37L, kind)
             job <- background(inside, compile(read), map)
             stopifnot(identical(wait(job), expected), thread_info(job)[["exclusive"]] == 0)
@@ -137,8 +139,8 @@ for (width in c(1L, 2L)) {
               thread_info(job)[["exclusive"]] == 0)
 }
 
-# Forwarding ... from inside its own evaluation is recursive even when
-# the outer map has already shared its frame with a child.
+# A promise already in progress when the map starts is recursive, even
+# when a child reads it through a wrapper or a named formal.
 recursive <- function(map, read) {
     state <- new.env(parent = emptyenv())
     outer <- function(i, ...) {
@@ -149,31 +151,74 @@ recursive <- function(map, read) {
     tryCatch(map(1L, outer, state$run()), error = identity)
 }
 direct <- function(i, y) y
-expected <- recursive(lapply, direct)
-stopifnot(inherits(expected, "error"))
-for (read in list(direct, child_first)) {
-    actual <- wait(background(recursive, mtlapply, read))
-    stopifnot(inherits(actual, "error"),
-              identical(conditionMessage(actual), conditionMessage(expected)))
+recursive_default <- function(map, read) {
+    f <- function(arg = map(1L, read, y = arg)) arg
+    tryCatch(f(), error = identity)
+}
+for (case in list(recursive, recursive_default)) {
+    expected <- case(lapply, direct)
+    stopifnot(inherits(expected, "error"))
+    for (read in list(direct, child_first)) {
+        actual <- wait(background(case, mtlapply, read))
+        stopifnot(inherits(actual, "error"),
+                  identical(conditionMessage(actual), conditionMessage(expected)))
+    }
 }
 
-# A private force can publish its frame midway through evaluation. The
-# marker needs the reader's slot, so the reader reaches the argument
-# before the first force completes.
-job <- background({
+# Whether the frame becomes shared before the first force or during it,
+# both readers of a forwarded argument must see one evaluation. The
+# marker needs the reader's slot, so the second request arrives first.
+duplicate <- function(map, publish) {
     state <- new.env(parent = emptyenv())
-    read <- function(...) mtlapply(1L, function(i, x, y) {
+    state$calls <- 0L
+    read <- function(i, x, y) {
         state$read <- function() y
+        if (publish) wait(background(i))
         list(x, wait(state$child))
-    }, ..., ...)
-    read({
+    }
+    answer <- map(read, {
+        state$calls <- state$calls + 1L
         state$child <- background(state$read())
-        marker <- background(0L)
+        marker <- background({
+            for (j in 1:16) state$progress <- j
+            0L
+        })
         while (!resolved(marker)) {}
+        stopifnot(identical(state$progress, 16L))
         47L
     })
+    list(answer, state$calls)
+}
+copies <- function(read, ...) mtlapply(1L, read, ..., ...)
+pair <- function(read, arg) mtlapply(1L, read, x = arg, y = arg)
+for (map in list(copies, pair, compiler::cmpfun(pair))) for (publish in c(FALSE, TRUE)) {
+    job <- background(duplicate, map, publish)
+    stopifnot(identical(wait(job), list(list(list(47L, 47L)), 1L)),
+              thread_info(job)[["exclusive"]] == 0)
+}
+
+# Both readers are parked before the first force. Rebinding arg makes
+# the second lookup independent, even across a collection.
+job <- background({
+    state <- new.env(parent = emptyenv())
+    state$ready <- FALSE
+    run <- function(arg) {
+        state$replace <- function() arg <<- 71L
+        mtlapply(1L, function(i, x, y) {
+            first <- background(x)
+            state$second <- background(y)
+            marker <- background({ state$ready <- TRUE; TRUE })
+            while (!state$ready) {}
+            wait(first)
+        }, x = arg, y = arg)
+    }
+    run({
+        state$replace()
+        invisible(gc())
+        wait(state$second)
+    })
 })
-stopifnot(identical(wait(job), list(list(47L, 47L))),
+stopifnot(identical(wait(job), list(71L)),
           thread_info(job)[["exclusive"]] == 0)
 
 # A restarted argument can wait again after a caught error and can
