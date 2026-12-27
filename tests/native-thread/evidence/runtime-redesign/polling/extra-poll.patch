@@ -1,0 +1,16 @@
+--- a/src/main/threads.c
++++ b/src/main/threads.c
+@@ -1915,5 +1915,4 @@
+         if (!task) {
+             if (recent_work && !live_paused && worker->index < pool_limit) {
+-                recent_work = false;
+                 worker->idle = POLLING;
+                 poll_locked(&worker->idle, &worker->spin);
+@@ -1922,4 +1921,7 @@
+             worker->idle = SLEEPING;
+             pthread_cond_wait(&worker->wake, &pool_mutex);
++            /* Another worker may have taken the last input. A real
++               dispatch still warrants polling for the next one. */
++            recent_work = !worker->idle;
+             worker->idle = WORKING;
+             continue;
