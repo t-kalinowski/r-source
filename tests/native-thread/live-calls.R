@@ -104,6 +104,22 @@ called <- FALSE
 read <- factory({ called <<- TRUE; 3L })
 stopifnot(identical(wait(background(read)), read()), !called)
 
+# The child's closure shares this frame before missing() inspects its
+# arguments. A default is missing here, but present when forwarded.
+shared <- function(i, x, y = stop("unused"), ...) {
+    child <- background(i)
+    inner <- function(a) missing(a)
+    flags <- c(missing(i), missing(x), missing(y), inner(x), inner(y),
+               missing(..1), missing(..2),
+               tryCatch(missing(absent), error = function(e) TRUE))
+    list(wait(child), flags)
+}
+for (fn in list(shared, compiler::cmpfun(shared))) {
+    actual <- wait(background(fn(1L, , , stop("unused"))))
+    expected <- c(FALSE, TRUE, TRUE, TRUE, FALSE, FALSE, TRUE, TRUE)
+    stopifnot(identical(actual, list(1L, expected)))
+}
+
 # Dynamic calls and namespace-qualified primitives use the same worker
 # evaluator and the same restrictions as calls written in the function.
 length.item <- function(x) 3L

@@ -1385,6 +1385,7 @@ attribute_hidden int R_live_try_read(RLiveJob *job)
 }
 
 static SEXP findRootPromise(SEXP);
+static SEXP argument_missing(SEXP, SEXP);
 static int RemoveVariable(SEXP, int, SEXP);
 
 /* Resolve the target and assign on the session thread, without running
@@ -1511,11 +1512,19 @@ attribute_hidden void R_live_resolve(void *data)
         return;
     }
     if (job->mode != LIVE_STRING) R_live_count_lookup(job);
+    if (job->mode == LIVE_MISSING_ARGUMENT) {
+        job->value = argument_missing(symbol, job->env);
+        return;
+    }
     if (job->mode == LIVE_MISSING) {
-        SEXP p = findRootPromise(job->env);
-        int missing = !PROMISE_IS_EVALUATED(p) && isSymbol(PREXPR(p)) &&
-            R_isMissing(PREXPR(p), PRENV(p));
-        MARK_NOT_MUTABLE(job->env);
+        int missing;
+        if (TYPEOF(job->env) == PROMSXP) {
+            SEXP p = findRootPromise(job->env);
+            missing = !PROMISE_IS_EVALUATED(p) && isSymbol(PREXPR(p)) &&
+                R_isMissing(PREXPR(p), PRENV(p));
+            MARK_NOT_MUTABLE(job->env);
+        }
+        else missing = R_isMissing(symbol, job->env);
         job->value = missing ? R_TrueValue : R_FalseValue;
         return;
     }
@@ -3408,6 +3417,10 @@ Rboolean R_isMissing(SEXP symbol, SEXP rho)
     if (rho == R_BaseEnv || rho == R_BaseNamespace)
 	return FALSE;  /* is this really the right thing to do? LT */
 
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(rho))
+        return R_live_lookup(rho, symbol, LIVE_MISSING) == R_TrueValue;
+#endif
     vl = findVarLocInFrame(rho, s, NULL);
     if (vl != R_NilValue) {
 	if (DDVAL(symbol)) {
@@ -3466,9 +3479,9 @@ Rboolean R_isMissing(SEXP symbol, SEXP rho)
     return FALSE;
 }
 
-// workhorse of do_missing()  == R's missing(); more generally useful -> ./bind.c
-attribute_hidden
-Rboolean R_missing(SEXP var, SEXP rho)
+/* Report an unbound name to the calling interpreter so its own
+   handlers can catch the error, even after publication of rho. */
+static SEXP argument_missing(SEXP var, SEXP rho)
 {
     int ddv = 0;
     SEXP s = var;
@@ -3481,35 +3494,48 @@ Rboolean R_missing(SEXP var, SEXP rho)
     if (t != R_NilValue) {
 	if (DDVAL(s)) {
 	    if (length(CAR(t)) < ddv  || CAR(t) == R_MissingArg) {
-		return TRUE;
+		return R_TrueValue;
 	    }
 	    else
 		t = nthcdr(CAR(t), ddv-1);
 	}
-	if (BNDCELL_TAG(t)) return FALSE;
+	if (BNDCELL_TAG(t)) return R_FalseValue;
 	if (MISSING(t) || CAR(t) == R_MissingArg) {
-	    return TRUE;
+	    return R_TrueValue;
 	}
     }
-    else  /* it wasn't an argument to the function */
-	error(_("'missing(%s)' did not find an argument"), CHAR(PRINTNAME(var)));
+    else return R_UnboundValue;
 
     t = CAR(t);
     if (TYPEOF(t) != PROMSXP) {
-	return FALSE;
+	return R_FalseValue;
     }
     // deal with promise :
     t = findRootPromise(t);
 #ifdef R_LIVE_RUNTIME
     if (R_borrowed(t))
-        return R_live_lookup(t, R_DotsSymbol, LIVE_MISSING) == R_TrueValue;
-    if (R_live && PROMISE_IS_EVALUATED(t)) return FALSE;
+        return R_live_lookup(t, R_DotsSymbol, LIVE_MISSING);
+    if (R_live && PROMISE_IS_EVALUATED(t)) return R_FalseValue;
 #endif
-    if (!isSymbol(PREXPR(t)))
-	return FALSE;
-    else {
-	return R_isMissing(PREXPR(t), PRENV(t));
-    }
+    return isSymbol(PREXPR(t)) && R_isMissing(PREXPR(t), PRENV(t)) ?
+	R_TrueValue : R_FalseValue;
+}
+
+// workhorse of do_missing()  == R's missing(); more generally useful -> ./bind.c
+attribute_hidden
+Rboolean R_missing(SEXP var, SEXP rho)
+{
+    SEXP result;
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(rho))
+        result = R_live_lookup(rho, var, LIVE_MISSING_ARGUMENT);
+    else
+#endif
+        result = argument_missing(var, rho);
+    if (result == R_UnboundValue)
+	error(_("'missing(%s)' did not find an argument"),
+	      CHAR(PRINTNAME(DDVAL(var) ? R_DotsSymbol : var)));
+    return result == R_TrueValue;
 }
 
 /* this is primitive and a SPECIALSXP */
