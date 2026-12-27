@@ -21,7 +21,7 @@ request to the session. We compared skipping reader admission for three
 kinds of writes with skipping it for every session-only operation.
 Parking for the reply still releases any read slot held by the worker.
 
-All builds start from `39fa304d6d`. Apply only the changes listed here.
+Start the dispatch builds from `39fa304d6d` and apply only these changes.
 
 - `control` uses that revision unchanged. `s4` adds `58ae7e40cb`.
 - `direct` changes only `dispatch_request()` in
@@ -103,3 +103,34 @@ time by 4,096, including dispatch and final reads. Empty fields indicate
 unavailable measurements. There were GC pauses in 240 of 1,680 warm
 samples, no automatic collections in either continuous phase and no
 worker collections.
+
+## Session request flags
+
+The pool mutex already orders submissions, cancellations and replies.
+Using release stores for the queue and job flags removed locked exchanges
+on this x86-64 build. Workers still check for a reply under the mutex.
+
+For this separate trial, use `2f5fee1030` as `control` and apply only
+`6fe9b4230a` for `release`. Both series used the command and pairing
+method above for 12 rounds starting with `control`, `release`. Every map
+sent 4,096 session requests. The [runs](queue-rounds.csv) include all
+96 processes. Cells give median [paired ratios](queue-paired.csv) of
+`release` to `control` for **warm / drop / keep**.
+
+| Series | Time | Scalar, 2 | List, 2 | Scalar, 5 | List, 5 |
+|---|---|---:|---:|---:|---:|
+| Busy | Wall | 0.941 / 0.994 / 0.999 | 0.934 / 0.982 / 0.956 | 0.829 / 0.886 / 0.859 | 0.936 / 0.896 / 1.060 |
+| Busy | CPU | 0.940 / 0.987 / 0.950 | 0.936 / 0.955 / 0.953 | 0.871 / 0.904 / 0.948 | 0.918 / 0.930 / 1.035 |
+| Quiet | Wall | 0.904 / 0.918 / 0.921 | 0.927 / 0.921 / 0.928 | 0.925 / 0.926 / 0.926 | 0.987 / 0.983 / 0.974 |
+| Quiet | CPU | 0.889 / 0.916 / 0.917 | 0.933 / 0.924 / 0.929 | 0.917 / 0.933 / 0.932 | 1.000 / 0.984 / 0.974 |
+
+Other work averaged 4.365 of the six selected CPUs in the busy series
+and 0.047 in the quiet repeat. Host CPU pressure was 27.1% and 0.7%,
+respectively. In the busy series the interquartile range included one
+in all 12 wall time comparisons.
+
+In the quiet repeat the median paired wall time fell by 7–10% for
+scalar writes. In drop, `release` took less wall and CPU time in all
+12 scalar pairs at each width. List writes improved less at five
+workers. Their warm wall time ratios had an interquartile range of
+0.956–1.017 and the median CPU ratio was 1.000.
