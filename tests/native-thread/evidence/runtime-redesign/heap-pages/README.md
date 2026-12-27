@@ -60,7 +60,41 @@ The after-GC measurement includes memory retained by the system allocator.
 Freeing an R page can let the allocator return a much larger contiguous
 region of previously freed memory to the operating system.
 
-## Reproduction
+## List construction and bytecode stack checks
+
+The reference is `b2fb698214`. The selected build adds direct initialization
+of lists from evaluated arguments and reads the bytecode stack limit once
+per interpreter loop. Both used the host and compiler above on CPUs 3–5.
+
+| Workload | Width | Reference, ms/map | Selected, ms/map | Paired time ratio (quartiles) |
+|---|---:|---:|---:|---:|
+| Balanced arithmetic | 0 | 25.03 | 20.82 | 0.838 (0.818–0.884) |
+| Balanced arithmetic | 2 | 16.91 | 13.83 | 0.807 (0.776–0.829) |
+| Temporary nested lists | 0 | 35.39 | 32.95 | 0.875 (0.852–0.909) |
+| Temporary nested lists | 2 | 25.31 | 22.33 | 0.852 (0.744–0.882) |
+| Distinct results | 2 | 2.03 | 2.04 | 0.997 (0.899–1.008) |
+
+Width zero runs `lapply()`. Width two runs `mtlapply()` with two workers.
+Each [pair](loop-pairs.csv) uses the mean of the `drop` and `keep` times
+per map, giving the two phases equal weight. The table reports medians
+across rounds. The last column divides selected time by reference time
+within each round and shows the median and middle half of those ratios.
+The distinct-results timings show little change.
+
+The [map benchmark](../../../map-benchmark.R) ran in fresh processes with
+build order reversed each round. Other experimental builds were interleaved.
+For each build, set `Rscript` to the path to `bin/Rscript`. Run the first
+two workloads for eight rounds and the last for six.
+
+```bash
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+bench=tests/native-thread/map-benchmark.R
+taskset -c 3-5 "$Rscript" --vanilla "$bench" 0 full balanced temporary
+taskset -c 3-5 "$Rscript" --vanilla "$bench" 2 full balanced temporary
+taskset -c 3-5 "$Rscript" --vanilla "$bench" 2 full distinct
+```
+
+## Reproducing the page allocation and release measurements
 
 Set `reference` and `packed` to the respective paths to `bin/Rscript`.
 Run this Bash loop from the repository root, adjusting the CPU set to suit
