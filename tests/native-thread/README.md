@@ -171,12 +171,14 @@ Cancellation before evaluation leaves the argument lazy. If the map
 returns first, an independent child can still evaluate its captured
 promise under the ordinary shared binding rules.
 
-For duplicate readers, the caller follows promise wrappers. The
-session can also recognize two names for the same pending promise
-in the immediate call frame, as in `x = arg, y = arg`. It does not
-invoke active bindings, search enclosing environments or evaluate
-expressions to predict dependencies. Other shared promises can
-require exclusive access.
+For duplicate readers, both session and worker callers follow promise
+wrappers. They can recognize two names for the same pending promise
+in the immediate call frame, as in `x = arg, y = arg`. A caller checks
+the binding again after suspension because it may have changed.
+The check skips active bindings and enclosing environments. It does
+not evaluate expressions to predict dependencies. Other shared
+promises can require exclusive access.
+
 A worker with exclusive access or in a callback on the session cannot
 wait for an unresolved future. Status checks can serve an argument
 request but do not release a slot for queued work. Circular waits
