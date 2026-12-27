@@ -467,6 +467,7 @@ static void handoff_locked(RTTask *task, RTState state)
    shared collection, while every worker allocation area is stopped. */
 attribute_hidden void R_live_set_gc_budget(size_t nodes, size_t vectors)
 {
+    if (!pool_started || pool_pid != getpid()) return;
     pthread_mutex_lock(&pool_mutex);
     retired_nodes = retired_vectors = 0;
     gc_node_budget = nodes;
@@ -669,7 +670,7 @@ static void reap_main(void)
            Leave publication before collecting or running finalizers. */
         if ((atomic_load_explicit(&gc_requested, memory_order_acquire) ||
              R_live_shared_gc_due()) &&
-            !servicing && !R_in_gc && !shutting_down) {
+            !servicing && R_GCEnabled && !R_in_gc && !shutting_down) {
             reaping = 0;
             R_live_collect_shared();
             reaping = 1;
@@ -894,7 +895,10 @@ static void grant_exclusive(RLiveJob *job)
 
 static void service_shared_gc(void)
 {
-    if (pool_started && !reaping && !servicing && !R_in_gc && !shutting_down &&
+    /* ALTREP callbacks temporarily inhibit GC. Keep pressure pending
+       until they restore the ordinary collection state. */
+    if (pool_started && !reaping && !servicing && R_GCEnabled &&
+        !R_in_gc && !shutting_down &&
         R_live_shared_gc_due() && pool_pid == getpid())
         R_live_collect_shared();
 }

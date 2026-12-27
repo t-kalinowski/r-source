@@ -269,6 +269,7 @@ static void R_gc_internal(R_size_t size_needed);
 static void R_gc_no_finalizers(R_size_t size_needed);
 static void R_gc_lite(void);
 static void mem_err_heap(R_size_t size);
+static void mem_err_cons(void);
 static void mem_err_malloc(R_size_t size);
 
 #ifdef R_LIVE_RUNTIME
@@ -1838,6 +1839,11 @@ attribute_hidden bool R_live_shared_gc_due(void)
 attribute_hidden void R_live_collect_shared(void)
 {
     R_gc_lite();
+    /* Allocation checks normally follow collection. Pressure collection
+       needs the same failure path when retained results leave no room. */
+    if (NO_FREE_NODES()) mem_err_cons();
+    if (!VHEAP_FREE() || R_SmallVallocSize + R_LargeVallocSize >= R_MaxVSize)
+        mem_err_heap(0);
 }
 
 attribute_hidden void R_live_adopt(RLiveJob *job)
@@ -1990,8 +1996,15 @@ static void AdjustHeapSize(R_size_t size_needed)
 	R_VSize = VNeeded;
     if (vect_occup > R_VGrowFrac) {
 	R_size_t change = (R_size_t)(R_VGrowIncrMin + R_VGrowIncrFrac * R_VSize);
-	if (R_MaxVSize - R_VSize >= change)
+	if (R_VSize <= R_MaxVSize && R_MaxVSize - R_VSize >= change)
 	    R_VSize += change;
+#ifdef R_LIVE_RUNTIME
+        /* Adoption can reach the trigger between ordinary allocations.
+           Use available headroom even if a full growth step will not fit. */
+        if (R_SmallVallocSize + R_LargeVallocSize >= R_VSize &&
+            R_VSize < R_MaxVSize)
+            R_VSize = VNeeded < R_MaxVSize ? VNeeded : R_MaxVSize;
+#endif
     }
     else if (vect_occup < R_VShrinkFrac) {
 	R_VSize -= (R_size_t)(R_VShrinkIncrMin + R_VShrinkIncrFrac * R_VSize);

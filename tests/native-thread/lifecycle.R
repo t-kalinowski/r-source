@@ -192,6 +192,43 @@ if (scenario == "environment") {
     close(input)
     thread_poll()
     stopifnot(resolved(future), identical(wait(future), 42L))
+} else if (scenario == "vector_limit") {
+    limit <- ceiling(gc()["Vcells", "gc trigger"] * 8 / 1048576)
+    invisible(mem.maxVSize(limit))
+    cells <- as.integer((limit + 8) * 1048576 / 8)
+    wait(background(numeric, cells))
+    stop("worker result exceeded the vector heap limit")
+} else if (scenario == "node_limit") {
+    limit <- gc()["Ncells", "gc trigger"]
+    invisible(mem.maxNSize(limit))
+    wait(background({
+        x <- NULL
+        for (i in seq_len(as.integer(limit + 10000L))) x <- list(x)
+        x
+    }))
+    stop("worker result exceeded the node heap limit")
+} else if (scenario == "gc_inhibited") {
+    library(threadpolicy)
+    options(threads = 1L)
+    fd <- thread_event_fd()
+    thread_poll()
+    future <- NULL
+    # ALTREP element callbacks temporarily inhibit collection. Keep an
+    # allocation beyond the shared trigger alive while publishing a job.
+    cells <- as.integer(gc()["Vcells", "gc trigger"] + 1048576L)
+    strings <- native_lazy_strings(1L, function(i) {
+        keep <- numeric(cells)
+        native_idle(fd, function() {
+            future <<- background(function(x) x, 42L)
+        }, function() {
+            thread_poll()
+            resolved(future)
+        })
+        stopifnot(length(keep) == cells)
+        "done"
+    })
+    stopifnot(identical(strings[[1L]], "done"), identical(wait(future), 42L))
+    thread_poll()
 } else if (scenario == "fork") {
     future <- background(42L)
     stopifnot(identical(wait(future), 42L))

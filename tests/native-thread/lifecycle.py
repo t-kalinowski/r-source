@@ -21,7 +21,7 @@ import time
 SCENARIOS = (
     "environment", "resize", "cancellation", "shutdown", "live_shutdown", "interrupt_select",
     "live_select", "interrupt_callback", "interrupt_nested", "interrupt_wait",
-    "notification", "fork",
+    "notification", "fork", "vector_limit", "node_limit", "gc_inhibited",
 )
 
 
@@ -81,6 +81,12 @@ def run(rscript: str, scenario: str, tmpdir: str, timeout: int = 25) -> None:
                         )
         status = process.wait(timeout=max(0.1, deadline - time.monotonic()))
         message = output.decode(errors="replace")
+        if scenario in ("vector_limit", "node_limit"):
+            kind = "vector" if scenario == "vector_limit" else "cons"
+            if status != 1 or f"{kind} memory limit of " not in message:
+                raise RuntimeError(f"{scenario}: expected a memory-limit error, got {status}\n{message}")
+            print(f"PASS {scenario}")
+            return
         if status != 0:
             raise RuntimeError(f"{scenario}: R exited with {status}\n{message}")
         if scenario != "shutdown" and f"PASS {scenario}\n" not in message:
