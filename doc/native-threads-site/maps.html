@@ -108,7 +108,8 @@ round(limits, 2)</code></pre>
     </div>
     <details>
       <summary>Count requests to the main thread</summary>
-      <p>Run this after the bootstrap, with no other jobs running. At five threads we counted @BOOT_READS@ operations on session data (<code>requests</code>). Workers handled all of them directly, so <code>session_requests</code> was zero.</p>
+      <p>Run this after the bootstrap, with no other jobs running. At five threads on build <code>@MEASURED_BUILD@</code> we counted @BOOT_READS@ operations on session data (<code>requests</code>). Workers handled all of them directly, so <code>session_requests</code> was zero.</p>
+      <p>The total can vary. Each worker that takes a draw adds one setup operation. A worker that missed the first map may also need to look up the S3 methods table for <code>mean()</code>.</p>
       <p>The first call can ask the session to load functions or create names. At one thread, the caller runs the whole map, so both counts are zero.</p>
       <div class="snippet">
         <div class="lineup"><span>R console</span><button aria-label="Copy request counts">Copy</button></div>

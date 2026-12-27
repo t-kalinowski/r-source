@@ -348,9 +348,14 @@ Even runs reverse the order of widths.
 | 200 × 4,352 | 35.58 ms | 38.61 ms | 8.61 ms | 4.13× |
 | 200 × 17,408 | 145.64 ms | 145.41 ms | 31.85 ms | 4.57× |
 
-At five workers all 15 small bootstrap runs recorded 11,805 shared
-operations, zero requests to the session and zero time paused for a
-session GC. Increasing the number of resamples spreads startup and
+At five workers all 15 small bootstrap runs on `c6c8fefdf3` recorded
+11,805 shared operations, zero requests to the session and zero time
+paused for a session GC. The total can vary with scheduling. Each
+worker that claims an input adds one setup operation. A worker that
+missed warmup may also look up the name of the S3 methods table
+when it first calls `mean()`.
+
+Increasing the number of resamples spreads startup and
 return across more work. Increasing the size of each resample gives
 the workers more time in the sampling loop for the same number of calls
 to R functions. The repeated data are for timing only.

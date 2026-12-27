@@ -395,12 +395,30 @@ async function main() {
         const example = await clipboard();
         await button("Copy request counts").click();
         const profile = await clipboard();
-        const counts = run(example + "\n" + profile).trim().split(/\s+/);
         const warm = samplesBySize.filter(s => s.size === 272 && s.n === 200 && s.workers === 5);
         assert.equal(warm.length, 15);
         const reads = warm[0].requests;
-        assert.ok(reads > 0 && warm.every(s => s.requests === reads && s.session_requests === 0));
-        assert.deepEqual(counts.slice(-4), ["requests", "session_requests", String(reads), "0"]);
+        assert.equal(reads, 11805);
+        assert.ok(warm.every(s => s.requests === reads && s.session_requests === 0));
+        // Run the copied example alone. Then reserve one of two workers so exactly
+        // one claims inputs, with one setup operation in place of the recorded five.
+        const counts = run([example, profile,
+            "expected <- lapply(1:200, resample)",
+            "stopifnot(identical(means, expected))",
+            "options(threads = 2L)",
+            "resample <- compiler::cmpfun(resample)",
+            "held <- background(repeat {})",
+            'while (thread_status(held) == "queued") thread_poll()',
+            'stopifnot(thread_status(held) == "running")',
+            // The free worker may have missed the first map. Warm its S3 lookup.
+            "stopifnot(identical(mtlapply(1L, resample), expected[1L]))",
+            profile,
+            "stopifnot(cancel(held), identical(means, expected))"
+        ].join("\n")).trim().split(/\s+/);
+        const parallel = counts.slice(-8, -4);
+        assert.deepEqual(parallel.slice(0, 2), ["requests", "session_requests"]);
+        assert.equal(parallel[3], "0");
+        assert.deepEqual(counts.slice(-4), ["requests", "session_requests", String(reads - 4), "0"]);
         assert.match(await counter.locator("..").innerText(), new RegExp(reads.toLocaleString("en-US")));
         await row(bootstrap, 1).getByRole("button").click();
         await button("Copy map example").click();
