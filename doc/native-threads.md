@@ -156,6 +156,8 @@ result and warnings in the session.
 
 Each suspended call retains its own C and bytecode stacks, the
 protection stack set by `--max-ppsize` and all reachable R objects.
+`Cstack_info()` reports the current call's C stack usage and evaluation
+depth, excluding other calls parked on the same worker.
 For a long sequence of dependent calls, build a chain with
 `then()` and wait once on the last future. Each predecessor returns
 before the next call starts. The [stack test](../tests/native-thread/nested-depth.R)

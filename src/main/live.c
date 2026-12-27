@@ -97,7 +97,7 @@ static const CCODE concurrent[] = {
     do_lengths, do_duplicated, do_which, do_makeunique, do_makenames, do_nzchar,
     do_subset_dflt, do_subset2_dflt, do_levelsgets, do_split, do_storage_mode,
     do_tabulate, do_bincode, do_findinterval, do_pmin, do_options,
-    do_systime, do_proctime, do_sysgetpid,
+    do_systime, do_proctime, do_sysgetpid, do_Cstack_info,
     do_setseed, do_RNGkind, do_sample, do_sample2
 };
 

@@ -111,7 +111,7 @@ TSAN_OPTIONS=halt_on_error=1:history_size=7 setarch x86_64 -R \
 | `nested-wait.R`, `nested-conditions.R` | Waiting on children, cancellation of circular waits, condition identity, warning delivery and independent cancellation on the same or another worker. |
 | `nested-pool.R` | Collection with every worker running a child, including native callbacks and promotion to the session heap. |
 | `nested-depth.R` | Chains of 4,096 independent waits and continuations at width one, interpreted and compiled. |
-| `nested-stacks.R` | Native callback waits, interrupt polls, collection while parked, last-error state, cancellation and recovery from C and protection stack overflows at `--max-ppsize=30000` and `90000`. |
+| `nested-stacks.R` | Native callback waits, `Cstack_info()` across a wait, interrupt polls, collection while parked, last-error state, cancellation and recovery from C and protection stack overflows at `--max-ppsize=30000` and `90000`. |
 | `live-expressions.R` | Live reads before and during execution, expression frames and returned closures. |
 | `live-map.R`, `live-calls.R` | Direct result storage, private answers across GC, parallel and recursive maps, lazy map arguments, nested waits and host collection, missing arguments, private frames and dynamic calls. |
 | `nested-map.R` | Maps within futures, parallel maps and native callbacks, with independent positions, random streams, error recovery and cancellation. |

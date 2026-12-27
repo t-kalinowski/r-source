@@ -22,6 +22,21 @@ err <- tryCatch(wait(deep), CStackOverflowError = identity)
 stopifnot(inherits(err, "CStackOverflowError"), inherits(err, "thread_error"),
           identical(wait(background(.Call(recurse, 16L))), 16L))
 
+# Inspect the active stack from a native callback, its child and the
+# resumed callback. Reading the bounds must leave the worker free to wait.
+job <- background(.Call(protect, 1L, function() {
+    before <- Cstack_info()
+    child <- wait(background(Cstack_info()))
+    after <- Cstack_info()
+    list(before, child, after)
+}))
+snapshots <- wait(job)
+for (info in snapshots)
+    stopifnot(info[["current"]] > 0L, info[["current"]] < info[["size"]],
+              info[["size"]] == snapshots[[1L]][["size"]])
+stopifnot(snapshots[[1L]][["eval_depth"]] == snapshots[[3L]][["eval_depth"]],
+          thread_info(job)[["exclusive"]] == 0)
+
 # Each evaluation keeps its own last error across a wait on this worker.
 remember <- function(message) {
     try(stop(message, call. = FALSE), silent = TRUE)
