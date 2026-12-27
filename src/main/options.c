@@ -119,6 +119,30 @@ static SEXP FindTaggedItem(SEXP lst, SEXP tag)
 }
 
 #ifdef R_LIVE_RUNTIME
+/* Cache cells only for session submissions. R_NilValue means absent.
+   Link changes go through SetOption. Check for replacement of .Options
+   itself and discard these untraced pointers before each collection. */
+static struct ThreadOptions { SEXP list, width, native, rng; } thread_options;
+
+attribute_hidden void R_live_clear_thread_options(void)
+{
+    thread_options = (struct ThreadOptions){0};
+}
+
+attribute_hidden SEXP R_live_thread_option(SEXP tag)
+{
+    if (R_live || R_live_streams) return GetOption1(tag);
+    SEXP options = SYMVALUE(Options());
+    if (thread_options.list != options) {
+        if (!isList(options)) error(_("corrupted options list"));
+        thread_options = (struct ThreadOptions){ .list = options };
+    }
+    SEXP *cell = tag == R_ThreadsSymbol ? &thread_options.width :
+        tag == R_ThreadsNativeSymbol ? &thread_options.native : &thread_options.rng;
+    if (!*cell) *cell = FindTaggedItem(options, tag);
+    return CAR(*cell);
+}
+
 /* The session initializes Options() before starting any workers.
    Leave diagnostics for a corrupted option list to the session. */
 attribute_hidden SEXP R_live_option(SEXP tag)
@@ -280,15 +304,17 @@ static SEXP SetOption(SEXP tag, SEXP value)
 #ifdef R_LIVE_RUNTIME
     /* Readers of .Options can keep the old list. Publish only after
        every link and value in the replacement is complete. */
-    if (R_live_jobs) {
-        SEXP copy = PROTECT(shallow_duplicate(options));
-        SEXP old = change_option(copy, tag, value);
-        SET_SYMVALUE(Options(), copy);
-        UNPROTECT(2);
-        return old;
-    }
+    bool copy = R_live_jobs != 0;
+    if (copy) options = PROTECT(shallow_duplicate(options));
 #endif
     SEXP old = change_option(options, tag, value);
+#ifdef R_LIVE_RUNTIME
+    if (copy) {
+        SET_SYMVALUE(Options(), options);
+        UNPROTECT(1);
+    }
+    R_live_clear_thread_options();
+#endif
     UNPROTECT(1);
     return old;
 }

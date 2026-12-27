@@ -157,6 +157,8 @@ attribute_hidden void R_live_stage_group(RLiveJob *, SEXP);
 attribute_hidden void R_live_adopt_pending(RLiveJob *);
 attribute_hidden SEXP R_live_find_tr_symbol(SEXP);
 attribute_hidden SEXP R_live_option(SEXP);
+attribute_hidden SEXP R_live_thread_option(SEXP);
+attribute_hidden void R_live_clear_thread_options(void);
 attribute_hidden void R_live_share(RLiveJob *);
 
 /* Each completed allocation range contributes one run per size class.

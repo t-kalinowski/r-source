@@ -2700,6 +2700,7 @@ static int RunGenCollect(R_size_t size_needed)
 #ifdef R_LIVE_RUNTIME
     bool paused = R_live_jobs != 0;
     if (paused) R_live_prepare_gc();
+    R_live_clear_thread_options();
 #endif
     int i, gen, gens_collected;
     RCNTXT *ctxt;

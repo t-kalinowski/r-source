@@ -105,4 +105,16 @@ readers <- lapply(1:3, function(i) background(inspect, .Options))
 for (i in 1:30) options(worker.answer = i, scratch = i, scratch = NULL)
 invisible(gc())
 for (job in readers) stopifnot(identical(wait(job), 2L))
+
+# A policy added by the caller applies to the very next future. Let
+# that worker restore the old policy for the caller's next map.
+set.seed(77L)
+invisible(mtlapply(1L, identity))
+seed <- .Random.seed
+saved <- options(threads.rng = "explicit")
+invisible(wait(background(options, saved)))
+stopifnot(identical(.Random.seed, seed))
+invisible(gc())
+invisible(mtlapply(1L, identity))
+stopifnot(!identical(.Random.seed, seed))
 cat("Session option lookup and borrowed option lists passed\n")

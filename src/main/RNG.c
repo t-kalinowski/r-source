@@ -852,7 +852,7 @@ attribute_hidden SEXP do_setseed (SEXP call, SEXP op, SEXP args, SEXP env)
 attribute_hidden RLiveSeed R_live_reserve_rng(void)
 {
     RLiveSeed seed = { .kind = RNG_DEFAULT };
-    SEXP opt = GetOption1(R_ThreadsRNGSymbol);
+    SEXP opt = R_live_thread_option(R_ThreadsRNGSymbol);
     if (!isNull(opt)) {
         const char *policy = isString(opt) && XLENGTH(opt) == 1 ?
             CHAR(STRING_ELT(opt, 0)) : "";
