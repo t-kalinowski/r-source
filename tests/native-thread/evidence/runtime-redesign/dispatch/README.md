@@ -29,10 +29,10 @@ The quick profile has just one `idle` sample per workload and width.
 ## Reading the intervals
 
 All intervals are wall time in microseconds, using `CLOCK_MONOTONIC`.
-They partition each call from the width lookup in `do_lapply()` through
-the last session service check in `R_thread_map()`. The R wrapper,
-input coercion, initial evaluation of X, checks in the benchmark and
-time spent between calls fall outside this interval.
+The stages below partition each call from the width lookup in
+`do_lapply()` through the last session service check in `R_thread_map()`.
+The R wrapper, input coercion, initial evaluation of X, checks in the
+benchmark and time spent between calls fall outside this interval.
 
 Worker intervals follow the runner that handed off its result last.
 That runner may have claimed the first input. Both admission and handoff
@@ -75,6 +75,28 @@ column's median is computed independently, so the medians need not sum
 to the median total. The clock reads and recording can change scheduling.
 Use the [ordinary benchmark](../../../map-benchmark.md) on the unmodified
 build for end-to-end, CPU and idle measurements.
+
+## Starting the worker pool
+
+Each process uses a fixed width. The first map creates the pool. The
+following timings are already included in the stages above.
+
+| Column | Within | Work measured |
+| --- | --- | --- |
+| `pool` | `setup` | Entry to the first-use branch of `initialize_pool()` through releasing the mutex after setting the pool limit |
+| `evaluator` | `pool` | `R_live_init_evaluator()`, including primitive dispatch and bytecode initialization |
+| `workers` | `pool` | `grow_pool()`, including signal masks, condition variables and worker creation |
+| `launch` | `workers` | Sum of the coordinator's `pthread_create()` calls |
+| `eager` | `workers` | Baseline only, sum of the coordinator's `R_live_new_stacks()` calls for all workers |
+| `deferred` | `stack` | Current build only, `R_live_new_stacks()` on the runner that handed off last |
+
+`pthread_create()` can return before the new worker starts running.
+The first five columns are zero after the first map.
+`deferred` is zero on a cache hit. It can be positive on a later map if
+the tracked worker is running its first job. The baseline allocates
+bytecode and protection stacks for each worker. The current build also
+maps a native evaluation stack. Only the tracked runner contributes to
+`deferred`, even when several workers allocate stacks concurrently.
 
 ## Measuring the old return path
 

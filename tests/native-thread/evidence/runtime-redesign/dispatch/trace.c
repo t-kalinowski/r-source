@@ -46,7 +46,7 @@ void trace_report(void)
 #ifdef TRACE_BASELINE
     fprintf(out, ",scan,retirement,order");
 #endif
-    fprintf(out, ",overlap,active\n");
+    fprintf(out, ",pool,evaluator,workers,launch,eager,deferred,overlap,active\n");
     for (MapTrace *m = samples; m < map_trace; ++m) {
         const RunnerTrace *r = &m->last;
         const double t[] = {
@@ -62,6 +62,9 @@ void trace_report(void)
         fprintf(out, ",%.3f,%.3f,%.3f", 1e6 * m->scan, 1e6 * m->retirement,
                 1e6 * m->order);
 #endif
+        fprintf(out, ",%.3f,%.3f,%.3f,%.3f,%.3f,%.3f", 1e6 * m->pool,
+                1e6 * m->evaluator, 1e6 * m->workers, 1e6 * m->launch,
+                1e6 * m->eager, 1e6 * r->deferred);
         double overlap = m->earliest_end - m->latest_start;
         fprintf(out, ",%.3f,%d\n", m->active > 1 && overlap > 0 ? 1e6 * overlap : 0,
                 m->active);

@@ -25,6 +25,11 @@ def after(anchor: str, code: str) -> tuple[str, str]:
     return anchor, anchor + "\n" + code
 
 
+def timed(statement: str, field: str) -> tuple[str, str]:
+    return statement, ("{ double started = R_live_time(); " + statement +
+                       f" {field} += R_live_time() - started; }}")
+
+
 def instrument(source: Path, tmp: Path, name: str, *edits: tuple[str, str]) -> None:
     text = (source / name).read_text()
     for anchor, replacement in (after("#include <Defn.h>", '#include "trace.h"'), *edits):
@@ -59,7 +64,7 @@ def build_trace(build: Path, tmp: Path, baseline: Path | None) -> None:
         after("    if (job->heap) R_live_finish_job(job);",
               "    runner_trace.retired = R_live_time();"))
     admit = ("        runner_trace.admit = R_live_time();\n"
-             "        runner_trace.begin = 0;\n"
+             "        runner_trace.begin = runner_trace.deferred = 0;\n"
              "        if (!map_trace->runners++) map_trace->first = runner_trace.admit;")
     if baseline:
         copy("eval.c", start)
@@ -77,6 +82,7 @@ def build_trace(build: Path, tmp: Path, baseline: Path | None) -> None:
         returned = "    SEXP labels = CADDDR(map->args);"
         service = "        reap_main();"
         extra = [
+            timed("worker->stacks = R_live_new_stacks(worker_count);", "map_trace->eager"),
             after("        SEXP part = read_result(map->call, task);",
                   "        double ordering = R_live_time();"),
             after("            SET_VECTOR_ELT(result, (R_xlen_t)REAL(indices)[j], VECTOR_ELT(answers, j));",
@@ -89,9 +95,19 @@ def build_trace(build: Path, tmp: Path, baseline: Path | None) -> None:
         execute = "    if (!task->stacks) task->stacks = R_live_new_stacks(worker->index);"
         returned = "    R_live_map_finish(&map->cursor);"
         service = "    R_live_service();"
-        extra = []
+        extra = [timed("task->stacks = R_live_new_stacks(worker->index);",
+                       "runner_trace.deferred")]
+    attr = "&attr" if baseline else "NULL"
     copy("threads.c",
         after("        R_thread_prepare_exit = shutdown_pool;", "        atexit(trace_report);"),
+        after("    if (!pool_started) {", "        map_trace->pool = R_live_time();"),
+        after("        pool_limit = count;\n        dispatch_locked();\n"
+              "        pthread_mutex_unlock(&pool_mutex);",
+              "        map_trace->pool = R_live_time() - map_trace->pool;"),
+        timed("R_live_init_evaluator();", "map_trace->evaluator"),
+        timed("grow_pool(count);", "map_trace->workers"),
+        timed(f"status = pthread_create(&worker->thread, {attr}, worker_main, worker);",
+              "map_trace->launch"),
         setup,
         before(rng, "    map_trace->rng = R_live_time();"),
         after(rng, "    map_trace->submit = R_live_time();"),
