@@ -80,7 +80,7 @@ name. For the diagnostic runs the measurement archive includes
 `mutex/trace.patch` and `mutex/adaptive_trace.patch`. Apply each
 separately to the original source.
 
-Run the [benchmark](../../../../map-benchmark.R) in a fresh process
+Run the [benchmark](../../../../../map-benchmark.R) in a fresh process
 for each build and width, two workers then five, on CPUs 0–5.
 
 ```sh

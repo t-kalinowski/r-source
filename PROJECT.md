@@ -320,6 +320,21 @@ queued work, wakes parked workers and joins the threads.
 
 ## Current validation
 
+The latest complete validation used `edd2341600`. Both regular builds,
+the Ubuntu installer and the ASan, TSan and UBSan builds passed the same
+137 native-thread checks. Upstream tests, strict-barrier checks, ABI
+comparisons and the package replay also completed for that revision.
+
+Later changes to stack reuse, map scheduling, heap limits and fork cleanup
+have focused public checks and paired measurements. The combined runtime
+still needs the complete build and test matrix, a new installer and final
+comparisons with stock R and the earlier threaded builds. The
+[current checklist](TODO.md#runtime-redesign-checkpoint-27-december-2026)
+tracks that work. The
+[literal two-input study](tests/native-thread/evidence/runtime-redesign/dispatch/literal/README.md)
+still shows a gap to `lapply()`. Speedup proportional to worker count
+remains a goal.
+
 See [checks and measurements](doc/native-thread-validation.md) and the
 [200-package study](tests/native-thread/compatibility/README.md).
 Ordinary use of an existing package, use while another job runs and use

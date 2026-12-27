@@ -1,5 +1,35 @@
 # Runtime redesign checkpoint
 
+## Status, 27 December 2026
+
+The latest complete validation used `edd2341600`. Two regular builds,
+the Ubuntu installer and ASan, TSan and UBSan builds passed the same
+137 native-thread checks. Upstream, strict-barrier, ABI and package
+checks completed for that revision.
+
+Later source changes through `4532e5779a` have focused public checks
+and paired measurements. The failed-startup cleanup at `5cc107b261`
+passed its public failure and retry regression and 17 focused checks
+in each regular, ASan and TSan build. These later changes still need
+the complete build and test matrix, a new installer and final combined
+measurements.
+
+The [current checklist](../../../../TODO.md#runtime-redesign-checkpoint-27-december-2026)
+tracks the remaining work. The [pending work](pending/README.md)
+preserves unfinished tooling, report drafts and experimental changes.
+The CPU-affinity mutex selector, interpreted extraction and grouped
+promise-publication trials remain unmerged.
+
+The performance goal remains open. The
+[literal two-input study](dispatch/literal/README.md) at `edd2341600`
+still takes longer than `lapply()`. Individual studies do not establish
+a general speedup for the combined runtime.
+
+## Earlier checkpoint, `4f4d549cc5`
+
+The sections below describe this earlier revision and its measurements.
+Their verification status does not describe the current source.
+
 The runtime through `4f4d549cc5` implements pinned, stackful worker evaluations,
 cooperative scheduling, direct indexed map results, allocation retirement by
 page, coordinated shared collection, and lazy supplied map arguments evaluated
