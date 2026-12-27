@@ -1,15 +1,17 @@
 # Waiting for futures and shared writes
 
-With two workers, polling for short futures took more wall and CPU time
-in all six rounds of both continuous loops. With five workers, median
-wall and CPU times for batches of 128 futures and for shared writes fell
-after the pool began coalescing notifications.
+With two workers, the result for short futures reversed. In both
+continuous loops, polling took longer in all six original rounds and
+less time in all six rounds of the [repeat](#repeat-under-lower-load).
+With five workers, both runs showed lower median wall and CPU times for
+shared writes when the pool coalesced notifications.
 
-Unrelated CPU-intensive builds put a heavy, variable load on this host.
-Results may differ on a quiet machine. The two series start at different
-revisions, so comparing widths would also compare different code.
+Unrelated CPU-intensive builds put a heavy, variable load on this host
+during the first run. Neither run controlled competing work, so these
+measurements cannot isolate the effect of host load. The two worker
+counts use different reference revisions, so they cannot measure scaling.
 
-## Continuous calls
+## Continuous calls under heavy load
 
 The references are `ae79a50dea` for two workers and `c7669ad4dd` for five.
 Each row compares a revision with its predecessor in that series. Cells
@@ -34,6 +36,36 @@ from 19.3 to 45.6 µs. At five workers, polling for binding updates gave
 mixed results. For scalar writes in drop, the middle half of the paired
 ratios spanned 0.392–1.471. In keep, median time per scalar write rose
 from 25.5 to 38.1 µs while time per list write fell from 23.2 to 10.6 µs.
+
+## Repeat under lower load
+
+Six more [rounds](repeat/rounds.csv) used the same builds, order and CPUs.
+During the [128-second repeat](repeat/load.csv), other work averaged
+3.25 of 12 logical CPUs, including 1.22 on CPUs 0–5. System-wide CPU
+pressure (`some`) covered 7.2% of elapsed time. The table uses the same
+[paired wall time ratios](repeat/paired.csv) for **drop / keep**.
+
+| Workers | Change | One future | Batch of 128 | Scalar writes | List writes |
+|---:|---|---:|---:|---:|---:|
+| 2 | Poll for short futures | 0.462 / 0.521 | 0.781 / 0.811 | 1.014 / 1.013 | 0.994 / 1.019 |
+| 2 | Poll for session replies | 1.082 / 1.098 | 0.965 / 1.041 | 0.775 / 0.804 | 0.795 / 0.786 |
+| 5 | Coalesce notifications | 0.897 / 0.922 | 0.881 / 0.966 | 0.368 / 0.380 | 0.360 / 0.418 |
+| 5 | Poll for binding updates | 1.007 / 1.016 | 0.977 / 1.005 | 0.915 / 0.943 | 0.876 / 0.862 |
+
+Polling for short futures lowered [median drop time](repeat/summary.csv)
+from 23.8 to 10.7 µs per call. The paired CPU ratios were 0.784 for drop
+and 0.879 for keep. The warm and burst wall ratios also reversed to
+0.537 and 0.465. On startup and after idle, polling was faster in three
+of six rounds each. Polling for session replies shortened both write
+workloads in every round, but the drop and keep CPU ratios ranged from
+1.080 to 1.135.
+
+With five workers, coalescing notifications cut wall and CPU time for
+both write workloads in every round. Batch results varied. For keep,
+the median paired wall ratio was 0.966 (quartiles 0.816–1.058), while
+the separate build medians rose from 1.15 to 1.22 ms per batch. Polling
+for binding updates also changed direction for scalar writes in keep,
+from 1.175 in the first run to 0.943 (0.780–1.036) in the repeat.
 
 ## Reading the measurements
 
