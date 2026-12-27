@@ -66,8 +66,9 @@ cat("Shared overwrites request collection before the writer finishes\n")
 
 # Age 16 MiB into the oldest generation. A young collection can free
 # 2 MiB, but the worker result fits only after reclaiming the older vector.
+options(threads = 2L)
 cells_per_mb <- 1048576 / 8
-for (map in c(FALSE, TRUE)) {
+for (map in c(TRUE, FALSE)) {
     dead <- numeric(16 * cells_per_mb)
     invisible(gc())
     report <- gc()
