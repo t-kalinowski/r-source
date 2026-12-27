@@ -479,6 +479,18 @@ static SEXP invoke_call(RLiveJob *job)
     /* Values have already been evaluated. In particular a symbol or a
        call supplied as data must not be evaluated a second time. */
     SEXP call = job->call;
+    if (job->map) {
+        /* The internal map call supplies a vector and function as
+           evaluated values. Bind them in a private frame, keeping the
+           shared argument list intact for the other runners. */
+        SEXP extra = PROTECT(CONS(job->dots, R_NilValue));
+        SET_TAG(extra, R_DotsSymbol);
+        R_live_checkpoint();
+        SEXP value = applyClosure(call, CAR(call), CDR(call),
+                                  R_GlobalEnv, extra, FALSE);
+        UNPROTECT(1);
+        return value;
+    }
     SEXP args = PROTECT(allocList(length(CDR(call))));
     SEXP p = args;
     for (SEXP a = CDR(call); a != R_NilValue; a = CDR(a), p = CDR(p)) {
@@ -489,15 +501,8 @@ static SEXP invoke_call(RLiveJob *job)
     }
     R_live_checkpoint();
     SEXP value;
-    if (TYPEOF(CAR(call)) == CLOSXP) {
-        SEXP extra = R_NilValue;
-        if (job->map) {
-            extra = PROTECT(CONS(job->dots, R_NilValue));
-            SET_TAG(extra, R_DotsSymbol);
-        }
-        value = applyClosure(call, CAR(call), args, R_GlobalEnv, extra, TRUE);
-        if (job->map) UNPROTECT(1);
-    }
+    if (TYPEOF(CAR(call)) == CLOSXP)
+        value = applyClosure(call, CAR(call), args, R_GlobalEnv, R_NilValue, TRUE);
     else {
         /* Reuse ordinary builtin dispatch, including the primitive
            gate and visibility. The promises hold already evaluated data. */

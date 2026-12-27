@@ -16,6 +16,22 @@ stopifnot(identical(mtlapply(list(a = 1L, b = 2L), function(x) NULL),
 stopifnot(identical(mtlapply(1:6, identity), lapply(1:6, identity)))
 stopifnot(identical(mtlapply(1:6, "identity"), lapply(1:6, "identity")))
 
+# FUN may keep the apply frame alive after the loop has returned.
+capture <- function(item) {
+    caller <- parent.frame()
+    arg <- substitute(item)
+    function() list(item, arg, caller$X, caller$FUN)
+}
+x <- list(quote(a + b), NULL, 3L)
+for (fn in list(capture, compiler::cmpfun(capture))) {
+    expected <- lapply(x, fn)
+    actual <- mtlapply(x, fn)
+    invisible(gc())
+    for (i in seq_along(x))
+        stopifnot(identical(actual[[i]](), expected[[i]]()))
+}
+stopifnot(identical(mtlapply(x, bquote), lapply(x, bquote)))
+
 # An as.list() method can return a list that still has a class.
 # lapply() copies its names attribute without calling a names() method.
 as.list.named_input <- function(x, ...) x
