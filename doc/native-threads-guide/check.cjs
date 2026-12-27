@@ -1,4 +1,4 @@
-// Run the offline document in a real browser. Only exercise visible controls.
+// Run the offline website in a real browser. Only exercise visible controls.
 const { chromium } = require("playwright");
 const { pathToFileURL } = require("node:url");
 const path = require("node:path");
@@ -19,19 +19,34 @@ async function main() {
         page.on("request", req => {
             if (/^https?:/.test(req.url())) errors.push(req.url());
         });
-        const url = pathToFileURL(path.join(__dirname, "_site", "index.html")).href;
+        const site = process.env.R_THREADS_SITE || path.join(__dirname, "_site");
+        const url = pathToFileURL(path.join(site, "index.html")).href;
         await page.goto(url);
         await page.context().setOffline(true);
         page.setDefaultTimeout(3000);
         const button = name => page.getByRole("button", { name, exact: true });
         const click = name => button(name).click();
+        const main = page.getByRole("main");
+        const sidebar = page.getByRole("navigation").filter({
+            has: page.getByRole("link", { name: "Overview", exact: true })
+        });
+        async function visit(name) {
+            assert.deepEqual(await main.locator("pre:visible").evaluateAll(examples =>
+                examples.filter(e => e.scrollWidth > e.clientWidth).map(e => e.innerText)), [],
+                "Code should fit the page at " + page.viewportSize().width + "px on " + page.url());
+            if (await button("Toggle sidebar navigation").isVisible())
+                await click("Toggle sidebar navigation");
+            await sidebar.getByRole("link", { name, exact: true }).click();
+            await main.getByRole("heading", { name, level: 1, exact: true }).waitFor();
+            await page.waitForLoadState("load");
+        }
         const visible = text => page.getByText(text).first().waitFor();
         const screenshot = async name => {
             if (process.argv[2])
                 await page.screenshot({ path: path.join(process.argv[2], name + ".png") });
         };
-        async function example(index, check) {
-            await button("Copy code").nth(index).click();
+        async function example(check) {
+            await button("Copy code").click();
             await page.getByText("Copied", {exact: true}).waitFor();
             const code = await page.evaluate(() => navigator.clipboard.readText());
             assert.match(code, /^options\(threads = [12]L\)/);
@@ -44,6 +59,35 @@ async function main() {
             }
             await page.getByText("Copied", {exact: true}).waitFor({state: "hidden"});
         }
+        await sidebar.getByText("Getting started", {exact: true}).waitFor();
+        await sidebar.getByText("Development", {exact: true}).waitFor();
+        await main.getByRole("heading", {name: "Native threads in R", level: 1}).waitFor();
+        assert.match(await main.innerText(), /experimental fork of R 4\.6\.2/i);
+        assert.match(await main.innerText(), /one R session/i);
+        assert.equal(await main.getByText("When does R look up x?").count(), 0);
+        await click("Sequential");
+        await visible(/one at a time/);
+        await main.getByText("lapply(1:4, fit)", {exact: true}).waitFor();
+        await click("Parallel");
+        await visible("mtlapply(1:4, fit)");
+        await main.getByRole("link", {name: "Get started", exact: true}).click();
+        await main.getByRole("heading", {name: "First steps", level: 1}).waitFor();
+        await page.waitForLoadState("load");
+        if (process.env.NATIVE_RSCRIPT) {
+            const examples = await main.locator("pre code.r").allInnerTexts();
+            assert.equal(examples.length, 4);
+            execFileSync(process.env.NATIVE_RSCRIPT, ["--vanilla", "-"], {
+                input: examples.join("\n") +
+                    "\nstopifnot(identical(models, serial), identical(first, serial[[1]]))\n"
+            });
+        }
+        await visit("Runtime design");
+        for (const file of ["src/library/base/R/threads.R", "src/main/threads.c", "src/main/apply.c"]) {
+            const link = main.getByRole("link", {name: path.basename(file), exact: true});
+            assert.ok((await link.getAttribute("href")).endsWith("/" + file));
+        }
+        await visit("Installation");
+        await visit("Benchmarks");
         const build = (await page.locator("#run-note").innerText()).match(/(\d{4}-\d\d-\d\d) · build (\w+)/);
         const folder = path.join(__dirname, "../../tests/native-thread/evidence", build[1] + "-" + build[2]);
         async function csvRows(name, directory = folder) {
@@ -57,6 +101,7 @@ async function main() {
         const packages = JSON.parse(await readFile(path.join(folder, "packages.json"), "utf8"));
         const cells = table => table.locator("tbody tr").evaluateAll(rows =>
             rows.map(row => Array.from(row.cells, cell => cell.textContent)));
+        await visit("Limits and integration");
         assert.deepEqual(await cells(page.locator("table.package-paths")),
             Object.entries(packages.standard.worker_paths).map(([n, v]) =>
                 [n, v.jobs, v.no_pause, v.resumed, v.promoted].map(String)));
@@ -66,6 +111,7 @@ async function main() {
             return (samples[mid - 1] + samples[mid]) / 2;
         }
         const samples = await csvRows("collections");
+        await visit("Benchmarks");
         const callerRun = await page.locator("#caller-run").textContent();
         const callerFolder = path.join(path.dirname(folder), callerRun);
         const reads = (await csvRows("readers", callerFolder)).filter(r => r.mode === "after" && r.sample !== "0");
@@ -75,9 +121,11 @@ async function main() {
             await page.setViewportSize({ width, height: width > 900 ? 960 : 844 });
             await page.goto(url);
             await page.reload();
-            await page.getByRole("heading", {name: "Native threads in R", exact: true}).waitFor();
-            await page.getByRole("link", {name: "R 4.6.2 / Runtime guide", exact: true}).waitFor();
+            await main.getByRole("heading", {name: "Native threads in R", exact: true}).waitFor();
             assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+            await screenshot("home-" + width);
+            await visit("Runtime design");
+            await main.getByRole("heading", {name: "When does R look up x?"}).waitFor();
             await screenshot("guide-" + width);
             await visible(/reads x when g/);
             await click("Before submission");
@@ -97,7 +145,7 @@ async function main() {
             await visible(/65,536 vectors/);
             assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
             await borrow.click();
-            await page.getByRole("link", {name: "Memory"}).click();
+            await visit("Memory management");
             await screenshot("share-" + width);
             await click("3 Write");
             await visible(/copy-on-modify/);
@@ -129,6 +177,7 @@ async function main() {
                 assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
                 if (stage === "Build b") await screenshot("reuse-" + width);
             }
+            await visit("Scheduling");
             await click("One worker");
             await click("b fails");
             await visible(/thread_dependency_error/);
@@ -154,6 +203,7 @@ async function main() {
             await click("Direct continuation");
             await visible(/as soon as b/);
             await screenshot("schedule-" + width);
+            await visit("Benchmarks");
             await click("Lexical lookup");
             await visible(/free variable/);
             await click("60 futures");
@@ -267,6 +317,7 @@ async function main() {
             await screenshot("serial-" + width);
             await page.getByText("Scheduling and data movement", {exact: true}).click();
             await visible(/32,000,048/);
+            await visit("Limits and integration");
             await page.getByText("Local writes and shared bindings", {exact: true}).click();
             await visible("out$item3$square");
             await page.getByText("Packages, classes and native calls", {exact: true}).click();
@@ -275,48 +326,47 @@ async function main() {
             await page.locator("table.package-paths").scrollIntoViewIfNeeded();
             await screenshot("packages-" + width);
             await page.getByText("Sys.time()", {exact: true}).waitFor();
-            await page.getByText("Shiny and Plumber", {exact: true}).click();
+            await main.getByRole("heading", {name: "Shiny and Plumber"}).waitFor();
             await visible(/ExtendedTask/);
-            assert.deepEqual(await page.locator("pre:visible").evaluateAll(examples =>
-                examples.filter(e => e.scrollWidth > e.clientWidth).map(e => e.innerText)), [],
-                "Code examples should be readable without horizontal scrolling at " + width + "px");
             assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
         }
         await page.setViewportSize({width: 1350, height: 920});
-        await page.goto(url);
-        await page.reload();
+        await visit("Runtime design");
         for (const [when, answer] of [["Before submission", "c(3, 2)"],
                                        ["While queued", "c(2, 2)"],
                                        ["After both calls", "c(2, 1)"]]) {
             await click("Direct call");
             await click(when);
-            await example(0, "stopifnot(identical(answer, " + answer + "))");
+            await example("stopifnot(identical(answer, " + answer + "))");
         }
         for (const mode of ["Serial map", "Parallel map", "Background"]) {
             await click(mode);
-            await example(0, mode === "Background" ?
+            await example(mode === "Background" ?
                 "stopifnot(identical(answer, c(750000L, 250000L)))" :
                 "stopifnot(identical(answer, as.list(c(1000000L, 750000L, 500000L, 250000L))))");
         }
+        await visit("Memory management");
         for (const mode of ["R assignment", "Rebind x"]) {
             await click(mode);
-            await example(1, "stopifnot(identical(answer, c(8e6, 9, 2)))");
+            await example("stopifnot(identical(answer, c(8e6, 9, 2)))");
         }
         await click("Worker update");
-        await example(1, "stopifnot(identical(answer, c(8e6, 2, 9)), " +
+        await example("stopifnot(identical(answer, c(8e6, 2, 9)), " +
             'thread_info(b)[["adopted_bytes"]] >= 32e6)');
+        await visit("Scheduling");
         for (const kind of ["Direct continuation", "Dynamic wait", "Nested future"]) {
             await click(kind);
             await click("Both succeed");
             for (const workers of ["One worker", "Two workers"]) {
                 await click(workers);
-                await example(2, "stopifnot(answer == 97L, resolved(total))");
+                await example("stopifnot(answer == 97L, resolved(total))");
             }
             await click("b fails");
-            await example(2, kind !== "Direct continuation" ?
+            await example(kind !== "Direct continuation" ?
                 'stopifnot(identical(class(answer)[[1L]], "thread_error"), grepl("failed", conditionMessage(answer)))' :
                 'stopifnot(inherits(answer, "thread_dependency_error"))');
         }
+        await visit("Benchmarks");
         await page.getByText("How to reproduce the comparison", {exact: true}).click();
         const saved = page.waitForEvent("download");
         await click("Save benchmark medians as CSV");

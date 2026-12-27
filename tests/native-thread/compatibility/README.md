@@ -102,7 +102,7 @@ It doesn't estimate how often an arbitrary package will run in parallel.
 In an [independent repeat](overlap-repeat.csv) with the same binaries,
 all 70,896 answers matched again. We observed overlap in 82 of 96 runs,
 compared with 84 of 96 above. Two five-worker runs of the short magrittr
-expression were also inconclusive. The package selector on the homepage
+expression were also inconclusive. The selector on the [Packages page](../../../doc/native-threads-guide/packages.qmd)
 shows where the repeat differed.
 
 For the table, use the `default` rows for ranked package names at
@@ -111,7 +111,7 @@ widths two and five. Each row covers three runs. The columns
 criterion without and with host calls. The remaining rows are
 one-worker and bit64 controls. The adjusted CPU ratios measure
 concurrent CPU use. For speedups at fixed input size, see the
-[homepage examples](../evidence/examples/README.md).
+[timing examples](../evidence/examples/README.md).
 
 ### Native opt-in
 

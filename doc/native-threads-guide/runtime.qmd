@@ -1,0 +1,88 @@
+---
+title: Runtime design
+---
+
+The session and its workers use the same R evaluator. Each worker has its own call stack and can read objects that are already in the session. The session schedules the work and collects the results.
+
+## Follow a map through the source
+
+Take `mtlapply(1:4, fit)` from [First steps](first-steps.qmd). With four workers available, the call takes this path through the development branch.
+
+1. In [`threads.R`](https://github.com/t-kalinowski/r-source/blob/native-threads-r-4.6.2/src/library/base/R/threads.R), `mtlapply()` finds the function and prepares the inputs. The caller evaluates any extra arguments in `...` once.
+2. In [`threads.c`](https://github.com/t-kalinowski/r-source/blob/native-threads-r-4.6.2/src/main/threads.c), `run_map()` creates a shared counter for the next input and sends work to the thread pool.
+3. In [`apply.c`](https://github.com/t-kalinowski/r-source/blob/native-threads-r-4.6.2/src/main/apply.c), each worker claims an index, calls `fit()` and keeps the index with the result. It can then take another input.
+4. Back in `run_map()`, the session places each result at its original index. Even if `fit(4)` finishes first, its result goes in the fourth position.
+
+See [memory management](memory.qmd) for how results move between threads and [scheduling](scheduling.qmd) for what happens when a worker starts another job.
+
+## When does R look up x?
+
+The value of a name can change between submission and execution. In this example, one call gets the value of `x` as an argument. The other reads `x` by name. Move the assignment to see which result changes.
+
+```{=html}
+<section id="runtime">
+  <div class="section-head">
+    <div class="switch" role="group" aria-label="How to run the calculation" data-controls="api">
+      <button data-value="direct" aria-pressed="true">Direct call</button>
+      <button data-value="serial" aria-pressed="false">Serial map</button>
+      <button data-value="parallel" aria-pressed="false">Parallel map</button>
+      <button data-value="async" aria-pressed="false">Background</button>
+    </div>
+  </div>
+  <div class="lab runtime">
+    <div class="lab-stage">
+      <div class="process-label"><span>One R session</span><span id="pool-size"></span></div>
+      <div id="timing">
+        <b>Move <code>x &lt;- 2</code></b>
+        <div class="switch" role="group" aria-label="When to rebind x" data-controls="timing">
+          <button data-value="before" aria-pressed="false">Before submission</button>
+          <button data-value="queued" aria-pressed="true">While queued</button>
+          <button data-value="after" aria-pressed="false">After both calls</button>
+        </div>
+      </div>
+      <div id="flow"></div>
+      <div id="runtime-state" aria-live="polite"></div>
+    </div>
+    <div class="lab-code">
+      <div class="code-top"><span>R console</span><button class="copy" data-copy="api-example">Copy code</button></div>
+      <pre id="api-example" class="code-steps"></pre>
+      <div class="code-foot" id="api-answer"></div>
+    </div>
+  </div>
+  <p class="note">The diagrams illustrate execution. Copy the R code to run it in the experimental build. In the direct example, a cancellable job holds the only worker so the order is reproducible.</p>
+</section>
+```
+
+::: {.reading}
+## One object, two ways to reach it
+
+**Pass a value.** In `background(f, x)`, the caller evaluates the supplied arguments once. The job holds the function and its arguments alive. Rebinding `x` cannot change which object was passed. An environment passed this way keeps its identity and may still change.
+
+**Read a name.** In `background(g)`, the worker calls `g()`. Each time its body reaches `x`, R starts at the call frame and follows the closure's enclosing environments. An untaken branch has no lookup cost. If a read races with an assignment, it may see either value. Pass a value explicitly when its timing matters.
+
+**Keep the object alive.** A closure keeps its environment alive. If the caller removes the last binding to a vector, a worker may still be reading it. The session temporarily roots the values it hands out. Its collector can then promote them or trace the references workers still hold. A weak reference alone could disappear during a read.
+
+## How the shared heap works
+
+1. **One evaluator.** The session and workers share the same evaluator, bytecode and public C functions in `libR`. Each call uses the current interpreter's protection stack, handlers, random stream and allocation area. The session keeps the usual exported globals. A package that reads those globals directly bypasses the thread-aware functions.
+2. **Independent evaluation.** Each worker runs R expressions or bytecode in private call frames. Workers look up ordinary bindings while the session runs R, without taking a lock per read. Once a search reaches `.GlobalEnv`, either the session or a worker can remember where it found the binding. All interpreters can reuse that location and read its current value. A worker marks a value shared on first borrow by setting its reference count to the maximum. Subsequent reference updates leave that count alone. Workers intern new strings. The session handles new symbols and lazy loading.
+3. **Local collection.** Each thread in the pool keeps an allocation area across calls. It can collect its own temporary objects while the other threads compute. Its trace stops at shared objects. The session can collect young objects while workers run. To collect older generations it pauses workers and traces their stacks.
+4. **Shared results.** A worker traces from the result or a value it assigns to a shared binding. It separates the reachable objects from its own allocation lists. The session links those objects into R's shared generations without rechecking each element. Vectors and environments keep their addresses.
+
+**Choose what to pass.** In `background(f(x))`, the worker looks up both names when it evaluates the call. In `background(f, x)`, the caller supplies their current values. In either case the body of `f` resolves free variables in its enclosing environment as it runs.
+
+<details>
+<summary>What changes when a worker reads a list?</summary>
+
+Suppose a worker looks up `data` and reads `data[[1]]`. It marks the list and the first element as shared. The other elements keep their existing counts. In a test with 65,536 vectors, one worker marked all 65,536 on the first pass over the list. The next two passes made no further changes to those counts.
+
+If two workers read the old count at the same time, both may store the maximum. The owner uses an atomic update so an increment or decrement already in progress cannot undo that store. The count stays at the maximum for the rest of the object's life. A later modification can cost an extra copy. Garbage collection still reclaims the object once it becomes unreachable.
+
+</details>
+:::
+
+See the [implementation notes](https://github.com/t-kalinowski/r-source/blob/native-threads-r-4.6.2/PROJECT.md) for the C entry points and the rules for sharing objects. The [validation report](https://github.com/t-kalinowski/r-source/blob/native-threads-r-4.6.2/doc/native-thread-validation.md) records which builds and operations were tested.
+
+```{=html}
+<script defer src="runtime.js"></script>
+```

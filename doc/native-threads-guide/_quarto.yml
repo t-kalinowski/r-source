@@ -1,22 +1,72 @@
 project:
-  type: default
-  output-dir: _site
-  render:
-    - index.qmd
+  type: website
   pre-render: python3 prepare.py
+  render:
+    - "*.qmd"
+  resources:
+    - /downloads/*.R
+
+website:
+  title: Native threads in R
+  favicon: threads.svg
+  page-navigation: true
+  page-footer:
+    left: "Unofficial R 4.6.2 fork · Tomasz Kalinowski"
+    right: "[Source code](https://github.com/t-kalinowski/r-source/tree/native-threads-r-4.6.2)"
+  bread-crumbs: false
+  sidebar:
+    style: docked
+    pinned: true
+    search: true
+    collapse-level: 2
+    contents:
+      - section: Getting started
+        contents:
+          - text: Overview
+            href: index.qmd
+            icon: house
+          - href: install.qmd
+            icon: download
+          - href: first-steps.qmd
+            icon: terminal
+      - section: Using threads
+        contents:
+          - href: maps.qmd
+            icon: collection
+          - href: futures.qmd
+            icon: clock-history
+          - href: packages.qmd
+            icon: box-seam
+          - href: performance.qmd
+            icon: graph-up
+      - section: Development
+        contents:
+          - href: runtime.qmd
+            icon: cpu
+          - href: memory.qmd
+            icon: memory
+          - href: scheduling.qmd
+            icon: diagram-3
+          - href: benchmarks.qmd
+            icon: bar-chart
+          - href: limits.qmd
+            icon: puzzle
+      - text: View on GitHub ↗
+        icon: github
+        href: https://github.com/t-kalinowski/r-source/tree/native-threads-r-4.6.2
 
 format:
   html:
-    minimal: true
-    embed-resources: true
-    theme: none
+    theme: [default, theme.scss]
+    css: [site.css, labs.css, examples.css]
     toc: false
     anchor-sections: false
-    code-copy: false
-    highlight-style: none
-    include-in-header: style.html
-    include-after-body:
-      - _measurements.html
-      - interactions.html
+    code-overflow: wrap
+    html-table-processing: none
+    filters: [fragments.lua]
+    include-in-header:
+      text: '<script defer src="controls.js"></script>'
 
 lang: en
+language:
+  search-text-placeholder: Search

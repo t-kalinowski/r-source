@@ -1,5 +1,8 @@
 /.quarto/
 /_site/
 /_measurements.html
+/_generated/
+/downloads/
+/_publish/
 
 **/*.quarto_ipynb

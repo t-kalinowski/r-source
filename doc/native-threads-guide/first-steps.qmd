@@ -1,0 +1,61 @@
+---
+title: First steps
+---
+
+Fit a straight line to each of four datasets. You can try the first part in any R session. For the parallel version, [install the experimental build](install.qmd) and start a fresh session. The new functions are built into base R.
+
+## Fit one model at a time
+
+R includes four small datasets called **Anscombe’s quartet**. The first four columns of `anscombe` contain the x values. The next four contain the matching y values. This function takes a dataset number, fits a line and returns its intercept and slope.
+
+```r
+fit <- function(i) {
+    x <- anscombe[[i]]
+    y <- anscombe[[i + 4]]
+    coef(lm(y ~ x))
+}
+
+serial <- lapply(1:4, fit)
+```
+
+## Run the same calls in parallel
+
+Keep the function and the inputs. Switch from `lapply()` to `mtlapply()` and allow up to four workers to take the calls.
+
+```r
+options(threads = 4L)
+models <- mtlapply(1:4, fit)
+identical(models, serial)
+```
+
+You should see `[1] TRUE`. Each worker takes the next available input. Even if the last fit finishes first, its coefficients still appear fourth in the list.
+
+```r
+round(do.call(rbind, models), 4)
+```
+
+```text
+     (Intercept)      x
+[1,]      3.0001 0.5001
+[2,]      3.0009 0.5000
+[3,]      3.0025 0.4997
+[4,]      3.0017 0.4999
+```
+
+The four datasets look quite different in the [plots](index.qmd#models), even though the fitted lines are almost identical. Each dataset has just 11 points. This example checks the answers. For a speed comparison, try [a larger simulation](maps.qmd).
+
+## Collect an answer later
+
+If you have other work to do, you can start one fit and keep using the console. `background()` immediately returns a **future**, an object that represents the pending result. `wait()` retrieves the answer, waiting if the fit is still running.
+
+```r
+job <- background(fit, 1L)
+first <- wait(job)
+identical(first, serial[[1]])
+```
+
+The result is `TRUE` again. See [background jobs](futures.qmd) for how to use one result in another calculation. Run `?background` in the fork for the full reference.
+
+## Try your own code
+
+Choose a calculation where each call can run independently. Compare the results from `lapply()` and `mtlapply()` before timing the two versions. If you find a difference, save the smallest example that reproduces it, the build version, `sessionInfo()` and `thread_info()`.

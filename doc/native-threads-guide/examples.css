@@ -1,66 +1,18 @@
-:root {
-  --ink: #102f3d;
-  --text: #344e59;
-  --muted: #536b72;
-  --line: #ccd7d4;
-  --teal: #056f62;
-  --paper: #fafaf6;
-  --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
-  --serif: Georgia, "Bitstream Charter", "Times New Roman", serif;
-  font: 17px/1.58 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-  scroll-padding-top: 20px;
-  color: var(--text);
-  background: var(--paper);
-}
-* { box-sizing: border-box }
-body, figure, p, h1, h2, h3, pre { margin: 0 }
-.wrap { width: min(1160px, 90%); margin: auto }
-.row, nav, .brand, .actions, .links, .primary, .download {
-  display: flex; align-items: center; gap: 1rem; flex-wrap: wrap;
-}
-.row { justify-content: space-between }
-a { color: var(--teal); text-underline-offset: .23em }
-a:hover { text-decoration-thickness: 2px }
-:focus-visible { outline: 3px solid #4387de; outline-offset: 4px }
-.skip { position: absolute; top: -10em; background: white; padding: 1em }
-.skip:focus { top: 0 }
-header { border-bottom: 1px solid var(--line) }
-header .row { padding: 20px 0 }
-header a, .primary, .secondary { color: var(--ink); text-decoration: none }
-.brand { font-size: 19px; letter-spacing: -.04em; font-weight: 680; gap: 13px }
-nav { gap: 32px; font-size: 15px; font-weight: 540 }
-nav a:hover, .secondary:hover { color: var(--teal); text-decoration: underline }
-.github { padding-left: 27px; border-left: 1px solid var(--line) }
-section { padding: 62px 0 }
-section + section, footer { border-top: 1px solid var(--line) }
-.hero, .chapter { display: grid; align-items: start; grid-template-columns: 4fr 6fr; gap: 8% }
-.hero { grid-template-columns: 1fr 1.05fr; align-items: center; padding: 76px 0; gap: 6% }
-.hero > *, .chapter > * { min-width: 0 }
-.label { color: var(--teal); text-transform: uppercase; font: 650 13px/1.4 var(--mono); letter-spacing: .095em }
-.label span { margin: 0 .5em; color: #879b99 }
-.label i { display: inline-block; background: #c15f26; border-radius: 50%; width: .76em; height: .76em; margin-right: .4em }
-h1, h2 { font: normal clamp(52px, 5.5vw, 77px)/1.03 var(--serif); letter-spacing: -.05em; color: var(--ink); margin: .28em 0 }
-em { color: var(--teal) }
-h2 { font-size: clamp(39px, 3.7vw, 50px); margin-bottom: .45em }
-h3 { font-size: 22px; font-weight: 620; letter-spacing: -.025em; color: var(--ink); line-height: 1.32; margin-bottom: 14px }
-p { text-wrap: pretty }
-p + p, p + .secondary { margin-top: 16px }
-.lead { max-width: 480px; font-size: clamp(18px, 1.6vw, 21px); letter-spacing: -.013em; line-height: 1.5 }
-.actions { margin-top: 30px; gap: 14px 28px }
-.primary, .secondary { display: inline-flex; gap: 14px; align-items: center; font-size: 16px; font-weight: 620 }
-.primary { background: var(--teal); color: white; border-radius: 7px; padding: 12px 20px }
-.primary:hover { background: #00594e }
-.actions span { font-size: 20px; line-height: 1 }
-button, select { font: inherit; cursor: pointer; background: none; color: inherit; border: 0 }
+.lineup, .links, a.download { display:flex; align-items:center; gap:1rem; flex-wrap:wrap }
+.lineup { justify-content:space-between }
+.chapter { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); gap:4%; align-items:start; margin-block:2rem }
+.chapter h2:first-child { margin-top:0; font-size:1.3rem }
+.snippet + p { margin-top:1rem }
+.map-demo { max-width:580px; margin:2rem auto; padding:0 }
+.map-demo figcaption { text-align:left }
 .choices { display: inline-flex; background: #e9edeb; border-radius: 8px; padding: 4px; gap: 2px }
 .choices button, select { border-radius: 5px; font-size: 14px; font-weight: 570; padding: 7px 13px; line-height: 1.4 }
 .choices button:hover { background: #f5f7f5 }
 .choices [aria-pressed=true] { background: white; color: var(--ink); box-shadow: 0 1px 4px #123f4b26 }
 .worker-label { font-size: 14px; color: var(--muted) }
-select { border: 1px solid #b5c5c3; color: var(--ink); background: white }
+main select { border: 1px solid #b5c5c3; color: var(--ink); background: white; max-width:100% }
 select:disabled { appearance: none; cursor: default }
-figure { padding: 0 4px }
-figure code { font-size: 16px; font-weight: 600; color: var(--ink) }
+.map-demo code { font-size: 16px; font-weight: 600; color: var(--ink) }
 #workers button { min-width: 36px; font: 600 15px/1.4 var(--mono); padding: 5px }
 #workers [aria-pressed=true] { color: white; background: var(--ink) }
 #schedule {
@@ -80,16 +32,10 @@ figcaption { color: var(--muted); font-size: 14px; line-height: 1.45 }
 #setting { font: 550 14px/1.5 var(--mono); color: var(--teal); white-space: nowrap }
 .links { gap: 7px 20px; margin-top: 24px; font-size: 15px; font-weight: 550 }
 .setup { padding: 24px 28px; background: white; border: 1px solid var(--line); border-radius: 12px }
-.download { gap: 10px; margin: 22px 0 9px; font-weight: 635; font-size: 17px; overflow-wrap: anywhere }
+a.download { gap: 10px; margin: 22px 0 9px; font-weight: 635; font-size: 17px; overflow-wrap: anywhere }
 .download span:first-child { font-size: 22px; line-height: 1 }
-.setup p, .fine, footer { color: var(--muted); font-size: 15px }
+.setup p, .fine { color: var(--muted); font-size: 15px }
 .setup p + .snippet, .setup .snippet + p, details p + .snippet { margin-top: 16px }
-details { font-size: 15px; border-top: 1px solid #e1e7e5; margin-top: 13px; padding-top: 13px }
-.snippet + details { border: 0; padding-top: 4px }
-summary { cursor: pointer; font-weight: 560; color: var(--ink) }
-summary::marker { color: var(--teal) }
-details[open] summary { margin-bottom: 10px }
-details + h3 { margin-top: 28px }
 #examples .chapter { margin-top: 35px }
 #examples .chapter + .chapter { margin-top: 48px }
 .measure-note { max-width: 76ch }
@@ -97,16 +43,14 @@ details + h3 { margin-top: 28px }
 #method { margin-top: 16px }
 .sample-size { display: flex; align-items: center; gap: 12px; font-size: 15px; margin-top: 16px }
 #simulation { scroll-margin-top: 16px }
-code, pre { font-family: var(--mono) }
-p code { color: #0b5a52; font-size: .92em; overflow-wrap: anywhere }
 .snippet { background: #102c39; color: #f0fbfc; border-radius: 9px; overflow: hidden }
-.snippet .row { padding: 10px 20px; color: #a8d9d4; background: #193845; font: 550 12px var(--mono); text-transform: uppercase; letter-spacing: .08em }
+.snippet .lineup { padding: 10px 20px; color: #a8d9d4; background: #193845; font: 550 12px var(--mono); text-transform: uppercase; letter-spacing: .08em }
 .snippet button { color: white; text-transform: none; letter-spacing: 0; padding: 6px 10px; border: 1px solid #728890; border-radius: 4px; font-size: 13px }
 .snippet button:hover { background: #335566 }
-pre { font-size: 15px; padding: 18px 20px; white-space: pre-wrap; overflow-wrap: anywhere }
+.snippet pre { color: inherit; margin:0; font-size: 15px; padding: 18px 20px; white-space: pre-wrap; overflow-wrap: anywhere }
 .setup pre { font-size: 14px }
 pre b { color: #9be3ca; font-weight: 650 }
-.output { color: #9be3ca; border-top: 1px solid #3b555e; padding: 13px 20px }
+.snippet pre.output { color: #9be3ca; border-top: 1px solid #3b555e; padding: 13px 20px }
 #scaling { margin-bottom: 54px }
 .key { display: flex; flex-wrap: wrap; gap: 4px 24px; margin: 22px 0 4px; color: var(--ink); font-size: 15px }
 .key span { display: flex; align-items: center; gap: 7px }
@@ -121,11 +65,6 @@ pre b { color: #9be3ca; font-weight: 650 }
 #coordination tr:last-child i { background: var(--ink) }
 #metric { margin-bottom: 14px }
 #draw-metric { margin-top: 12px }
-table { border-collapse: collapse; width: 100%; color: var(--ink); font-variant-numeric: tabular-nums }
-caption { text-align: left; font-size: 20px; font-weight: 630; letter-spacing: -.025em }
-th, td { padding: 12px 6px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line) }
-th:first-child { text-align: left; font-weight: 470; white-space: normal; padding-left: 0 }
-thead th, thead th:first-child { font-size: 14px; color: var(--muted); font-weight: 570 }
 .timings { font-size: 15px; margin-top: 10px }
 .timings th, .timings td, .instructions th, .instructions td { padding-block: 5px }
 .instructions { margin-block: 12px }
@@ -140,6 +79,7 @@ thead th, thead th:first-child { font-size: 14px; color: var(--muted); font-weig
 tr:first-child .elapsed i { background: #829497 }
 .timings tr:has(.slower) i { background: #be592a }
 .fine { margin-top: 18px }
+#packages td { white-space: nowrap }
 #access { margin-top: 24px; font-size: 15px }
 #access td { width: 18% }
 #access tr:not(:last-child) td {
@@ -148,48 +88,24 @@ tr:first-child .elapsed i { background: #829497 }
 #access tr:last-child > * { font-weight: 620 }
 .lookup { margin-top: 26px; font-size: 15px }
 .lookup label { color: var(--ink); font-weight: 620; font-size: 17px }
-.lookup .row { gap: 8px }
+.lookup .lineup { gap: 8px }
 .lookup pre { margin: 12px 0; border-radius: 7px; padding: 14px; color: var(--ink); background: #e9efec; font-size: 14px }
 .lookup p + p { margin-top: 8px }
 .lookup strong { color: var(--teal); margin-right: 5px }
 .lookup .fine { font-size: 14px }
-footer { padding: 22px 0 34px }
-@media (max-width: 1080px) {
-  .hero, .chapter { gap: 5% }
+#runner { margin-bottom:1rem }
+@media (max-width:1120px) {
   .setup { padding: 20px }
   .choices button, select { font-size: 13px; padding: 7px 10px }
-  .actions { gap: 16px }
-  .primary, .secondary { font-size: 15px; gap: 9px }
 }
-@media (max-width: 900px) {
-  .wrap { max-width: 680px }
-  .hero, .chapter { grid-template-columns: 1fr; gap: 26px }
-  .hero { padding: 46px 0; gap: 46px }
-  section { padding: 42px 0 }
-  h1 { font-size: clamp(40px, 10.7vw, 70px) }
-  .lead { max-width: 580px }
-  .actions { margin-top: 24px; column-gap: 26px }
-  nav { gap: 20px; font-size: 14px }
-  .github { padding-left: 18px }
-  figure { padding: 0; max-width: 545px; width: 100%; margin: auto }
+@media (max-width:1100px) {
+  .chapter { grid-template-columns: minmax(0, 1fr); gap: 1.2rem }
   #schedule { margin: 6px 0 }
   #examples .chapter { margin-top: 22px }
   #examples .chapter + .chapter { margin-top: 38px }
 }
-@media (max-width: 780px) {
-  header .row { position: relative; padding: 14px 0; gap: 12px }
-  nav { width: 100%; justify-content: space-between; gap: 4px }
-  .brand { font-size: 18px }
-  .github { position: absolute; right: 0; top: 21px; border: 0; padding: 0 }
-}
 @media (max-width: 630px) {
-  :root { font-size: 16px }
-  .hero { padding: 35px 0 28px; gap: 35px }
-  .actions { gap: 15px }
-  .primary { padding: 12px 14px }
-  .primary, .secondary { font-size: 14px; gap: 6px }
-  .label { font-size: 12px }
-  figure code { font-size: 14px }
+  .map-demo code { font-size: 14px }
   #workers button { min-width: 30px; font-size: 14px }
   #schedule { font-size: 18px }
   .result strong { flex-direction: column; gap: 2px; align-items: end }
@@ -202,15 +118,13 @@ footer { padding: 22px 0 34px }
   #performance th, #performance td { padding-inline: 3px }
   #performance table { table-layout: fixed }
   .setup { padding: 14px }
-  .setup > .row { gap: 12px }
+  .setup > .lineup { gap: 12px }
   .choices button { padding: 8px 7px; font-size: 12px }
   #platform { width: 100%; display: grid; grid-template-columns: 1fr 1fr }
   #platform button { flex: 1 1 auto; padding-inline: 1px }
-  .download { margin-top: 14px; font-size: 15px; display: block }
-  pre, .snippet .row { padding: 12px }
-  pre, .setup pre { font-size: 13px }
+  a.download { margin-top: 14px; font-size: 15px; display: block }
+  .snippet pre, .snippet .lineup { padding: 12px }
+  .snippet pre, .setup pre { font-size: 13px }
   .worker-label { display: none }
-  table { font-size: 14px }
-  thead th, thead th:first-child { font-size: 13px }
   .links { column-gap: 15px }
 }

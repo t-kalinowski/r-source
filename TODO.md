@@ -375,7 +375,7 @@ thread checks. These results do not establish general thread safety.
   [guide](doc/native-threads-guide/index.qmd). Ordinary reads can proceed
   while the session runs R. Workers can create canonical strings. Shared
   writes, new symbols, table resize and collection still coordinate.
-- [x] Refresh the [homepage](doc/native-threads-site/index.html) and
+- [x] Refresh the [homepage](doc/native-threads-guide/index.qmd) and
   [`native-thread-validation.md`](doc/native-thread-validation.md) from
   verified measurements. Render the guide and run both website checks.
 - [x] Build the Ubuntu x86-64 package and Docker archive. Run the

@@ -1,8 +1,11 @@
-"""Embed the shared heap and active caller studies in the offline guide."""
+"""Prepare the recorded studies, examples and script downloads for Quarto."""
 
 import csv
 import json
 import math
+import os
+import shutil
+import subprocess
 from pathlib import Path
 from statistics import median
 
@@ -146,6 +149,27 @@ def read_packages() -> dict[str, dict[str, int]]:
 
 
 def main() -> None:
+    root = PROJECT.parents[1]
+    downloads = PROJECT / "downloads"
+    downloads.mkdir(exist_ok=True)
+    for source in (root / "doc/native-threads-site/compare.R",
+                   root / "tests/native-thread/bootstrap-scaling.R",
+                   EVIDENCE.parent / "examples/coordination.R",
+                   EVIDENCE.parent / "examples/publish.R"):
+        shutil.copyfile(source, downloads / source.name)
+
+    fragments = PROJECT / "_generated"
+    fragments.mkdir(exist_ok=True)
+    version = os.environ.get("R_THREADS_VERSION", "dev")
+    command = ["Rscript", "--vanilla", "doc/native-threads-site/index.R", version]
+    if version != "dev":
+        # Generate the published tables with the R build offered for download.
+        command = ["docker", "run", "--rm", "--network", "none",
+                   "--user", f"{os.getuid()}:{os.getgid()}", "-w", "/source",
+                   "-v", f"{root}:/source:ro", "-v", f"{fragments}:/source/{fragments.relative_to(root)}",
+                   f"r-threads:{version}", *command]
+    subprocess.run(command, cwd=root, check=True)
+
     data = {"run": RUN, "packages": read_packages(), "parallel": read_parallel(), "serial": read_serial(),
             "collections": read_collections(), "examples": read_examples(), "pages": read_pages(),
             "callerRun": CALLER_RUN, "caller": read_caller()}

@@ -1,0 +1,70 @@
+---
+title: Scheduling
+---
+
+The session and workers submit jobs to the same pool. Each worker takes one job at a time. A job can depend on another result, or even start a new job itself.
+
+## When does a future run?
+
+```{=html}
+<section id="scheduling">
+  <div class="section-head">
+    <div class="switch" data-controls="dependency" role="group" aria-label="Dependency type">
+      <button data-value="direct" aria-pressed="true">Direct continuation</button>
+      <button data-value="wait" aria-pressed="false">Dynamic wait</button>
+      <button data-value="nested" aria-pressed="false">Nested future</button>
+    </div>
+  </div>
+  <p class="intro">A continuation enters the queue when its input is ready. A worker that calls <code>wait()</code> can wait for another worker or run its own queued child. Try the nested future with one worker, then two.</p>
+  <div class="lab scheduler">
+    <div class="lab-stage">
+      <div class="sched-controls">
+        <div class="switch" data-controls="workers" role="group" aria-label="Pool size">
+          <button data-value="1" aria-pressed="false">One worker</button>
+          <button data-value="2" aria-pressed="true">Two workers</button>
+        </div>
+        <div class="switch" data-controls="outcome" role="group" aria-label="Job outcome">
+          <button data-value="ok" aria-pressed="true">Both succeed</button>
+          <button data-value="fail" aria-pressed="false">b fails</button>
+        </div>
+      </div>
+      <div id="lanes"></div>
+      <div id="schedule-state" aria-live="polite"></div>
+    </div>
+    <div class="lab-code">
+      <div class="code-top"><span>R console</span><button class="copy" data-copy="dag-example">Copy code</button></div>
+      <pre id="dag-example" class="code-steps"></pre>
+      <div class="code-foot" id="dag-note"></div>
+    </div>
+  </div>
+  <p class="note">The timeline shows dependency order using illustrative durations. For measured wall times, see <a href="benchmarks.html">benchmarks</a>.</p>
+</section>
+```
+
+::: {.reading}
+## How the pool handles each call
+
+Use `mtlapply(X, FUN, ...)` for independent calls. The caller evaluates all supplied arguments in `...` once in call order, including unused arguments. At width one, with empty input or inside a worker, it then runs the loop locally. Otherwise each worker takes one index at a time from a common queue. As soon as it finishes, it can take the next input. The caller puts results back into input order and restores names.
+
+```r
+options(threads = 4L)
+mtlapply(1:8, function(i) {
+    x <- seq_len(i * 100000L)
+    sum(sqrt(x))
+})
+```
+
+Use `background()` for a single task. `resolved(f)` counts success, failure and cancellation as complete. `wait(f)` returns the cached value or signals an error. The first wait in the session also delivers that job's unhandled warnings. `wait_any(list(a, b))` returns the index of the earliest completion. Remove handled futures before calling it again.
+
+Use `then(f, fun, ...)` to pass a result to another job. The caller evaluates extra arguments at submission. The continuation needs a worker only once the result is ready.
+
+A worker can submit a child with `background()` or `then()` and return its future or wait for it. With one worker, a wait can run the child in the caller's slot. With more workers, the child may already be running elsewhere.
+
+A worker can also read any completed result, wait for publication or wait for a job that started earlier. R rejects cycles and waits on unrelated jobs that are still queued or started later. A worker with exclusive access cannot block on unfinished work.
+
+The session or a worker can call `cancel(f)`. If `f` is running a child in its own slot, cancellation interrupts both. A child running on another worker continues. Keep the child's future if you want to cancel it separately.
+:::
+
+```{=html}
+<script defer src="scheduling.js"></script>
+```

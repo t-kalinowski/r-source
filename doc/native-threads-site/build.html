@@ -1,0 +1,12 @@
+<h2>Try the development version</h2>
+<p>On Linux, you can <a href="#source">build from source</a>. To use Docker, start Docker Desktop and open a terminal with Git installed. On Windows, use a Linux shell in WSL. The commands below download the <a href="https://github.com/t-kalinowski/r-source/tree/@REF@">development branch</a>, build the image and start R.</p>
+<div class="snippet">
+  <div class="lineup"><span>Terminal</span><button aria-label="Copy Docker build commands">Copy</button></div>
+  <pre><code>git clone --branch @REF@ --single-branch \
+  https://github.com/t-kalinowski/r-source.git
+cd r-source
+out=$(mktemp -d)
+tools/native-threads/build.sh @VERSION@ "$out"
+docker run --rm -it r-threads:@VERSION@</code></pre>
+</div>
+<p>The build creates a Linux image with the matching recommended packages. Run the last command again to start a new session. Files saved in the container disappear when you quit.</p>

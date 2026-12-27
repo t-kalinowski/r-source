@@ -1,0 +1,14 @@
+---
+title: Performance
+---
+
+Threads help when each call does enough work to cover the cost of starting jobs and collecting their results. Try a larger bootstrap sample, then compare a single map with submitting 60 jobs separately.
+
+These examples use an earlier preview of the fork. The [development benchmarks](benchmarks.qmd) compare a later interpreter with stock R built using matching settings.
+
+::: {data-fragment="performance"}
+:::
+
+```{=html}
+<script defer src="performance.js"></script>
+```

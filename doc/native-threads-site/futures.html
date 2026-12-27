@@ -1,0 +1,48 @@
+<div>
+<div class="chapter">
+  <div>
+    <p><code>background(sum, x)</code> passes the current value of <code>x</code> to a worker and returns a future. Change the first element in the session, then collect the original sum with <code>wait()</code>.</p>
+    <p>Spelling this <code>background(sum(x))</code> changes the timing. The worker looks up <code>x</code> when it evaluates the expression, so it could see the new value.</p>
+    <p>If you have no other work to do, call <code>wait(job)</code>. A loop that keeps checking the future uses CPU. Workers can still look up ordinary bindings directly. <a href="https://github.com/t-kalinowski/r-source/blob/@REF@/@EXAMPLES@/README.md#futures-and-the-foreground-session">Waiting and polling</a></p>
+    <details>
+      <summary><span>Trace the copy with <code>tracemem()</code></span></summary>
+      <p>Run <code>tracemem(x)</code> just before submitting the job. When R duplicates the vector for the assignment, it prints the old and new addresses. Use <code>untracemem(x)</code> to stop tracing. This trace covers the session only.</p>
+      <div class="links"><a href="memory.html">Explore copy-on-modify</a></div>
+    </details>
+  </div>
+  <div class="snippet">
+    <div class="lineup"><span>R console</span><button aria-label="Copy background example">Copy</button></div>
+    <pre><code>x &lt;- rep(1, 1e6)
+job &lt;- <b>background</b>(sum, x)
+x[1] &lt;- 10
+
+c(worker = <b>wait</b>(job),
+  session = sum(x))</code></pre>
+    <pre class="output"> worker session
+1000000 1000009</pre>
+  </div>
+</div>
+<div class="chapter">
+  <div>
+    <h2>Write to a shared environment</h2>
+    <p>The worker puts a list and a function in <code>out</code>, then changes <code>x</code>. The list keeps the original vector. The function keeps its enclosing environment and looks up <code>x</code> each time you call it.</p>
+    <p>Each assignment can be visible before the job finishes. Here <code>wait()</code> makes sure both writes have happened before you read the results.</p>
+  </div>
+  <div class="snippet">
+    <div class="lineup"><span>R console</span><button aria-label="Copy shared binding example">Copy</button></div>
+    <pre><code>out &lt;- new.env()
+job &lt;- <b>background</b>({
+  x &lt;- 1:4
+  out$values &lt;- list(x = x)
+  out$read &lt;- function() x
+  x &lt;- x + 1L
+})
+<b>wait</b>(job)
+rbind(saved = out$values$x,
+  now = out$read())</code></pre>
+    <pre class="output">      [,1] [,2] [,3] [,4]
+saved    1    2    3    4
+now      2    3    4    5</pre>
+  </div>
+</div>
+</div>

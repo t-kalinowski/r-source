@@ -1,26 +1,36 @@
 # Native threads in R
 
-Open `_site/index.html` in a browser after rendering. The page contains
-the diagrams, benchmark data and code examples. It works offline without
-an R process or a web server. Move a rebinding across two calls
-and compare explicit arguments with lexical lookup. Follow a vector
-from submission to adoption, change which thread writes it, or compare a
-continuation with a worker waiting for another job. Choose **Nested
-future** to see how one worker can run its own child and how a second
-worker can run it concurrently. Step through two
-calls on one allocation page to see which slots the worker can reuse.
-Diagrams show possible execution orders. The benchmarks compare stock
-R, the previous fork and the shared heap on the same machine. The GC
-table separates private, young and joint collections and shows the
-fraction of elapsed time spent paused.
+The [overview](index.qmd) explains what the fork adds to R. Follow
+[First steps](first-steps.qmd) to fit the four models in the illustration,
+then compare [parallel maps](maps.qmd) and [background jobs](futures.qmd).
+The [Development section](runtime.qmd) follows the same example into the
+interpreter. The diagrams show possible execution orders. The
+[benchmarks](benchmarks.qmd) compare stock R, the previous fork and the
+shared heap on the same machine.
 
-## Render
+## Preview and render
 
-Run from the source root with Quarto and Python 3.9 or newer.
+Run from the repository root with Quarto, Python 3.9 or newer and
+`Rscript` on the path. An ordinary R installation can build the site.
 
 ```sh
-quarto render doc/native-threads-guide
+quarto preview doc/native-threads-guide
 ```
+
+To build the static site, run `quarto render doc/native-threads-guide`.
+Keep the entire `_site` directory together. You can open `_site/index.html`
+offline for the examples and diagrams. Search needs an HTTP server.
+
+Each page is a `.qmd` file. Edit the navigation in [`_quarto.yml`](_quarto.yml).
+The [pre-render script](prepare.py) copies the four downloadable R scripts,
+prepares the benchmark data and runs [`index.R`](../native-threads-site/index.R)
+to fill the HTML templates in `doc/native-threads-site`. The
+[Pandoc filter](fragments.lua) inserts the generated HTML at each
+`data-fragment` block. Local previews show how to build the
+fork. The [release build](../../tools/native-threads/README.md#local-preview)
+renders the same pages with the packaged R and versioned downloads.
+
+## Measurements
 
 The pre-render script reads the [matched stock and candidate measurements](../../tests/native-thread/evidence/2026-12-23-af6c8ed70b/README.md).
 Keep that directory when moving the project. To use a new run, change
@@ -48,8 +58,10 @@ download and fails on script errors or network requests.
 node doc/native-threads-guide/check.cjs
 ```
 
-Set `NATIVE_RSCRIPT` to the threaded Rscript executable to run the copied
-examples as well. They use only the threaded build and its base packages.
+Set `R_THREADS_SITE` to test a directory other than `_site`.
+Set `NATIVE_RSCRIPT` to the threaded Rscript executable to run the
+First steps lesson and copied examples as well. They use only the threaded
+build and its base packages.
 The [implementation notes](../native-threads.md) describe the build and
 the [integration guide](../../tests/native-thread/integration/README.md)
 covers the experimental Shiny and Plumber adapters.

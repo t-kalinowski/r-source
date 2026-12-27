@@ -13,10 +13,10 @@ The site build reads the [example times](../../tests/native-thread/evidence/exam
 [matched stock comparison](../../tests/native-thread/evidence/2026-12-22-c6c8fefdf3/README.md)
 and [package results](../../tests/native-thread/compatibility/README.md).
 It reads the package expressions without evaluating them. Chromium checks
-the worker counts, both ways to run the simulation, all four bootstrap
-sample sizes, session requests and times with shared writes, the
-package selector, downloads and
-[interactive guide](../../doc/native-threads-guide/README.md).
+the sidebar, search, worker counts, both ways to run the simulation,
+all four bootstrap sample sizes, session requests and times with shared
+writes, the package selector, downloads and
+[interactive diagrams](../../doc/native-threads-guide/README.md).
 The browser test runs the copied examples and all four downloaded timing scripts
 in the image. It checks the answers and output format. The displayed
 times always come from the recorded measurements.
@@ -36,7 +36,7 @@ container needs Linux packages.
 ## Apple silicon
 
 For a release, download the `arm64.tar.gz` image and use the commands on
-the [homepage](https://t-kalinowski.github.io/r-source/). To try this
+[Installation page](https://t-kalinowski.github.io/r-source/install.html). To try this
 checkout before publication, start Docker Desktop and run these commands
 in Terminal from the repository root.
 
@@ -83,8 +83,13 @@ manager inside Ubuntu. It leaves your macOS R installation alone.
 
 ## Local preview
 
-Run from the repository root on Ubuntu with Docker, Quarto, Python 3,
-Node.js, npm and Chrome. Choose an output directory outside the checkout.
+To edit the site, run `quarto preview doc/native-threads-guide` from
+the repository root with Quarto, Python 3.9 or newer and `Rscript`.
+See the [website guide](../../doc/native-threads-guide/README.md)
+for how the pages use the recorded measurements.
+
+To check the release build on Ubuntu, use Docker, Quarto, Python 3.9 or
+newer, Node.js, npm and Chrome. Choose an output directory outside the checkout.
 
 ```sh
 out=$(mktemp -d)
@@ -94,10 +99,11 @@ npm install --prefix "$out" --no-audit --no-fund playwright@1.62.1
 export NODE_PATH="$out/node_modules"
 export CHROME=$(command -v google-chrome)
 node doc/native-threads-site/check.cjs "$out/site" 0.1.3
-node doc/native-threads-guide/check.cjs
+R_THREADS_SITE="$out/site" node doc/native-threads-guide/check.cjs
+python3 -m http.server 8000 --bind 127.0.0.1 --directory "$out/site"
 ```
 
-Open `$out/site/index.html` directly. Its download links point to the
+Open [the preview](http://127.0.0.1:8000/). Its installer links point to the
 future GitHub release. The local build produces the package and image
 for the current CPU in `$out/assets`. For broader runtime checks see
 the [native thread test guide](../../tests/native-thread/README.md)

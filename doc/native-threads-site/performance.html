@@ -1,0 +1,83 @@
+<div id="performance">
+<div class="chapter" id="scaling">
+  <div>
+    <h2>Why isn’t speedup linear?</h2>
+    <p>With five independent stock R processes running on separate cores, the median time per process rose by @CORE_COST@ across three workloads. The reported clock dropped from 4.7 to 4.4 GHz.</p>
+    <p>The session wakes the workers, then waits. Each free worker claims the next input by incrementing one shared counter. The last worker to finish determines when the session can return the answers in order.</p>
+    <p id="finding" role="status" aria-label="Scaling interpretation"
+       data-small="@SMALL_OVERHEAD@" data-large="@LARGE_OVERHEAD@" data-visits="@FUTURE_VISITS@"
+           data-map="@MAP@" data-jobs="@JOBS@" data-small-sample="@SMALL@" data-large-sample="@LARGE@"
+           data-loops="@LOOPS@" data-lexical="@LEXICAL@"
+       data-worker="@LOOKUP_WORKER@" data-serial="@LOOKUP_SERIAL@"></p>
+    <a class="secondary" href="https://github.com/t-kalinowski/r-source/blob/@REF@/@EXAMPLES@/README.md#why-isnt-speedup-linear">Read the profile</a>
+  </div>
+  <div>
+    <div class="choices" role="group" aria-label="Compare speedups" id="curves">
+      <button aria-pressed="true">Bootstrap</button><button>Estimate π</button><button>R loops</button>
+    </div>
+    <div class="key">
+      <span id="curve-a"></span><span id="curve-b"></span><span>Linear</span>
+    </div>
+    <svg id="growth" viewBox="0 0 540 262" role="img"></svg>
+    <p class="fine">Threads · Speedup over <code>lapply()</code> in the same build. Each point uses the median elapsed time over 15 runs after warmup.</p>
+    <details id="coordination">
+      <summary>Where does one map spend its time?</summary>
+      <label for="phase-case">Five-worker map</label>
+      <select id="phase-case">
+@PHASE_OPTIONS@
+      </select>
+      <table class="instructions" aria-label="Elapsed time inside one map">
+        <thead><tr><th scope="col">Stage</th><th scope="col">Elapsed</th><th scope="col">Share</th></tr></thead>
+@PHASES@
+      </table>
+      <p id="phase-note" role="status" aria-label="Session work during the map"></p>
+      <p id="publish-note" hidden>If readers can wait, return the 200 means and fill the cache with <code>list2env()</code> in the caller. Set the option once to report completion. In a separate five-worker test this took @AFTER_MAP@ ms, including the update. Writing on each draw took @EACH_DRAW@ ms and let readers see progress. <a href="downloads/publish.R" download>Download publish.R</a></p>
+      <p>Start includes waking the pool. The loop time is the average across workers. Spread is the extra time from starting and finishing at different times. Finish includes returning results to the session.</p>
+      <p>These stages come from the middle run by elapsed time out of 15 in a separate build with timers. <a href="https://github.com/t-kalinowski/r-source/blob/@REF@/@EXAMPLES@/README.md#what-do-the-workers-have-to-coordinate">How workers coordinate</a></p>
+    </details>
+  </div>
+</div>
+<div class="chapter">
+  <div>
+    <h2>How does it compare with stock R?</h2>
+    <p>Each of 60 compiled calls adds a number 52,428 times. Compare passing the number as an argument with looking it up by name on every iteration.</p>
+    <p>For uneven work, all 60 long calls come first, followed by 1,140 short ones. Each free worker takes the next input. The last column times 40 maps of 200 increments, where scheduling can cost more than the work.</p>
+    <a class="secondary" href="benchmarks.html">Explore the measurements →</a>
+    <details id="binding-search">
+      <summary>How workers find list()</summary>
+      <p>R checks local bindings first. Once the search reaches <code>.GlobalEnv</code>, either a worker or the session can remember where it found <code>list</code>. Every call reads the current binding, so you can still define your own <code>list()</code>.</p>
+      <p>Five workers built and indexed 983,040 lists. We varied who looked up <code>list</code> first. Previously each worker searched the attached packages on every call.</p>
+      <table class="instructions" aria-label="Building lists with five workers">
+        <thead><tr><th scope="col">First lookup</th><th scope="col">Before</th><th scope="col">Shared cache</th></tr></thead>
+        <tbody>
+@LOOKUPS@
+        </tbody>
+      </table>
+      <p>Earlier builds <code>bd8c3c0f12</code> and <code>1564cc5917</code>, medians of 16 runs with the pool already running. <a href="https://github.com/t-kalinowski/r-source/blob/@REF@/@EXAMPLES@/long-maps/shared-lookup.md">Lookup measurements</a></p>
+    </details>
+  </div>
+  <div>
+    <div class="choices" role="group" aria-label="Performance metric" id="metric">
+      <button aria-pressed="true">Elapsed time</button><button>Speedup</button>
+    </div>
+@PERFORMANCE@
+    <p class="fine">Medians of 15 runs after warmup. Stock R 4.6.2 and the fork both ran <code>lapply()</code>. The numbered rows use <code>mtlapply()</code>. Speedups compare with <code>lapply()</code> in the fork because compiler settings can differ across builds.</p>
+  </div>
+</div>
+<section id="timings">
+  <h2>Run these timings on your computer</h2>
+  <p><a href="downloads/compare.R" download>Download compare.R</a> and choose how you installed the fork. For a source build, save the script in the build directory beside <code>bin</code>. Run the command below from the directory containing the script.</p>
+  <p>The script checks the answers and prints times and speedups with one to five threads, including both ways of estimating π. It uses <code>lapply()</code> in the fork as the reference. The stock row above comes from a separate build.</p>
+  <div class="choices" id="runner" role="group" aria-label="How to run the script"
+       data-ubuntu="/opt/R/4.6.2-threads/bin/Rscript --vanilla compare.R"
+       data-docker='docker run --rm -v "${PWD}:/work:ro" -w /work r-threads:@VERSION@ Rscript --vanilla compare.R'
+       data-source="./bin/Rscript --vanilla compare.R">
+    <button aria-pressed="true">Ubuntu</button><button>Docker</button><button>Source</button>
+  </div>
+      <div class="snippet">
+        <div class="lineup"><span>Terminal</span><button aria-label="Copy timing command">Copy</button></div>
+        <pre><code id="compare"></code></pre>
+      </div>
+      <p><a href="downloads/bootstrap-scaling.R" download>Download bootstrap-scaling.R</a> and use that filename in the same command to try all four sample sizes. The last row shows what happens when you take ten times as many samples of the original size.</p>
+</section>
+</div>
