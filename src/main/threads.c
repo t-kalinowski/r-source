@@ -172,8 +172,6 @@ static RTMap *all_maps;
 static RLiveArguments *active_arguments;
 static RTQueue ready, handoffs;
 static RTArgument *argument_requests, **argument_tail = &argument_requests;
-enum { PROGRESS_READY, WAIT_FUTURE, WAIT_MAP };
-static atomic_int progress_wait;
 static int live_tasks;
 static int notification_pipe[2] = {-1, -1};
 static bool notification_pending;
@@ -195,7 +193,13 @@ static size_t worker_pages, worker_collections, worker_vector_reuses;
 static size_t host_calls, promoted_jobs;
 static RLivePause pause_reason;
 static double parked_at, park_seconds, gc_wait_seconds, gc_pause_seconds, native_pause_seconds;
-static atomic_int live_paused, requests_pending, publication_pending;
+static atomic_int live_paused, publication_pending;
+enum { PROGRESS_READY, WAIT_FUTURE, WAIT_MAP };
+/* A worker posting a session request writes both flags before parking.
+   Keep them together so the handoff can use one cache line. */
+static struct {
+    atomic_int requests, progress;
+} session_flags;
 static atomic_bool gc_requested;
 static size_t retired_nodes, retired_vectors, gc_node_budget, gc_vector_budget;
 enum { LIVE_IDLE, LIVE_REQUEST };
@@ -560,7 +564,7 @@ static RTTask *next_for_worker(RTWorker *worker)
         if (!task) {
             map->failed = true;
             close_map_locked(map);
-            set_pool_flag_locked(&progress_wait, PROGRESS_READY);
+            set_pool_flag_locked(&session_flags.progress, PROGRESS_READY);
             pthread_cond_signal(&main_wake);
             continue;
         }
@@ -638,7 +642,7 @@ attribute_hidden void R_live_set_gc_budget(size_t nodes, size_t vectors)
    while the session handles the detached list. */
 static void publish_requests_locked(void)
 {
-    set_pool_flag_locked(&requests_pending, requests != NULL);
+    set_pool_flag_locked(&session_flags.requests, requests != NULL);
 }
 
 static void signal_cancel_locked(RTTask *task)
@@ -676,7 +680,7 @@ static void signal_cancel_locked(RTTask *task)
 
 static void wake_main_locked(void)
 {
-    set_pool_flag_locked(&progress_wait, PROGRESS_READY);
+    set_pool_flag_locked(&session_flags.progress, PROGRESS_READY);
     dispatch_locked();
     pthread_cond_signal(&main_wake);
 }
@@ -868,7 +872,7 @@ static void reap_main(void)
 {
     /* Submitting a job or reading a completed future often needs no
        session work. A later arrival still signals the session. */
-    if (!publication_pending && !requests_pending &&
+    if (!publication_pending && !session_flags.requests &&
         !collection_pending() && !deferred_finalizers) return;
     if (pool_started && pool_pid != getpid()) return;
     if (R_live_writer && !shutting_down) return;
@@ -1316,7 +1320,7 @@ attribute_hidden void R_live_service(void)
     service_shared_gc();
     if (atomic_load_explicit(&publication_pending, memory_order_acquire) &&
         !reaping) reap_main();
-    if (!atomic_load_explicit(&requests_pending, memory_order_acquire) ||
+    if (!atomic_load_explicit(&session_flags.requests, memory_order_acquire) ||
         servicing || pool_pid != getpid()) return;
     servicing = 1;
     pthread_mutex_lock(&pool_mutex);
@@ -1474,7 +1478,7 @@ static void park_locked(RLiveJob *job)
 {
     end_lookups_locked(job->task->worker);
     --live_readers;
-    set_pool_flag_locked(&progress_wait, PROGRESS_READY);
+    set_pool_flag_locked(&session_flags.progress, PROGRESS_READY);
     pthread_cond_signal(&main_wake);
     /* A binding update can finish before a condition wait goes to
        sleep. Release reader access first so GC can proceed throughout
@@ -1602,7 +1606,7 @@ static void request_map_argument(RLiveJob *job)
             dispatch_locked();
         } else if (args->owner->waiting_argument) wake_argument_locked(args->owner);
     } else notify_main_locked();
-    set_pool_flag_locked(&progress_wait, PROGRESS_READY);
+    set_pool_flag_locked(&session_flags.progress, PROGRESS_READY);
     pthread_cond_signal(&main_wake);
     pthread_mutex_unlock(&pool_mutex);
 
@@ -2127,7 +2131,7 @@ static void *worker_main(void *data)
         /* Below heap pressure, a map runner has no independent observers.
            Only the last success has to wake a waiting map. Deliver
            warnings, failures and individual future completions immediately. */
-        if (progress_wait == WAIT_MAP && task->map) {
+        if (session_flags.progress == WAIT_MAP && task->map) {
             if (outcome != RT_SUCCESS || task->job.has_warnings || !task->map->running)
                 wake_main_locked();
             else dispatch_locked();
@@ -2436,17 +2440,17 @@ static void wait_for_progress(bool map)
     }
     if (!requests && !publication_pending) {
         static int spin;
-        set_pool_flag_locked(&progress_wait, map ? WAIT_MAP : WAIT_FUTURE);
+        set_pool_flag_locked(&session_flags.progress, map ? WAIT_MAP : WAIT_FUTURE);
         start_wait_locked();
-        poll_locked(&progress_wait, &spin);
-        if (progress_wait) do {
+        poll_locked(&session_flags.progress, &spin);
+        if (session_flags.progress) do {
             condition_wait(&main_wake);
             /* An idle interrupt poll need not interrupt a read. Hand
                control back for an interrupt, event hook or time limit. */
-        } while (progress_wait == WAIT_MAP && !R_interrupts_pending &&
+        } while (session_flags.progress == WAIT_MAP && !R_interrupts_pending &&
                  !ptr_R_ProcessEvents && !R_thread_has_polled_events() &&
                  cpuLimit <= 0 && elapsedLimit <= 0);
-        set_pool_flag_locked(&progress_wait, PROGRESS_READY);
+        set_pool_flag_locked(&session_flags.progress, PROGRESS_READY);
         finish_wait_locked();
     }
     pthread_mutex_unlock(&pool_mutex);
