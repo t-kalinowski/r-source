@@ -53,6 +53,7 @@ typedef struct RTTask RTTask;
 typedef struct RLiveArguments {
     struct RLiveArguments *next, **previous;
     RTTask *owner;
+    struct RPRSTACK *pending; /* promises already being evaluated at map entry */
     SEXP dots;
     RLiveStreams *streams;
 } RLiveArguments;

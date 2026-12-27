@@ -396,6 +396,7 @@ static void open_arguments_locked(RLiveArguments *args, SEXP dots)
 {
     *args = (RLiveArguments){ .dots = dots, .streams = R_live_streams,
                              .owner = R_live ? R_live->job->task : NULL,
+                             .pending = R_PendingPromises,
                              .next = active_arguments, .previous = &active_arguments };
     if (active_arguments) active_arguments->previous = &args->next;
     active_arguments = args;
@@ -1003,7 +1004,7 @@ typedef struct {
     RLiveStreams *streams;
 } RTArgumentCall;
 
-static SEXP resolve_child_argument(void *data)
+static SEXP resolve_nested_argument(void *data)
 {
     RTArgumentCall *call = data;
     R_live_streams = call->request->scope->streams;
@@ -1011,7 +1012,7 @@ static SEXP resolve_child_argument(void *data)
     return R_NilValue;
 }
 
-static void finish_child_argument(void *data)
+static void finish_nested_argument(void *data)
 {
     RTArgumentCall *call = data;
     R_live_streams = call->streams;
@@ -1020,9 +1021,25 @@ static void finish_child_argument(void *data)
     pthread_mutex_unlock(&pool_mutex);
 }
 
-/* A nested wait can serve another argument, including one supplied
-   to an enclosing map. Leave duplicate readers parked until the first
-   evaluation finishes. Only a map's own loop can serve its runners. */
+/* Two copies of ... can have different wrappers and the same original
+   promise. Park duplicate readers, but let R diagnose recursion when
+   the caller was already evaluating this promise on entry to the map. */
+static bool argument_in_progress(RTArgument *request, RTTask *owner)
+{
+    for (SEXP p = request->promise; TYPEOF(p) == PROMSXP; p = PRCODE(p)) {
+        if (owner) {
+            /* Only the session reads PRSEEN on shared promises. */
+            for (RTLocalArgument *a = owner->forcing; a; a = a->previous)
+                if (a->promise == p) return true;
+        } else if (PRSEEN(p) == 1) {
+            for (RPRSTACK *s = request->scope->pending; s; s = s->next)
+                if (s->promise == p) return false;
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool service_argument_locked(RTMap *map)
 {
     RTTask *owner = R_live ? R_live->job->task : NULL;
@@ -1037,34 +1054,23 @@ static bool service_argument_locked(RTMap *map)
         /* Cancellation wakes the requester. It may still be queued for
            a slot when the owner polls, including from a native callback. */
         if (atomic_load(&request->task->cancel)) continue;
-        if (request->map) {
-            if (request->map == map) break;
-            continue;
-        }
-        SEXP p = request->promise;
-        while (TYPEOF(p) == PROMSXP) {
-            if (owner) {
-                /* Only the session reads PRSEEN on shared promises. */
-                RTLocalArgument *a = owner->forcing;
-                while (a && a->promise != p) a = a->previous;
-                if (a) break;
-            } else if (PRSEEN(p) == 1) break;
-            p = PRCODE(p);
-        }
-        if (TYPEOF(p) != PROMSXP) break;
+        if (map && request->map == map) break;
+        if (!argument_in_progress(request, owner)) break;
     }
     if (!request) return false;
     request->started = true;
     pthread_mutex_unlock(&pool_mutex);
-    if (request->map) {
+    if (map && request->map == map) {
         /* On unwind release_map cancels the requesting runner. */
         resolve_map_argument(request);
         pthread_mutex_lock(&pool_mutex);
         reply_argument_locked(request);
     } else {
-        /* A child can outlive the map or its caller's error handler. */
+        /* A nested wait may have unrelated handlers. Deliver errors
+           to the requester and resume it even on a nonlocal exit. */
+        request->catch_errors = true;
         RTArgumentCall call = { request, R_live_streams };
-        R_ExecWithCleanup(resolve_child_argument, &call, finish_child_argument, &call);
+        R_ExecWithCleanup(resolve_nested_argument, &call, finish_nested_argument, &call);
         pthread_mutex_lock(&pool_mutex);
     }
     return true;
@@ -1387,13 +1393,18 @@ static void session_request(RLiveJob *job)
 static void request_map_argument(RLiveJob *job)
 {
     RTTask *task = job->task;
+    /* A direct request already matched this map. A shared binding
+       may instead forward a promise supplied to a different caller. */
+    RTMap *map = task->map;
+    if (map && job->mode == LIVE_FORCE &&
+        !forwarded_map_argument(job->value, job->dots)) map = NULL;
     pthread_mutex_lock(&pool_mutex);
     if (atomic_load(&task->cancel)) {
         pthread_mutex_unlock(&pool_mutex);
         return;
     }
     RLiveArguments *args;
-    if (task->map) args = &task->map->arguments;
+    if (map) args = &map->arguments;
     else {
         /* The closure may have passed through a shared binding. Match
            the actual promise rather than retaining its submitter. */
@@ -1411,14 +1422,10 @@ static void request_map_argument(RLiveJob *job)
         pthread_mutex_unlock(&pool_mutex);
         R_live_fail("cannot allocate map argument request");
     }
-    /* A callback serving a child may in turn need another argument
-       from the session, which can still be inside the first one.
-       Route that request through the child path at any nested wait. */
-    RTMap *map = task->forcing ? NULL : task->map;
     *request = (RTArgument) {
         .task = task, .map = map, .scope = args, .previous = argument_tail,
         .promise = job->mode == LIVE_FORCE ? job->value : job->env,
-        .catch_errors = !map || job->interpreter->handlers != R_NilValue
+        .catch_errors = job->interpreter->handlers != R_NilValue
     };
     *argument_tail = request;
     argument_tail = &request->next;
@@ -1430,7 +1437,7 @@ static void request_map_argument(RLiveJob *job)
             wake_waiter_locked(args->owner);
             dispatch_locked();
         } else if (args->owner->waiting_argument) wake_argument_locked(args->owner);
-    } else if (!map) notify_main_locked();
+    } else notify_main_locked();
     progress_wait = PROGRESS_READY;
     pthread_cond_signal(&main_wake);
     pthread_mutex_unlock(&pool_mutex);
@@ -1455,10 +1462,14 @@ static void request_map_argument(RLiveJob *job)
     job->mode = !request->started ? LIVE_FORCE :
         request->error ? LIVE_ARGUMENT_ERROR : LIVE_PROMISE;
     job->value = request->started ? request->value : request->promise;
-    job->failure = job->value ? NULL : "map argument evaluation was interrupted";
+    job->failure = NULL;
     R_live_untrack(request);
     free_argument_locked(request);
     pthread_mutex_unlock(&pool_mutex);
+    if (!job->value) {
+        checkpoint(job);
+        error("map argument evaluation was interrupted");
+    }
 }
 
 attribute_hidden void R_live_exclusive(void)
@@ -1648,10 +1659,9 @@ attribute_hidden SEXP R_live_lookup(SEXP env, SEXP symbol, RLiveLookup mode)
             owner = R_live_streams;
             while (owner && !(owner->dots && forwarded_map_argument(job->value, owner->dots)))
                 owner = owner->previous;
-            if (!owner && (!job->map || forwarded_map_argument(job->value, job->dots))) {
+            if (!owner) {
                 request_map_argument(job);
                 checkpoint(job);
-                if (job->failure) error("%s", job->failure);
             }
         }
     }

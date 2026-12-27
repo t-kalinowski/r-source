@@ -49,6 +49,57 @@ for (compile in list(identity, compiler::cmpfun)) {
     }
 }
 
+# The session can serve a second input's argument while the first is
+# waiting, polling or running another map. Both inputs then share y.
+for (route in c("wait", "poll", "map")) {
+    gate <- new.env(parent = emptyenv())
+    gate$ready <- gate$open <- gate$done <- FALSE
+    count <- 0L
+    read <- function(i, y, z) {
+        if (i == 1L) {
+            while (!gate$ready) {}
+            return(y)
+        }
+        gate$ready <- TRUE
+        while (!gate$open) {}
+        c(z, y)
+    }
+    observe <- function() {
+        while (!gate$done) {}
+        42L
+    }
+    answer <- mtlapply(1:2, read, y = {
+        count <- count + 1L
+        gate$open <- TRUE
+        switch(route,
+               wait = wait(background(observe)),
+               poll = { while (!gate$done) thread_poll(); 42L },
+               map = mtlapply(1L, function(i) observe())[[1L]])
+    }, z = {
+        gate$done <- TRUE
+        47L
+    })
+    stopifnot(count == 1L, identical(answer, list(42L, c(47L, 42L))))
+}
+
+# Leaving a nested force can return to an outer argument's handler.
+# The second runner receives the interrupted force as a catchable error.
+gate <- new.env(parent = emptyenv())
+gate$ready <- gate$open <- FALSE
+answer <- mtlapply(1:2, function(i, y, z) {
+    if (i == 1L) {
+        while (!gate$ready) {}
+        return(y)
+    }
+    gate$ready <- TRUE
+    while (!gate$open) {}
+    tryCatch(z, error = conditionMessage)
+}, y = withRestarts({
+    gate$open <- TRUE
+    repeat thread_poll()
+}, leave = function() 42L), z = invokeRestart("leave"))
+stopifnot(identical(answer, list(42L, "map argument evaluation was interrupted")))
+
 # A child may be the first reader of a supplied argument. Its caller
 # is waiting for it, and the argument in turn waits on a fresh future.
 # The argument still uses the map caller's generator exactly once.

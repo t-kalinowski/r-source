@@ -109,6 +109,28 @@ for (read in list(outer_read, compiler::cmpfun(outer_read)))
                                  w = wait(background(47L))),
                         list(list(47L))))
 
+# The first reader can be a sibling input of the outer map. Find the
+# owner of z through the shared closure, even with no outer arguments.
+for (compile in list(identity, compiler::cmpfun)) {
+    gate <- new.env(parent = emptyenv())
+    item <- compile(function(i) {
+        if (i == 1L) return(mtlapply(1L, function(j, z) {
+            gate$peek <- function() z
+            while (is.null(gate$other)) {}
+            wait(background({
+                while (is.null(gate$done)) {}
+                1L
+            }))
+        }, z = wait(background(42L))))
+        gate$other <- TRUE
+        while (is.null(gate$peek)) {}
+        value <- tryCatch(gate$peek(), error = conditionMessage)
+        gate$done <- TRUE
+        value
+    })
+    stopifnot(identical(mtlapply(1:2, item), list(list(1L), 42L)))
+}
+
 # A worker can create a condition with a private payload. The child
 # receives the same condition, including its classes and payload.
 job <- background(mtlapply(1L, function(i, y) {
