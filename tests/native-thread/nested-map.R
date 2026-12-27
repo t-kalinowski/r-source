@@ -110,6 +110,26 @@ for (width in c(1L, 2L)) {
               thread_info(job)[["exclusive"]] == 0)
 }
 
+# Forwarding ... from inside its own evaluation is recursive even when
+# the outer map has already shared its frame with a child.
+recursive <- function(map, read) {
+    state <- new.env(parent = emptyenv())
+    outer <- function(i, ...) {
+        state$run <- function() map(1L, read, ...)
+        wait(background(i))
+        ..1
+    }
+    tryCatch(map(1L, outer, state$run()), error = identity)
+}
+direct <- function(i, y) y
+expected <- recursive(lapply, direct)
+stopifnot(inherits(expected, "error"))
+for (read in list(direct, child_first)) {
+    actual <- wait(background(recursive, mtlapply, read))
+    stopifnot(inherits(actual, "error"),
+              identical(conditionMessage(actual), conditionMessage(expected)))
+}
+
 # A private force can publish its frame midway through evaluation. The
 # marker needs the reader's slot, so the reader reaches the argument
 # before the first force completes.

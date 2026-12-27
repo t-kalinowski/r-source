@@ -394,9 +394,10 @@ static void reply_argument_locked(RTArgument *request)
 
 static void open_arguments_locked(RLiveArguments *args, SEXP dots)
 {
+    RTTask *owner = R_live ? R_live->job->task : NULL;
     *args = (RLiveArguments){ .dots = dots, .streams = R_live_streams,
-                             .owner = R_live ? R_live->job->task : NULL,
-                             .pending = R_PendingPromises,
+                             .owner = owner, .pending = R_PendingPromises,
+                             .forcing = owner ? owner->forcing : NULL,
                              .next = active_arguments, .previous = &active_arguments };
     if (active_arguments) active_arguments->previous = &args->next;
     active_arguments = args;
@@ -1029,7 +1030,8 @@ static bool argument_in_progress(RTArgument *request, RTTask *owner)
     for (SEXP p = request->promise; TYPEOF(p) == PROMSXP; p = PRCODE(p)) {
         if (owner) {
             /* Only the session reads PRSEEN on shared promises. */
-            for (RTLocalArgument *a = owner->forcing; a; a = a->previous)
+            for (RTLocalArgument *a = owner->forcing; a != request->scope->forcing;
+                 a = a->previous)
                 if (a->promise == p) return true;
             /* A force begun before publication is on the ordinary
                pending stack, even after the promise becomes shared. */
