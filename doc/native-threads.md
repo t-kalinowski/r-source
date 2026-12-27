@@ -87,8 +87,9 @@ stopifnot(identical(wait(job), list(42L, 42L)))
 ```
 
 If two readers request the same argument while it is being evaluated,
-R recognizes direct forwarding through `...` and plain names in the
-calling frame. It does not trace dependencies in arbitrary expressions.
+R follows direct forwarding through `...`, positions such as `..2`
+and local names, even across several calls. It does not trace
+dependencies in arbitrary expressions.
 
 ### Choosing a worker count
 

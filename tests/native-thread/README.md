@@ -172,9 +172,10 @@ returns first, an independent child can still evaluate its captured
 promise under the ordinary shared binding rules.
 
 For duplicate readers, both session and worker callers follow promise
-wrappers. They can recognize two names for the same pending promise
-in the immediate call frame, as in `x = arg, y = arg`. A caller checks
-the binding again after suspension because it may have changed.
+wrappers, local names and positions in `...`. Two different names
+can lead to one pending promise through several forwarding calls.
+So can two uses of `..2`, without evaluating `..1`. A caller checks
+each binding again after suspension because it may have changed.
 The check skips active bindings and enclosing environments. It does
 not evaluate expressions to predict dependencies. Other shared
 promises can require exclusive access.
