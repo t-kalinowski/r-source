@@ -1,0 +1,180 @@
+PASS regular resize
+parent 1 sibling 2 child 1 any FALSE running 
+PASS regular select
+Only the requested target got the released slot
+PASS regular sibling-wave
+32 parents 0 children still queued
+PASS regular cancel-head
+[7] "succeeded" "succeeded"
+PASS regular multi-head
+[8] "running"
+PASS regular redispatch
+PASS parked, same-target requests and released alternatives in order 4 3 1 2 
+PASS regular successor
+A queued future ran after the remaining map inputs
+PASS regular chain
+Fresh calls, parked callbacks and failures survived a gated burst
+PASS regular maskscope
+Temporary native mask survived the wait, stayed out of the child and unwound
+PASS regular stress
+5 8 callback TRUE TRUE passed
+PASS regular fork
+All R descendants exited
+PASS regular strings
+Worker strings survived three child collections and parent handoff
+PASS regular serial
+Serial child maps shared lazy arguments until the closures returned
+PASS regular pool-pipe
+Both children released both ends of the parent's notification pipe
+PASS regular single
+Resize, two-way map, nested wait and cancellation passed on one CPU
+PASS regular startup-one
+A serial map registered its arguments before the first worker started
+PASS regular startup-six
+A serial map registered its arguments before the first worker started
+PASS regular descriptors
+Failed pool starts left no pipes and a later submission succeeded
+PASS asan resize
+parent 1 sibling 2 child 1 any FALSE running 
+PASS asan select
+Only the requested target got the released slot
+PASS asan sibling-wave
+32 parents 0 children still queued
+PASS asan cancel-head
+[7] "succeeded" "succeeded"
+PASS asan multi-head
+[8] "running"
+PASS asan redispatch
+PASS parked, same-target requests and released alternatives in order 4 3 1 2 
+PASS asan successor
+A queued future ran after the remaining map inputs
+PASS asan chain
+Fresh calls, parked callbacks and failures survived a gated burst
+PASS asan maskscope
+Temporary native mask survived the wait, stayed out of the child and unwound
+PASS asan stress
+5 8 callback TRUE TRUE passed
+PASS asan fork
+All R descendants exited
+PASS asan strings
+Worker strings survived three child collections and parent handoff
+PASS asan serial
+Serial child maps shared lazy arguments until the closures returned
+PASS asan pool-pipe
+Both children released both ends of the parent's notification pipe
+PASS asan single
+Resize, two-way map, nested wait and cancellation passed on one CPU
+PASS asan startup-one
+A serial map registered its arguments before the first worker started
+PASS asan startup-six
+A serial map registered its arguments before the first worker started
+PASS asan descriptors
+Failed pool starts left no pipes and a later submission succeeded
+PASS tsan resize
+parent 1 sibling 2 child 1 any FALSE running 
+PASS tsan select
+Only the requested target got the released slot
+PASS tsan sibling-wave
+32 parents 0 children still queued
+PASS tsan cancel-head
+[7] "succeeded" "succeeded"
+PASS tsan multi-head
+[8] "running"
+PASS tsan redispatch
+PASS parked, same-target requests and released alternatives in order 4 3 1 2 
+PASS tsan successor
+A queued future ran after the remaining map inputs
+PASS tsan chain
+Fresh calls, parked callbacks and failures survived a gated burst
+PASS tsan maskscope
+Temporary native mask survived the wait, stayed out of the child and unwound
+PASS tsan stress
+5 8 callback TRUE TRUE passed
+PASS tsan fork
+All R descendants exited
+PASS tsan strings
+Worker strings survived three child collections and parent handoff
+PASS tsan serial
+Serial child maps shared lazy arguments until the closures returned
+PASS tsan pool-pipe
+Both children released both ends of the parent's notification pipe
+PASS tsan single
+Resize, two-way map, nested wait and cancellation passed on one CPU
+PASS tsan startup-one
+A serial map registered its arguments before the first worker started
+PASS tsan startup-six
+A serial map registered its arguments before the first worker started
+PASS tsan descriptors
+Failed pool starts left no pipes and a later submission succeeded
+PASS ubsan resize
+parent 1 sibling 2 child 1 any FALSE running 
+PASS ubsan select
+Only the requested target got the released slot
+PASS ubsan sibling-wave
+32 parents 0 children still queued
+PASS ubsan cancel-head
+[7] "succeeded" "succeeded"
+PASS ubsan multi-head
+[8] "running"
+PASS ubsan redispatch
+PASS parked, same-target requests and released alternatives in order 4 3 1 2 
+PASS ubsan successor
+A queued future ran after the remaining map inputs
+PASS ubsan chain
+Fresh calls, parked callbacks and failures survived a gated burst
+PASS ubsan maskscope
+Temporary native mask survived the wait, stayed out of the child and unwound
+PASS ubsan stress
+5 8 callback TRUE TRUE passed
+PASS ubsan fork
+All R descendants exited
+PASS ubsan strings
+Worker strings survived three child collections and parent handoff
+PASS ubsan serial
+Serial child maps shared lazy arguments until the closures returned
+PASS ubsan pool-pipe
+Both children released both ends of the parent's notification pipe
+PASS ubsan single
+Resize, two-way map, nested wait and cancellation passed on one CPU
+PASS ubsan startup-one
+A serial map registered its arguments before the first worker started
+PASS ubsan startup-six
+A serial map registered its arguments before the first worker started
+PASS ubsan descriptors
+Failed pool starts left no pipes and a later submission succeeded
+PASS gcc14 resize
+parent 1 sibling 2 child 1 any FALSE running 
+PASS gcc14 select
+Only the requested target got the released slot
+PASS gcc14 sibling-wave
+32 parents 0 children still queued
+PASS gcc14 cancel-head
+[7] "succeeded" "succeeded"
+PASS gcc14 multi-head
+[8] "running"
+PASS gcc14 redispatch
+PASS parked, same-target requests and released alternatives in order 4 3 1 2 
+PASS gcc14 successor
+A queued future ran after the remaining map inputs
+PASS gcc14 chain
+Fresh calls, parked callbacks and failures survived a gated burst
+PASS gcc14 maskscope
+Temporary native mask survived the wait, stayed out of the child and unwound
+PASS gcc14 stress
+5 8 callback TRUE TRUE passed
+PASS gcc14 fork
+All R descendants exited
+PASS gcc14 strings
+Worker strings survived three child collections and parent handoff
+PASS gcc14 serial
+Serial child maps shared lazy arguments until the closures returned
+PASS gcc14 pool-pipe
+Both children released both ends of the parent's notification pipe
+PASS gcc14 single
+Resize, two-way map, nested wait and cancellation passed on one CPU
+PASS gcc14 startup-one
+A serial map registered its arguments before the first worker started
+PASS gcc14 startup-six
+A serial map registered its arguments before the first worker started
+PASS gcc14 descriptors
+Failed pool starts left no pipes and a later submission succeeded

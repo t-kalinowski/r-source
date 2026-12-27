@@ -1,0 +1,8 @@
+options(threads = 2L, warn = 2L)
+invisible(compiler::enableJIT(0L))
+set.seed(1L)
+for (i in 1:32) stopifnot(identical(mtlapply(1:2, identity), list(1L, 2L)))
+invisible(gc(full = TRUE))
+thread_poll()
+stopifnot(thread_info()$pending == 0L, thread_info()$live_tasks == 0L)
+cat("32 two-worker maps passed\n")

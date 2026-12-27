@@ -1,0 +1,2 @@
+==803546==WARNING: ASan doesn't fully support makecontext/swapcontext functions and may produce false positives in some cases!
+Worker strings survived three child collections and parent handoff

@@ -1,0 +1,6 @@
+options(warn = 2L)
+invisible(compiler::enableJIT(0L))
+set.seed(1L)
+for (i in 1:32) stopifnot(identical(lapply(1:2, identity), list(1L, 2L)))
+invisible(gc(full = TRUE))
+cat("Serial control\n")

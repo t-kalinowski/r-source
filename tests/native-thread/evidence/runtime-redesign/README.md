@@ -2,6 +2,11 @@
 
 ## Status, 27 December 2026
 
+The later validation run for `6f25a797c5` is stopped. Its
+[checkpoint](pending/validation-6f25a797c5/README.md) records five
+completed 137-check suites, the rebuilt installer, the passing
+supplements and the interrupted work. Final benchmarks have not started.
+
 The latest complete validation used `edd2341600`. Two regular builds,
 the Ubuntu installer and ASan, TSan and UBSan builds passed the same
 137 native-thread checks. Upstream, strict-barrier, ABI and package

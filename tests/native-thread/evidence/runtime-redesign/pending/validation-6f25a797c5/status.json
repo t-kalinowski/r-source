@@ -1,0 +1,97 @@
+{
+  "status": "stopped at user request",
+  "recorded_utc": "2026-12-27T16:24:01.164706+00:00",
+  "runtime_revision": "6f25a797c5e6fcd69f44351b3809af44c0eec1d2",
+  "source_tip_before_checkpoint": "893041f8a9b7ad3e75f1a42c2ef80242cc068457",
+  "suite_passes": {
+    "regular": 137,
+    "gcc14": 137,
+    "asan": 137,
+    "ubsan": 137,
+    "installed": 137,
+    "tsan": 46
+  },
+  "tsan_status": "interrupted before completing 137 checks",
+  "strict_barrier_status": "not started",
+  "upstream_gc_comparisons_passed": 9,
+  "heap_limit_cases_passed": {
+    "regular": 45,
+    "asan": 45,
+    "tsan": 45,
+    "ubsan": 45,
+    "gcc14": 45
+  },
+  "installed_package_status": {
+    "KernSmooth": "OK",
+    "MASS": "OK",
+    "Matrix": "OK",
+    "base": "OK",
+    "boot": "OK",
+    "class": "OK",
+    "cluster": "OK",
+    "codetools": "OK",
+    "compiler": "OK",
+    "datasets": "OK",
+    "foreign": "OK",
+    "grDevices": "OK",
+    "graphics": "OK",
+    "grid": "OK",
+    "lattice": "OK",
+    "methods": "OK",
+    "mgcv": "incomplete",
+    "nlme": "OK",
+    "nnet": "OK",
+    "parallel": "OK",
+    "rpart": "OK",
+    "spatial": "OK",
+    "splines": "OK",
+    "stats": "OK",
+    "stats4": "OK",
+    "survival": "OK",
+    "tcltk": "OK",
+    "tools": "OK",
+    "utils": "OK"
+  },
+  "final_benchmarks": "not started",
+  "installed_package_cpu_study": "not started",
+  "installer_sha256": "d33cac1fadb38ebf89440cc6be7999367ea3482c2c0bbd01dcbb2d9e2c436cb1",
+  "installer_artifact": "/home/tomasz/.codex/visualizations/2026/12/27/01a2b4f8-4a4a-7dc2-9ef6-ba9b8314ee12/r-threads-6f25a797c5.deb",
+  "builds": {
+    "regular": {
+      "path": "/tmp/r-runtime-20261227.Wec78avK/refined",
+      "libR_sha256": "c21bc3a06d56bf0b4ee42dc36726d90533bf1c0a87912028c0ff02f918775fba"
+    },
+    "asan": {
+      "path": "/tmp/r-runtime-20261227.Wec78avK/refined-asan",
+      "libR_sha256": "e3b38ec0dc806262cccb7c9778246a08e0b8f50077b17a46cda0b69cc1a62787"
+    },
+    "tsan": {
+      "path": "/tmp/r-runtime-20261227.Wec78avK/refined-tsan",
+      "libR_sha256": "a432a194cb3d635c32c8388949cbb93448f30d541d788d1272f2a4b874becb20"
+    },
+    "none": {
+      "path": "/tmp/r-runtime-20261227.Wec78avK/refined-none",
+      "libR_sha256": "15c4ca7083a6e9b34736a1cf3cb22df9d3afb689cf379a79f0a535c19b322e65"
+    },
+    "ubsan": {
+      "path": "/tmp/r-runtime-20261227.Wec78avK/debug/ubsan-6f25a797c5",
+      "libR_sha256": "c6382e1a1c7d2363568e3712499e53583aec693897029c6691965c4435fee331"
+    },
+    "gcc14": {
+      "path": "/tmp/r-runtime-20261227.Wec78avK/debug/gcc14-6f25a797c5",
+      "libR_sha256": "1c9de22a9571438b5bbe3246f7612182e21226589d442a56dc487f41c2c3cb3c"
+    }
+  },
+  "local_study": "/tmp/r-runtime-20261227.Wec78avK",
+  "scheduling_startup_pass_markers": 95,
+  "scheduling_startup_unique_cases": 90,
+  "scheduling_startup_driver_passes": 90,
+  "serial_fixture_sha256": {
+    "refined/stock.rds": "4fcb9682150b01e4709f0ab8563b4a967be79fad081289fc72a9a9c2cb08441b",
+    "refined/candidate.rds": "4fcb9682150b01e4709f0ab8563b4a967be79fad081289fc72a9a9c2cb08441b",
+    "refined/previous.rds": "4fcb9682150b01e4709f0ab8563b4a967be79fad081289fc72a9a9c2cb08441b",
+    "refined/maps.rds": "ea5651c84bf559c87aecd307f01cbf1a6fb08f7ca3ca8c0ab3d426f20214125a",
+    "native-disabled-serial/stock.rds": "4fcb9682150b01e4709f0ab8563b4a967be79fad081289fc72a9a9c2cb08441b",
+    "native-disabled-serial/candidate.rds": "4fcb9682150b01e4709f0ab8563b4a967be79fad081289fc72a9a9c2cb08441b"
+  }
+}

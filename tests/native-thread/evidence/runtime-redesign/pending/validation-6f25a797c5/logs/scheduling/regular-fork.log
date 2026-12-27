@@ -1,0 +1,3 @@
+A child started an independent pool before parent startup
+Fork rejection preserved parent jobs, cancellation and events
+All R descendants exited

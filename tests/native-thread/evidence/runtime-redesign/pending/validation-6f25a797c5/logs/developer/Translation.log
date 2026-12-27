@@ -1,0 +1,4 @@
+running tests of translation
+make[1]: Entering directory '/tmp/r-runtime-20261227.Wec78avK/refined/tests'
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/reg-translation.R' ... OK
+make[1]: Leaving directory '/tmp/r-runtime-20261227.Wec78avK/refined/tests'

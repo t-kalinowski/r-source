@@ -1,0 +1,16 @@
+Building 6f25a797c5 with recommended packages
+d33cac1fadb38ebf89440cc6be7999367ea3482c2c0bbd01dcbb2d9e2c436cb1  /tmp/r-runtime-20261227.Wec78avK/release-6f25a797c5/output/r-threads.deb
+tracemem[0x78c83d842010 -> 0x78c839b9a010]: 
+Installed R passed the native thread checks.
+Eight native workers available without process environment overrides
+case: local_environment passed
+Core ordinary-R concurrency tests passed
+> cat("Installed R passed the native thread checks.\n")
+Installed R passed the native thread checks.
+> 
+Checking compatibility
+  na.action.merMod lme4
+
+       .C     .Call .External  .Fortran 
+       25      2833        40        51 
+All checks passed

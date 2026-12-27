@@ -325,10 +325,13 @@ the Ubuntu installer and the ASan, TSan and UBSan builds passed the same
 137 native-thread checks. Upstream tests, strict-barrier checks, ABI
 comparisons and the package replay also completed for that revision.
 
-Later changes to stack reuse, map scheduling, heap limits and fork cleanup
-have focused public checks and paired measurements. The combined runtime
-still needs the complete build and test matrix, a new installer and final
-comparisons with stock R and the earlier threaded builds. The
+The stopped validation run at `6f25a797c5` completed five 137-check suites,
+the rebuilt installer's 200-package replay, the upstream GC comparisons
+and the five-build heap-limit and scheduling supplements. TSan's full
+suite, strict barriers, the last installer package check and final
+benchmarks remain incomplete. The
+[saved checkpoint](tests/native-thread/evidence/runtime-redesign/pending/validation-6f25a797c5/README.md)
+records the exact results and prepared workflows. The
 [current checklist](TODO.md#runtime-redesign-checkpoint-27-december-2026)
 tracks that work. The
 [literal two-input study](tests/native-thread/evidence/runtime-redesign/dispatch/literal/README.md)

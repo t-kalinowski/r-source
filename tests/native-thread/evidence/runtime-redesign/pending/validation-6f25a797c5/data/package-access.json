@@ -1,0 +1,20 @@
+{
+  "1": {
+    "calls": 200,
+    "direct": 45,
+    "host": 41,
+    "promoted": 114
+  },
+  "2": {
+    "calls": 348,
+    "direct": 84,
+    "host": 78,
+    "promoted": 186
+  },
+  "5": {
+    "calls": 870,
+    "direct": 210,
+    "host": 192,
+    "promoted": 468
+  }
+}

@@ -1,0 +1,7 @@
+PASS custom-resource-gates
+PASS lifecycle
+PASS unchanged CRAN package binaries
+PASS unchanged CRAN package exports in workers
+PASS existing package library during background evaluation
+Results: /results
+137 installed checks passed. All package binaries unchanged.

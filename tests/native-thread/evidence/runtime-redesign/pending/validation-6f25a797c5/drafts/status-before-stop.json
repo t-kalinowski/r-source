@@ -1,0 +1,59 @@
+{
+  "source": "6f25a797c5e6fcd69f44351b3809af44c0eec1d2",
+  "recorded_utc": "2026-12-27T15:59:56.678363+00:00",
+  "full_137_suites": [
+    "regular",
+    "gcc14",
+    "asan",
+    "ubsan",
+    "installed"
+  ],
+  "identical_passing_names": true,
+  "upstream_ok_results_each_regular_build": 71,
+  "package_worker_counts": {
+    "1": {
+      "calls": 200,
+      "direct": 45,
+      "host": 41,
+      "promoted": 114
+    },
+    "2": {
+      "calls": 348,
+      "direct": 84,
+      "host": 78,
+      "promoted": 186
+    },
+    "5": {
+      "calls": 870,
+      "direct": 210,
+      "host": 192,
+      "promoted": 468
+    }
+  },
+  "pending": [
+    "ThreadSanitizer",
+    "strict barrier",
+    "developer aggregate confirmation",
+    "nine test-Gct audit",
+    "29 package check-all",
+    "five-build supplements",
+    "fresh serial fixture comparison",
+    "versioned installer site",
+    "fresh package CPU overlap",
+    "final combined benchmarks"
+  ],
+  "planned_links": [
+    [
+      "runtime-README.md",
+      "validation.md"
+    ],
+    [
+      "runtime-README.md",
+      "measurements/README.md"
+    ],
+    [
+      "runtime-README.md",
+      "validation.md"
+    ]
+  ]
+}

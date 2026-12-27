@@ -1,0 +1,3 @@
+Pipe ends before and after rejected submissions: 0 0 0 
+==803850==WARNING: ASan doesn't fully support makecontext/swapcontext functions and may produce false positives in some cases!
+Failed pool starts left no pipes and a later submission succeeded

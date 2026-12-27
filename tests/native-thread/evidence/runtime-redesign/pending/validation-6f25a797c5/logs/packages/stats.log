@@ -1,0 +1,78 @@
+* using log directory ‘/build/tests/stats.Rcheck’
+* using R version 4.6.2 (2026-10-29)
+* using platform: x86_64-pc-linux-gnu
+* R was compiled by
+    gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+    GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+* running under: Ubuntu 24.04.5 LTS
+* using session charset: UTF-8
+* current time: 2026-12-27 15:57:47 UTC
+* using option ‘--no-build-vignettes’
+* looks like ‘stats’ is a base package
+* skipping installation test
+* checking package directory ... OK
+* checking DESCRIPTION meta-information ... OK
+* checking top-level files ... OK
+* checking for left-over files ... OK
+* checking index information ... OK
+* checking package subdirectories ... OK
+* checking whether the package can be loaded ... OK
+* checking whether the package can be loaded with stated dependencies ... OK
+* checking whether the package can be unloaded cleanly ... OK
+* checking whether the namespace can be loaded with stated dependencies ... OK
+* checking whether the namespace can be unloaded cleanly ... OK
+* checking dependencies in R code ... OK
+* checking S3 generic/method consistency ... OK
+* checking replacement functions ... OK
+* checking foreign function calls ... OK
+* checking R code for possible problems ... OK
+* checking Rd files ... OK
+* checking Rd metadata ... OK
+* checking Rd cross-references ... INFO
+Packages unavailable to check Rd xrefs: ‘multcomp’, ‘coin’, ‘pcaPP’, ‘Kendall’, ‘SuppDists’, ‘pspearman’, ‘robustbase’
+* checking for missing documentation entries ... OK
+* checking for code/documentation mismatches ... OK
+* checking Rd \usage sections ... OK
+* checking Rd contents ... OK
+* checking compiled code ... OK
+* checking usage of KIND in Fortran files ... OK
+* checking files in ‘vignettes’ ... OK
+* checking examples ... SKIPPED
+* checking tests ... OK
+  Running ‘NLSstClosest.R’
+  Running ‘arimaML.R’
+  Running ‘bandwidth.R’
+  Comparing ‘bandwidth.Rout’ to ‘bandwidth.Rout.save’ ... OK
+  Running ‘cmdscale.R’
+  Running ‘density_chk.R’
+  Running ‘dpq-xtra.R’
+  Running ‘drop1-polr.R’
+  Running ‘factanal-tst.R’
+  Running ‘glm-etc.R’
+  Running ‘glm.R’
+  Comparing ‘glm.Rout’ to ‘glm.Rout.save’ ... OK
+  Running ‘ig_glm.R’
+  Running ‘ks-test.R’
+  Comparing ‘ks-test.Rout’ to ‘ks-test.Rout.save’ ... OK
+  Running ‘loglin.R’
+  Comparing ‘loglin.Rout’ to ‘loglin.Rout.save’ ... OK
+  Running ‘nafns.R’
+  Running ‘nlm.R’
+  Running ‘nls.R’
+  Comparing ‘nls.Rout’ to ‘nls.Rout.save’ ... OK
+  Running ‘offsets.R’
+  Running ‘ppr.R’
+  Running ‘psmirnov.R’
+  Comparing ‘psmirnov.Rout’ to ‘psmirnov.Rout.save’ ... OK
+  Running ‘simulate.R’
+  Comparing ‘simulate.Rout’ to ‘simulate.Rout.save’ ... OK
+  Running ‘smooth.spline.R’
+  Running ‘table-margins.R’
+  Running ‘ts-tests.R’
+* checking package vignettes ... OK
+* checking running R code from vignettes ... OK
+  ‘reshape.Rnw’ using ‘UTF-8’... OK
+* checking re-building of vignette outputs ... SKIPPED
+* checking PDF version of manual ... OK
+* DONE
+Status: OK

@@ -1,0 +1,270 @@
+diff --git a/doc/native-threads-guide/README.md b/doc/native-threads-guide/README.md
+index 1fbf921a05..3dd8bd2b3d 100644
+--- a/doc/native-threads-guide/README.md
++++ b/doc/native-threads-guide/README.md
+@@ -32,6 +32,11 @@ renders the same pages with the packaged R and versioned downloads.
+ 
+ ## Measurements
+ 
++The [comparison of maps, futures and shared writes](benchmarks.qmd) uses the
++[recorded medians](../../tests/native-thread/evidence/runtime-redesign/measurements/maps.csv).
++For each build, the browser test compares both worker counts with the
++same build’s `lapply()` for individual and repeated calls.
++
+ The pre-render script reads the [matched stock and candidate measurements](../../tests/native-thread/evidence/2026-12-23-af6c8ed70b/README.md).
+ Keep that directory when moving the project. To use a new run, change
+ `RUN` in `prepare.py` after recording the serial summary, raw CSVs and
+diff --git a/doc/native-threads-guide/benchmarks.js b/doc/native-threads-guide/benchmarks.js
+index 7014ee7309..fa402d2ea3 100644
+--- a/doc/native-threads-guide/benchmarks.js
++++ b/doc/native-threads-guide/benchmarks.js
+@@ -2,6 +2,32 @@
+ 
+ const data = JSON.parse(get("measurements").textContent);
+ const fmt = n => n.toLocaleString("en-US", {maximumFractionDigits: 1});
++
++function mapTimes() {
++    const maps = state.mapStudy === "maps";
++    get("operations-note").hidden = maps;
++    const names = maps ? {
++        identity: "2 calls to identity", increment: "200 increments", balanced: "40 equal loops",
++        uneven: "40 unequal loops", native: "40 sums of sines", distinct: "2,000 nested lists",
++        named: "200 named results", vector: "One 8 MiB vector", temporary: "Temporary lists",
++        interpreted: "4 interpreted loops of 4,096 iterations"
++    } : {
++        future: "One future", batch: "128 futures",
++        write_scalar: "4,096 scalar writes", write_list: "4,096 list writes"
++    };
++    const time = us => us.toLocaleString("en-US", {maximumFractionDigits: us < 100 ? 1 : 0});
++    const batch = data.maps[state.mapBuild][state.mapPhase];
++    const rows = Object.entries(batch).filter(([work]) => work in names);
++    get("map-times").innerHTML = rows.map(([work, [serial, ...parallel]]) => {
++        const cells = parallel.map(us => {
++            const ratio = serial / us;
++            const style = ratio < 1 ? "slower" : "faster";
++            return `<td>${time(us)} <span class="${style}">${ratio.toFixed(2)}×</span></td>`;
++        }).join("");
++        return `<tr><th scope="row">${names[work]}</th><td>${time(serial)}</td>${cells}</tr>`;
++    }).join("");
++}
++
+ const parallel = data.parallel;
+ const workloads = {
+     argument: "Each of 60 compiled R loops adds a supplied argument 131,072 times.",
+@@ -166,4 +192,5 @@ function download() {
+ 
+ get("download").addEventListener("click", download);
+ evidence();
+-lab({workload: performanceChart, submission: performanceChart, gcwidth: collections, demowidth: examples});
++lab({mapStudy: mapTimes, mapBuild: mapTimes, mapPhase: mapTimes, workload: performanceChart,
++     submission: performanceChart, gcwidth: collections, demowidth: examples});
+diff --git a/doc/native-threads-guide/benchmarks.qmd b/doc/native-threads-guide/benchmarks.qmd
+index d4dfe4e7ac..51eaacacc0 100644
+--- a/doc/native-threads-guide/benchmarks.qmd
++++ b/doc/native-threads-guide/benchmarks.qmd
+@@ -3,9 +3,47 @@ title: Benchmarks
+ include-after-body: _measurements.html
+ ---
+ 
+-Compare the same work on stock R 4.6.2 and one to five workers on a six-core machine. Try a loop, then a map of tiny calls. The cost of waking workers and returning results matters most when each call does little work.
++## Maps, futures and shared writes
+ 
+-These measurements cover earlier builds, before workers wrote answers directly into the result list. The [runtime design](runtime.qmd) describes the development version. For paired timings of the redesign, see `tests/native-thread/evidence/runtime-redesign` in the source tree.
++Compare `mtlapply()` with `lapply()` on each build. In the [redesign](runtime.qmd) (`6f25a797c5`), workers write directly into the result list. **Baseline** is the earlier threaded build (`e898f6b99e`).
++
++For the first map, we set `x <- 1:2` before timing `mtlapply(x, identity)`. A separate experiment uses an external clock to time the literal call `mtlapply(1:2, identity)`.
++
++```{=html}
++<div class="results">
++  <div class="sched-controls">
++    <div class="switch" role="group" aria-label="Operations to time" data-controls="mapStudy">
++      <button data-value="maps" aria-pressed="true">Maps</button>
++      <button data-value="operations" aria-pressed="false">Futures and writes</button>
++    </div>
++    <div class="switch" role="group" aria-label="Timing mode" data-controls="mapPhase">
++      <button data-value="warm" aria-pressed="true">One call</button>
++      <button data-value="drop" aria-pressed="false">Keep last</button>
++      <button data-value="keep" aria-pressed="false">Keep all</button>
++    </div>
++    <div class="switch" role="group" aria-label="Runtime build" data-controls="mapBuild">
++      <button data-value="candidate" aria-pressed="true">Redesign</button>
++      <button data-value="baseline" aria-pressed="false">Baseline</button>
++    </div>
++  </div>
++  <p class="note">Speedup is the <code>lapply()</code> time divided by the time with workers. Below 1×, the workers took longer.</p>
++  <p class="note" id="operations-note" hidden>Future timings include submitting one or 128 calls to <code>identity()</code> and waiting for all results. <code>lapply()</code> runs the callbacks directly, without creating futures. Each write test maps over eight shared environments and updates a binding 512 times in each.</p>
++  <table class="map-times">
++    <caption>Median wall time per operation in microseconds</caption>
++    <thead><tr><th>Workload</th><th>lapply</th><th>2 workers</th><th>5 workers</th></tr></thead>
++    <tbody id="map-times" aria-live="polite"></tbody>
++  </table>
++  <p class="note">One call follows a warmup. For repeated calls, keep just the last result or keep all the results. The batch timings include any automatic garbage collection.</p>
++</div>
++```
++
++These runs used a six-core machine. The order of the builds reversed each round. Small differences can reflect other activity on the machine.
++
++At width one, the caller runs the map serially. A future still runs on a worker. The full results, including width one, are in `tests/native-thread/evidence/runtime-redesign/measurements/README.md` in the source tree. For the literal call, see `dispatch/literal` under the same `runtime-redesign` directory.
++
++## Earlier studies from December 2026
++
++Compare stock R 4.6.2 and one to five workers before the redesign. Try a loop, then a map of tiny calls. The cost of waking workers and returning results matters most when each call does little work.
+ 
+ ```{=html}
+ <section>
+diff --git a/doc/native-threads-guide/check.cjs b/doc/native-threads-guide/check.cjs
+index 44abd2d80d..edb2922792 100644
+--- a/doc/native-threads-guide/check.cjs
++++ b/doc/native-threads-guide/check.cjs
+@@ -96,6 +96,7 @@ async function main() {
+             return rows.map(row => Object.fromEntries(keys.map((key, j) => [key, row[j]])));
+         }
+         const examples = await csvRows("examples");
++        const maps = await csvRows("runtime-redesign/measurements/maps", path.dirname(folder));
+         const refs = await csvRows("stock");
+         const reuse = await csvRows("pages");
+         const packages = JSON.parse(await readFile(path.join(folder, "packages.json"), "utf8"));
+@@ -209,6 +210,58 @@ async function main() {
+             await visible(/as soon as b/);
+             await screenshot("schedule-" + width);
+             await visit("Benchmarks");
++            const study = page.getByRole("group", {name: "Operations to time"});
++            const mapTable = page.getByRole("table", {name: "Median wall time per operation in microseconds"});
++            const mapBuild = page.getByRole("group", {name: "Runtime build"});
++            const mapPhase = page.getByRole("group", {name: "Timing mode"});
++            const operations = {
++                future: "One future", batch: "128 futures", write_scalar: "4,096 scalar writes",
++                write_list: "4,096 list writes"
++            };
++            const futures = study.getByRole("button", {name: "Futures and writes"});
++            await futures.waitFor();
++            await mapTable.waitFor();
++            assert.deepEqual(await mapTable.getByRole("columnheader").allInnerTexts(),
++                ["Workload", "lapply", "2 workers", "5 workers"]);
++            await mapTable.getByRole("rowheader", {name: "4 interpreted loops of 4,096 iterations"}).waitFor();
++            await visible(/At width one, the caller runs the map serially/);
++            await visible("tests/native-thread/evidence/runtime-redesign/measurements/README.md");
++            const time = n => n.toLocaleString("en-US", {maximumFractionDigits: n < 100 ? 1 : 0});
++            async function checkTimes(batch, futuresAndWrites) {
++                const rows = await cells(mapTable);
++                const names = batch.filter(r => r.width === "0" && (r.workload in operations) === futuresAndWrites);
++                assert.equal(rows.length, futuresAndWrites ? 4 : 10);
++                assert.equal(rows.length, names.length);
++                for (const [i, row] of names.entries()) {
++                    assert.notEqual(rows[i][0], "undefined", row.workload);
++                    if (futuresAndWrites) assert.equal(rows[i][0], operations[row.workload]);
++                    const us = Number(row.us_per_call);
++                    const expected = [time(us)];
++                    for (const n of ["2", "5"]) {
++                        const sample = batch.find(r => r.workload === row.workload && r.width === n);
++                        const elapsed = Number(sample.us_per_call);
++                        expected.push(time(elapsed) + " " + (us / elapsed).toFixed(2) + "×");
++                    }
++                    assert.deepEqual(rows[i].slice(1), expected, row.workload);
++                }
++                assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
++                if (batch[0].phase === "warm" && batch[0].build === "candidate") {
++                    await mapTable.scrollIntoViewIfNeeded();
++                    await screenshot((futuresAndWrites ? "operations-" : "map-times-") + width);
++                }
++            }
++            for (const [build, revision] of [["candidate", "Redesign"], ["baseline", "Baseline"]]) {
++                await mapBuild.getByRole("button", {name: revision}).click();
++                for (const [phase, mode] of [["warm", "One call"], ["drop", "Keep last"], ["keep", "Keep all"]]) {
++                    await mapPhase.getByRole("button", {name: mode}).click();
++                    const batch = maps.filter(r => r.build === build && r.phase === phase);
++                    await study.getByRole("button", {name: "Maps", exact: true}).click();
++                    await checkTimes(batch, false);
++                    await futures.click();
++                    await visible(/runs the callbacks directly, without creating futures/);
++                    await checkTimes(batch, true);
++                }
++            }
+             await click("Lexical lookup");
+             await visible(/free variable/);
+             await click("60 futures");
+@@ -373,6 +426,7 @@ async function main() {
+         }
+         await visit("Benchmarks");
+         await page.getByText("How to reproduce the comparison", {exact: true}).click();
++        await visible(/Use the benchmark scripts from af6c8ed70b for this earlier comparison/);
+         const saved = page.waitForEvent("download");
+         await click("Save benchmark medians as CSV");
+         const csv = await readFile(await (await saved).path(), "utf8");
+diff --git a/doc/native-threads-guide/labs.css b/doc/native-threads-guide/labs.css
+index a3c2d2a722..36da2689f0 100644
+--- a/doc/native-threads-guide/labs.css
++++ b/doc/native-threads-guide/labs.css
+@@ -100,6 +100,8 @@
+ .code-foot { color:#adc9d7; font-size:14px; line-height:1.55; margin-top:auto }
+ .results { border:1px solid var(--line); border-radius:14px; padding:26px 30px; background:var(--white) }
+ .results p { font-size:16px }
++.map-times span { display:inline-block; min-width:4em; font-weight:630; color:var(--teal) }
++.map-times .slower { color:var(--gold) }
+ .speed th:first-child { width:14% }
+ .speed thead th:nth-child(2) { text-align:left }
+ .speed td:nth-child(2) { width:54% }
+@@ -163,6 +165,8 @@ button.download { color:var(--teal); font-weight:600; text-decoration:underline;
+   .step-controls span { margin-right:1px; font-size:12px }
+   .reading pre { font-size:13px; padding:1rem }
+   .results .switch { display:grid; grid-template-columns:1fr 1fr }
++  .results [data-controls="mapPhase"] { grid-template-columns:repeat(3,1fr) }
++  .map-times span { display:block }
+   .results [data-controls="workload"] button:last-child { grid-column:span 2 }
+   .results p,.note { font-size:14px }
+   table { font-size:13px }
+diff --git a/doc/native-threads-guide/limits.qmd b/doc/native-threads-guide/limits.qmd
+index aeb760093c..94a5d24739 100644
+--- a/doc/native-threads-guide/limits.qmd
++++ b/doc/native-threads-guide/limits.qmd
+@@ -42,13 +42,15 @@ By default, each future and map position gets a separate random stream. Call `se
+ <details>
+ <summary>Packages, classes and native calls</summary>
+ 
++See [Packages](packages.qmd) for the package comparison. The tests below used the earlier build `af6c8ed70b`.
++
+ We tried one operation from each of 200 CRAN packages on Ubuntu 24.04 x86-64 using the binaries installed by stock R. All 200 returned the same values as stock R in the session and in a background job. We also ran each operation in the session before calling it again in a worker. All 200 matched in that order too.
+ 
+ We repeated 174 of the operations with two and five workers. All 348 and 870 answers matched, respectively. We excluded 26 operations from this repeated test. The first row counts individual jobs in fresh sessions.
+ 
+ ```{=html}
+ <table class="package-paths">
+-  <caption>Exclusive access during the package tests</caption>
++  <caption>Exclusive access during the package tests on <code>af6c8ed70b</code></caption>
+   <thead><tr><th>Workers</th><th>Jobs</th><th>None</th><th>Resumed</th><th>To the end</th></tr></thead>
+   <tbody id="package-jobs"></tbody>
+ </table>
+diff --git a/doc/native-threads-guide/prepare.py b/doc/native-threads-guide/prepare.py
+index 651e4454ce..1bf5d13788 100644
+--- a/doc/native-threads-guide/prepare.py
++++ b/doc/native-threads-guide/prepare.py
+@@ -15,6 +15,20 @@ CALLER_RUN = "2026-12-23-f0731857c0"
+ EVIDENCE = PROJECT.parents[1] / "tests/native-thread/evidence" / RUN
+ 
+ 
++def read_maps() -> dict[str, dict[str, dict[str, list[float]]]]:
++    with (EVIDENCE.parent / "runtime-redesign/measurements/maps.csv").open() as handle:
++        times = {(r["build"], r["phase"], r["workload"], r["width"]): float(r["us_per_call"])
++                 for r in csv.DictReader(handle)}
++    names = dict.fromkeys(name for _, _, name, _ in times)
++    return {
++        build: {
++            phase: {name: [times[build, phase, name, w] for w in ("0", "2", "5")] for name in names}
++            for phase in ("warm", "drop", "keep")
++        }
++        for build in ("candidate", "baseline")
++    }
++
++
+ def read_parallel() -> dict[str, dict[int, dict[str, float]]]:
+     series: dict[str, dict[int, dict[str, float]]] = {}
+     for width in range(6):
+@@ -172,7 +186,7 @@ def main() -> None:
+ 
+     data = {"run": RUN, "packages": read_packages(), "parallel": read_parallel(), "serial": read_serial(),
+             "collections": read_collections(), "examples": read_examples(), "pages": read_pages(),
+-            "callerRun": CALLER_RUN, "caller": read_caller()}
++            "callerRun": CALLER_RUN, "caller": read_caller(), "maps": read_maps()}
+     encoded = json.dumps(data, allow_nan=False, separators=(",", ":"))
+     (PROJECT / "_measurements.html").write_text(
+         f'<script type="application/json" id="measurements">{encoded}</script>\n'

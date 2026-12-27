@@ -1,0 +1,90 @@
+* using log directory ‘/build/tests/cluster.Rcheck’
+* using R version 4.6.2 (2026-10-29)
+* using platform: x86_64-pc-linux-gnu
+* R was compiled by
+    gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+    GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+* running under: Ubuntu 24.04.5 LTS
+* using session charset: UTF-8
+* current time: 2026-12-27 16:13:26 UTC
+* checking for file ‘cluster/DESCRIPTION’ ... OK
+* this is package ‘cluster’ version ‘2.1.8.3’
+* checking package namespace information ... OK
+* checking package dependencies ... INFO
+Packages which this enhances but not available for checking:
+  'mvoutlier', 'fpc', 'ellipse', 'sfsmisc'
+* checking if this is a source package ... OK
+* checking if there is a namespace ... OK
+* checking for .dll and .exe files ... OK
+* checking for hidden files and directories ... OK
+* checking for portable file names ... OK
+* checking for sufficient/correct file permissions ... OK
+* skipping installation test
+* checking installed package size ... OK
+* checking package directory ... OK
+* checking DESCRIPTION meta-information ... OK
+* checking top-level files ... OK
+* checking for left-over files ... OK
+* checking index information ... OK
+* checking package subdirectories ... OK
+* checking code files for non-ASCII characters ... OK
+* checking R files for syntax errors ... OK
+* checking whether the package can be loaded ... OK
+* checking whether the package can be loaded with stated dependencies ... OK
+* checking whether the package can be unloaded cleanly ... OK
+* checking whether the namespace can be loaded with stated dependencies ... OK
+* checking whether the namespace can be unloaded cleanly ... OK
+* checking dependencies in R code ... OK
+* checking S3 generic/method consistency ... OK
+* checking replacement functions ... OK
+* checking foreign function calls ... OK
+* checking R code for possible problems ... OK
+* checking Rd files ... OK
+* checking Rd metadata ... OK
+* checking Rd cross-references ... INFO
+Packages unavailable to check Rd xrefs: ‘mvoutlier’, ‘fpc’, ‘ellipse’, ‘sfsmisc’
+* checking for missing documentation entries ... OK
+* checking for code/documentation mismatches ... OK
+* checking Rd \usage sections ... OK
+* checking Rd contents ... OK
+* checking for unstated dependencies in examples ... OK
+* checking contents of ‘data’ directory ... OK
+* checking data for non-ASCII characters ... OK
+* checking LazyData ... OK
+* checking data for ASCII and uncompressed saves ... OK
+* checking line endings in C/C++/Fortran sources/headers ... OK
+* checking compiled code ... INFO
+Note: information on .o files is not available
+* checking examples ... OK
+* checking for unstated dependencies in ‘tests’ ... OK
+* checking tests ... OK
+  Running ‘agnes-ex.R’
+  Comparing ‘agnes-ex.Rout’ to ‘agnes-ex.Rout.save’ ... OK
+  Running ‘clara-NAs.R’
+  Comparing ‘clara-NAs.Rout’ to ‘clara-NAs.Rout.save’ ... OK
+  Running ‘clara-ex.R’
+  Comparing ‘clara-ex.Rout’ to ‘clara-ex.Rout.save’ ... OK
+  Running ‘clara-gower.R’
+  Running ‘clara.R’
+  Comparing ‘clara.Rout’ to ‘clara.Rout.save’ ... OK
+  Running ‘clusplot-out.R’
+  Comparing ‘clusplot-out.Rout’ to ‘clusplot-out.Rout.save’ ... OK
+  Running ‘daisy-ex.R’
+  Comparing ‘daisy-ex.Rout’ to ‘daisy-ex.Rout.save’ ... OK
+  Running ‘diana-boots.R’
+  Running ‘diana-ex.R’
+  Comparing ‘diana-ex.Rout’ to ‘diana-ex.Rout.save’ ... OK
+  Running ‘ellipsoid-ex.R’
+  Comparing ‘ellipsoid-ex.Rout’ to ‘ellipsoid-ex.Rout.save’ ... OK
+  Running ‘fanny-ex.R’
+  Comparing ‘fanny-ex.Rout’ to ‘fanny-ex.Rout.save’ ... OK
+  Running ‘mona.R’
+  Comparing ‘mona.Rout’ to ‘mona.Rout.save’ ... OK
+  Running ‘pam.R’
+  Comparing ‘pam.Rout’ to ‘pam.Rout.save’ ... OK
+  Running ‘silhouette-default.R’
+  Comparing ‘silhouette-default.Rout’ to ‘silhouette-default.Rout.save’ ... OK
+  Running ‘sweep-ex.R’
+* checking PDF version of manual ... OK
+* DONE
+Status: OK

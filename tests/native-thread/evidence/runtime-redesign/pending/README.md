@@ -1,5 +1,10 @@
 # Pending runtime work
 
+The [stopped validation checkpoint](validation-6f25a797c5/README.md)
+records the latest completed checks, partial runs and prepared workflows.
+Use it to identify the remaining work before following the earlier plan
+below. Final benchmark timings have not started.
+
 The implementation is committed on `feat/shared-heap-green-threads`.
 The [dated checklist](../../../../../TODO.md#runtime-redesign-checkpoint-27-december-2026)
 records completed work and the remaining verification. The latest complete

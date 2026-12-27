@@ -1,0 +1,11 @@
+==803635==WARNING: ASan doesn't fully support makecontext/swapcontext functions and may produce false positives in some cases!
+$parent
+[1] "/proc/self/fd/4" "/proc/self/fd/5"
+
+$idle_child
+character(0)
+
+$active_child
+character(0)
+
+Both children released both ends of the parent's notification pipe

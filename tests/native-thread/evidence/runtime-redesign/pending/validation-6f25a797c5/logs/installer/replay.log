@@ -1,0 +1,6 @@
+Registration manifest data rows: 2949
+1548 verified processes 2218 byte matches {'serial': 200, 'preload': 200, 'active': 200, 'postjoin': 200, 'worker': 200, 'workers2': 348, 'workers5': 870}
+1 {'promoted': 114, 'host': 41, 'direct': 45}
+2 {'promoted': 186, 'host': 78, 'direct': 84}
+5 {'promoted': 468, 'host': 192, 'direct': 210}
+Worker assignments 600

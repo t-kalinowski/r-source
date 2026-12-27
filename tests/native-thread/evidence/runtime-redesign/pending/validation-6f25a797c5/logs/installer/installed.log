@@ -1,0 +1,24 @@
+Passed live-matching
+Argument matching, branch selection and function inspection passed
+Passed lapply-compat
+mtlapply names, lazy dots, empty inputs and NULL results passed
+Passed shared-promises
+Shared argument promises, grouped reads and unwind passed
+Passed live-publication
+Worker allocation, publication and reclamation passed
+Passed live-gc
+Explicit worker collections, shared peaks and allocation torture passed
+Passed shared-pages
+Retained results can cross the session collection threshold
+Passed live-references
+Reference object headers, frame growth and enumeration passed
+Passed live-pool
+Pool resized with all eight workers occupied
+Passed nested-map
+Nested maps preserve outer positions, arguments and streams
+Passed rng-streams
+Independent task streams across widths, native draws and cleanup passed
+108 jobs on 7 workers retained their values and worker numbers
+108 jobs on 7 workers retained their values and worker numbers
+         0          0          0 
+Installed help distinguishes host calls and promotions

@@ -1,0 +1,2550 @@
+make[1]: Entering directory '/build/tests'
+make[2]: Entering directory '/build/tests'
+make[3]: Entering directory '/build/tests/Examples'
+Testing examples for package ‘base’
+Testing examples for package ‘tools’
+  comparing ‘tools-Ex.Rout’ to ‘tools-Ex.Rout.save’ ... OK
+Testing examples for package ‘utils’
+Testing examples for package ‘grDevices’
+  comparing ‘grDevices-Ex.Rout’ to ‘grDevices-Ex.Rout.save’ ... OK
+Testing examples for package ‘graphics’
+  comparing ‘graphics-Ex.Rout’ to ‘graphics-Ex.Rout.save’ ... OK
+Testing examples for package ‘stats’
+  comparing ‘stats-Ex.Rout’ to ‘stats-Ex.Rout.save’ ... OK
+Testing examples for package ‘datasets’
+  comparing ‘datasets-Ex.Rout’ to ‘datasets-Ex.Rout.save’ ... OK
+Testing examples for package ‘methods’
+Testing examples for package ‘grid’
+  comparing ‘grid-Ex.Rout’ to ‘grid-Ex.Rout.save’ ... OK
+Testing examples for package ‘splines’
+  comparing ‘splines-Ex.Rout’ to ‘splines-Ex.Rout.save’ ... OK
+Testing examples for package ‘stats4’
+  comparing ‘stats4-Ex.Rout’ to ‘stats4-Ex.Rout.save’ ... OK
+Testing examples for package ‘tcltk’
+Testing examples for package ‘compiler’
+Testing examples for package ‘parallel’
+make[3]: Leaving directory '/build/tests/Examples'
+make[2]: Leaving directory '/build/tests'
+make[2]: Entering directory '/build/tests'
+running strict specific tests
+make[3]: Entering directory '/build/tests'
+running code in '/source/tests/eval-etc.R' ... OK
+  comparing 'eval-etc.Rout' to '/source/tests/eval-etc.Rout.save' ... OK
+running code in '/source/tests/simple-true.R' ... OK
+  comparing 'simple-true.Rout' to '/source/tests/simple-true.Rout.save' ... OK
+running code in '/source/tests/arith-true.R' ... OK
+  comparing 'arith-true.Rout' to '/source/tests/arith-true.Rout.save' ... OK
+running code in '/source/tests/arith.R' ... OK
+  comparing 'arith.Rout' to '/source/tests/arith.Rout.save' ... OK
+running code in '/source/tests/lm-tests.R' ... OK
+  comparing 'lm-tests.Rout' to '/source/tests/lm-tests.Rout.save' ... OK
+running code in '/source/tests/ok-errors.R' ... OK
+  comparing 'ok-errors.Rout' to '/source/tests/ok-errors.Rout.save' ... OK
+running code in '/source/tests/method-dispatch.R' ... OK
+  comparing 'method-dispatch.Rout' to '/source/tests/method-dispatch.Rout.save' ... OK
+running code in '/source/tests/any-all.R' ... OK
+  comparing 'any-all.Rout' to '/source/tests/any-all.Rout.save' ... OK
+running code in '/source/tests/structure.R' ... OK
+  comparing 'structure.Rout' to '/source/tests/structure.Rout.save' ... OK
+running code in '/source/tests/d-p-q-r-tests.R' ... OK
+  comparing 'd-p-q-r-tests.Rout' to '/source/tests/d-p-q-r-tests.Rout.save' ... OK
+make[3]: Leaving directory '/build/tests'
+running sloppy specific tests
+make[3]: Entering directory '/build/tests'
+running code in '/source/tests/complex.R' ... OK
+  comparing 'complex.Rout' to '/source/tests/complex.Rout.save' ... OK
+running code in '/source/tests/print-tests.R' ... OK
+  comparing 'print-tests.Rout' to '/source/tests/print-tests.Rout.save' ... OK
+running code in '/source/tests/lapack.R' ... OK
+  comparing 'lapack.Rout' to '/source/tests/lapack.Rout.save' ... OK
+running code in '/source/tests/datasets.R' ... OK
+  comparing 'datasets.Rout' to '/source/tests/datasets.Rout.save' ... OK
+running code in '/source/tests/datetime.R' ... OK
+  comparing 'datetime.Rout' to '/source/tests/datetime.Rout.save' ... OK
+running code in '/source/tests/iec60559.R' ... OK
+  comparing 'iec60559.Rout' to '/source/tests/iec60559.Rout.save' ... OK
+running code in '/source/tests/eval-etc-2.R' ... OK
+  comparing 'eval-etc-2.Rout' to '/source/tests/eval-etc-2.Rout.save' ... OK
+make[3]: Leaving directory '/build/tests'
+make[3]: Entering directory '/build/tests'
+checking Sys.timezone ...
+make[4]: Entering directory '/build/tests'
+running code in '/source/tests/timezone.R' ... OK
+make[4]: Leaving directory '/build/tests'
+make[3]: Leaving directory '/build/tests'
+make[2]: Leaving directory '/build/tests'
+make[2]: Entering directory '/build/tests'
+running regression tests ...
+make[3]: Entering directory '/build/tests'
+running code in '/source/tests/array-subset.R' ... OK
+running code in '/source/tests/classes-methods.R' ... OK
+running code in '/source/tests/reg-tests-1a.R' ... OK
+running code in '/source/tests/reg-tests-1b.R' ... OK
+running code in '/source/tests/reg-tests-1c.R' ... OK
+running code in '/source/tests/reg-tests-1d.R' ... OK
+running code in '/source/tests/reg-tests-1e.R' ... OK
+running code in '/source/tests/reg-tests-2.R' ... OK
+  comparing 'reg-tests-2.Rout' to '/source/tests/reg-tests-2.Rout.save' ... OK
+running code in '/source/tests/reg-examples1.R' ... OK
+running code in '/source/tests/reg-examples2.R' ... OK
+running code in '/source/tests/reg-packages.R' ... OK
+running code in '/source/tests/p-qbeta-strict-tst.R' ... OK
+running code in '/source/tests/d-p-q-r-tst-2.R' ... OK
+running code in '/source/tests/r-strict-tst.R' ... OK
+running code in '/source/tests/reg-IO.R' ... OK
+  comparing 'reg-IO.Rout' to '/source/tests/reg-IO.Rout.save' ... OK
+running code in '/source/tests/reg-IO2.R' ... OK
+  comparing 'reg-IO2.Rout' to '/source/tests/reg-IO2.Rout.save' ... OK
+running code in '/source/tests/reg-plot.R' ... OK
+  comparing 'reg-plot.pdf' to '/source/tests/reg-plot.pdf.save' ... OK
+running code in '/source/tests/reg-S4.R' ... OK
+  comparing 'reg-S4.Rout' to '/source/tests/reg-S4.Rout.save' ... OK
+running code in '/source/tests/reg-S4-examples.R' ... OK
+running code in '/source/tests/reg-BLAS.R' ... OK
+make[3]: Leaving directory '/build/tests'
+make[3]: Entering directory '/build/tests'
+running code in '/source/tests/reg-encodings.R' ... OK
+make[3]: Leaving directory '/build/tests'
+make[3]: Entering directory '/build/tests'
+running code in '/source/tests/reg-tests-3.R' ... OK
+  comparing 'reg-tests-3.Rout' to '/source/tests/reg-tests-3.Rout.save' ... OK
+running code in '/source/tests/reg-examples3.R' ... OK
+  comparing 'reg-examples3.Rout' to '/source/tests/reg-examples3.Rout.save' ... OK
+running tests of plotting Latin-1
+  expect failure or some differences if not in a Latin-1 or UTF-8 locale
+running code in '/source/tests/reg-plot-latin1.R' ... OK
+  comparing 'reg-plot-latin1.pdf' to '/source/tests/reg-plot-latin1.pdf.save' ... OK
+make[3]: Leaving directory '/build/tests'
+make[2]: Leaving directory '/build/tests'
+make[2]: Entering directory '/build/tests'
+running tests of Internet functions
+make[3]: Entering directory '/build/tests'
+running code in '/source/tests/internet.R' ... OK
+  comparing 'internet.Rout' to '/source/tests/internet.Rout.save' ...8,10c8,153
+< Warning message:
+< In nsl("cran.r-project.org") :
+<   nsl() was unable to resolve host 'cran.r-project.org'
+---
+> > 
+> > ## As virtually all http sites redirect to https:, we only test the latter
+> > 
+> > # test do_download (and "record" #{packages}):
+> > ap <- available.packages(contrib.url("https://cran.r-project.org"))
+> > ## IGNORE_RDIFF_END
+> > 
+> > # test url connections
+> > zz <- url("https://cran.r-project.org/")
+> > readLines(zz)
+>  [1] "<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.01 Frameset//EN\" \"http://www.w3.org/TR/html4/frameset.dtd\">"
+>  [2] "<html lang=en>"                                                                                                   
+>  [3] "<head>"                                                                                                   
+>  [4] "<title>The Comprehensive R Archive Network</title>"                                                       
+>  [5] "<META HTTP-EQUIV=\"content-type\" CONTENT=\"text/html; charset=utf-8\">"                                  
+>  [6] "<link rel=\"icon\" href=\"favicon.ico\" type=\"image/x-icon\">"                                           
+>  [7] "<link rel=\"shortcut icon\" href=\"favicon.ico\" type=\"image/x-icon\">"                                  
+>  [8] "<link rel=\"stylesheet\" type=\"text/css\" href=\"R.css\">"                                               
+>  [9] "</head>"                                                                                                  
+> [10] ""                                                                                                         
+> [11] "<FRAMESET cols=\"1*, 4*\" style=\"border: none;\">"                                                       
+> [12] "<FRAMESET rows=\"120, 1*\">"                                                                              
+> [13] "<FRAME src=\"logo.html\" name=\"logo\" frameborder=0>"                                                    
+> [14] "<FRAME src=\"navbar.html\" name=\"contents\" frameborder=0>"                                              
+> [15] "</FRAMESET>"                                                                                              
+> [16] "<FRAME src=\"banner.shtml\" name=\"banner\" frameborder=0>"                                               
+> [17] "<noframes>"                                                                                               
+> [18] "<h1>The Comprehensive R Archive Network</h1>"                                                             
+> [19] ""                                                                                                         
+> [20] "Your browser seems not to support frames,"                                                                
+> [21] "here is the <A href=\"navbar.html\">contents page</A> of CRAN."                                           
+> [22] "</noframes>"                                                                                              
+> [23] "</FRAMESET>"                                                                                              
+> [24] "</html>"                                                                                                  
+> > close(zz)
+> > 
+> > # and via read.table, using an r-project.org site
+> > read.table("https://developer.R-project.org/inet-tests/ch11b.dat")
+>      V1  V2   V3    V4 V5
+> 1     1 307  930 36.58  0
+> 2     2 307  940 36.73  0
+> 3     3 307  950 36.93  0
+> 4     4 307 1000 37.15  0
+> 5     5 307 1010 37.23  0
+> 6     6 307 1020 37.24  0
+> 7     7 307 1030 37.24  0
+> 8     8 307 1040 36.90  0
+> 9     9 307 1050 36.95  0
+> 10   10 307 1100 36.89  0
+> 11   11 307 1110 36.95  0
+> 12   12 307 1120 37.00  0
+> 13   13 307 1130 36.90  0
+> 14   14 307 1140 36.99  0
+> 15   15 307 1150 36.99  0
+> 16   16 307 1200 37.01  0
+> 17   17 307 1210 37.04  0
+> 18   18 307 1220 37.04  0
+> 19   19 307 1230 37.14  0
+> 20   20 307 1240 37.07  0
+> 21   21 307 1250 36.98  0
+> 22   22 307 1300 37.01  0
+> 23   23 307 1310 36.97  0
+> 24   24 307 1320 36.97  0
+> 25   25 307 1330 37.12  0
+> 26   26 307 1340 37.13  0
+> 27   27 307 1350 37.14  0
+> 28   28 307 1400 37.15  0
+> 29   29 307 1410 37.17  0
+> 30   30 307 1420 37.12  0
+> 31   31 307 1430 37.12  0
+> 32   32 307 1440 37.17  0
+> 33   33 307 1450 37.28  0
+> 34   34 307 1500 37.28  0
+> 35   35 307 1510 37.44  0
+> 36   36 307 1520 37.51  0
+> 37   37 307 1530 37.64  0
+> 38   38 307 1540 37.51  0
+> 39   39 307 1550 37.98  1
+> 40   40 307 1600 38.02  1
+> 41   41 307 1610 38.00  1
+> 42   42 307 1620 38.24  1
+> 43   43 307 1630 38.10  1
+> 44   44 307 1640 38.24  1
+> 45   45 307 1650 38.11  1
+> 46   46 307 1700 38.02  1
+> 47   47 307 1710 38.11  1
+> 48   48 307 1720 38.01  1
+> 49   49 307 1730 37.91  1
+> 50   50 307 1740 37.96  1
+> 51   51 307 1750 38.03  1
+> 52   52 307 1800 38.17  1
+> 53   53 307 1810 38.19  1
+> 54   54 307 1820 38.18  1
+> 55   55 307 1830 38.15  1
+> 56   56 307 1840 38.04  1
+> 57   57 307 1850 37.96  1
+> 58   58 307 1900 37.84  1
+> 59   59 307 1910 37.83  1
+> 60   60 307 1920 37.84  1
+> 61   61 307 1930 37.74  1
+> 62   62 307 1940 37.76  1
+> 63   63 307 1950 37.76  1
+> 64   64 307 2000 37.64  1
+> 65   65 307 2010 37.63  1
+> 66   66 307 2020 38.06  1
+> 67   67 307 2030 38.19  1
+> 68   68 307 2040 38.35  1
+> 69   69 307 2050 38.25  1
+> 70   70 307 2100 37.86  1
+> 71   71 307 2110 37.95  1
+> 72   72 307 2120 37.95  1
+> 73   73 307 2130 37.76  1
+> 74   74 307 2140 37.60  1
+> 75   75 307 2150 37.89  1
+> 76   76 307 2200 37.86  1
+> 77   77 307 2210 37.71  1
+> 78   78 307 2220 37.78  1
+> 79   79 307 2230 37.82  1
+> 80   80 307 2240 37.76  1
+> 81   81 307 2250 37.81  1
+> 82   82 307 2300 37.84  1
+> 83   83 307 2310 38.01  1
+> 84   84 307 2320 38.10  1
+> 85   85 307 2330 38.15  1
+> 86   86 307 2340 37.92  1
+> 87   87 307 2350 37.64  1
+> 88   88 308    0 37.70  1
+> 89   89 308   10 37.46  1
+> 90   90 308   20 37.41  1
+> 91   91 308   30 37.46  1
+> 92   92 308   40 37.56  1
+> 93   93 308   50 37.55  1
+> 94   94 308  100 37.75  1
+> 95   95 308  110 37.76  1
+> 96   96 308  120 37.73  1
+> 97   97 308  130 37.77  1
+> 98   98 308  140 38.01  1
+> 99   99 308  150 38.04  1
+> 100 100 308  200 38.07  1
+> > 
+> > showConnections(all = TRUE)
+>   description class      mode text   isopen   can read can write
+> 0 "stdin"     "terminal" "r"  "text" "opened" "yes"    "no"     
+> 1 "stdout"    "terminal" "w"  "text" "opened" "no"     "yes"    
+> 2 "stderr"    "terminal" "w"  "text" "opened" "no"     "yes"    
+> > 
+ OK
+make[3]: Leaving directory '/build/tests'
+make[2]: Leaving directory '/build/tests'
+make[2]: Entering directory '/build/tests'
+running tests of date-time printing
+  expect platform-specific differences
+make[3]: Entering directory '/build/tests'
+running code in '/source/tests/datetime2.R' ... OK
+  comparing 'datetime2.Rout' to '/source/tests/datetime2.Rout.save' ...439c439
+<  - attr(*, "tzone")= chr [1:3] "Africa/Monrovia" "GMT" "GMT"
+---
+>  - attr(*, "tzone")= chr [1:3] "Africa/Monrovia" "GMT" "   "
+ OK
+running code in '/source/tests/datetime3.R' ... OK
+running code in '/source/tests/datetime4.R' ... OK
+  comparing 'datetime4.Rout' to '/source/tests/datetime4.Rout.save' ... OK
+running code in '/source/tests/datetime5.R' ... OK
+  comparing 'datetime5.Rout' to '/source/tests/datetime5.Rout.save' ... OK
+make[3]: Leaving directory '/build/tests'
+make[2]: Leaving directory '/build/tests'
+make[2]: Entering directory '/build/tests'
+running tests of documentation examples
+make[3]: Entering directory '/build/tests'
+running code in 'R-intro.R' ... OK
+  comparing 'R-intro.Rout' to '/source/tests/R-intro.Rout.save' ... OK
+make[3]: Leaving directory '/build/tests'
+using C compiler: ‘gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0’
+make[3]: Entering directory '/build/tests'
+gcc -std=gnu2x -I"/build/include" -DNDEBUG   -I/usr/local/include    -fpic  -g -O2  -c R-exts.c -o R-exts.o
+gcc -std=gnu2x -shared -L/build/lib -L/usr/local/lib -o R-exts.so R-exts.o -L/build/lib -lR
+make[3]: Leaving directory '/build/tests'
+make[3]: Entering directory '/build/tests'
+running code in 'R-exts.R' ... OK
+make[3]: Leaving directory '/build/tests'
+make[2]: Leaving directory '/build/tests'
+make[2]: Entering directory '/build/tests'
+running tests of consistency of as/is.*
+make[3]: Entering directory '/build/tests'
+creating 'isas-tests.R'
+running code in 'isas-tests.R' ... OK
+  comparing 'isas-tests.Rout' to '/source/tests/isas-tests.Rout.save' ... OK
+rm isas-tests.R
+make[3]: Leaving directory '/build/tests'
+make[2]: Leaving directory '/build/tests'
+make[2]: Entering directory '/build/tests'
+running tests of random deviate generation
+make[3]: Entering directory '/build/tests'
+running code in '/source/tests/p-r-random-tests.R' ... OK
+  comparing 'p-r-random-tests.Rout' to '/source/tests/p-r-random-tests.Rout.save' ... OK
+make[3]: Leaving directory '/build/tests'
+make[2]: Leaving directory '/build/tests'
+make[2]: Entering directory '/build/tests'
+running demos from base and stats
+make[3]: Entering directory '/build/tests'
+running code in '/source/tests/demos.R' ... OK
+  comparing 'demos.Rout' to '/source/tests/demos.Rout.save' ...233,234c233,234
+< Number of all base objects:	1419
+< Number of functions from these:	1375
+---
+> Number of all base objects:	1406
+> Number of functions from these:	1362
+ OK
+running code in '/source/tests/demos2.R' ... OK
+make[3]: Leaving directory '/build/tests'
+make[2]: Leaving directory '/build/tests'
+make[2]: Entering directory '/build/tests'
+running tests of primitives
+make[3]: Entering directory '/build/tests'
+running code in '/source/tests/primitives.R' ... OK
+make[3]: Leaving directory '/build/tests'
+make[2]: Leaving directory '/build/tests'
+make[2]: Entering directory '/build/tests'
+running regexp regression tests
+make[2]: Leaving directory '/build/tests'
+make[2]: Entering directory '/build/tests'
+running tests of translation
+make[3]: Entering directory '/build/tests'
+running code in '/source/tests/reg-translation.R' ... OK
+make[3]: Leaving directory '/build/tests'
+make[2]: Leaving directory '/build/tests'
+make[2]: Entering directory '/build/tests'
+running more Internet tests
+make[3]: Entering directory '/build/tests'
+running code in '/source/tests/internet2.R' ... OK
+running code in '/source/tests/libcurl.R' ... OK
+make[3]: Leaving directory '/build/tests'
+make[2]: Leaving directory '/build/tests'
+make[2]: Entering directory '/build/tests'
+running tests of CRAN tools
+  (can be slow unless mirror is local)
+make[3]: Entering directory '/build/tests'
+running code in '/source/tests/CRANtools.R' ... OK
+make[3]: Leaving directory '/build/tests'
+make[2]: Leaving directory '/build/tests'
+make[2]: Entering directory '/build/tests'
+running tests to possibly trigger segfaults
+make[3]: Entering directory '/build/tests'
+creating 'no-segfault.R'
+running code in 'no-segfault.R' ... OK
+make[3]: Leaving directory '/build/tests'
+make[2]: Leaving directory '/build/tests'
+make[2]: Entering directory '/build/tests'
+testing building standalone Rmath
+make[3]: Entering directory '/build/src/nmath/standalone'
+make[3]: Leaving directory '/build/src/nmath/standalone'
+make[2]: Leaving directory '/build/tests'
+make[2]: Entering directory '/build/tests'
+running unit tests for the condition system
+make[3]: Entering directory '/build/tests'
+running code in '/source/tests/conditions.R' ... OK
+make[3]: Leaving directory '/build/tests'
+make[2]: Leaving directory '/build/tests'
+make[2]: Entering directory '/build/tests'
+running other miscellaneous devel tests
+make[3]: Entering directory '/build/tests'
+running code in '/source/tests/misc-devel.R' ... OK
+make[3]: Leaving directory '/build/tests'
+make[2]: Leaving directory '/build/tests'
+make[2]: Entering directory '/build/tests'
+make[3]: Entering directory '/build/tests'
+checking package 'base'
+* using log directory ‘/build/tests/base.Rcheck’
+* using R version 4.6.2 (2026-10-29)
+* using platform: x86_64-pc-linux-gnu
+* R was compiled by
+    gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+    GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+* running under: Ubuntu 24.04.5 LTS
+* using session charset: UTF-8
+* current time: 2026-12-27 15:54:12 UTC
+* using option ‘--no-build-vignettes’
+* looks like ‘base’ is a base package
+* skipping installation test
+* checking package directory ... OK
+* checking DESCRIPTION meta-information ... OK
+* checking top-level files ... OK
+* checking for left-over files ... OK
+* checking index information ... OK
+* checking package subdirectories ... OK
+* checking dependencies in R code ... OK
+* checking S3 generic/method consistency ... OK
+* checking replacement functions ... OK
+* checking foreign function calls ... OK
+* checking R code for possible problems ... OK
+* checking Rd files ... OK
+* checking Rd metadata ... OK
+* checking Rd cross-references ... INFO
+Packages unavailable to check Rd xrefs: ‘round’, ‘date’, ‘chron’
+* checking for missing documentation entries ... OK
+* checking for code/documentation mismatches ... OK
+* checking Rd \usage sections ... OK
+* checking Rd contents ... OK
+* checking examples ... SKIPPED
+* checking PDF version of manual ... OK
+* DONE
+
+Status: OK
+
+checking package 'tools'
+* using log directory ‘/build/tests/tools.Rcheck’
+* using R version 4.6.2 (2026-10-29)
+* using platform: x86_64-pc-linux-gnu
+* R was compiled by
+    gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+    GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+* running under: Ubuntu 24.04.5 LTS
+* using session charset: UTF-8
+* current time: 2026-12-27 15:55:08 UTC
+* using option ‘--no-build-vignettes’
+* looks like ‘tools’ is a base package
+* skipping installation test
+* checking package directory ... OK
+* checking DESCRIPTION meta-information ... OK
+* checking top-level files ... OK
+* checking for left-over files ... OK
+* checking index information ... OK
+* checking package subdirectories ... OK
+* checking whether the package can be loaded ... OK
+* checking whether the package can be loaded with stated dependencies ... OK
+* checking whether the package can be unloaded cleanly ... OK
+* checking whether the namespace can be loaded with stated dependencies ... OK
+* checking whether the namespace can be unloaded cleanly ... OK
+* checking dependencies in R code ... OK
+* checking S3 generic/method consistency ... OK
+* checking replacement functions ... OK
+* checking foreign function calls ... OK
+* checking R code for possible problems ... OK
+* checking Rd files ... OK
+* checking Rd metadata ... OK
+* checking Rd cross-references ... INFO
+Package unavailable to check Rd xrefs: ‘mathjaxr’
+* checking for missing documentation entries ... OK
+* checking for code/documentation mismatches ... OK
+* checking Rd \usage sections ... OK
+* checking Rd contents ... OK
+* checking R/sysdata.rda ... OK
+* checking compiled code ... OK
+* checking examples ... SKIPPED
+* checking tests ...
+  Running ‘QC.R’
+  Running ‘Rd.R’
+  Running ‘Rd2HTML.R’
+  Running ‘Rd2pdf.R’
+  Running ‘S3.R’
+  Running ‘bibtools.R’
+  Comparing ‘bibtools.Rout’ to ‘bibtools.Rout.save’ ... OK
+  Running ‘hashes.R’
+  Running ‘undoc.R’
+ OK
+* checking PDF version of manual ... OK
+* DONE
+
+Status: OK
+
+checking package 'utils'
+* using log directory ‘/build/tests/utils.Rcheck’
+* using R version 4.6.2 (2026-10-29)
+* using platform: x86_64-pc-linux-gnu
+* R was compiled by
+    gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+    GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+* running under: Ubuntu 24.04.5 LTS
+* using session charset: UTF-8
+* current time: 2026-12-27 15:56:15 UTC
+* using option ‘--no-build-vignettes’
+* looks like ‘utils’ is a base package
+* skipping installation test
+* checking package directory ... OK
+* checking DESCRIPTION meta-information ... OK
+* checking top-level files ... OK
+* checking for left-over files ... OK
+* checking index information ... OK
+* checking package subdirectories ... OK
+* checking whether the package can be loaded ... OK
+* checking whether the package can be loaded with stated dependencies ... OK
+* checking whether the package can be unloaded cleanly ... OK
+* checking whether the namespace can be loaded with stated dependencies ... OK
+* checking whether the namespace can be unloaded cleanly ... OK
+* checking dependencies in R code ... OK
+* checking S3 generic/method consistency ... OK
+* checking replacement functions ... OK
+* checking foreign function calls ... OK
+* checking R code for possible problems ... OK
+* checking Rd files ... OK
+* checking Rd metadata ... OK
+* checking Rd cross-references ... INFO
+Package unavailable to check Rd xrefs: ‘knitr’
+* checking for missing documentation entries ... OK
+* checking for code/documentation mismatches ... OK
+* checking Rd \usage sections ... OK
+* checking Rd contents ... OK
+* checking R/sysdata.rda ... OK
+* checking compiled code ... OK
+* checking files in ‘vignettes’ ... OK
+* checking examples ... SKIPPED
+* checking tests ...
+  Running ‘Stangle-tst.R’
+  Running ‘Sweave-tst.R’
+  Running ‘SweaveGetSourceName-tst.R’
+  Running ‘charclass.R’
+  Running ‘completion.R’
+  Running ‘relist.R’
+  Running ‘tar.R’
+ OK
+* checking package vignettes ... OK
+* checking running R code from vignettes ...
+  ‘Sweave.Rnw’ using ‘UTF-8’... OK
+ OK
+* checking re-building of vignette outputs ... SKIPPED
+* checking PDF version of manual ... OK
+* DONE
+
+Status: OK
+
+checking package 'grDevices'
+* using log directory ‘/build/tests/grDevices.Rcheck’
+* using R version 4.6.2 (2026-10-29)
+* using platform: x86_64-pc-linux-gnu
+* R was compiled by
+    gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+    GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+* running under: Ubuntu 24.04.5 LTS
+* using session charset: UTF-8
+* current time: 2026-12-27 15:57:04 UTC
+* using option ‘--no-build-vignettes’
+* looks like ‘grDevices’ is a base package
+* skipping installation test
+* checking package directory ... OK
+* checking DESCRIPTION meta-information ... OK
+* checking top-level files ... OK
+* checking for left-over files ... OK
+* checking index information ... OK
+* checking package subdirectories ... OK
+* checking whether the package can be loaded ... OK
+* checking whether the package can be loaded with stated dependencies ... OK
+* checking whether the package can be unloaded cleanly ... OK
+* checking whether the namespace can be loaded with stated dependencies ... OK
+* checking whether the namespace can be unloaded cleanly ... OK
+* checking dependencies in R code ... OK
+* checking S3 generic/method consistency ... OK
+* checking replacement functions ... OK
+* checking foreign function calls ... OK
+* checking R code for possible problems ... OK
+* checking Rd files ... OK
+* checking Rd metadata ... OK
+* checking Rd cross-references ... OK
+* checking for missing documentation entries ... OK
+* checking for code/documentation mismatches ... OK
+* checking Rd \usage sections ... OK
+* checking Rd contents ... OK
+* checking compiled code ... OK
+* checking examples ... SKIPPED
+* checking tests ...
+  Running ‘convertColor-tests.R’
+  Running ‘encodings.R’
+  Comparing ‘encodings.Rout’ to ‘encodings.Rout.save’ ... OK
+  Running ‘encodings2.R’
+  Comparing ‘encodings2.Rout’ to ‘encodings2.Rout.save’ ... OK
+  Running ‘encodings3.R’
+  Comparing ‘encodings3.Rout’ to ‘encodings3.Rout.save’ ... OK
+  Running ‘grDev-tsts.R’
+  Running ‘palettes-tests.R’
+  Running ‘ps-tests.R’
+  Comparing ‘ps-tests.Rout’ to ‘ps-tests.Rout.save’ ... OK
+  Running ‘saved-recordPlot.R’
+  Running ‘urw-fonts.R’
+  Running ‘xyTable.R’
+  Comparing ‘xyTable.Rout’ to ‘xyTable.Rout.save’ ... OK
+  Running ‘zzcheck-encodings.R’
+ OK
+* checking PDF version of manual ... OK
+* DONE
+
+Status: OK
+
+checking package 'graphics'
+* using log directory ‘/build/tests/graphics.Rcheck’
+* using R version 4.6.2 (2026-10-29)
+* using platform: x86_64-pc-linux-gnu
+* R was compiled by
+    gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+    GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+* running under: Ubuntu 24.04.5 LTS
+* using session charset: UTF-8
+* current time: 2026-12-27 15:57:26 UTC
+* using option ‘--no-build-vignettes’
+* looks like ‘graphics’ is a base package
+* skipping installation test
+* checking package directory ... OK
+* checking DESCRIPTION meta-information ... OK
+* checking top-level files ... OK
+* checking for left-over files ... OK
+* checking index information ... OK
+* checking package subdirectories ... OK
+* checking whether the package can be loaded ... OK
+* checking whether the package can be loaded with stated dependencies ... OK
+* checking whether the package can be unloaded cleanly ... OK
+* checking whether the namespace can be loaded with stated dependencies ... OK
+* checking whether the namespace can be unloaded cleanly ... OK
+* checking dependencies in R code ... OK
+* checking S3 generic/method consistency ... OK
+* checking replacement functions ... OK
+* checking foreign function calls ... OK
+* checking R code for possible problems ... OK
+* checking Rd files ... OK
+* checking Rd metadata ... OK
+* checking Rd cross-references ... INFO
+Package unavailable to check Rd xrefs: ‘vcd’
+* checking for missing documentation entries ... OK
+* checking for code/documentation mismatches ... OK
+* checking Rd \usage sections ... OK
+* checking Rd contents ... OK
+* checking compiled code ... OK
+* checking examples ... SKIPPED
+* checking PDF version of manual ... OK
+* DONE
+
+Status: OK
+
+checking package 'stats'
+* using log directory ‘/build/tests/stats.Rcheck’
+* using R version 4.6.2 (2026-10-29)
+* using platform: x86_64-pc-linux-gnu
+* R was compiled by
+    gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+    GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+* running under: Ubuntu 24.04.5 LTS
+* using session charset: UTF-8
+* current time: 2026-12-27 15:57:47 UTC
+* using option ‘--no-build-vignettes’
+* looks like ‘stats’ is a base package
+* skipping installation test
+* checking package directory ... OK
+* checking DESCRIPTION meta-information ... OK
+* checking top-level files ... OK
+* checking for left-over files ... OK
+* checking index information ... OK
+* checking package subdirectories ... OK
+* checking whether the package can be loaded ... OK
+* checking whether the package can be loaded with stated dependencies ... OK
+* checking whether the package can be unloaded cleanly ... OK
+* checking whether the namespace can be loaded with stated dependencies ... OK
+* checking whether the namespace can be unloaded cleanly ... OK
+* checking dependencies in R code ... OK
+* checking S3 generic/method consistency ... OK
+* checking replacement functions ... OK
+* checking foreign function calls ... OK
+* checking R code for possible problems ... OK
+* checking Rd files ... OK
+* checking Rd metadata ... OK
+* checking Rd cross-references ... INFO
+Packages unavailable to check Rd xrefs: ‘multcomp’, ‘coin’, ‘pcaPP’, ‘Kendall’, ‘SuppDists’, ‘pspearman’, ‘robustbase’
+* checking for missing documentation entries ... OK
+* checking for code/documentation mismatches ... OK
+* checking Rd \usage sections ... OK
+* checking Rd contents ... OK
+* checking compiled code ... OK
+* checking usage of KIND in Fortran files ... OK
+* checking files in ‘vignettes’ ... OK
+* checking examples ... SKIPPED
+* checking tests ...
+  Running ‘NLSstClosest.R’
+  Running ‘arimaML.R’
+  Running ‘bandwidth.R’
+  Comparing ‘bandwidth.Rout’ to ‘bandwidth.Rout.save’ ... OK
+  Running ‘cmdscale.R’
+  Running ‘density_chk.R’
+  Running ‘dpq-xtra.R’
+  Running ‘drop1-polr.R’
+  Running ‘factanal-tst.R’
+  Running ‘glm-etc.R’
+  Running ‘glm.R’
+  Comparing ‘glm.Rout’ to ‘glm.Rout.save’ ... OK
+  Running ‘ig_glm.R’
+  Running ‘ks-test.R’
+  Comparing ‘ks-test.Rout’ to ‘ks-test.Rout.save’ ... OK
+  Running ‘loglin.R’
+  Comparing ‘loglin.Rout’ to ‘loglin.Rout.save’ ... OK
+  Running ‘nafns.R’
+  Running ‘nlm.R’
+  Running ‘nls.R’
+  Comparing ‘nls.Rout’ to ‘nls.Rout.save’ ... OK
+  Running ‘offsets.R’
+  Running ‘ppr.R’
+  Running ‘psmirnov.R’
+  Comparing ‘psmirnov.Rout’ to ‘psmirnov.Rout.save’ ... OK
+  Running ‘simulate.R’
+  Comparing ‘simulate.Rout’ to ‘simulate.Rout.save’ ... OK
+  Running ‘smooth.spline.R’
+  Running ‘table-margins.R’
+  Running ‘ts-tests.R’
+ OK
+* checking package vignettes ... OK
+* checking running R code from vignettes ...
+  ‘reshape.Rnw’ using ‘UTF-8’... OK
+ OK
+* checking re-building of vignette outputs ... SKIPPED
+* checking PDF version of manual ... OK
+* DONE
+
+Status: OK
+
+checking package 'datasets'
+* using log directory ‘/build/tests/datasets.Rcheck’
+* using R version 4.6.2 (2026-10-29)
+* using platform: x86_64-pc-linux-gnu
+* R was compiled by
+    gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+    GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+* running under: Ubuntu 24.04.5 LTS
+* using session charset: UTF-8
+* current time: 2026-12-27 15:59:13 UTC
+* using option ‘--no-build-vignettes’
+* looks like ‘datasets’ is a base package
+* skipping installation test
+* checking package directory ... OK
+* checking DESCRIPTION meta-information ... OK
+* checking top-level files ... OK
+* checking for left-over files ... OK
+* checking index information ... OK
+* checking package subdirectories ... OK
+* checking whether the package can be loaded ... OK
+* checking whether the package can be loaded with stated dependencies ... OK
+* checking whether the package can be unloaded cleanly ... OK
+* checking whether the namespace can be loaded with stated dependencies ... OK
+* checking whether the namespace can be unloaded cleanly ... OK
+* checking Rd files ... OK
+* checking Rd metadata ... OK
+* checking Rd cross-references ... OK
+* checking for missing documentation entries ... OK
+* checking for code/documentation mismatches ... OK
+* checking Rd \usage sections ... OK
+* checking Rd contents ... OK
+* checking examples ... SKIPPED
+* checking PDF version of manual ... OK
+* DONE
+
+Status: OK
+
+checking package 'methods'
+* using log directory ‘/build/tests/methods.Rcheck’
+* using R version 4.6.2 (2026-10-29)
+* using platform: x86_64-pc-linux-gnu
+* R was compiled by
+    gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+    GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+* running under: Ubuntu 24.04.5 LTS
+* using session charset: UTF-8
+* current time: 2026-12-27 15:59:23 UTC
+* using option ‘--no-build-vignettes’
+* looks like ‘methods’ is a base package
+* skipping installation test
+* checking package directory ... OK
+* checking DESCRIPTION meta-information ... OK
+* checking top-level files ... OK
+* checking for left-over files ... OK
+* checking index information ... OK
+* checking package subdirectories ... OK
+* checking whether the package can be loaded ... OK
+* checking whether the package can be loaded with stated dependencies ... OK
+* checking whether the package can be unloaded cleanly ... OK
+* checking whether the namespace can be loaded with stated dependencies ... OK
+* checking whether the namespace can be unloaded cleanly ... OK
+* checking dependencies in R code ... OK
+* checking S3 generic/method consistency ... OK
+* checking replacement functions ... OK
+* checking foreign function calls ... OK
+* checking R code for possible problems ... OK
+* checking Rd files ... OK
+* checking Rd metadata ... OK
+* checking Rd cross-references ... OK
+* checking for missing documentation entries ... OK
+* checking for code/documentation mismatches ... OK
+* checking Rd \usage sections ... OK
+* checking Rd contents ... OK
+* checking compiled code ... OK
+* checking examples ... SKIPPED
+* checking tests ...
+  Running ‘S3.R’
+  Running ‘basicRefClass.R’
+  Running ‘duplicateClass.R’
+  Running ‘envRefClass.R’
+  Running ‘fieldAssignments.R’
+  Running ‘mixinInitialize.R’
+  Running ‘namesAndSlots.R’
+  Running ‘nextWithDots.R’
+  Running ‘refClassExample.R’
+  Running ‘testConditionalIs.R’
+  Running ‘testGroupGeneric.R’
+  Running ‘testIs.R’
+ OK
+* checking PDF version of manual ... OK
+* DONE
+
+Status: OK
+
+checking package 'grid'
+* using log directory ‘/build/tests/grid.Rcheck’
+* using R version 4.6.2 (2026-10-29)
+* using platform: x86_64-pc-linux-gnu
+* R was compiled by
+    gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+    GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+* running under: Ubuntu 24.04.5 LTS
+* using session charset: UTF-8
+* current time: 2026-12-27 15:59:55 UTC
+* using option ‘--no-build-vignettes’
+* looks like ‘grid’ is a base package
+* skipping installation test
+* checking package directory ... OK
+* checking DESCRIPTION meta-information ... OK
+* checking top-level files ... OK
+* checking for left-over files ... OK
+* checking index information ... OK
+* checking package subdirectories ... OK
+* checking whether the package can be loaded ... OK
+* checking whether the package can be loaded with stated dependencies ... OK
+* checking whether the package can be unloaded cleanly ... OK
+* checking whether the namespace can be loaded with stated dependencies ... OK
+* checking whether the namespace can be unloaded cleanly ... OK
+* checking dependencies in R code ... OK
+* checking S3 generic/method consistency ... OK
+* checking replacement functions ... OK
+* checking foreign function calls ... OK
+* checking R code for possible problems ... OK
+* checking Rd files ... OK
+* checking Rd metadata ... OK
+* checking Rd cross-references ... OK
+* checking for missing documentation entries ... OK
+* checking for code/documentation mismatches ... OK
+* checking Rd \usage sections ... OK
+* checking Rd contents ... OK
+* checking compiled code ... OK
+* checking files in ‘vignettes’ ... OK
+* checking examples ... SKIPPED
+* checking tests ...
+  Running ‘bugs.R’
+  Running ‘clippaths.R’
+  Running ‘compositing.R’
+  Running ‘coords.R’
+  Running ‘glyphs.R’
+  Running ‘grep.R’
+  Comparing ‘grep.Rout’ to ‘grep.Rout.save’ ... OK
+  Running ‘groups.R’
+  Running ‘masks.R’
+  Running ‘nesting.R’
+  Running ‘paths.R’
+  Running ‘patterns.R’
+  Running ‘reg.R’
+  Running ‘testls.R’
+  Comparing ‘testls.Rout’ to ‘testls.Rout.save’ ... OK
+  Running ‘units.R’
+ OK
+* checking package vignettes ... OK
+* checking running R code from vignettes ...
+  ‘displaylist.Rnw’ using ‘UTF-8’... OK
+  ‘frame.Rnw’ using ‘UTF-8’... OK
+  ‘grid.Rnw’ using ‘UTF-8’... OK
+  ‘grobs.Rnw’ using ‘UTF-8’... OK
+  ‘interactive.Rnw’ using ‘UTF-8’... OK
+  ‘locndimn.Rnw’ using ‘UTF-8’... OK
+  ‘moveline.Rnw’ using ‘UTF-8’... OK
+  ‘nonfinite.Rnw’ using ‘UTF-8’... OK
+  ‘plotexample.Rnw’ using ‘UTF-8’... OK
+  ‘rotated.Rnw’ using ‘UTF-8’... OK
+  ‘saveload.Rnw’ using ‘UTF-8’... OK
+  ‘sharing.Rnw’ using ‘UTF-8’... OK
+  ‘viewports.Rnw’ using ‘UTF-8’... OK
+ OK
+* checking re-building of vignette outputs ... SKIPPED
+* checking PDF version of manual ... OK
+* DONE
+
+Status: OK
+
+checking package 'splines'
+* using log directory ‘/build/tests/splines.Rcheck’
+* using R version 4.6.2 (2026-10-29)
+* using platform: x86_64-pc-linux-gnu
+* R was compiled by
+    gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+    GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+* running under: Ubuntu 24.04.5 LTS
+* using session charset: UTF-8
+* current time: 2026-12-27 16:00:28 UTC
+* using option ‘--no-build-vignettes’
+* looks like ‘splines’ is a base package
+* skipping installation test
+* checking package directory ... OK
+* checking DESCRIPTION meta-information ... OK
+* checking top-level files ... OK
+* checking for left-over files ... OK
+* checking index information ... OK
+* checking package subdirectories ... OK
+* checking whether the package can be loaded ... OK
+* checking whether the package can be loaded with stated dependencies ... OK
+* checking whether the package can be unloaded cleanly ... OK
+* checking whether the namespace can be loaded with stated dependencies ... OK
+* checking whether the namespace can be unloaded cleanly ... OK
+* checking dependencies in R code ... OK
+* checking S3 generic/method consistency ... OK
+* checking replacement functions ... OK
+* checking foreign function calls ... OK
+* checking R code for possible problems ... OK
+* checking Rd files ... OK
+* checking Rd metadata ... OK
+* checking Rd cross-references ... OK
+* checking for missing documentation entries ... OK
+* checking for code/documentation mismatches ... OK
+* checking Rd \usage sections ... OK
+* checking Rd contents ... OK
+* checking compiled code ... OK
+* checking examples ... SKIPPED
+* checking tests ...
+  Running ‘sparse-tst.R’
+  Running ‘spline-tst.R’
+ OK
+* checking PDF version of manual ... OK
+* DONE
+
+Status: OK
+
+checking package 'stats4'
+* using log directory ‘/build/tests/stats4.Rcheck’
+* using R version 4.6.2 (2026-10-29)
+* using platform: x86_64-pc-linux-gnu
+* R was compiled by
+    gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+    GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+* running under: Ubuntu 24.04.5 LTS
+* using session charset: UTF-8
+* current time: 2026-12-27 16:00:40 UTC
+* using option ‘--no-build-vignettes’
+* looks like ‘stats4’ is a base package
+* skipping installation test
+* checking package directory ... OK
+* checking DESCRIPTION meta-information ... OK
+* checking top-level files ... OK
+* checking for left-over files ... OK
+* checking index information ... OK
+* checking package subdirectories ... OK
+* checking whether the package can be loaded ... OK
+* checking whether the package can be loaded with stated dependencies ... OK
+* checking whether the package can be unloaded cleanly ... OK
+* checking whether the namespace can be loaded with stated dependencies ... OK
+* checking whether the namespace can be unloaded cleanly ... OK
+* checking dependencies in R code ... OK
+* checking S3 generic/method consistency ... OK
+* checking replacement functions ... OK
+* checking foreign function calls ... OK
+* checking R code for possible problems ... OK
+* checking Rd files ... OK
+* checking Rd metadata ... OK
+* checking Rd cross-references ... OK
+* checking for missing documentation entries ... OK
+* checking for code/documentation mismatches ... OK
+* checking Rd \usage sections ... OK
+* checking Rd contents ... OK
+* checking examples ... SKIPPED
+* checking tests ...
+  Running ‘confint.R’
+ OK
+* checking PDF version of manual ... OK
+* DONE
+
+Status: OK
+
+checking package 'tcltk'
+* using log directory ‘/build/tests/tcltk.Rcheck’
+* using R version 4.6.2 (2026-10-29)
+* using platform: x86_64-pc-linux-gnu
+* R was compiled by
+    gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+    GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+* running under: Ubuntu 24.04.5 LTS
+* using session charset: UTF-8
+* current time: 2026-12-27 16:00:50 UTC
+* using option ‘--no-build-vignettes’
+* looks like ‘tcltk’ is a base package
+* skipping installation test
+* checking package directory ... OK
+* checking DESCRIPTION meta-information ... OK
+* checking top-level files ... OK
+* checking for left-over files ... OK
+* checking index information ... OK
+* checking package subdirectories ... OK
+* checking whether the package can be loaded ... OK
+* checking whether the package can be loaded with stated dependencies ... OK
+* checking whether the package can be unloaded cleanly ... OK
+* checking whether the namespace can be loaded with stated dependencies ... OK
+* checking whether the namespace can be unloaded cleanly ... OK
+* checking dependencies in R code ... OK
+* checking S3 generic/method consistency ... OK
+* checking replacement functions ... OK
+* checking foreign function calls ... OK
+* checking R code for possible problems ... OK
+* checking Rd files ... OK
+* checking Rd metadata ... OK
+* checking Rd cross-references ... OK
+* checking for missing documentation entries ... OK
+* checking for code/documentation mismatches ... OK
+* checking Rd \usage sections ... OK
+* checking Rd contents ... OK
+* checking compiled code ... OK
+* checking examples ... SKIPPED
+* checking PDF version of manual ... OK
+* DONE
+
+Status: OK
+
+checking package 'compiler'
+* using log directory ‘/build/tests/compiler.Rcheck’
+* using R version 4.6.2 (2026-10-29)
+* using platform: x86_64-pc-linux-gnu
+* R was compiled by
+    gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+    GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+* running under: Ubuntu 24.04.5 LTS
+* using session charset: UTF-8
+* current time: 2026-12-27 16:00:59 UTC
+* using option ‘--no-build-vignettes’
+* looks like ‘compiler’ is a base package
+* skipping installation test
+* checking package directory ... OK
+* checking DESCRIPTION meta-information ... OK
+* checking top-level files ... OK
+* checking for left-over files ... OK
+* checking index information ... OK
+* checking package subdirectories ... OK
+* checking whether the package can be loaded ... OK
+* checking whether the package can be loaded with stated dependencies ... OK
+* checking whether the package can be unloaded cleanly ... OK
+* checking whether the namespace can be loaded with stated dependencies ... OK
+* checking whether the namespace can be unloaded cleanly ... OK
+* checking dependencies in R code ... OK
+* checking S3 generic/method consistency ... OK
+* checking replacement functions ... OK
+* checking foreign function calls ... OK
+* checking R code for possible problems ... OK
+* checking Rd files ... OK
+* checking Rd metadata ... OK
+* checking Rd cross-references ... OK
+* checking for missing documentation entries ... OK
+* checking for code/documentation mismatches ... OK
+* checking Rd \usage sections ... OK
+* checking Rd contents ... OK
+* checking examples ... SKIPPED
+* checking tests ...
+  Running ‘assign.R’
+  Running ‘basics.R’
+  Running ‘const.R’
+  Running ‘curexpr.R’
+  Running ‘envir.R’
+  Running ‘jit.R’
+  Running ‘loop.R’
+  Running ‘srcref.R’
+  Running ‘switch.R’
+  Running ‘vischk.R’
+ OK
+* checking PDF version of manual ... OK
+* DONE
+
+Status: OK
+
+checking package 'parallel'
+* using log directory ‘/build/tests/parallel.Rcheck’
+* using R version 4.6.2 (2026-10-29)
+* using platform: x86_64-pc-linux-gnu
+* R was compiled by
+    gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+    GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+* running under: Ubuntu 24.04.5 LTS
+* using session charset: UTF-8
+* current time: 2026-12-27 16:01:10 UTC
+* using option ‘--no-build-vignettes’
+* looks like ‘parallel’ is a base package
+* skipping installation test
+* checking package directory ... OK
+* checking DESCRIPTION meta-information ... OK
+* checking top-level files ... OK
+* checking for left-over files ... OK
+* checking index information ... OK
+* checking package subdirectories ... OK
+* checking whether the package can be loaded ... OK
+* checking whether the package can be loaded with stated dependencies ... OK
+* checking whether the package can be unloaded cleanly ... OK
+* checking whether the namespace can be loaded with stated dependencies ... OK
+* checking whether the namespace can be unloaded cleanly ... OK
+* checking dependencies in R code ... OK
+* checking S3 generic/method consistency ... OK
+* checking replacement functions ... OK
+* checking foreign function calls ... OK
+* checking R code for possible problems ... OK
+* checking Rd files ... OK
+* checking Rd metadata ... OK
+* checking Rd cross-references ... OK
+* checking for missing documentation entries ... OK
+* checking for code/documentation mismatches ... OK
+* checking Rd \usage sections ... OK
+* checking Rd contents ... OK
+* checking compiled code ... OK
+* checking files in ‘vignettes’ ... OK
+* checking examples ... SKIPPED
+* checking tests ...
+  Running ‘Master.R’
+  Running ‘RSeed.R’
+ OK
+* checking package vignettes ... OK
+* checking running R code from vignettes ...
+  ‘parallel.Rnw’ using ‘UTF-8’... OK
+ NONE
+* checking re-building of vignette outputs ... SKIPPED
+* checking PDF version of manual ... OK
+* DONE
+
+Status: OK
+
+make[3]: Leaving directory '/build/tests'
+make[2]: Leaving directory '/build/tests'
+make[2]: Entering directory '/build/tests'
+checking package 'MASS'
+* using log directory ‘/build/tests/MASS.Rcheck’
+* using R version 4.6.2 (2026-10-29)
+* using platform: x86_64-pc-linux-gnu
+* R was compiled by
+    gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+    GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+* running under: Ubuntu 24.04.5 LTS
+* using session charset: UTF-8
+* current time: 2026-12-27 16:01:21 UTC
+* checking for file ‘MASS/DESCRIPTION’ ... OK
+* this is package ‘MASS’ version ‘7.3-66’
+* checking package namespace information ... OK
+* checking package dependencies ... OK
+* checking if this is a source package ... OK
+* checking if there is a namespace ... OK
+* checking for .dll and .exe files ... OK
+* checking for hidden files and directories ... OK
+* checking for portable file names ... OK
+* checking for sufficient/correct file permissions ... OK
+* skipping installation test
+* checking installed package size ... OK
+* checking package directory ... OK
+* checking DESCRIPTION meta-information ... OK
+* checking top-level files ... OK
+* checking for left-over files ... OK
+* checking index information ... OK
+* checking package subdirectories ... OK
+* checking code files for non-ASCII characters ... OK
+* checking R files for syntax errors ... OK
+* checking whether the package can be loaded ... OK
+* checking whether the package can be loaded with stated dependencies ... OK
+* checking whether the package can be unloaded cleanly ... OK
+* checking whether the namespace can be loaded with stated dependencies ... OK
+* checking whether the namespace can be unloaded cleanly ... OK
+* checking dependencies in R code ... OK
+* checking S3 generic/method consistency ... OK
+* checking replacement functions ... OK
+* checking foreign function calls ... OK
+* checking R code for possible problems ... OK
+* checking Rd files ... OK
+* checking Rd metadata ... OK
+* checking Rd cross-references ... OK
+* checking for missing documentation entries ... OK
+* checking for code/documentation mismatches ... OK
+* checking Rd \usage sections ... OK
+* checking Rd contents ... OK
+* checking for unstated dependencies in examples ... OK
+* checking contents of ‘data’ directory ... OK
+* checking data for non-ASCII characters ... OK
+* checking LazyData ... OK
+* checking data for ASCII and uncompressed saves ... OK
+* checking line endings in C/C++/Fortran sources/headers ... OK
+* checking compiled code ... INFO
+Note: information on .o files is not available
+* checking examples ... OK
+* checking for differences from example reference output ... OK
+* checking for unstated dependencies in ‘tests’ ... OK
+* checking tests ...
+  Running ‘confint.R’
+  Running ‘cov.mcd.R’
+  Running ‘fitdistr.R’
+  Comparing ‘fitdistr.Rout’ to ‘fitdistr.Rout.save’ ... OK
+  Running ‘glm.nb.R’
+  Running ‘glmmPQL.R’
+  Running ‘hubers.R’
+  Running ‘lme.R’
+  Running ‘loglm.R’
+  Running ‘polr.R’
+  Running ‘profile.R’
+  Running ‘regression.R’
+  Comparing ‘regression.Rout’ to ‘regression.Rout.save’ ... OK
+  Running ‘rlm.R’
+  Running ‘scripts.R’
+ OK
+* checking PDF version of manual ... OK
+* DONE
+
+Status: OK
+
+checking package 'lattice'
+* using log directory ‘/build/tests/lattice.Rcheck’
+* using R version 4.6.2 (2026-10-29)
+* using platform: x86_64-pc-linux-gnu
+* R was compiled by
+    gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+    GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+* running under: Ubuntu 24.04.5 LTS
+* using session charset: UTF-8
+* current time: 2026-12-27 16:02:02 UTC
+* checking for file ‘lattice/DESCRIPTION’ ... OK
+* this is package ‘lattice’ version ‘0.23-1’
+* checking package namespace information ... OK
+* checking package dependencies ... INFO
+Packages suggested but not available for checking:
+  'latticeExtra', 'colorspace'
+
+Packages which this enhances but not available for checking: 'chron', 'zoo'
+* checking if this is a source package ... OK
+* checking if there is a namespace ... OK
+* checking for .dll and .exe files ... OK
+* checking for hidden files and directories ... OK
+* checking for portable file names ... OK
+* checking for sufficient/correct file permissions ... OK
+* skipping installation test
+* checking installed package size ... OK
+* checking package directory ... OK
+* checking ‘build’ directory ... OK
+* checking DESCRIPTION meta-information ... OK
+* checking top-level files ... OK
+* checking for left-over files ... OK
+* checking index information ... OK
+* checking package subdirectories ... OK
+* checking code files for non-ASCII characters ... OK
+* checking R files for syntax errors ... OK
+* checking whether the package can be loaded ... OK
+* checking whether the package can be loaded with stated dependencies ... OK
+* checking whether the package can be unloaded cleanly ... OK
+* checking whether the namespace can be loaded with stated dependencies ... OK
+* checking whether the namespace can be unloaded cleanly ... OK
+* checking whether startup messages can be suppressed ... OK
+* checking dependencies in R code ... OK
+* checking S3 generic/method consistency ... OK
+* checking replacement functions ... OK
+* checking foreign function calls ... OK
+* checking R code for possible problems ... OK
+* checking Rd files ... OK
+* checking Rd metadata ... OK
+* checking Rd cross-references ... INFO
+Package unavailable to check Rd xrefs: ‘zoo’
+* checking for missing documentation entries ... OK
+* checking for code/documentation mismatches ... OK
+* checking Rd \usage sections ... OK
+* checking Rd contents ... OK
+* checking for unstated dependencies in examples ... OK
+* checking contents of ‘data’ directory ... OK
+* checking data for non-ASCII characters ... OK
+* checking LazyData ... OK
+* checking data for ASCII and uncompressed saves ... OK
+* checking line endings in C/C++/Fortran sources/headers ... OK
+* checking compiled code ... INFO
+Note: information on .o files is not available
+* checking sizes of PDF files under ‘inst/doc’ ... OK
+* checking installed files from ‘inst/doc’ ... OK
+* checking files in ‘vignettes’ ... OK
+* checking examples ... OK
+* checking for unstated dependencies in ‘tests’ ... OK
+* checking tests ...
+  Running ‘MASSch04.R’
+  Running ‘auto-key.R’
+  Running ‘barchart-width.R’
+  Running ‘call.R’
+  Running ‘colorkey-title.R’
+  Running ‘dataframe-methods.R’
+  Running ‘dates.R’
+  Running ‘dotplotscoping.R’
+  Running ‘fontsize.R’
+  Running ‘levelplot.R’
+  Running ‘scales.R’
+  Running ‘shade-wireframe.R’
+  Running ‘summary.R’
+  Running ‘temp.R’
+  Running ‘test.R’
+  Running ‘wireframe.R’
+ OK
+* checking for unstated dependencies in vignettes ... OK
+* checking package vignettes ... OK
+* checking re-building of vignette outputs ... OK
+* checking PDF version of manual ... OK
+* DONE
+
+Status: OK
+
+checking package 'Matrix'
+* using log directory ‘/build/tests/Matrix.Rcheck’
+* using R version 4.6.2 (2026-10-29)
+* using platform: x86_64-pc-linux-gnu
+* R was compiled by
+    gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+    GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+* running under: Ubuntu 24.04.5 LTS
+* using session charset: UTF-8
+* current time: 2026-12-27 16:03:24 UTC
+* checking for file ‘Matrix/DESCRIPTION’ ... OK
+* this is package ‘Matrix’ version ‘1.7-6’
+* package encoding: UTF-8
+* checking package namespace information ... OK
+* checking package dependencies ... INFO
+Package suggested but not available for checking: ‘sfsmisc’
+
+Packages which this enhances but not available for checking:
+  'SparseM', 'graph'
+* checking if this is a source package ... OK
+* checking if there is a namespace ... OK
+* checking for .dll and .exe files ... OK
+* checking for hidden files and directories ... OK
+* checking for portable file names ... OK
+* checking for sufficient/correct file permissions ... OK
+* skipping installation test
+* checking installed package size ... OK
+* checking package directory ... OK
+* checking ‘build’ directory ... OK
+* checking DESCRIPTION meta-information ... OK
+* checking top-level files ... OK
+* checking for left-over files ... OK
+* checking index information ... OK
+* checking package subdirectories ... OK
+* checking code files for non-ASCII characters ... OK
+* checking R files for syntax errors ... OK
+* checking whether the package can be loaded ... OK
+* checking whether the package can be loaded with stated dependencies ... OK
+* checking whether the package can be unloaded cleanly ... OK
+* checking whether the namespace can be loaded with stated dependencies ... OK
+* checking whether the namespace can be unloaded cleanly ... OK
+* checking whether startup messages can be suppressed ... OK
+* checking dependencies in R code ... OK
+* checking S3 generic/method consistency ... OK
+* checking replacement functions ... OK
+* checking foreign function calls ... OK
+* checking R code for possible problems ... OK
+* checking Rd files ... OK
+* checking Rd metadata ... OK
+* checking Rd cross-references ... INFO
+Packages unavailable to check Rd xrefs: ‘SparseM’, ‘graph’, ‘sfsmisc’
+* checking for missing documentation entries ... OK
+* checking for code/documentation mismatches ... OK
+* checking Rd \usage sections ... OK
+* checking Rd contents ... OK
+* checking for unstated dependencies in examples ... OK
+* checking contents of ‘data’ directory ... OK
+* checking data for non-ASCII characters ... OK
+* checking data for ASCII and uncompressed saves ... OK
+* checking line endings in shell scripts ... OK
+* checking line endings in C/C++/Fortran sources/headers ... OK
+* checking line endings in Makefiles ... OK
+* checking compilation flags in Makevars ... OK
+* checking for GNU extensions in Makefiles ... OK
+* checking for portable use of $(BLAS_LIBS) and $(LAPACK_LIBS) ... OK
+* checking use of PKG_*FLAGS in Makefiles ... OK
+* checking include directives in Makefiles ... OK
+* checking compiled code ... INFO
+Note: information on .o files is not available
+* checking sizes of PDF files under ‘inst/doc’ ... OK
+* checking installed files from ‘inst/doc’ ... OK
+* checking files in ‘vignettes’ ... OK
+* checking examples ... OK
+* checking for unstated dependencies in ‘tests’ ... OK
+* checking tests ...
+  Running ‘Class+Meth.R’
+  Running ‘Simple.R’
+  Running ‘abIndex-tsts.R’
+  Running ‘base-matrix-fun.R’
+  Running ‘bind.R’
+  Comparing ‘bind.Rout’ to ‘bind.Rout.save’ ... OK
+  Running ‘dg_Matrix.R’
+  Running ‘dpo-test.R’
+  Running ‘dtpMatrix.R’
+  Running ‘factorizing.R’
+  Running ‘group-methods.R’
+  Running ‘indexing.R’
+  Comparing ‘indexing.Rout’ to ‘indexing.Rout.save’ ... OK
+  Running ‘matprod.R’
+  Running ‘matr-exp.R’
+  Running ‘other-pkgs.R’
+  Running ‘packed-unpacked.R’
+  Running ‘spModel.matrix.R’
+  Running ‘symmDN.R’
+  Running ‘validObj.R’
+  Running ‘write-read.R’
+ OK
+* checking for unstated dependencies in vignettes ... OK
+* checking package vignettes ... OK
+* checking re-building of vignette outputs ... OK
+* checking PDF version of manual ... OK
+* DONE
+
+Status: OK
+
+checking package 'nlme'
+* using log directory ‘/build/tests/nlme.Rcheck’
+* using R version 4.6.2 (2026-10-29)
+* using platform: x86_64-pc-linux-gnu
+* R was compiled by
+    gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+    GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+* running under: Ubuntu 24.04.5 LTS
+* using session charset: UTF-8
+* current time: 2026-12-27 16:06:06 UTC
+* checking for file ‘nlme/DESCRIPTION’ ... OK
+* this is package ‘nlme’ version ‘3.1-171’
+* package encoding: UTF-8
+* checking package namespace information ... OK
+* checking package dependencies ... OK
+* checking if this is a source package ... OK
+* checking if there is a namespace ... OK
+* checking for .dll and .exe files ... OK
+* checking for hidden files and directories ... OK
+* checking for portable file names ... OK
+* checking for sufficient/correct file permissions ... OK
+* skipping installation test
+* checking installed package size ... OK
+* checking package directory ... OK
+* checking DESCRIPTION meta-information ... OK
+* checking top-level files ... OK
+* checking for left-over files ... OK
+* checking index information ... OK
+* checking package subdirectories ... OK
+* checking code files for non-ASCII characters ... OK
+* checking R files for syntax errors ... OK
+* checking whether the package can be loaded ... OK
+* checking whether the package can be loaded with stated dependencies ... OK
+* checking whether the package can be unloaded cleanly ... OK
+* checking whether the namespace can be loaded with stated dependencies ... OK
+* checking whether the namespace can be unloaded cleanly ... OK
+* checking dependencies in R code ... OK
+* checking S3 generic/method consistency ... OK
+* checking replacement functions ... OK
+* checking foreign function calls ... OK
+* checking R code for possible problems ... OK
+* checking Rd files ... OK
+* checking Rd metadata ... OK
+* checking Rd cross-references ... OK
+* checking for missing documentation entries ... OK
+* checking for code/documentation mismatches ... OK
+* checking Rd \usage sections ... OK
+* checking Rd contents ... OK
+* checking for unstated dependencies in examples ... OK
+* checking contents of ‘data’ directory ... OK
+* checking data for non-ASCII characters ... OK
+* checking LazyData ... OK
+* checking data for ASCII and uncompressed saves ... OK
+* checking line endings in C/C++/Fortran sources/headers ... OK
+* checking line endings in Makefiles ... OK
+* checking compilation flags in Makevars ... OK
+* checking for GNU extensions in Makefiles ... OK
+* checking for portable use of $(BLAS_LIBS) and $(LAPACK_LIBS) ... OK
+* checking use of PKG_*FLAGS in Makefiles ... OK
+* checking compiled code ... INFO
+Note: information on .o files is not available
+* checking usage of KIND in Fortran files ... OK
+* checking examples ... OK
+* checking for unstated dependencies in ‘tests’ ... OK
+* checking tests ...
+  Processing ‘extras.Rin’
+  Running ‘anova.gls.R’
+  Running ‘augPred_lab.R’
+  Running ‘augPredmissing.R’
+  Running ‘coef.R’
+  Comparing ‘coef.Rout’ to ‘coef.Rout.save’ ... OK
+  Running ‘contrMat.R’
+  Running ‘corMatrix.R’
+  Running ‘corStruct.R’
+  Running ‘data.frame.R’
+  Running ‘deparse.R’
+  Running ‘deviance.R’
+  Running ‘fitted.R’
+  Running ‘getData.R’
+  Running ‘getVarCov.R’
+  Running ‘gls.R’
+  Running ‘gnls-ch8.R’
+  Running ‘lmList.R’
+  Running ‘lme.R’
+  Comparing ‘lme.Rout’ to ‘lme.Rout.save’ ... OK
+  Running ‘missing.R’
+  Comparing ‘missing.Rout’ to ‘missing.Rout.save’ ... OK
+  Running ‘nlme.R’
+  Running ‘nlme2.R’
+  Running ‘predict.lme.R’
+  Running ‘scoping.R’
+  Running ‘sigma-fixed-etc.R’
+  Running ‘updateLme.R’
+  Running ‘varConstProp.R’
+  Running ‘varFixed.R’
+  Running ‘varIdent.R’
+ OK
+* checking PDF version of manual ... OK
+* DONE
+
+Status: OK
+
+checking package 'survival'
+* using log directory ‘/build/tests/survival.Rcheck’
+* using R version 4.6.2 (2026-10-29)
+* using platform: x86_64-pc-linux-gnu
+* R was compiled by
+    gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+    GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+* running under: Ubuntu 24.04.5 LTS
+* using session charset: UTF-8
+* current time: 2026-12-27 16:07:43 UTC
+* checking for file ‘survival/DESCRIPTION’ ... OK
+* this is package ‘survival’ version ‘3.8-12’
+* checking package namespace information ... OK
+* checking package dependencies ... OK
+* checking if this is a source package ... OK
+* checking if there is a namespace ... OK
+* checking for .dll and .exe files ... OK
+* checking for hidden files and directories ... OK
+* checking for portable file names ... OK
+* checking for sufficient/correct file permissions ... OK
+* skipping installation test
+* checking installed package size ... INFO
+  installed size is  9.5Mb
+  sub-directories of 1Mb or more:
+    R      1.2Mb
+    data   1.6Mb
+    doc    5.1Mb
+* checking package directory ... OK
+* checking ‘build’ directory ... OK
+* checking DESCRIPTION meta-information ... OK
+* checking top-level files ... OK
+* checking for left-over files ... OK
+* checking index information ... OK
+* checking package subdirectories ... OK
+* checking code files for non-ASCII characters ... OK
+* checking R files for syntax errors ... OK
+* checking whether the package can be loaded ... OK
+* checking whether the package can be loaded with stated dependencies ... OK
+* checking whether the package can be unloaded cleanly ... OK
+* checking whether the namespace can be loaded with stated dependencies ... OK
+* checking whether the namespace can be unloaded cleanly ... OK
+* checking dependencies in R code ... OK
+* checking S3 generic/method consistency ... OK
+* checking replacement functions ... OK
+* checking foreign function calls ... OK
+* checking R code for possible problems ... OK
+* checking Rd files ... OK
+* checking Rd metadata ... OK
+* checking Rd cross-references ... OK
+* checking for missing documentation entries ... OK
+* checking for code/documentation mismatches ... OK
+* checking Rd \usage sections ... OK
+* checking Rd contents ... OK
+* checking for unstated dependencies in examples ... OK
+* checking contents of ‘data’ directory ... OK
+* checking data for non-ASCII characters ... OK
+* checking LazyData ... OK
+* checking data for ASCII and uncompressed saves ... OK
+* checking line endings in C/C++/Fortran sources/headers ... OK
+* checking line endings in Makefiles ... OK
+* checking for GNU extensions in Makefiles ... OK
+* checking include directives in Makefiles ... OK
+* checking compiled code ... INFO
+Note: information on .o files is not available
+* checking sizes of PDF files under ‘inst/doc’ ... OK
+* checking installed files from ‘inst/doc’ ... OK
+* checking files in ‘vignettes’ ... OK
+* checking examples ... OK
+* checking for differences from example reference output ... OK
+* checking for unstated dependencies in ‘tests’ ... OK
+* checking tests ...
+  Running ‘aareg.R’
+  Comparing ‘aareg.Rout’ to ‘aareg.Rout.save’ ... OK
+  Running ‘anova.R’
+  Comparing ‘anova.Rout’ to ‘anova.Rout.save’ ... OK
+  Running ‘badname.R’
+  Comparing ‘badname.Rout’ to ‘badname.Rout.save’ ... OK
+  Running ‘bladder.R’
+  Comparing ‘bladder.Rout’ to ‘bladder.Rout.save’ ... OK
+  Running ‘book1.R’
+  Comparing ‘book1.Rout’ to ‘book1.Rout.save’ ... OK
+  Running ‘book2.R’
+  Comparing ‘book2.Rout’ to ‘book2.Rout.save’ ... OK
+  Running ‘book3.R’
+  Comparing ‘book3.Rout’ to ‘book3.Rout.save’ ... OK
+  Running ‘book4.R’
+  Comparing ‘book4.Rout’ to ‘book4.Rout.save’ ... OK
+  Running ‘book5.R’
+  Comparing ‘book5.Rout’ to ‘book5.Rout.save’ ... OK
+  Running ‘book6.R’
+  Comparing ‘book6.Rout’ to ‘book6.Rout.save’ ... OK
+  Running ‘book7.R’
+  Comparing ‘book7.Rout’ to ‘book7.Rout.save’ ... OK
+  Running ‘brier.R’
+  Comparing ‘brier.Rout’ to ‘brier.Rout.save’ ... OK
+  Running ‘cancer.R’
+  Comparing ‘cancer.Rout’ to ‘cancer.Rout.save’ ... OK
+  Running ‘checkSurv2.R’
+  Comparing ‘checkSurv2.Rout’ to ‘checkSurv2.Rout.save’ ... OK
+  Running ‘clogit.R’
+  Comparing ‘clogit.Rout’ to ‘clogit.Rout.save’ ... OK
+  Running ‘concordance.R’
+  Comparing ‘concordance.Rout’ to ‘concordance.Rout.save’ ... OK
+  Running ‘concordance2.R’
+  Comparing ‘concordance2.Rout’ to ‘concordance2.Rout.save’ ... OK
+  Running ‘concordance3.R’
+  Comparing ‘concordance3.Rout’ to ‘concordance3.Rout.save’ ... OK
+  Running ‘counting.R’
+  Comparing ‘counting.Rout’ to ‘counting.Rout.save’ ... OK
+  Running ‘coxsurv.R’
+  Comparing ‘coxsurv.Rout’ to ‘coxsurv.Rout.save’ ... OK
+  Running ‘coxsurv2.R’
+  Comparing ‘coxsurv2.Rout’ to ‘coxsurv2.Rout.save’ ... OK
+  Running ‘coxsurv3.R’
+  Comparing ‘coxsurv3.Rout’ to ‘coxsurv3.Rout.save’ ... OK
+  Running ‘coxsurv4.R’
+  Comparing ‘coxsurv4.Rout’ to ‘coxsurv4.Rout.save’ ... OK
+  Running ‘coxsurv5.R’
+  Comparing ‘coxsurv5.Rout’ to ‘coxsurv5.Rout.save’ ... OK
+  Running ‘coxsurv6.R’
+  Comparing ‘coxsurv6.Rout’ to ‘coxsurv6.Rout.save’ ... OK
+  Running ‘detail.R’
+  Comparing ‘detail.Rout’ to ‘detail.Rout.save’ ... OK
+  Running ‘difftest.R’
+  Comparing ‘difftest.Rout’ to ‘difftest.Rout.save’ ... OK
+  Running ‘doaml.R’
+  Comparing ‘doaml.Rout’ to ‘doaml.Rout.save’ ... OK
+  Running ‘doublecolon.R’
+  Comparing ‘doublecolon.Rout’ to ‘doublecolon.Rout.save’ ... OK
+  Running ‘doweight.R’
+  Comparing ‘doweight.Rout’ to ‘doweight.Rout.save’ ... OK
+  Running ‘dropspecial.R’
+  Comparing ‘dropspecial.Rout’ to ‘dropspecial.Rout.save’ ... OK
+  Running ‘ekm.R’
+  Comparing ‘ekm.Rout’ to ‘ekm.Rout.save’ ... OK
+  Running ‘expected.R’
+  Comparing ‘expected.Rout’ to ‘expected.Rout.save’ ... OK
+  Running ‘expected2.R’
+  Comparing ‘expected2.Rout’ to ‘expected2.Rout.save’ ... OK
+  Running ‘factor.R’
+  Comparing ‘factor.Rout’ to ‘factor.Rout.save’ ... OK
+  Running ‘factor2.R’
+  Comparing ‘factor2.Rout’ to ‘factor2.Rout.save’ ... OK
+  Running ‘finegray.R’
+  Comparing ‘finegray.Rout’ to ‘finegray.Rout.save’ ... OK
+  Running ‘fr_cancer.R’
+  Comparing ‘fr_cancer.Rout’ to ‘fr_cancer.Rout.save’ ... OK
+  Running ‘fr_kidney.R’
+  Comparing ‘fr_kidney.Rout’ to ‘fr_kidney.Rout.save’ ... OK
+  Running ‘fr_lung.R’
+  Comparing ‘fr_lung.Rout’ to ‘fr_lung.Rout.save’ ... OK
+  Running ‘fr_ovarian.R’
+  Comparing ‘fr_ovarian.Rout’ to ‘fr_ovarian.Rout.save’ ... OK
+  Running ‘fr_rat1.R’
+  Comparing ‘fr_rat1.Rout’ to ‘fr_rat1.Rout.save’ ... OK
+  Running ‘fr_resid.R’
+  Comparing ‘fr_resid.Rout’ to ‘fr_resid.Rout.save’ ... OK
+  Running ‘fr_simple.R’
+  Comparing ‘fr_simple.Rout’ to ‘fr_simple.Rout.save’ ... OK
+  Running ‘frailty.R’
+  Comparing ‘frailty.Rout’ to ‘frailty.Rout.save’ ... OK
+  Running ‘frank.R’
+  Comparing ‘frank.Rout’ to ‘frank.Rout.save’ ... OK
+  Running ‘infcox.R’
+  Comparing ‘infcox.Rout’ to ‘infcox.Rout.save’ ... OK
+  Running ‘jasa.R’
+  Comparing ‘jasa.Rout’ to ‘jasa.Rout.save’ ... OK
+  Running ‘model.matrix.R’
+  Comparing ‘model.matrix.Rout’ to ‘model.matrix.Rout.save’ ... OK
+  Running ‘mstate.R’
+  Comparing ‘mstate.Rout’ to ‘mstate.Rout.save’ ... OK
+  Running ‘mstate2.R’
+  Comparing ‘mstate2.Rout’ to ‘mstate2.Rout.save’ ... OK
+  Running ‘mstrata.R’
+  Comparing ‘mstrata.Rout’ to ‘mstrata.Rout.save’ ... OK
+  Running ‘multi2.R’
+  Comparing ‘multi2.Rout’ to ‘multi2.Rout.save’ ... OK
+  Running ‘multi3.R’
+  Comparing ‘multi3.Rout’ to ‘multi3.Rout.save’ ... OK
+  Running ‘multistate.R’
+  Comparing ‘multistate.Rout’ to ‘multistate.Rout.save’ ... OK
+  Running ‘multistrata.R’
+  Running ‘neardate.R’
+  Comparing ‘neardate.Rout’ to ‘neardate.Rout.save’ ... OK
+  Running ‘nested.R’
+  Comparing ‘nested.Rout’ to ‘nested.Rout.save’ ... OK
+  Running ‘ovarian.R’
+  Comparing ‘ovarian.Rout’ to ‘ovarian.Rout.save’ ... OK
+  Running ‘overlap.R’
+  Comparing ‘overlap.Rout’ to ‘overlap.Rout.save’ ... OK
+  Running ‘prednew.R’
+  Comparing ‘prednew.Rout’ to ‘prednew.Rout.save’ ... OK
+  Running ‘predsurv.R’
+  Comparing ‘predsurv.Rout’ to ‘predsurv.Rout.save’ ... OK
+  Running ‘pseudo.R’
+  Comparing ‘pseudo.Rout’ to ‘pseudo.Rout.save’ ... OK
+  Running ‘pspline.R’
+  Comparing ‘pspline.Rout’ to ‘pspline.Rout.save’ ... OK
+  Running ‘pyear.R’
+  Comparing ‘pyear.Rout’ to ‘pyear.Rout.save’ ... OK
+  Running ‘quantile.R’
+  Comparing ‘quantile.Rout’ to ‘quantile.Rout.save’ ... OK
+  Running ‘r_lung.R’
+  Comparing ‘r_lung.Rout’ to ‘r_lung.Rout.save’ ... OK
+  Running ‘r_resid.R’
+  Comparing ‘r_resid.Rout’ to ‘r_resid.Rout.save’ ... OK
+  Running ‘r_sas.R’
+  Comparing ‘r_sas.Rout’ to ‘r_sas.Rout.save’ ... OK
+  Running ‘r_scale.R’
+  Comparing ‘r_scale.Rout’ to ‘r_scale.Rout.save’ ... OK
+  Running ‘r_stanford.R’
+  Comparing ‘r_stanford.Rout’ to ‘r_stanford.Rout.save’ ... OK
+  Running ‘r_strata.R’
+  Comparing ‘r_strata.Rout’ to ‘r_strata.Rout.save’ ... OK
+  Running ‘r_tdist.R’
+  Comparing ‘r_tdist.Rout’ to ‘r_tdist.Rout.save’ ... OK
+  Running ‘r_user.R’
+  Comparing ‘r_user.Rout’ to ‘r_user.Rout.save’ ... OK
+  Running ‘ratetable.R’
+  Comparing ‘ratetable.Rout’ to ‘ratetable.Rout.save’ ... OK
+  Running ‘residms.R’
+  Comparing ‘residms.Rout’ to ‘residms.Rout.save’ ... OK
+  Running ‘residsf.R’
+  Comparing ‘residsf.Rout’ to ‘residsf.Rout.save’ ... OK
+  Running ‘royston.R’
+  Comparing ‘royston.Rout’ to ‘royston.Rout.save’ ... OK
+  Running ‘rttright.R’
+  Comparing ‘rttright.Rout’ to ‘rttright.Rout.save’ ... OK
+  Running ‘singtest.R’
+  Comparing ‘singtest.Rout’ to ‘singtest.Rout.save’ ... OK
+  Running ‘strata2.R’
+  Comparing ‘strata2.Rout’ to ‘strata2.Rout.save’ ... OK
+  Running ‘stratatest.R’
+  Comparing ‘stratatest.Rout’ to ‘stratatest.Rout.save’ ... OK
+  Running ‘summary_survfit.R’
+  Comparing ‘summary_survfit.Rout’ to ‘summary_survfit.Rout.save’ ... OK
+  Running ‘summarydf.R’
+  Comparing ‘summarydf.Rout’ to ‘summarydf.Rout.save’ ... OK
+  Running ‘surv.R’
+  Comparing ‘surv.Rout’ to ‘surv.Rout.save’ ... OK
+  Running ‘survSplit.R’
+  Comparing ‘survSplit.Rout’ to ‘survSplit.Rout.save’ ... OK
+  Running ‘survcheck.R’
+  Comparing ‘survcheck.Rout’ to ‘survcheck.Rout.save’ ... OK
+  Running ‘survexpm.R’
+  Comparing ‘survexpm.Rout’ to ‘survexpm.Rout.save’ ... OK
+  Running ‘survfit1.R’
+  Comparing ‘survfit1.Rout’ to ‘survfit1.Rout.save’ ... OK
+  Running ‘survfit2.R’
+  Comparing ‘survfit2.Rout’ to ‘survfit2.Rout.save’ ... OK
+  Running ‘survfit3.R’
+  Comparing ‘survfit3.Rout’ to ‘survfit3.Rout.save’ ... OK
+  Running ‘survreg1.R’
+  Comparing ‘survreg1.Rout’ to ‘survreg1.Rout.save’ ... OK
+  Running ‘survreg2.R’
+  Comparing ‘survreg2.Rout’ to ‘survreg2.Rout.save’ ... OK
+  Running ‘survtest.R’
+  Comparing ‘survtest.Rout’ to ‘survtest.Rout.save’ ... OK
+  Running ‘testci.R’
+  Comparing ‘testci.Rout’ to ‘testci.Rout.save’ ... OK
+  Running ‘testci2.R’
+  Comparing ‘testci2.Rout’ to ‘testci2.Rout.save’ ... OK
+  Running ‘testnull.R’
+  Comparing ‘testnull.Rout’ to ‘testnull.Rout.save’ ... OK
+  Running ‘testreg.R’
+  Comparing ‘testreg.Rout’ to ‘testreg.Rout.save’ ... OK
+  Running ‘tiedtime.R’
+  Comparing ‘tiedtime.Rout’ to ‘tiedtime.Rout.save’ ... OK
+  Running ‘timeline.R’
+  Comparing ‘timeline.Rout’ to ‘timeline.Rout.save’ ... OK
+  Running ‘tmerge.R’
+  Comparing ‘tmerge.Rout’ to ‘tmerge.Rout.save’ ... OK
+  Running ‘tmerge2.R’
+  Comparing ‘tmerge2.Rout’ to ‘tmerge2.Rout.save’ ... OK
+  Running ‘tmerge3.R’
+  Comparing ‘tmerge3.Rout’ to ‘tmerge3.Rout.save’ ... OK
+  Running ‘tmerge4.R’
+  Comparing ‘tmerge4.Rout’ to ‘tmerge4.Rout.save’ ... OK
+  Running ‘tt.R’
+  Comparing ‘tt.Rout’ to ‘tt.Rout.save’ ... OK
+  Running ‘tt2.R’
+  Comparing ‘tt2.Rout’ to ‘tt2.Rout.save’ ... OK
+  Running ‘turnbull.R’
+  Comparing ‘turnbull.Rout’ to ‘turnbull.Rout.save’ ... OK
+  Running ‘update.R’
+  Comparing ‘update.Rout’ to ‘update.Rout.save’ ... OK
+  Running ‘yates.R’
+  Running ‘yates0.R’
+  Comparing ‘yates0.Rout’ to ‘yates0.Rout.save’ ... OK
+  Running ‘yates1.R’
+  Comparing ‘yates1.Rout’ to ‘yates1.Rout.save’ ... OK
+  Running ‘yates2.R’
+  Comparing ‘yates2.Rout’ to ‘yates2.Rout.save’ ... OK
+  Running ‘zph.R’
+  Comparing ‘zph.Rout’ to ‘zph.Rout.save’ ... OK
+ OK
+* checking for unstated dependencies in vignettes ... OK
+* checking package vignettes ... OK
+* checking re-building of vignette outputs ... OK
+* checking PDF version of manual ... OK
+* DONE
+
+Status: OK
+
+checking package 'boot'
+* using log directory ‘/build/tests/boot.Rcheck’
+* using R version 4.6.2 (2026-10-29)
+* using platform: x86_64-pc-linux-gnu
+* R was compiled by
+    gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+    GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+* running under: Ubuntu 24.04.5 LTS
+* using session charset: UTF-8
+* current time: 2026-12-27 16:12:43 UTC
+* checking for file ‘boot/DESCRIPTION’ ... OK
+* this is package ‘boot’ version ‘1.3-32’
+* checking package namespace information ... OK
+* checking package dependencies ... OK
+* checking if this is a source package ... OK
+* checking if there is a namespace ... OK
+* checking for .dll and .exe files ... OK
+* checking for hidden files and directories ... OK
+* checking for portable file names ... OK
+* checking for sufficient/correct file permissions ... OK
+* skipping installation test
+* checking installed package size ... OK
+* checking package directory ... OK
+* checking DESCRIPTION meta-information ... OK
+* checking top-level files ... OK
+* checking for left-over files ... OK
+* checking index information ... OK
+* checking package subdirectories ... OK
+* checking code files for non-ASCII characters ... OK
+* checking R files for syntax errors ... OK
+* checking whether the package can be loaded ... OK
+* checking whether the package can be loaded with stated dependencies ... OK
+* checking whether the package can be unloaded cleanly ... OK
+* checking whether the namespace can be loaded with stated dependencies ... OK
+* checking whether the namespace can be unloaded cleanly ... OK
+* checking dependencies in R code ... OK
+* checking S3 generic/method consistency ... OK
+* checking replacement functions ... OK
+* checking foreign function calls ... OK
+* checking R code for possible problems ... OK
+* checking Rd files ... OK
+* checking Rd metadata ... OK
+* checking Rd cross-references ... OK
+* checking for missing documentation entries ... OK
+* checking for code/documentation mismatches ... OK
+* checking Rd \usage sections ... OK
+* checking Rd contents ... OK
+* checking for unstated dependencies in examples ... OK
+* checking contents of ‘data’ directory ... OK
+* checking data for non-ASCII characters ... OK
+* checking LazyData ... OK
+* checking data for ASCII and uncompressed saves ... OK
+* checking examples ... OK
+* checking for differences from example reference output ... OK
+* checking for unstated dependencies in ‘tests’ ... OK
+* checking tests ...
+  Running ‘parallel-censboot.R’
+ OK
+* checking PDF version of manual ... OK
+* DONE
+
+Status: OK
+
+checking package 'cluster'
+* using log directory ‘/build/tests/cluster.Rcheck’
+* using R version 4.6.2 (2026-10-29)
+* using platform: x86_64-pc-linux-gnu
+* R was compiled by
+    gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+    GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+* running under: Ubuntu 24.04.5 LTS
+* using session charset: UTF-8
+* current time: 2026-12-27 16:13:26 UTC
+* checking for file ‘cluster/DESCRIPTION’ ... OK
+* this is package ‘cluster’ version ‘2.1.8.3’
+* checking package namespace information ... OK
+* checking package dependencies ... INFO
+Packages which this enhances but not available for checking:
+  'mvoutlier', 'fpc', 'ellipse', 'sfsmisc'
+* checking if this is a source package ... OK
+* checking if there is a namespace ... OK
+* checking for .dll and .exe files ... OK
+* checking for hidden files and directories ... OK
+* checking for portable file names ... OK
+* checking for sufficient/correct file permissions ... OK
+* skipping installation test
+* checking installed package size ... OK
+* checking package directory ... OK
+* checking DESCRIPTION meta-information ... OK
+* checking top-level files ... OK
+* checking for left-over files ... OK
+* checking index information ... OK
+* checking package subdirectories ... OK
+* checking code files for non-ASCII characters ... OK
+* checking R files for syntax errors ... OK
+* checking whether the package can be loaded ... OK
+* checking whether the package can be loaded with stated dependencies ... OK
+* checking whether the package can be unloaded cleanly ... OK
+* checking whether the namespace can be loaded with stated dependencies ... OK
+* checking whether the namespace can be unloaded cleanly ... OK
+* checking dependencies in R code ... OK
+* checking S3 generic/method consistency ... OK
+* checking replacement functions ... OK
+* checking foreign function calls ... OK
+* checking R code for possible problems ... OK
+* checking Rd files ... OK
+* checking Rd metadata ... OK
+* checking Rd cross-references ... INFO
+Packages unavailable to check Rd xrefs: ‘mvoutlier’, ‘fpc’, ‘ellipse’, ‘sfsmisc’
+* checking for missing documentation entries ... OK
+* checking for code/documentation mismatches ... OK
+* checking Rd \usage sections ... OK
+* checking Rd contents ... OK
+* checking for unstated dependencies in examples ... OK
+* checking contents of ‘data’ directory ... OK
+* checking data for non-ASCII characters ... OK
+* checking LazyData ... OK
+* checking data for ASCII and uncompressed saves ... OK
+* checking line endings in C/C++/Fortran sources/headers ... OK
+* checking compiled code ... INFO
+Note: information on .o files is not available
+* checking examples ... OK
+* checking for unstated dependencies in ‘tests’ ... OK
+* checking tests ...
+  Running ‘agnes-ex.R’
+  Comparing ‘agnes-ex.Rout’ to ‘agnes-ex.Rout.save’ ... OK
+  Running ‘clara-NAs.R’
+  Comparing ‘clara-NAs.Rout’ to ‘clara-NAs.Rout.save’ ... OK
+  Running ‘clara-ex.R’
+  Comparing ‘clara-ex.Rout’ to ‘clara-ex.Rout.save’ ... OK
+  Running ‘clara-gower.R’
+  Running ‘clara.R’
+  Comparing ‘clara.Rout’ to ‘clara.Rout.save’ ... OK
+  Running ‘clusplot-out.R’
+  Comparing ‘clusplot-out.Rout’ to ‘clusplot-out.Rout.save’ ... OK
+  Running ‘daisy-ex.R’
+  Comparing ‘daisy-ex.Rout’ to ‘daisy-ex.Rout.save’ ... OK
+  Running ‘diana-boots.R’
+  Running ‘diana-ex.R’
+  Comparing ‘diana-ex.Rout’ to ‘diana-ex.Rout.save’ ... OK
+  Running ‘ellipsoid-ex.R’
+  Comparing ‘ellipsoid-ex.Rout’ to ‘ellipsoid-ex.Rout.save’ ... OK
+  Running ‘fanny-ex.R’
+  Comparing ‘fanny-ex.Rout’ to ‘fanny-ex.Rout.save’ ... OK
+  Running ‘mona.R’
+  Comparing ‘mona.Rout’ to ‘mona.Rout.save’ ... OK
+  Running ‘pam.R’
+  Comparing ‘pam.Rout’ to ‘pam.Rout.save’ ... OK
+  Running ‘silhouette-default.R’
+  Comparing ‘silhouette-default.Rout’ to ‘silhouette-default.Rout.save’ ... OK
+  Running ‘sweep-ex.R’
+ OK
+* checking PDF version of manual ... OK
+* DONE
+
+Status: OK
+
+checking package 'codetools'
+* using log directory ‘/build/tests/codetools.Rcheck’
+* using R version 4.6.2 (2026-10-29)
+* using platform: x86_64-pc-linux-gnu
+* R was compiled by
+    gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+    GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+* running under: Ubuntu 24.04.5 LTS
+* using session charset: UTF-8
+* current time: 2026-12-27 16:14:27 UTC
+* checking for file ‘codetools/DESCRIPTION’ ... OK
+* this is package ‘codetools’ version ‘0.2-20’
+* checking package namespace information ... OK
+* checking package dependencies ... OK
+* checking if this is a source package ... OK
+* checking if there is a namespace ... OK
+* checking for .dll and .exe files ... OK
+* checking for hidden files and directories ... OK
+* checking for portable file names ... OK
+* checking for sufficient/correct file permissions ... OK
+* skipping installation test
+* checking installed package size ... OK
+* checking package directory ... OK
+* checking DESCRIPTION meta-information ... OK
+* checking top-level files ... OK
+* checking for left-over files ... OK
+* checking index information ... OK
+* checking package subdirectories ... OK
+* checking code files for non-ASCII characters ... OK
+* checking R files for syntax errors ... OK
+* checking whether the package can be loaded ... OK
+* checking whether the package can be loaded with stated dependencies ... OK
+* checking whether the package can be unloaded cleanly ... OK
+* checking whether the namespace can be loaded with stated dependencies ... OK
+* checking whether the namespace can be unloaded cleanly ... OK
+* checking dependencies in R code ... OK
+* checking S3 generic/method consistency ... OK
+* checking replacement functions ... OK
+* checking foreign function calls ... OK
+* checking R code for possible problems ... OK
+* checking Rd files ... OK
+* checking Rd metadata ... OK
+* checking Rd cross-references ... OK
+* checking for missing documentation entries ... OK
+* checking for code/documentation mismatches ... OK
+* checking Rd \usage sections ... OK
+* checking Rd contents ... OK
+* checking for unstated dependencies in examples ... OK
+* checking line endings in Makefiles ... OK
+* checking for GNU extensions in Makefiles ... OK
+* checking include directives in Makefiles ... OK
+* checking examples ... OK
+* checking for unstated dependencies in ‘tests’ ... OK
+* checking tests ...
+  Running ‘tests.R’
+ OK
+* checking PDF version of manual ... OK
+* DONE
+
+Status: OK
+
+checking package 'foreign'
+* using log directory ‘/build/tests/foreign.Rcheck’
+* using R version 4.6.2 (2026-10-29)
+* using platform: x86_64-pc-linux-gnu
+* R was compiled by
+    gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+    GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+* running under: Ubuntu 24.04.5 LTS
+* using session charset: UTF-8
+* current time: 2026-12-27 16:14:36 UTC
+* checking for file ‘foreign/DESCRIPTION’ ... OK
+* this is package ‘foreign’ version ‘0.8-92’
+* checking package namespace information ... OK
+* checking package dependencies ... OK
+* checking if this is a source package ... OK
+* checking if there is a namespace ... OK
+* checking for .dll and .exe files ... OK
+* checking for hidden files and directories ... OK
+* checking for portable file names ... OK
+* checking for sufficient/correct file permissions ... OK
+* skipping installation test
+* checking installed package size ... OK
+* checking package directory ... OK
+* checking DESCRIPTION meta-information ... OK
+* checking top-level files ... OK
+* checking for left-over files ... OK
+* checking index information ... OK
+* checking package subdirectories ... OK
+* checking code files for non-ASCII characters ... OK
+* checking R files for syntax errors ... OK
+* checking whether the package can be loaded ... OK
+* checking whether the package can be loaded with stated dependencies ... OK
+* checking whether the package can be unloaded cleanly ... OK
+* checking whether the namespace can be loaded with stated dependencies ... OK
+* checking whether the namespace can be unloaded cleanly ... OK
+* checking whether startup messages can be suppressed ... OK
+* checking dependencies in R code ... OK
+* checking S3 generic/method consistency ... OK
+* checking replacement functions ... OK
+* checking foreign function calls ... OK
+* checking R code for possible problems ... OK
+* checking Rd files ... OK
+* checking Rd metadata ... OK
+* checking Rd cross-references ... OK
+* checking for missing documentation entries ... OK
+* checking for code/documentation mismatches ... OK
+* checking Rd \usage sections ... OK
+* checking Rd contents ... OK
+* checking for unstated dependencies in examples ... OK
+* checking line endings in C/C++/Fortran sources/headers ... OK
+* checking compiled code ... INFO
+Note: information on .o files is not available
+* checking examples ... OK
+* checking for unstated dependencies in ‘tests’ ... OK
+* checking tests ...
+  Running ‘S3.R’
+  Comparing ‘S3.Rout’ to ‘S3.Rout.save’ ... OK
+  Running ‘arff.R’
+  Comparing ‘arff.Rout’ to ‘arff.Rout.save’ ... OK
+  Running ‘download.R’
+  Running ‘minitab.R’
+  Comparing ‘minitab.Rout’ to ‘minitab.Rout.save’ ... OK
+  Running ‘mval_bug.R’
+  Comparing ‘mval_bug.Rout’ to ‘mval_bug.Rout.save’ ... OK
+  Running ‘octave.R’
+  Comparing ‘octave.Rout’ to ‘octave.Rout.save’ ... OK
+  Running ‘sas.R’
+  Running ‘spss.R’
+  Comparing ‘spss.Rout’ to ‘spss.Rout.save’ ... OK
+  Running ‘stata.R’
+  Comparing ‘stata.Rout’ to ‘stata.Rout.save’ ... OK
+  Running ‘testEmpty.R’
+  Comparing ‘testEmpty.Rout’ to ‘testEmpty.Rout.save’ ... OK
+  Running ‘writeForeignSPSS.R’
+  Comparing ‘writeForeignSPSS.Rout’ to ‘writeForeignSPSS.Rout.save’ ... OK
+  Running ‘xport.R’
+  Comparing ‘xport.Rout’ to ‘xport.Rout.save’ ... OK
+ OK
+* checking PDF version of manual ... OK
+* DONE
+
+Status: OK
+
+checking package 'KernSmooth'
+* using log directory ‘/build/tests/KernSmooth.Rcheck’
+* using R version 4.6.2 (2026-10-29)
+* using platform: x86_64-pc-linux-gnu
+* R was compiled by
+    gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+    GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+* running under: Ubuntu 24.04.5 LTS
+* using session charset: UTF-8
+* current time: 2026-12-27 16:14:51 UTC
+* checking for file ‘KernSmooth/DESCRIPTION’ ... OK
+* this is package ‘KernSmooth’ version ‘2.23-27’
+* checking package namespace information ... OK
+* checking package dependencies ... INFO
+Package suggested but not available for checking: ‘carData’
+* checking if this is a source package ... OK
+* checking if there is a namespace ... OK
+* checking for .dll and .exe files ... OK
+* checking for hidden files and directories ... OK
+* checking for portable file names ... OK
+* checking for sufficient/correct file permissions ... OK
+* skipping installation test
+* checking installed package size ... OK
+* checking package directory ... OK
+* checking DESCRIPTION meta-information ... OK
+* checking top-level files ... OK
+* checking for left-over files ... OK
+* checking index information ... OK
+* checking package subdirectories ... OK
+* checking code files for non-ASCII characters ... OK
+* checking R files for syntax errors ... OK
+* checking whether the package can be loaded ... OK
+* checking whether the package can be loaded with stated dependencies ... OK
+* checking whether the package can be unloaded cleanly ... OK
+* checking whether the namespace can be loaded with stated dependencies ... OK
+* checking whether the namespace can be unloaded cleanly ... OK
+* checking whether startup messages can be suppressed ... OK
+* checking dependencies in R code ... OK
+* checking S3 generic/method consistency ... OK
+* checking replacement functions ... OK
+* checking foreign function calls ... OK
+* checking R code for possible problems ... OK
+* checking Rd files ... OK
+* checking Rd metadata ... OK
+* checking Rd cross-references ... OK
+* checking for missing documentation entries ... OK
+* checking for code/documentation mismatches ... OK
+* checking Rd \usage sections ... OK
+* checking Rd contents ... OK
+* checking for unstated dependencies in examples ... OK
+* checking line endings in C/C++/Fortran sources/headers ... OK
+* checking line endings in Makefiles ... OK
+* checking compilation flags in Makevars ... OK
+* checking for GNU extensions in Makefiles ... OK
+* checking for portable use of $(BLAS_LIBS) and $(LAPACK_LIBS) ... OK
+* checking use of PKG_*FLAGS in Makefiles ... OK
+* checking compiled code ... INFO
+Note: information on .o files is not available
+* checking usage of KIND in Fortran files ... OK
+* checking examples ... OK
+* checking for unstated dependencies in ‘tests’ ... OK
+* checking tests ...
+  Running ‘bkfe.R’
+  Running ‘locpoly.R’
+ OK
+* checking PDF version of manual ... OK
+* DONE
+
+Status: OK
+
+checking package 'rpart'
+* using log directory ‘/build/tests/rpart.Rcheck’
+* using R version 4.6.2 (2026-10-29)
+* using platform: x86_64-pc-linux-gnu
+* R was compiled by
+    gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+    GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+* running under: Ubuntu 24.04.5 LTS
+* using session charset: UTF-8
+* current time: 2026-12-27 16:15:02 UTC
+* checking for file ‘rpart/DESCRIPTION’ ... OK
+* this is package ‘rpart’ version ‘4.1.27’
+* checking package namespace information ... OK
+* checking package dependencies ... OK
+* checking if this is a source package ... OK
+* checking if there is a namespace ... OK
+* checking for .dll and .exe files ... OK
+* checking for hidden files and directories ... OK
+* checking for portable file names ... OK
+* checking for sufficient/correct file permissions ... OK
+* skipping installation test
+* checking installed package size ... OK
+* checking package directory ... OK
+* checking ‘build’ directory ... OK
+* checking DESCRIPTION meta-information ... OK
+* checking top-level files ... OK
+* checking for left-over files ... OK
+* checking index information ... OK
+* checking package subdirectories ... OK
+* checking code files for non-ASCII characters ... OK
+* checking R files for syntax errors ... OK
+* checking whether the package can be loaded ... OK
+* checking whether the package can be loaded with stated dependencies ... OK
+* checking whether the package can be unloaded cleanly ... OK
+* checking whether the namespace can be loaded with stated dependencies ... OK
+* checking whether the namespace can be unloaded cleanly ... OK
+* checking dependencies in R code ... OK
+* checking S3 generic/method consistency ... OK
+* checking replacement functions ... OK
+* checking foreign function calls ... OK
+* checking R code for possible problems ... OK
+* checking Rd files ... OK
+* checking Rd metadata ... OK
+* checking Rd cross-references ... INFO
+Package unavailable to check Rd xrefs: ‘tree’
+* checking for missing documentation entries ... OK
+* checking for code/documentation mismatches ... OK
+* checking Rd \usage sections ... OK
+* checking Rd contents ... OK
+* checking for unstated dependencies in examples ... OK
+* checking contents of ‘data’ directory ... OK
+* checking data for non-ASCII characters ... OK
+* checking LazyData ... OK
+* checking data for ASCII and uncompressed saves ... OK
+* checking line endings in C/C++/Fortran sources/headers ... OK
+* checking compiled code ... INFO
+Note: information on .o files is not available
+* checking sizes of PDF files under ‘inst/doc’ ... OK
+* checking installed files from ‘inst/doc’ ... OK
+* checking files in ‘vignettes’ ... OK
+* checking examples ... OK
+* checking for differences from example reference output ... OK
+* checking for unstated dependencies in ‘tests’ ... OK
+* checking tests ...
+  Running ‘backticks.R’
+  Comparing ‘backticks.Rout’ to ‘backticks.Rout.save’ ... OK
+  Running ‘cost.R’
+  Comparing ‘cost.Rout’ to ‘cost.Rout.save’ ... OK
+  Running ‘cptest.R’
+  Comparing ‘cptest.Rout’ to ‘cptest.Rout.save’ ... OK
+  Running ‘minus_in_formula.R’
+  Comparing ‘minus_in_formula.Rout’ to ‘minus_in_formula.Rout.save’ ... OK
+  Running ‘priors.R’
+  Comparing ‘priors.Rout’ to ‘priors.Rout.save’ ... OK
+  Running ‘rescale.R’
+  Comparing ‘rescale.Rout’ to ‘rescale.Rout.save’ ... OK
+  Running ‘testall.R’
+  Comparing ‘testall.Rout’ to ‘testall.Rout.save’ ... OK
+  Running ‘treble.R’
+  Comparing ‘treble.Rout’ to ‘treble.Rout.save’ ... OK
+  Running ‘treble2.R’
+  Comparing ‘treble2.Rout’ to ‘treble2.Rout.save’ ... OK
+  Running ‘treble3.R’
+  Comparing ‘treble3.Rout’ to ‘treble3.Rout.save’ ... OK
+  Running ‘treble4.R’
+  Comparing ‘treble4.Rout’ to ‘treble4.Rout.save’ ... OK
+  Running ‘usersplits.R’
+  Comparing ‘usersplits.Rout’ to ‘usersplits.Rout.save’ ... OK
+  Running ‘xpred1.R’
+  Comparing ‘xpred1.Rout’ to ‘xpred1.Rout.save’ ... OK
+  Running ‘xpred2.R’
+  Comparing ‘xpred2.Rout’ to ‘xpred2.Rout.save’ ... OK
+ OK
+* checking for unstated dependencies in vignettes ... OK
+* checking package vignettes ... OK
+* checking re-building of vignette outputs ... OK
+* checking PDF version of manual ... OK
+* DONE
+
+Status: OK
+
+checking package 'class'
+* using log directory ‘/build/tests/class.Rcheck’
+* using R version 4.6.2 (2026-10-29)
+* using platform: x86_64-pc-linux-gnu
+* R was compiled by
+    gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+    GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+* running under: Ubuntu 24.04.5 LTS
+* using session charset: UTF-8
+* current time: 2026-12-27 16:15:30 UTC
+* checking for file ‘class/DESCRIPTION’ ... OK
+* this is package ‘class’ version ‘7.3-24’
+* checking package namespace information ... OK
+* checking package dependencies ... OK
+* checking if this is a source package ... OK
+* checking if there is a namespace ... OK
+* checking for .dll and .exe files ... OK
+* checking for hidden files and directories ... OK
+* checking for portable file names ... OK
+* checking for sufficient/correct file permissions ... OK
+* skipping installation test
+* checking installed package size ... OK
+* checking package directory ... OK
+* checking DESCRIPTION meta-information ... OK
+* checking top-level files ... OK
+* checking for left-over files ... OK
+* checking index information ... OK
+* checking package subdirectories ... OK
+* checking code files for non-ASCII characters ... OK
+* checking R files for syntax errors ... OK
+* checking whether the package can be loaded ... OK
+* checking whether the package can be loaded with stated dependencies ... OK
+* checking whether the package can be unloaded cleanly ... OK
+* checking whether the namespace can be loaded with stated dependencies ... OK
+* checking whether the namespace can be unloaded cleanly ... OK
+* checking dependencies in R code ... OK
+* checking S3 generic/method consistency ... OK
+* checking replacement functions ... OK
+* checking foreign function calls ... OK
+* checking R code for possible problems ... OK
+* checking Rd files ... OK
+* checking Rd metadata ... OK
+* checking Rd cross-references ... OK
+* checking for missing documentation entries ... OK
+* checking for code/documentation mismatches ... OK
+* checking Rd \usage sections ... OK
+* checking Rd contents ... OK
+* checking for unstated dependencies in examples ... OK
+* checking line endings in C/C++/Fortran sources/headers ... OK
+* checking compiled code ... INFO
+Note: information on .o files is not available
+* checking examples ... OK
+* checking PDF version of manual ... OK
+* DONE
+
+Status: OK
+
+checking package 'nnet'
+* using log directory ‘/build/tests/nnet.Rcheck’
+* using R version 4.6.2 (2026-10-29)
+* using platform: x86_64-pc-linux-gnu
+* R was compiled by
+    gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+    GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+* running under: Ubuntu 24.04.5 LTS
+* using session charset: UTF-8
+* current time: 2026-12-27 16:15:40 UTC
+* checking for file ‘nnet/DESCRIPTION’ ... OK
+* this is package ‘nnet’ version ‘7.3-21’
+* checking package namespace information ... OK
+* checking package dependencies ... OK
+* checking if this is a source package ... OK
+* checking if there is a namespace ... OK
+* checking for .dll and .exe files ... OK
+* checking for hidden files and directories ... OK
+* checking for portable file names ... OK
+* checking for sufficient/correct file permissions ... OK
+* skipping installation test
+* checking installed package size ... OK
+* checking package directory ... OK
+* checking DESCRIPTION meta-information ... OK
+* checking top-level files ... OK
+* checking for left-over files ... OK
+* checking index information ... OK
+* checking package subdirectories ... OK
+* checking code files for non-ASCII characters ... OK
+* checking R files for syntax errors ... OK
+* checking whether the package can be loaded ... OK
+* checking whether the package can be loaded with stated dependencies ... OK
+* checking whether the package can be unloaded cleanly ... OK
+* checking whether the namespace can be loaded with stated dependencies ... OK
+* checking whether the namespace can be unloaded cleanly ... OK
+* checking dependencies in R code ... OK
+* checking S3 generic/method consistency ... OK
+* checking replacement functions ... OK
+* checking foreign function calls ... OK
+* checking R code for possible problems ... OK
+* checking Rd files ... OK
+* checking Rd metadata ... OK
+* checking Rd cross-references ... OK
+* checking for missing documentation entries ... OK
+* checking for code/documentation mismatches ... OK
+* checking Rd \usage sections ... OK
+* checking Rd contents ... OK
+* checking for unstated dependencies in examples ... OK
+* checking line endings in C/C++/Fortran sources/headers ... OK
+* checking compiled code ... INFO
+Note: information on .o files is not available
+* checking examples ... OK
+* checking PDF version of manual ... OK
+* DONE
+
+Status: OK
+
+checking package 'spatial'
+* using log directory ‘/build/tests/spatial.Rcheck’
+* using R version 4.6.2 (2026-10-29)
+* using platform: x86_64-pc-linux-gnu
+* R was compiled by
+    gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+    GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+* running under: Ubuntu 24.04.5 LTS
+* using session charset: UTF-8
+* current time: 2026-12-27 16:15:49 UTC
+* checking for file ‘spatial/DESCRIPTION’ ... OK
+* this is package ‘spatial’ version ‘7.3-19’
+* checking package namespace information ... OK
+* checking package dependencies ... OK
+* checking if this is a source package ... OK
+* checking if there is a namespace ... OK
+* checking for .dll and .exe files ... OK
+* checking for hidden files and directories ... OK
+* checking for portable file names ... OK
+* checking for sufficient/correct file permissions ... OK
+* skipping installation test
+* checking installed package size ... OK
+* checking package directory ... OK
+* checking DESCRIPTION meta-information ... OK
+* checking top-level files ... OK
+* checking for left-over files ... OK
+* checking index information ... OK
+* checking package subdirectories ... OK
+* checking code files for non-ASCII characters ... OK
+* checking R files for syntax errors ... OK
+* checking whether the package can be loaded ... OK
+* checking whether the package can be loaded with stated dependencies ... OK
+* checking whether the package can be unloaded cleanly ... OK
+* checking whether the namespace can be loaded with stated dependencies ... OK
+* checking whether the namespace can be unloaded cleanly ... OK
+* checking dependencies in R code ... OK
+* checking S3 generic/method consistency ... OK
+* checking replacement functions ... OK
+* checking foreign function calls ... OK
+* checking R code for possible problems ... OK
+* checking Rd files ... OK
+* checking Rd metadata ... OK
+* checking Rd cross-references ... OK
+* checking for missing documentation entries ... OK
+* checking for code/documentation mismatches ... OK
+* checking Rd \usage sections ... OK
+* checking Rd contents ... OK
+* checking for unstated dependencies in examples ... OK
+* checking contents of ‘data’ directory ... OK
+* checking data for non-ASCII characters ... OK
+* checking LazyData ... OK
+* checking data for ASCII and uncompressed saves ... OK
+* checking line endings in C/C++/Fortran sources/headers ... OK
+* checking compiled code ... INFO
+Note: information on .o files is not available
+* checking examples ... OK
+* checking for differences from example reference output ... OK
+* checking PDF version of manual ... OK
+* DONE
+
+Status: OK
+
+checking package 'mgcv'
+* using log directory ‘/build/tests/mgcv.Rcheck’
+* using R version 4.6.2 (2026-10-29)
+* using platform: x86_64-pc-linux-gnu
+* R was compiled by
+    gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+    GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+* running under: Ubuntu 24.04.5 LTS
+* using session charset: UTF-8
+* current time: 2026-12-27 16:16:00 UTC
+* checking for file ‘mgcv/DESCRIPTION’ ... OK
+* this is package ‘mgcv’ version ‘1.9-4’
+* checking package namespace information ... OK
+* checking package dependencies ... OK
+* checking if this is a source package ... OK
+* checking if there is a namespace ... OK
+* checking for .dll and .exe files ... OK
+* checking for hidden files and directories ... OK
+* checking for portable file names ... OK
+* checking for sufficient/correct file permissions ... OK
+* skipping installation test
+* checking installed package size ... INFO
+  installed size is  5.1Mb
+  sub-directories of 1Mb or more:
+    R      2.2Mb
+    libs   1.5Mb
+* checking package directory ... OK
+* checking DESCRIPTION meta-information ... OK
+* checking top-level files ... OK
+* checking for left-over files ... OK
+* checking index information ... OK
+* checking package subdirectories ... OK
+* checking code files for non-ASCII characters ... OK
+* checking R files for syntax errors ... OK
+* checking whether the package can be loaded ... OK
+* checking whether the package can be loaded with stated dependencies ... OK
+* checking whether the package can be unloaded cleanly ... OK
+* checking whether the namespace can be loaded with stated dependencies ... OK
+* checking whether the namespace can be unloaded cleanly ... OK
+* checking whether startup messages can be suppressed ... OK
+* checking dependencies in R code ... OK
+* checking S3 generic/method consistency ... OK
+* checking replacement functions ... OK
+* checking foreign function calls ... OK
+* checking R code for possible problems ... OK
+* checking Rd files ... OK
+* checking Rd metadata ... OK
+* checking Rd cross-references ... OK
+* checking for missing documentation entries ... OK
+* checking for code/documentation mismatches ... OK
+* checking Rd \usage sections ... OK
+* checking Rd contents ... OK
+* checking for unstated dependencies in examples ... OK
+* checking contents of ‘data’ directory ... OK
+* checking data for non-ASCII characters ... OK
+* checking data for ASCII and uncompressed saves ... OK
+* checking line endings in C/C++/Fortran sources/headers ... OK
+* checking line endings in Makefiles ... OK
+* checking compilation flags in Makevars ... OK
+* checking for GNU extensions in Makefiles ... OK
+* checking for portable use of $(BLAS_LIBS) and $(LAPACK_LIBS) ... OK
+* checking use of PKG_*FLAGS in Makefiles ... OK
+* checking compiled code ... INFO
+Note: information on .o files is not available
+* checking examples ...make: *** [Makefile:310: check-all] Terminated

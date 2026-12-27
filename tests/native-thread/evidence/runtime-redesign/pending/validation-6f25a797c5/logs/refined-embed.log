@@ -1,0 +1,5 @@
+PASS dynamic loading of libR
+EMBED_PASS
+PASS RStudio session
+EMBED_PASS
+PASS Positron Ark kernel

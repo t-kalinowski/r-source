@@ -7,9 +7,11 @@ describe their own revisions. The latest complete validation is at
 `edd2341600`. Later changes have focused checks and paired measurements,
 with final verification still pending.
 
-The full validation matrix is running for committed runtime `6f25a797c5`.
-Its file tree matches `595940359e`. The original checkout's documentation
-is committed, and both runtime branches have been pushed to the fork.
+Validation of committed runtime `6f25a797c5` is stopped at this checkpoint.
+Its file tree matches `595940359e`. The
+[saved results and workflows](tests/native-thread/evidence/runtime-redesign/pending/validation-6f25a797c5/README.md)
+identify the completed checks and remaining work. No final benchmark
+timings were collected. Both runtime branches are committed and pushed.
 
 - [x] Use one shared map descriptor and atomic input counter, with one
   direct store per answer. Keep parked evaluations rooted and pinned to
@@ -40,6 +42,16 @@ is committed, and both runtime branches have been pushed to the fork.
   and 1,256 exports. ASan also passed seven additional evaluator and wait
   probes and six shutdown leak checks.
   Pass serial and unavailable-backend checks with native threads disabled.
+- [x] Pass all nine upstream `test-Gct` comparisons. Pass 225 heap-limit
+  checks and 90 distinct scheduling and startup checks across the two
+  regular builds and three sanitizers. Compile all 23 changed C files
+  with write-barrier checking enabled. Match the 1,272 serial fixtures
+  and verify 80 maps on the fresh regular build. The native-disabled
+  build also passed 71 upstream results and the 1,272 serial fixtures.
+- [x] Rebuild the Ubuntu installer for `6f25a797c5`, pass its 137-check
+  public suite and compare 2,218 answers from 200 packages with stock R.
+  Save the installer checksum and the additional startup-retry result
+  in the validation checkpoint.
 - [x] Measure pool process checks, stack reuse, lazy readers, publication,
   shared writes and individual and sustained maps separately. Record
   losses as well as gains. The
@@ -58,19 +70,19 @@ is committed, and both runtime branches have been pushed to the fork.
   workers' initial CPU affinity. The completed one- and six-CPU trials
   include 64 additional processes. Review individual calls and CPU use
   alongside continuous-loop gains before merging.
-- [ ] Repeat matched builds for the combined runtime with GCC 13 and GCC
-  14, strict barriers, ASan, TSan, UBSan and no native backend. Rerun the
-  full public suite, upstream checks, host integration and shutdown tests.
-  The earlier complete run does not verify later runtime changes.
-- [ ] Rebuild the Ubuntu installer, rerun its public suite and package
-  replay, and record the new artifact checksums.
+- [ ] Finish the TSan public suite, stopped after 46 of 137 checks, and
+  its seven additional evaluator probes. Run the queued strict-barrier
+  build and 24 checks, then complete the combined validation audit.
+- [ ] Finish the installer's upstream package checks, stopped during
+  `mgcv` after 28 of 29 packages passed. Complete the final installed
+  file, executable-section and versioned-site audits.
 - [ ] Complete the final combined comparisons against stock R,
   `e898f6b99e` and `a10bc7ef5e`. Include serial controls, literal calls,
   idle CPU, automatic GC, peak and retained memory, and ownership costs.
-- [ ] Replace the guide's temporary measurement fixture with verified
-  data, finish the results and validation reports, and run the guide
-  checks at all four screen widths. Preserve the unfinished guide change
-  as a pending patch until those data exist.
+- [ ] Apply the saved guide comparison only after verified final data
+  exist. Finish the reports and run the guide checks at all four screen
+  widths. The prepared change remains an unapplied patch, with no preview
+  CSV committed.
 - [ ] Complete an independent indexing comparison on the combined runtime
   before deciding whether to merge interpreted scalar extraction. This
   comparison has not run. The grouped promise-publication trial remains

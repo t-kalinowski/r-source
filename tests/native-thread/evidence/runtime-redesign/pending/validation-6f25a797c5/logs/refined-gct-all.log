@@ -1,0 +1,18 @@
+running gctorture() + '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/simple-true.R'
+  comparing 'simple-true.Rout-gct' to 'simple-true.Rout' ... OK
+running gctorture() + '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/arith.R'
+  comparing 'arith.Rout-gct' to 'arith.Rout' ... OK
+running gctorture() + '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/lm-tests.R'
+  comparing 'lm-tests.Rout-gct' to 'lm-tests.Rout' ... OK
+running gctorture() + '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/ok-errors.R'
+  comparing 'ok-errors.Rout-gct' to 'ok-errors.Rout' ... OK
+running gctorture() + '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/method-dispatch.R'
+  comparing 'method-dispatch.Rout-gct' to 'method-dispatch.Rout' ... OK
+running gctorture() + '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/any-all.R'
+  comparing 'any-all.Rout-gct' to 'any-all.Rout' ... OK
+running gctorture() + '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/structure.R'
+  comparing 'structure.Rout-gct' to 'structure.Rout' ... OK
+running gctorture() + '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/arith-true.R'
+  comparing 'arith-true.Rout-gct' to 'arith-true.Rout' ... OK
+running gctorture() + '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/eval-etc.R'
+  comparing 'eval-etc.Rout-gct' to 'eval-etc.Rout' ... OK

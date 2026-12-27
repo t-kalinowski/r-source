@@ -1,0 +1,300 @@
+* using log directory ‘/build/tests/survival.Rcheck’
+* using R version 4.6.2 (2026-10-29)
+* using platform: x86_64-pc-linux-gnu
+* R was compiled by
+    gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+    GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+* running under: Ubuntu 24.04.5 LTS
+* using session charset: UTF-8
+* current time: 2026-12-27 16:07:43 UTC
+* checking for file ‘survival/DESCRIPTION’ ... OK
+* this is package ‘survival’ version ‘3.8-12’
+* checking package namespace information ... OK
+* checking package dependencies ... OK
+* checking if this is a source package ... OK
+* checking if there is a namespace ... OK
+* checking for .dll and .exe files ... OK
+* checking for hidden files and directories ... OK
+* checking for portable file names ... OK
+* checking for sufficient/correct file permissions ... OK
+* skipping installation test
+* checking installed package size ... INFO
+  installed size is  9.5Mb
+  sub-directories of 1Mb or more:
+    R      1.2Mb
+    data   1.6Mb
+    doc    5.1Mb
+* checking package directory ... OK
+* checking ‘build’ directory ... OK
+* checking DESCRIPTION meta-information ... OK
+* checking top-level files ... OK
+* checking for left-over files ... OK
+* checking index information ... OK
+* checking package subdirectories ... OK
+* checking code files for non-ASCII characters ... OK
+* checking R files for syntax errors ... OK
+* checking whether the package can be loaded ... OK
+* checking whether the package can be loaded with stated dependencies ... OK
+* checking whether the package can be unloaded cleanly ... OK
+* checking whether the namespace can be loaded with stated dependencies ... OK
+* checking whether the namespace can be unloaded cleanly ... OK
+* checking dependencies in R code ... OK
+* checking S3 generic/method consistency ... OK
+* checking replacement functions ... OK
+* checking foreign function calls ... OK
+* checking R code for possible problems ... OK
+* checking Rd files ... OK
+* checking Rd metadata ... OK
+* checking Rd cross-references ... OK
+* checking for missing documentation entries ... OK
+* checking for code/documentation mismatches ... OK
+* checking Rd \usage sections ... OK
+* checking Rd contents ... OK
+* checking for unstated dependencies in examples ... OK
+* checking contents of ‘data’ directory ... OK
+* checking data for non-ASCII characters ... OK
+* checking LazyData ... OK
+* checking data for ASCII and uncompressed saves ... OK
+* checking line endings in C/C++/Fortran sources/headers ... OK
+* checking line endings in Makefiles ... OK
+* checking for GNU extensions in Makefiles ... OK
+* checking include directives in Makefiles ... OK
+* checking compiled code ... INFO
+Note: information on .o files is not available
+* checking sizes of PDF files under ‘inst/doc’ ... OK
+* checking installed files from ‘inst/doc’ ... OK
+* checking files in ‘vignettes’ ... OK
+* checking examples ... OK
+* checking for differences from example reference output ... OK
+* checking for unstated dependencies in ‘tests’ ... OK
+* checking tests ... OK
+  Running ‘aareg.R’
+  Comparing ‘aareg.Rout’ to ‘aareg.Rout.save’ ... OK
+  Running ‘anova.R’
+  Comparing ‘anova.Rout’ to ‘anova.Rout.save’ ... OK
+  Running ‘badname.R’
+  Comparing ‘badname.Rout’ to ‘badname.Rout.save’ ... OK
+  Running ‘bladder.R’
+  Comparing ‘bladder.Rout’ to ‘bladder.Rout.save’ ... OK
+  Running ‘book1.R’
+  Comparing ‘book1.Rout’ to ‘book1.Rout.save’ ... OK
+  Running ‘book2.R’
+  Comparing ‘book2.Rout’ to ‘book2.Rout.save’ ... OK
+  Running ‘book3.R’
+  Comparing ‘book3.Rout’ to ‘book3.Rout.save’ ... OK
+  Running ‘book4.R’
+  Comparing ‘book4.Rout’ to ‘book4.Rout.save’ ... OK
+  Running ‘book5.R’
+  Comparing ‘book5.Rout’ to ‘book5.Rout.save’ ... OK
+  Running ‘book6.R’
+  Comparing ‘book6.Rout’ to ‘book6.Rout.save’ ... OK
+  Running ‘book7.R’
+  Comparing ‘book7.Rout’ to ‘book7.Rout.save’ ... OK
+  Running ‘brier.R’
+  Comparing ‘brier.Rout’ to ‘brier.Rout.save’ ... OK
+  Running ‘cancer.R’
+  Comparing ‘cancer.Rout’ to ‘cancer.Rout.save’ ... OK
+  Running ‘checkSurv2.R’
+  Comparing ‘checkSurv2.Rout’ to ‘checkSurv2.Rout.save’ ... OK
+  Running ‘clogit.R’
+  Comparing ‘clogit.Rout’ to ‘clogit.Rout.save’ ... OK
+  Running ‘concordance.R’
+  Comparing ‘concordance.Rout’ to ‘concordance.Rout.save’ ... OK
+  Running ‘concordance2.R’
+  Comparing ‘concordance2.Rout’ to ‘concordance2.Rout.save’ ... OK
+  Running ‘concordance3.R’
+  Comparing ‘concordance3.Rout’ to ‘concordance3.Rout.save’ ... OK
+  Running ‘counting.R’
+  Comparing ‘counting.Rout’ to ‘counting.Rout.save’ ... OK
+  Running ‘coxsurv.R’
+  Comparing ‘coxsurv.Rout’ to ‘coxsurv.Rout.save’ ... OK
+  Running ‘coxsurv2.R’
+  Comparing ‘coxsurv2.Rout’ to ‘coxsurv2.Rout.save’ ... OK
+  Running ‘coxsurv3.R’
+  Comparing ‘coxsurv3.Rout’ to ‘coxsurv3.Rout.save’ ... OK
+  Running ‘coxsurv4.R’
+  Comparing ‘coxsurv4.Rout’ to ‘coxsurv4.Rout.save’ ... OK
+  Running ‘coxsurv5.R’
+  Comparing ‘coxsurv5.Rout’ to ‘coxsurv5.Rout.save’ ... OK
+  Running ‘coxsurv6.R’
+  Comparing ‘coxsurv6.Rout’ to ‘coxsurv6.Rout.save’ ... OK
+  Running ‘detail.R’
+  Comparing ‘detail.Rout’ to ‘detail.Rout.save’ ... OK
+  Running ‘difftest.R’
+  Comparing ‘difftest.Rout’ to ‘difftest.Rout.save’ ... OK
+  Running ‘doaml.R’
+  Comparing ‘doaml.Rout’ to ‘doaml.Rout.save’ ... OK
+  Running ‘doublecolon.R’
+  Comparing ‘doublecolon.Rout’ to ‘doublecolon.Rout.save’ ... OK
+  Running ‘doweight.R’
+  Comparing ‘doweight.Rout’ to ‘doweight.Rout.save’ ... OK
+  Running ‘dropspecial.R’
+  Comparing ‘dropspecial.Rout’ to ‘dropspecial.Rout.save’ ... OK
+  Running ‘ekm.R’
+  Comparing ‘ekm.Rout’ to ‘ekm.Rout.save’ ... OK
+  Running ‘expected.R’
+  Comparing ‘expected.Rout’ to ‘expected.Rout.save’ ... OK
+  Running ‘expected2.R’
+  Comparing ‘expected2.Rout’ to ‘expected2.Rout.save’ ... OK
+  Running ‘factor.R’
+  Comparing ‘factor.Rout’ to ‘factor.Rout.save’ ... OK
+  Running ‘factor2.R’
+  Comparing ‘factor2.Rout’ to ‘factor2.Rout.save’ ... OK
+  Running ‘finegray.R’
+  Comparing ‘finegray.Rout’ to ‘finegray.Rout.save’ ... OK
+  Running ‘fr_cancer.R’
+  Comparing ‘fr_cancer.Rout’ to ‘fr_cancer.Rout.save’ ... OK
+  Running ‘fr_kidney.R’
+  Comparing ‘fr_kidney.Rout’ to ‘fr_kidney.Rout.save’ ... OK
+  Running ‘fr_lung.R’
+  Comparing ‘fr_lung.Rout’ to ‘fr_lung.Rout.save’ ... OK
+  Running ‘fr_ovarian.R’
+  Comparing ‘fr_ovarian.Rout’ to ‘fr_ovarian.Rout.save’ ... OK
+  Running ‘fr_rat1.R’
+  Comparing ‘fr_rat1.Rout’ to ‘fr_rat1.Rout.save’ ... OK
+  Running ‘fr_resid.R’
+  Comparing ‘fr_resid.Rout’ to ‘fr_resid.Rout.save’ ... OK
+  Running ‘fr_simple.R’
+  Comparing ‘fr_simple.Rout’ to ‘fr_simple.Rout.save’ ... OK
+  Running ‘frailty.R’
+  Comparing ‘frailty.Rout’ to ‘frailty.Rout.save’ ... OK
+  Running ‘frank.R’
+  Comparing ‘frank.Rout’ to ‘frank.Rout.save’ ... OK
+  Running ‘infcox.R’
+  Comparing ‘infcox.Rout’ to ‘infcox.Rout.save’ ... OK
+  Running ‘jasa.R’
+  Comparing ‘jasa.Rout’ to ‘jasa.Rout.save’ ... OK
+  Running ‘model.matrix.R’
+  Comparing ‘model.matrix.Rout’ to ‘model.matrix.Rout.save’ ... OK
+  Running ‘mstate.R’
+  Comparing ‘mstate.Rout’ to ‘mstate.Rout.save’ ... OK
+  Running ‘mstate2.R’
+  Comparing ‘mstate2.Rout’ to ‘mstate2.Rout.save’ ... OK
+  Running ‘mstrata.R’
+  Comparing ‘mstrata.Rout’ to ‘mstrata.Rout.save’ ... OK
+  Running ‘multi2.R’
+  Comparing ‘multi2.Rout’ to ‘multi2.Rout.save’ ... OK
+  Running ‘multi3.R’
+  Comparing ‘multi3.Rout’ to ‘multi3.Rout.save’ ... OK
+  Running ‘multistate.R’
+  Comparing ‘multistate.Rout’ to ‘multistate.Rout.save’ ... OK
+  Running ‘multistrata.R’
+  Running ‘neardate.R’
+  Comparing ‘neardate.Rout’ to ‘neardate.Rout.save’ ... OK
+  Running ‘nested.R’
+  Comparing ‘nested.Rout’ to ‘nested.Rout.save’ ... OK
+  Running ‘ovarian.R’
+  Comparing ‘ovarian.Rout’ to ‘ovarian.Rout.save’ ... OK
+  Running ‘overlap.R’
+  Comparing ‘overlap.Rout’ to ‘overlap.Rout.save’ ... OK
+  Running ‘prednew.R’
+  Comparing ‘prednew.Rout’ to ‘prednew.Rout.save’ ... OK
+  Running ‘predsurv.R’
+  Comparing ‘predsurv.Rout’ to ‘predsurv.Rout.save’ ... OK
+  Running ‘pseudo.R’
+  Comparing ‘pseudo.Rout’ to ‘pseudo.Rout.save’ ... OK
+  Running ‘pspline.R’
+  Comparing ‘pspline.Rout’ to ‘pspline.Rout.save’ ... OK
+  Running ‘pyear.R’
+  Comparing ‘pyear.Rout’ to ‘pyear.Rout.save’ ... OK
+  Running ‘quantile.R’
+  Comparing ‘quantile.Rout’ to ‘quantile.Rout.save’ ... OK
+  Running ‘r_lung.R’
+  Comparing ‘r_lung.Rout’ to ‘r_lung.Rout.save’ ... OK
+  Running ‘r_resid.R’
+  Comparing ‘r_resid.Rout’ to ‘r_resid.Rout.save’ ... OK
+  Running ‘r_sas.R’
+  Comparing ‘r_sas.Rout’ to ‘r_sas.Rout.save’ ... OK
+  Running ‘r_scale.R’
+  Comparing ‘r_scale.Rout’ to ‘r_scale.Rout.save’ ... OK
+  Running ‘r_stanford.R’
+  Comparing ‘r_stanford.Rout’ to ‘r_stanford.Rout.save’ ... OK
+  Running ‘r_strata.R’
+  Comparing ‘r_strata.Rout’ to ‘r_strata.Rout.save’ ... OK
+  Running ‘r_tdist.R’
+  Comparing ‘r_tdist.Rout’ to ‘r_tdist.Rout.save’ ... OK
+  Running ‘r_user.R’
+  Comparing ‘r_user.Rout’ to ‘r_user.Rout.save’ ... OK
+  Running ‘ratetable.R’
+  Comparing ‘ratetable.Rout’ to ‘ratetable.Rout.save’ ... OK
+  Running ‘residms.R’
+  Comparing ‘residms.Rout’ to ‘residms.Rout.save’ ... OK
+  Running ‘residsf.R’
+  Comparing ‘residsf.Rout’ to ‘residsf.Rout.save’ ... OK
+  Running ‘royston.R’
+  Comparing ‘royston.Rout’ to ‘royston.Rout.save’ ... OK
+  Running ‘rttright.R’
+  Comparing ‘rttright.Rout’ to ‘rttright.Rout.save’ ... OK
+  Running ‘singtest.R’
+  Comparing ‘singtest.Rout’ to ‘singtest.Rout.save’ ... OK
+  Running ‘strata2.R’
+  Comparing ‘strata2.Rout’ to ‘strata2.Rout.save’ ... OK
+  Running ‘stratatest.R’
+  Comparing ‘stratatest.Rout’ to ‘stratatest.Rout.save’ ... OK
+  Running ‘summary_survfit.R’
+  Comparing ‘summary_survfit.Rout’ to ‘summary_survfit.Rout.save’ ... OK
+  Running ‘summarydf.R’
+  Comparing ‘summarydf.Rout’ to ‘summarydf.Rout.save’ ... OK
+  Running ‘surv.R’
+  Comparing ‘surv.Rout’ to ‘surv.Rout.save’ ... OK
+  Running ‘survSplit.R’
+  Comparing ‘survSplit.Rout’ to ‘survSplit.Rout.save’ ... OK
+  Running ‘survcheck.R’
+  Comparing ‘survcheck.Rout’ to ‘survcheck.Rout.save’ ... OK
+  Running ‘survexpm.R’
+  Comparing ‘survexpm.Rout’ to ‘survexpm.Rout.save’ ... OK
+  Running ‘survfit1.R’
+  Comparing ‘survfit1.Rout’ to ‘survfit1.Rout.save’ ... OK
+  Running ‘survfit2.R’
+  Comparing ‘survfit2.Rout’ to ‘survfit2.Rout.save’ ... OK
+  Running ‘survfit3.R’
+  Comparing ‘survfit3.Rout’ to ‘survfit3.Rout.save’ ... OK
+  Running ‘survreg1.R’
+  Comparing ‘survreg1.Rout’ to ‘survreg1.Rout.save’ ... OK
+  Running ‘survreg2.R’
+  Comparing ‘survreg2.Rout’ to ‘survreg2.Rout.save’ ... OK
+  Running ‘survtest.R’
+  Comparing ‘survtest.Rout’ to ‘survtest.Rout.save’ ... OK
+  Running ‘testci.R’
+  Comparing ‘testci.Rout’ to ‘testci.Rout.save’ ... OK
+  Running ‘testci2.R’
+  Comparing ‘testci2.Rout’ to ‘testci2.Rout.save’ ... OK
+  Running ‘testnull.R’
+  Comparing ‘testnull.Rout’ to ‘testnull.Rout.save’ ... OK
+  Running ‘testreg.R’
+  Comparing ‘testreg.Rout’ to ‘testreg.Rout.save’ ... OK
+  Running ‘tiedtime.R’
+  Comparing ‘tiedtime.Rout’ to ‘tiedtime.Rout.save’ ... OK
+  Running ‘timeline.R’
+  Comparing ‘timeline.Rout’ to ‘timeline.Rout.save’ ... OK
+  Running ‘tmerge.R’
+  Comparing ‘tmerge.Rout’ to ‘tmerge.Rout.save’ ... OK
+  Running ‘tmerge2.R’
+  Comparing ‘tmerge2.Rout’ to ‘tmerge2.Rout.save’ ... OK
+  Running ‘tmerge3.R’
+  Comparing ‘tmerge3.Rout’ to ‘tmerge3.Rout.save’ ... OK
+  Running ‘tmerge4.R’
+  Comparing ‘tmerge4.Rout’ to ‘tmerge4.Rout.save’ ... OK
+  Running ‘tt.R’
+  Comparing ‘tt.Rout’ to ‘tt.Rout.save’ ... OK
+  Running ‘tt2.R’
+  Comparing ‘tt2.Rout’ to ‘tt2.Rout.save’ ... OK
+  Running ‘turnbull.R’
+  Comparing ‘turnbull.Rout’ to ‘turnbull.Rout.save’ ... OK
+  Running ‘update.R’
+  Comparing ‘update.Rout’ to ‘update.Rout.save’ ... OK
+  Running ‘yates.R’
+  Running ‘yates0.R’
+  Comparing ‘yates0.Rout’ to ‘yates0.Rout.save’ ... OK
+  Running ‘yates1.R’
+  Comparing ‘yates1.Rout’ to ‘yates1.Rout.save’ ... OK
+  Running ‘yates2.R’
+  Comparing ‘yates2.Rout’ to ‘yates2.Rout.save’ ... OK
+  Running ‘zph.R’
+  Comparing ‘zph.Rout’ to ‘zph.Rout.save’ ... OK
+* checking for unstated dependencies in vignettes ... OK
+* checking package vignettes ... OK
+* checking re-building of vignette outputs ... OK
+* checking PDF version of manual ... OK
+* DONE
+Status: OK

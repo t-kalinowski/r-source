@@ -1,0 +1,281 @@
+# Validation on Linux
+
+The frozen runtime and public tests are from `6f25a797c5`. Later commits
+through `589ca8a1eb` update documentation and diagnostic tracing while
+leaving the compiled runtime source unchanged. The results below are a
+draft status record while the remaining matrix and package checks run.
+
+The fresh GCC 13, GCC 14, ASan and UBSan builds, and the rebuilt Ubuntu
+installer, have each recorded the same 137 passing public checks. Each
+suite includes all 20 scenarios in the [lifecycle driver](../../lifecycle.py).
+TSan, the strict-barrier build and the remaining supplemental checks are
+still pending. Final combined performance measurements have not started.
+
+## Current checks
+
+| Check | Result on the frozen runtime |
+|---|---|
+| GCC 13.3 with `-g -O2` | 137 public checks passed, including 20 lifecycle scenarios |
+| GCC 14.2 with `-g -O3` | 137 public checks passed |
+| AddressSanitizer | 137 public checks and seven extra checks passed |
+| UndefinedBehaviorSanitizer | 137 public checks and the separate overlapping-wait check passed |
+| ThreadSanitizer | Pending, build in progress |
+| Strict write barriers | Pending, 24-check run queued |
+| Native backend disabled | Serial, matching and unavailable-backend checks passed |
+| Upstream `make check` | Both regular builds passed with 71 successful `OK` results each |
+| Upstream developer groups | Completion confirmation for `Regexp` pending; the other seven groups completed |
+| Upstream `test-Gct` | In progress, final nine-comparison audit pending |
+| Local public headers and exports | GCC 13 and GCC 14 match all 42 stock headers and all 1,256 exported symbol names and types |
+| Static thread-local storage | 144 bytes in both regular libraries |
+| Installed Ubuntu public suite | 137 checks passed |
+| Installed package comparison | 1,548 fresh processes and 2,218 matching answers across 200 packages |
+| Installed `make check-all` | Pending, 29 base and recommended package checks in progress |
+| [Reader and writer contention](../2026-12-23-f0731857c0/contention.R) | Three rounds passed on the regular build |
+| Shutdown with LeakSanitizer | Six checks passed with `detect_leaks=1` |
+| Standard and custom cleanup | Eight scenarios passed on regular, ASan and UBSan builds |
+| Saved and unsaved interactive exits | Four saved and four unsaved combinations passed |
+| Interrupted interactive exits | Ten recovered exits passed |
+| Embedding and event loops | Dynamic loading, RStudio, Ark, direct-loop batches, HTTP and Shiny checks passed |
+| Offline guide | Twelve pages rendered; examples and controls passed at four widths with the fresh regular build |
+| Versioned installer site | Pending |
+| Serial fixture comparison | Fresh 1,272-case and 80-map comparisons pending |
+| Scheduling, heap-limit and startup supplements | Fresh five-build runs pending |
+| Installed-package CPU overlap | Fresh one-CPU and six-core series pending |
+| Final combined benchmarks | Pending |
+
+The [test guide](../../README.md) lists the scenarios and build commands.
+The current suites used [`run.sh`](../../run.sh) with the stock-built
+`nativecompat` and `threadpolicy` fixtures and the optional package
+library. Tests exercise the public R and native APIs. Gates and observable
+states coordinate concurrent checks.
+
+## Build settings and sanitizers
+
+The regular matched build used GCC 13.3, `-g -O2` and R's reference BLAS.
+The GCC 14 build used GCC and G++ 14.2 with `-g -O3` and GNU Fortran
+13.3 with `-g -O2`. Both regular libraries retained the stock public
+headers and export names and types. Their static TLS segments are
+144 bytes.
+
+The ASan and TSan configurations use GCC 13.3,
+`-U_FORTIFY_SOURCE -O1 -g -fno-omit-frame-pointer`, and the respective
+sanitizer flag. The processes disable ASLR. The full ASan suite uses
+`detect_leaks=0:halt_on_error=1`. ASan warns that it does not fully
+support `makecontext()` and `swapcontext()`.
+
+Six separate shutdown checks used `detect_leaks=1`. Two controls exit
+after startup or serial maps. Four more cover parallel maps, queued
+parents forcing arguments, cancellation during a width reduction and
+exit with an unresolved circular wait. LeakSanitizer reported no leaks.
+The scanner cannot rule out storage that is still reachable.
+
+UBSan uses the same optimization and frame-pointer settings with
+`-fsanitize=undefined -fno-sanitize-recover=undefined` and
+`UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`. Its full public
+suite and separate overlapping-wait check passed without a UBSan
+diagnostic. TSan's completed result remains pending.
+
+The strict build enables `PROTECTCHECK` and full collections. Its
+24-case run remains queued. The separate compilation audit with
+`-DTESTING_WRITE_BARRIER=1` and the fresh serial fixture comparison
+also remain pending.
+
+To exercise the disabled backend on this Linux host, configure uses
+`r_cv_header_glibc2=no`. Its `config.h` leaves `R_NATIVE_THREADS`
+undefined. This covers the serial and unavailable-backend paths on
+this host. Other operating systems remain unverified.
+
+## Upstream tests
+
+The regular build's cleaned test tree passed `make check`. The GCC 14
+build passed the same target. Each log contains 71 successful `OK`
+results, including script execution and output comparisons.
+
+The developer groups are `IsAs`, `Random`, `Primitive`, `Translation`,
+`Conditions`, `Misc-dev`, `Docs` and `Regexp`. The aggregate completion
+confirmation for the last group is still pending in this draft. The
+nine `test-Gct` comparisons are running with collection on every
+allocation.
+
+The [comparison rule](../../../Makefile.common) now excludes only the
+two echoed `gctorture()` wrapper commands. The older rule excluded
+every line containing that text and caused a false mismatch in
+[`eval-etc.R`](../../../eval-etc.R). At `f70a559e24`, a small
+reproduction passed with LF and CRLF endings. Changes to ordinary
+results and results containing `gctorture()` still failed the comparison.
+
+## Runtime coverage
+
+The full public suite covers the following interactions. The matrix
+table above identifies which builds have completed it. The separate
+five-build scheduling and heap-limit supplements remain pending.
+
+- [Forking](../../lifecycle.R) before pool startup lets the child
+  create a pool. After startup, the child rejects inherited handles and
+  submissions, closes its own descriptors and detaches the notification
+  pipe on return from the native fork call. The parent retains its jobs.
+  Additional scripts check worker strings over three child collections,
+  serial child maps, cancellation, events and pipe ownership.
+- [Failed startup](dispatch/startup/failure.R) rejects two descriptors
+  outside the range accepted by `select()`, then starts the pool after
+  closing the file connections. The old code leaked two pipe ends per
+  rejection. This opt-in check needs a descriptor limit above 1,030.
+  It is included in the pending five-build supplement.
+- [Shutdown](../../lifecycle.R) covers quitting while a worker requests
+  an argument with exclusive access, inside a host callback and after
+  switching to the session heap. The session cancels outstanding
+  requests before joining the workers.
+- [Interactive cancellation](../../quit-cancel.R) preserves jobs when
+  the user cancels the save prompt. Errors in `.Last()` can unwind an
+  interrupted map, host callback or in-place update and return to the
+  prompt. Saved-workspace and cleanup-hook checks also passed.
+- [Collection](../../live-gc.R) runs a finalizer that waits for a job
+  needing the requesting worker's slot or another session collection.
+  The session replies to waiting workers before running finalizers.
+- [Heap limits](../../live-pressure.R) covers older garbage, shared
+  references to one vector, oversized assignments and recovery.
+  [Pending answers](../../live-completion.R) charge the live objects
+  retained by each answer. A failed future remains failed, and a rejected
+  assignment leaves the earlier binding intact. The additional 45-case
+  supplement still needs its fresh five-build run.
+- [Nested waits](../../nested-wait.R), [native stacks](../../nested-stacks.R)
+  and [overlapping waits](waits.R) cover original-worker resumption,
+  repeated futures, requested-child priority, cancellation, width changes,
+  native protection stacks and collection while calls are parked.
+  The regular and UBSan overlapping-wait probes also passed separately.
+- [Map progress](../../live-map.R) keeps a runner available for later
+  inputs after callbacks share a supplied argument. The additional
+  72-case check combines width changes, interpreted or compiled callbacks,
+  full or partial collections, normal returns and errors. Its fresh
+  five-build run is pending.
+- [Lazy arguments](../../shared-promises.R), [nested maps](../../nested-map.R)
+  and [random streams](../../rng-streams.R) cover duplicate readers,
+  `missing()`, forwarded arguments, escaped closures, replacement of
+  bindings and inherited assignment to the global seed.
+- [Shared references](../../live-references.R) makes two workers assign
+  distinct bindings in one S4 environment. Workers leave the environment's
+  S4 flag unchanged while the session performs each assignment.
+- [Thread settings](../../live-options.R) invalidates cached option
+  cells and restores the caller's stream policy between a future and a
+  subsequent map.
+
+Earlier ASan testing exposed an output-pipe interleaving in the lifecycle
+driver. A diagnostic could split the `COMPLETION_FD=` prefix from its
+number. The fixture change at `66f855f04a` separated stdout and stderr
+while retaining the descriptor parser and timeouts. The nested fork
+supplement now requests cleanup of its nested children and supervises
+all descendants through exit. These fixture changes are recorded with
+their reproductions.
+
+The public dispatch trace command also reproduced two obsolete startup
+anchors after pool setup moved into `start_pool()`. The diagnostic fix
+at `5c1494319f` updates the current-source anchors while retaining the
+historical baseline path. The actual public command and overlap checks
+passed for current and baseline libraries at widths two and five.
+Disposable tracing left both libraries' executable sections unchanged.
+These smoke outputs supply correctness evidence, not final speedups.
+
+## Installed R and package compatibility
+
+The Ubuntu 24.04 amd64 installer was rebuilt from `6f25a797c5` using
+the [distribution Dockerfile](../../../../tools/native-threads/Dockerfile)
+and [runtime image](../../../../tools/native-threads/runtime.Dockerfile).
+Its SHA-256 is
+`d33cac1fadb38ebf89440cc6be7999367ea3482c2c0bbd01dcbb2d9e2c436cb1`.
+The installed public suite recorded all 137 passing checks. The final
+offline `make check-all` audit for 14 base and 15 recommended packages
+is still running.
+
+The stock and threaded Ubuntu builds export 1,258 symbols each, including
+153 data symbols. Names, types, binding and visibility match.
+`R_FunTab` grows from 30,760 to 31,400 bytes. The installed stock and fork
+headers differ only in the SVN revision macro in `Rversion.h`, 90784
+and 90785 respectively. The other 41 headers match byte for byte.
+All 42 fork headers match the captured candidate build.
+
+The [distribution check](../../distribution.R) covers recommended
+packages, help, vignettes, tracing and worker behavior. The default
+launcher and `Rscript` smoke checks passed. The package replay used
+the same read-only package files as stock R. The binary scan found
+453 stock imports across 102 shared libraries from 101 packages.
+The two registration manifests matched, with 2,949 registrations.
+Export comparisons alone cannot establish data-layout compatibility.
+
+The [compatibility study](../../compatibility/README.md) defines the
+[operations](../../compatibility/probes.R), [pinned archives](../../compatibility/packages.csv)
+and [26 repeated-call exclusions](../../compatibility/repeat-exclusions.csv).
+Each scenario ran in a fresh process without network access. The
+independent replay comparison checked loaded library manifests and the
+uncompressed serialization of every answer against fresh stock values.
+All 141 native file checksums were rechecked.
+
+| Scenario | Packages | Matching answers |
+|---|---:|---:|
+| Session before submission | 200 | 200/200 |
+| Session after a wait | 200 | 200/200 |
+| Attach before a job, call during it | 200 | 200/200 |
+| Attach and call during a job | 200 | 200/200 |
+| One job | 200 | 200/200 |
+| Two jobs together | 174 | 348/348 |
+| Five jobs together | 174 | 870/870 |
+
+The 1,548 fresh processes, including stock references, yielded 2,218
+matching answers. The per-package outcomes match the earlier study.
+The exclusions apply only to repeated simultaneous calls. One matching
+operation per package cannot establish compatibility for every API or
+concurrent workload. Warning streams were outside the byte comparisons.
+
+| Width | Worker calls | No exclusive access | Resumed after host calls | Exclusive through return |
+|---:|---:|---:|---:|---:|
+| 1 | 200 | 45 | 41 | 114 |
+| 2 | 348 | 84 | 78 | 186 |
+| 5 | 870 | 210 | 192 | 468 |
+
+These [counts by package](package-workers.csv) describe the fresh
+launches. Compared with `edd2341600`, one five-worker `proxy` job moved
+from promotion to the host-only category. Each of its five jobs still
+made one native call and one host call and returned the matching value.
+The package registry captures an ordinary promise, so shared
+initialization can depend on when the value is cached. The replay did
+not instrument the exact promise that triggered each promotion.
+The counts do not measure simultaneous native execution.
+The `renv` and `lubridate` recovery checks passed during a job and after
+cancellation and waiting.
+
+## Embedding, event loops and guide
+
+The [embedding check](../../integration/embed.py) loaded the fresh
+`libR.so` with the default glibc 2.39 loader settings. RStudio and
+Positron's Ark each used the expected R home and passed the API checks,
+including eight-worker startup. Moving printing, path and error buffers
+to evaluation stacks reduced static TLS from 31,648 bytes at
+`a10bc7ef5e` to 144 bytes.
+
+The stock-built integration fixtures cover later, Shiny and Plumber.
+The [direct loop](../../integration/direct-loop.R) returned four answers
+in each of three batches and left no live tasks. The loopback check
+passed 32 single and 384 chained HTTP requests over an 8 MiB vector,
+plus Shiny tasks and renderers, errors and cancellation.
+
+Quarto rendered all 12 guide pages. The [offline check](../../../../doc/native-threads-guide/check.cjs)
+used the fresh regular interpreter for its R examples and Chrome at
+320, 390, 900 and 1,440 pixels. It reported no script errors or network
+requests. The versioned installer site remains pending.
+
+## Earlier evidence retained
+
+At `edd2341600`, [1,272 serial fixtures](evaluator/comparison/README.md)
+matched stock R and `a10bc7ef5e` byte for byte, including 168
+duplicate-argument errors. A separate 80-map comparison matched
+`lapply()` at width one. At width three, four unused-argument errors
+had the additional `thread_error` class with matching calls and
+messages. The fresh comparisons on the frozen runtime remain pending.
+The apply loop's assignment timing for its internal `i` binding is
+described in [the runtime results](README.md#what-changed-since-a10bc7ef5e).
+
+The earlier installed-package CPU study at `edd2341600` checked
+70,896 answers in each one-CPU and six-core series. All 96 one-CPU runs
+had intersecting worker calls, and none had adjusted worker CPU above
+elapsed time. On six cores, 90 of 96 runs met both overlap criteria.
+Those are the earlier observations. The fresh installed-package CPU
+series on `6f25a797c5` remains pending.

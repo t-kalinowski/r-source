@@ -1,0 +1,150 @@
+make: Entering directory '/tmp/r-runtime-20261227.Wec78avK/refined'
+make[1]: Entering directory '/tmp/r-runtime-20261227.Wec78avK/refined/tests'
+make[2]: Entering directory '/tmp/r-runtime-20261227.Wec78avK/refined/tests'
+make[3]: Entering directory '/tmp/r-runtime-20261227.Wec78avK/refined/tests/Examples'
+Testing examples for package ‘base’
+Testing examples for package ‘tools’
+  comparing ‘tools-Ex.Rout’ to ‘tools-Ex.Rout.save’ ... OK
+Testing examples for package ‘utils’
+Testing examples for package ‘grDevices’
+  comparing ‘grDevices-Ex.Rout’ to ‘grDevices-Ex.Rout.save’ ... OK
+Testing examples for package ‘graphics’
+  comparing ‘graphics-Ex.Rout’ to ‘graphics-Ex.Rout.save’ ... OK
+Testing examples for package ‘stats’
+  comparing ‘stats-Ex.Rout’ to ‘stats-Ex.Rout.save’ ... OK
+Testing examples for package ‘datasets’
+  comparing ‘datasets-Ex.Rout’ to ‘datasets-Ex.Rout.save’ ... OK
+Testing examples for package ‘methods’
+Testing examples for package ‘grid’
+  comparing ‘grid-Ex.Rout’ to ‘grid-Ex.Rout.save’ ... OK
+Testing examples for package ‘splines’
+  comparing ‘splines-Ex.Rout’ to ‘splines-Ex.Rout.save’ ... OK
+Testing examples for package ‘stats4’
+  comparing ‘stats4-Ex.Rout’ to ‘stats4-Ex.Rout.save’ ... OK
+Testing examples for package ‘tcltk’
+Testing examples for package ‘compiler’
+Testing examples for package ‘parallel’
+make[3]: Leaving directory '/tmp/r-runtime-20261227.Wec78avK/refined/tests/Examples'
+make[2]: Leaving directory '/tmp/r-runtime-20261227.Wec78avK/refined/tests'
+make[2]: Entering directory '/tmp/r-runtime-20261227.Wec78avK/refined/tests'
+running strict specific tests
+make[3]: Entering directory '/tmp/r-runtime-20261227.Wec78avK/refined/tests'
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/eval-etc.R' ... OK
+  comparing 'eval-etc.Rout' to '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/eval-etc.Rout.save' ... OK
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/simple-true.R' ... OK
+  comparing 'simple-true.Rout' to '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/simple-true.Rout.save' ... OK
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/arith-true.R' ... OK
+  comparing 'arith-true.Rout' to '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/arith-true.Rout.save' ... OK
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/arith.R' ... OK
+  comparing 'arith.Rout' to '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/arith.Rout.save' ... OK
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/lm-tests.R' ... OK
+  comparing 'lm-tests.Rout' to '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/lm-tests.Rout.save' ... OK
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/ok-errors.R' ... OK
+  comparing 'ok-errors.Rout' to '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/ok-errors.Rout.save' ... OK
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/method-dispatch.R' ... OK
+  comparing 'method-dispatch.Rout' to '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/method-dispatch.Rout.save' ... OK
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/any-all.R' ... OK
+  comparing 'any-all.Rout' to '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/any-all.Rout.save' ... OK
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/structure.R' ... OK
+  comparing 'structure.Rout' to '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/structure.Rout.save' ... OK
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/d-p-q-r-tests.R' ... OK
+  comparing 'd-p-q-r-tests.Rout' to '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/d-p-q-r-tests.Rout.save' ... OK
+make[3]: Leaving directory '/tmp/r-runtime-20261227.Wec78avK/refined/tests'
+running sloppy specific tests
+make[3]: Entering directory '/tmp/r-runtime-20261227.Wec78avK/refined/tests'
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/complex.R' ... OK
+  comparing 'complex.Rout' to '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/complex.Rout.save' ... OK
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/print-tests.R' ... OK
+  comparing 'print-tests.Rout' to '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/print-tests.Rout.save' ... OK
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/lapack.R' ... OK
+  comparing 'lapack.Rout' to '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/lapack.Rout.save' ... OK
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/datasets.R' ... OK
+  comparing 'datasets.Rout' to '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/datasets.Rout.save' ... OK
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/datetime.R' ... OK
+  comparing 'datetime.Rout' to '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/datetime.Rout.save' ... OK
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/iec60559.R' ... OK
+  comparing 'iec60559.Rout' to '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/iec60559.Rout.save' ... OK
+make[3]: Leaving directory '/tmp/r-runtime-20261227.Wec78avK/refined/tests'
+make[3]: Entering directory '/tmp/r-runtime-20261227.Wec78avK/refined/tests'
+checking Sys.timezone ...
+make[4]: Entering directory '/tmp/r-runtime-20261227.Wec78avK/refined/tests'
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/timezone.R' ... OK
+make[4]: Leaving directory '/tmp/r-runtime-20261227.Wec78avK/refined/tests'
+make[3]: Leaving directory '/tmp/r-runtime-20261227.Wec78avK/refined/tests'
+make[2]: Leaving directory '/tmp/r-runtime-20261227.Wec78avK/refined/tests'
+make[2]: Entering directory '/tmp/r-runtime-20261227.Wec78avK/refined/tests'
+running regression tests ...
+make[3]: Entering directory '/tmp/r-runtime-20261227.Wec78avK/refined/tests'
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/array-subset.R' ... OK
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/classes-methods.R' ... OK
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/reg-tests-1a.R' ... OK
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/reg-tests-1b.R' ... OK
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/reg-tests-1c.R' ... OK
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/reg-tests-1d.R' ... OK
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/reg-tests-1e.R' ... OK
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/reg-tests-2.R' ... OK
+  comparing 'reg-tests-2.Rout' to '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/reg-tests-2.Rout.save' ... OK
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/reg-examples1.R' ... OK
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/reg-examples2.R' ... OK
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/reg-packages.R' ... OK
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/p-qbeta-strict-tst.R' ... OK
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/d-p-q-r-tst-2.R' ... OK
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/r-strict-tst.R' ... OK
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/reg-IO.R' ... OK
+  comparing 'reg-IO.Rout' to '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/reg-IO.Rout.save' ... OK
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/reg-IO2.R' ... OK
+  comparing 'reg-IO2.Rout' to '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/reg-IO2.Rout.save' ... OK
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/reg-plot.R' ... OK
+  comparing 'reg-plot.pdf' to '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/reg-plot.pdf.save' ...6862c6862
+< 390.23 119.08 m 390.23 111.88 l  S
+---
+> 390.43 119.08 m 390.43 111.88 l  S
+6870c6870
+< /F2 1 Tf 12.00 0.00 0.00 12.00 379.65 93.16 Tm [(No) 15 (v)] TJ
+---
+> /F2 1 Tf 12.00 0.00 0.00 12.00 379.85 93.16 Tm [(No) 15 (v)] TJ
+6890,6891c6890,6891
+< 394.77 119.08 m 394.77 119.08 l  S
+< 394.77 119.08 m 394.77 104.22 l  S
+---
+> 394.97 119.08 m 394.97 119.08 l  S
+> 394.97 119.08 m 394.97 104.22 l  S
+6893c6893
+< /F2 1 Tf 12.00 0.00 0.00 12.00 359.18 78.76 Tm [(No) 15 (v 01 23:00)] TJ
+---
+> /F2 1 Tf 12.00 0.00 0.00 12.00 359.37 78.76 Tm [(No) 15 (v 01 23:00)] TJ
+6895,6896c6895,6896
+< 391.42 490.60 m 391.42 490.60 l  S
+< 391.42 490.60 m 391.42 497.80 l  S
+---
+> 391.61 490.60 m 391.61 490.60 l  S
+> 391.61 490.60 m 391.61 497.80 l  S
+6898c6898
+< /F2 1 Tf 12.00 0.00 0.00 12.00 355.82 507.88 Tm [(No) 15 (v 01 06:00)] TJ
+---
+> /F2 1 Tf 12.00 0.00 0.00 12.00 356.02 507.88 Tm [(No) 15 (v 01 06:00)] TJ
+ OK
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/reg-S4.R' ... OK
+  comparing 'reg-S4.Rout' to '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/reg-S4.Rout.save' ... OK
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/reg-S4-examples.R' ... OK
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/reg-BLAS.R' ... OK
+make[3]: Leaving directory '/tmp/r-runtime-20261227.Wec78avK/refined/tests'
+make[3]: Entering directory '/tmp/r-runtime-20261227.Wec78avK/refined/tests'
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/reg-encodings.R' ... OK
+make[3]: Leaving directory '/tmp/r-runtime-20261227.Wec78avK/refined/tests'
+make[3]: Entering directory '/tmp/r-runtime-20261227.Wec78avK/refined/tests'
+running tests of plotting Latin-1
+  expect failure or some differences if not in a Latin-1 or UTF-8 locale
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/reg-plot-latin1.R' ... OK
+  comparing 'reg-plot-latin1.pdf' to '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/reg-plot-latin1.pdf.save' ... OK
+make[3]: Leaving directory '/tmp/r-runtime-20261227.Wec78avK/refined/tests'
+make[2]: Leaving directory '/tmp/r-runtime-20261227.Wec78avK/refined/tests'
+make[2]: Entering directory '/tmp/r-runtime-20261227.Wec78avK/refined/tests'
+running tests of Internet functions
+make[3]: Entering directory '/tmp/r-runtime-20261227.Wec78avK/refined/tests'
+running code in '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/internet.R' ... OK
+  comparing 'internet.Rout' to '/home/tomasz/.codex/worktrees/dfc4/r-source/tests/internet.Rout.save' ... OK
+make[3]: Leaving directory '/tmp/r-runtime-20261227.Wec78avK/refined/tests'
+make[2]: Leaving directory '/tmp/r-runtime-20261227.Wec78avK/refined/tests'
+make[1]: Leaving directory '/tmp/r-runtime-20261227.Wec78avK/refined/tests'
+make: Leaving directory '/tmp/r-runtime-20261227.Wec78avK/refined'

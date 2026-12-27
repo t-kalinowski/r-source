@@ -1,0 +1,18 @@
+d2c1863e89548c897ca8e4b67f60e8f512f4f515fe5c3b7dda39234da596e2fa  /tmp/r-runtime-20261227.Wec78avK/build-identity/refined.text
+df33749ae87f513ebed8bc6341d9f0639bf6cd3ff54c170f7de21f38b815440c  /tmp/r-runtime-20261227.Wec78avK/build-identity/refined.blas
+  TLS            0x3be140 0x00000000003bf140 0x00000000003bf140 0x000010 0x000090 R   0x8
+Serial results, map results and installed documentation passed
+80 maps, only 4 added thread_error classes
+80 maps matched at width one. Four errors gained thread_error at width three.
+4fcb9682150b01e4709f0ab8563b4a967be79fad081289fc72a9a9c2cb08441b  /tmp/r-runtime-20261227.Wec78avK/serial-review/refined/candidate.rds
+ea5651c84bf559c87aecd307f01cbf1a6fb08f7ca3ca8c0ab3d426f20214125a  /tmp/r-runtime-20261227.Wec78avK/serial-review/refined/maps.rds
+4fcb9682150b01e4709f0ab8563b4a967be79fad081289fc72a9a9c2cb08441b  /tmp/r-runtime-20261227.Wec78avK/serial-review/refined/previous.rds
+4fcb9682150b01e4709f0ab8563b4a967be79fad081289fc72a9a9c2cb08441b  /tmp/r-runtime-20261227.Wec78avK/serial-review/refined/stock.rds
+108 jobs on 7 workers retained their values and worker numbers
+108 jobs on 7 workers retained their values and worker numbers
+108 jobs on 7 workers retained their values and worker numbers
+108 jobs on 7 workers retained their values and worker numbers
+108 jobs on 7 workers retained their values and worker numbers
+108 jobs on 7 workers retained their values and worker numbers
+23 changed since e898f6b99e, including 21 since a10bc7ef5e
+Checked the executable, BLAS, serial and concurrent results, pinned waits and strict barrier compilation

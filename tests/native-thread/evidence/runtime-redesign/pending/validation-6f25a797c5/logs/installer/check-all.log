@@ -1,0 +1,14 @@
+fefca663f0bfdc73aebc9c774d4ba536c4e51684f290cf934dd2198ff978ac51  build.text
+fefca663f0bfdc73aebc9c774d4ba536c4e51684f290cf934dd2198ff978ac51  installed.text
+6cf15cfdecaa9faff011ae3266a037c57bfeddc085f43d018ba859a8112a537f  indexes/BioCann/src/contrib/PACKAGES
+c93dab0e4c899bd708794323692f69b5101fe39de8d18d8bc7ca7099ce6a87c3  indexes/BioCexp/src/contrib/PACKAGES
+781af2f38d84dc0fb60aa5b637934a0e842517d1c043b8ed625e4f59775b30a0  indexes/BioCsoft/src/contrib/PACKAGES
+d16efad45669b9a88a2efb55d977cd0f4bc7dbcd94254196e5ff772e2288a8d6  indexes/CRAN/src/contrib/PACKAGES
+web/packages/packages.rds: OK
+web/checks/check_details.rds: OK
+web/checks/check_issues.rds: OK
+web/checks/check_results.rds: OK
+CRAN 25898 packages
+BioCsoft 2385 packages
+BioCann 928 packages
+BioCexp 434 packages

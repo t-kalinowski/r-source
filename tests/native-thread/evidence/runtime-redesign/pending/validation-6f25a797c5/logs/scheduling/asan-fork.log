@@ -1,0 +1,6 @@
+==803533==WARNING: ASan doesn't fully support makecontext/swapcontext functions and may produce false positives in some cases!
+==803533==WARNING: ASan doesn't fully support makecontext/swapcontext functions and may produce false positives in some cases!
+A child started an independent pool before parent startup
+==803481==WARNING: ASan doesn't fully support makecontext/swapcontext functions and may produce false positives in some cases!
+Fork rejection preserved parent jobs, cancellation and events
+All R descendants exited
