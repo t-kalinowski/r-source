@@ -827,6 +827,10 @@ static void run_deferred_finalizers(void)
 
 static void reap_main(void)
 {
+    /* Submitting a job or reading a completed future often needs no
+       session work. A later arrival still signals the session. */
+    if (!publication_pending && !requests_pending &&
+        !collection_pending() && !deferred_finalizers) return;
     if (pool_started && pool_pid != getpid()) return;
     if (R_live_writer && !shutting_down) return;
     if (reaping) return;
