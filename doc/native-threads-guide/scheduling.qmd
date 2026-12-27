@@ -62,7 +62,9 @@ Use `then(f, fun, ...)` to pass a result to another job. The caller evaluates ex
 
 A worker can submit a child with `background()` or `then()` and return its future or wait for it. A wait parks the evaluation and releases its execution slot. The scheduler prefers the requested job if it is ready. The parked evaluation resumes on its original worker when a result and a slot are available.
 
-Changing `options(threads = n)` changes how many evaluations can run at once, including work already in the queue. A worker with a parked evaluation can still resume it after a width reduction. Each parked evaluation keeps its stacks and the objects it needs.
+Changing `options(threads = n)` changes how many evaluations can run at once, including work already in the queue. A worker with a parked evaluation can still resume it after a width reduction.
+
+Each parked evaluation keeps its stacks and the objects it needs. On Linux, the runtime reserves 16 MiB of address space for each evaluation's C stack, plus space for bytecode and protected objects. Stack pages use physical memory as the evaluation touches them. A worker can reuse one set of stacks after a call finishes.
 
 A worker can wait for any future, including an unrelated queued job. A circular wait can remain parked. Cancel one of the jobs to break it. The session remains responsive while waiting. A worker with exclusive access cannot block on unfinished work.
 

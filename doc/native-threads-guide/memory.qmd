@@ -43,7 +43,7 @@ Returning an existing input requires no new storage for its contents. A new 32 M
 
 ```{=html}
 <div class="page-demo">
-  <div class="process-label"><span>Two calls on one worker</span><span>8 KiB page</span></div>
+  <div class="process-label"><span>Two calls on one worker</span><span>8 KiB alignment</span></div>
   <div class="switch" role="group" aria-label="Follow the allocation slots" data-controls="slots">
     <button data-value="start" aria-pressed="false">Build a</button>
     <button data-value="publish" aria-pressed="false">Return a</button>
