@@ -1984,6 +1984,10 @@ static R_INLINE SEXP jitBody(SEXP fun)
     return body;
 }
 
+/* Both evaluators use the symbols interned by the session during startup. */
+# define EVAL_SYMBOL attribute_hidden SEXP
+EVAL_SYMBOL R_DotInternalSym;
+
 #ifdef R_LIVE_RUNTIME
 /* Compile FUN on the caller. Each runner re-enters the same apply loop
    with private bindings for X and FUN and the caller's original dots. */
@@ -1993,12 +1997,10 @@ attribute_hidden SEXP R_live_map_call(SEXP call, SEXP rho, SEXP x)
     if (TYPEOF(fun) == CLOSXP) jitBody(fun);
     MARK_NOT_MUTABLE(x);
     MARK_NOT_MUTABLE(fun);
-    SEXP formals = PROTECT(allocList(2));
+    SEXP formals = PROTECT(list2(R_MissingArg, R_MissingArg));
     SET_TAG(formals, CADR(call));
-    SETCAR(formals, R_MissingArg);
     SET_TAG(CDR(formals), CADDR(call));
-    SETCADR(formals, R_MissingArg);
-    SEXP expr = PROTECT(lang2(install(".Internal"), call));
+    SEXP expr = PROTECT(lang2(R_DotInternalSym, call));
     SEXP loop = PROTECT(mkCLOSXP(formals, expr, R_BaseNamespace));
     SEXP invocation = lang3(loop, x, fun);
     UNPROTECT(4);
@@ -2742,8 +2744,6 @@ static SEXP EnsureLocal(SEXP symbol, SEXP rho, R_varloc_t *ploc)
 /* to prevent evaluation.  As an example consider */
 /* e <- quote(f(x=1,y=2); names(e) <- c("","a","b") */
 
-/* Both evaluators use the symbols interned by the session during startup. */
-# define EVAL_SYMBOL attribute_hidden SEXP
 EVAL_SYMBOL R_valueSym;
 
 static SEXP replaceCall(SEXP fun, SEXP val, SEXP args, SEXP rhs)
@@ -4721,7 +4721,7 @@ static int R_bcMinVersion = 9;
 EVAL_SYMBOL R_AddSym, R_SubSym, R_MulSym, R_DivSym, R_ExptSym, R_SqrtSym, R_ExpSym;
 EVAL_SYMBOL R_EqSym, R_NeSym, R_LtSym, R_LeSym, R_GeSym, R_GtSym;
 EVAL_SYMBOL R_AndSym, R_OrSym, R_NotSym, R_CSym, R_LogSym;
-EVAL_SYMBOL R_DotInternalSym, R_DotExternalSym, R_DotExternal2Sym;
+EVAL_SYMBOL R_DotExternalSym, R_DotExternal2Sym;
 EVAL_SYMBOL R_DotExternalgraphicsSym, R_DotCallSym, R_DotCallgraphicsSym;
 EVAL_SYMBOL R_DotFortranSym, R_DotCSym;
 #undef EVAL_SYMBOL
