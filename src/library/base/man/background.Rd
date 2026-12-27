@@ -301,6 +301,12 @@ before deciding which results fit. If keeping a result would exceed
 a limit, the map or future fails. The error can be caught at
 \code{mtlapply()} or \code{wait()}. Repeated waits on that future
 signal the error again.
+
+If a value would exceed a limit when assigned to a shared binding,
+the assignment signals an error and leaves the binding unchanged.
+An operation that switches a worker to the session heap needs room
+for all its live private objects. The worker can catch either error,
+release large objects and try again.
 }
 \section{Event loops}{
 \code{thread_event_fd(future)} returns a borrowed integer file descriptor.

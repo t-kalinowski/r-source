@@ -99,10 +99,11 @@ TSAN_OPTIONS=halt_on_error=1:history_size=7 setarch x86_64 -R \
 | `live-roots.R` | Reclamation of expired lookups, closure capture and list elements detached by native code. |
 | `live-generations.R` | Joint tracing before and after native writes, young and full collections, removed bindings during a worker map and rebinding during an `mget()` callback. |
 | `live-gc.R` | Worker collections, shared peaks, finalizers waiting for another future and allocation torture. |
+| `live-pressure.R` | Collection while a worker is still running, older garbage, failed shared writes, retrying exclusive access and preservation of random streams. |
 | `live-environments.R` | Dynamic lookup, active and delayed bindings, locks, private frame changes, `ls()`, `objects()`, grouped `mget()`, `eapply()` and `as.list()` on environments. |
 | `live-idle.R` | Direct lookups while a stock-built host blocks in `poll()`, a worker in `wait_any()`, joint GC at reply and publication, continuation events and enclosing native scopes. |
 | `live-host-events.R` | A blocking host watches the pool and an event set, wakes on a late subscription and reuses the set across three batches. |
-| `live-completion.R` | FIFO publication, cancelled calls and readiness while the session defers handoffs. |
+| `live-completion.R` | FIFO publication, cancelled calls, deferred handoffs and pending answers that fit separately but exceed the vector limit together. |
 | `live-bytecode.R` | Direct opcode execution, compiled arithmetic, stack roots and operator restrictions. |
 | `live-bytecode-replacement.R` | Local and enclosing assignments, nested replacements and shared call constants. |
 | `live-messages.R` | Direct failures through the base message builder, dots, `lapply` and type names. |
@@ -143,7 +144,7 @@ TSAN_OPTIONS=halt_on_error=1:history_size=7 setarch x86_64 -R \
 | `native-workers.R`, `exports.R` | Stock-built opt-in native routines, C condition APIs and package exports. |
 | `legacy-native.R`, `concurrent-native.R`, `native-dots.R` | Unmodified DLLs, short host calls, preserved objects shared through C storage, simultaneous C API calls, and promise metadata before and after forcing. |
 | `events.R`, `event-sets.R`, `event-load.R` | Completion notifications, duplicate subscriptions, cancellation and collection of abandoned sets. |
-| `lifecycle.py`, `lifecycle.R`, `quit-cancel.R` | Cancelled interactive quits, errors in `.Last`, shutdown with parked readers or while the session evaluates a map argument for a promoted worker or host callback, SIGINT, notifications and fork rejection. |
+| `lifecycle.py`, `lifecycle.R`, `quit-cancel.R` | Recovery after node and vector limit errors, cancelled interactive quits, errors in `.Last`, shutdown with parked readers or while the session evaluates a map argument for a promoted worker or host callback, SIGINT, notifications and fork rejection. |
 | `gc-torture.R`, `custom-resource-gates.R` | GC, custom native resources and input/result lifetime. |
 | `packages.R`, `library.R` | Existing package binaries and a loaded package library during work. |
 

@@ -303,6 +303,20 @@ stays hidden until all workers finish. If the call fails or a warning
 handler exits early, the runtime keeps the list alive until the last
 runner stops using it.
 
+The limits set by `mem.maxVSize()` and `mem.maxNSize()` apply to
+the session heap. A worker can allocate more in its private area.
+If accepting pending results would fill the heap, a full collection
+counts the objects each answer would add to the live set. A completed
+call no longer keeps its inputs alive on its own. The session fails
+a future or map whose answer still cannot fit. Repeated calls to
+`wait()` on a failed future report the error again.
+
+During a call the worker can catch an error from assigning a value
+that would exceed a heap limit. The old shared binding remains in
+place. Switching to the session heap for exclusive access can also
+fail, since all live objects in the worker's frames have to fit.
+Releasing a large private object can allow another attempt to succeed.
+
 Every session collection pauses workers and traces all their stacks.
 A partial collection returns dead young slots to idle workers. A full
 collection also redistributes free slots on older pages. Calling
