@@ -30,6 +30,36 @@ case the packed process still retained a median 160,336 KiB over its initial
 RSS at this point. These measurements describe these three allocations on
 this host. Timing varied with other activity on the machine.
 
+## Releasing empty pages
+
+A separate comparison starts with the packed build above. The release
+build also frees completely empty worker pages beyond the idle budget at
+the full free-list rebuild. Previously they moved to the session and
+waited for a later page-release cycle. Live objects on mixed pages stay
+in place in both builds.
+
+| Workload | Packed RSS after GC, KiB | Release RSS after GC, KiB |
+|---|---:|---:|
+| 1,024 parked map inputs | 575,324 | 129,168 |
+| 4,096 nested waits | 202,690 | 156,882 |
+
+The numbers are medians of four [paired rounds](release.csv) on the same
+host, pinned to CPUs 0–2 and 6–8. A fresh process ran each increasing
+sequence of sizes. The table shows the last size in each sequence.
+
+- [The map](parked.R) parks inputs behind a producer on a second worker.
+  After resumption each input computes a scalar from a 30,000-element
+  vector. The script checks against a fresh map and serial R, then calls
+  `gc()` and records RSS.
+- [The nested chain](nested.R) uses one worker. Each parent waits for its
+  child. The caller releases the deepest invocation, checks the answer,
+  calls `gc()`, polls for completion and records RSS.
+
+Both scripts also collect and sample RSS while the calls are parked.
+The after-GC measurement includes memory retained by the system allocator.
+Freeing an R page can let the allocator return a much larger contiguous
+region of previously freed memory to the operating system.
+
 ## Reproduction
 
 Set `reference` and `packed` to the respective paths to `bin/Rscript`.
@@ -50,4 +80,22 @@ for trial in 1 2 3 4; do
         done
     done
 done | awk 'NR == 1 || !/^build,/' > pages.csv
+```
+
+For the second comparison set `release` to the path of the updated
+`bin/Rscript`. The two RSS columns in `release.csv` are
+`parked_rss_kib` and `retained_kib` for the map, and `rss_kib` and
+`idle_kib` for the nested chain.
+
+```bash
+for trial in 1 2 3 4; do
+    builds=(packed release)
+    if ((trial % 2 == 0)); then builds=(release packed); fi
+    for build in "${builds[@]}"; do
+        taskset -c 0-2,6-8 "${!build}" --vanilla "$dir/parked.R" \
+            1 16 128 1024 > "$build-$trial-map.csv"
+        taskset -c 0-2,6-8 "${!build}" --vanilla "$dir/nested.R" \
+            0 1 10 100 500 1000 2000 4096 > "$build-$trial-nested.csv"
+    done
+done
 ```
