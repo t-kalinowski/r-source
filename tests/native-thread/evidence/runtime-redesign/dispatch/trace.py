@@ -106,9 +106,12 @@ def build_trace(build: Path, tmp: Path, baseline: Path | None, control: Path | N
         extra = [timed("task->stacks = R_live_new_stacks(worker->index);",
                        "runner_trace.deferred")]
     attr = "&attr" if baseline else "NULL"
+    exit_indent = "        " if baseline or control else "    "
+    initialization = ("    if (!pool_started) {" if baseline or control
+                      else "static void start_pool(void)\n{")
     copy("threads.c",
-        after("        R_thread_prepare_exit = shutdown_pool;", "        atexit(trace_report);"),
-        after("    if (!pool_started) {", "        map_trace->pool = R_live_time();"),
+        after(exit_indent + "R_thread_prepare_exit = shutdown_pool;", "        atexit(trace_report);"),
+        after(initialization, "        map_trace->pool = R_live_time();"),
         after("        pool_limit = count;\n        dispatch_locked();\n"
               "        pthread_mutex_unlock(&pool_mutex);",
               "        map_trace->pool = R_live_time() - map_trace->pool;"),
