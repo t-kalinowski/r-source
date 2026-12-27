@@ -53,9 +53,10 @@ caller evaluates a supplied argument when an input first needs it.
 Other inputs share its value. The order of first use can vary.
 Unused arguments stay unevaluated, including on empty input. An
 argument can call `wait()`, even when every input running so far needs
-that argument. While the session runs a map, a child future can also
-request a supplied argument. The session evaluates it on the caller's
-random stream. If a restart or interrupt leaves the expression before it
+that argument. A child future or another input can first request an
+argument through a shared closure. While the map is active, the session
+or worker that called it evaluates the argument on its own random
+stream. If a restart or interrupt leaves the expression before it
 returns, the requesting child receives an error.
 
 The default width is two. Set `options(threads = n)` with `n` from 1
@@ -148,8 +149,8 @@ jobs or map inputs in the meantime. A busy worker can yield at an R
 interrupt check or between map inputs. While holding exclusive access
 or calling back on the session thread, a worker can only read completed
 results. This restriction also applies to a map argument requested
-during that period. The caller still evaluates the argument on the
-session thread.
+during that period. Checking `resolved()` or `thread_status()` can
+serve an argument request but keeps the worker's slot occupied.
 
 Workers can handle errors from `wait()` with `tryCatch()`. A circular
 wait can last indefinitely. Use `cancel()` to interrupt a waiter.

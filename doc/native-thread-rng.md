@@ -145,9 +145,10 @@ replay <- function(seeds, x) {
 }
 ```
 
-R evaluates the arguments in `...` once in the caller, even for a
-one-worker map. If you pass `x = runif(1)`, every call receives the same
-value. Put the draw inside `FUN` for separate values. Results can still
+R evaluates a supplied argument on first use in the caller, even for a
+one-worker map. If you pass `x = runif(1)`, all calls that use `x` share
+one draw. If none use it, the expression makes no draw. Put the draw
+inside `FUN` for separate values. Results can still
 depend on scheduling if the code reads changing bindings or submits
 new work in completion order.
 

@@ -179,6 +179,11 @@ still require cancellation.
 
 ## Measurement
 
+The [runtime redesign report](evidence/runtime-redesign/README.md)
+compares individual calls, bursts and sustained work with automatic
+collection. The [benchmark guide](map-benchmark.md) covers maps,
+future round trips and shared writes.
+
 The [shared heap study](evidence/2026-12-23-af6c8ed70b/README.md)
 compares stock R with one to five workers, tracks page and vector
 reuse and measures automatic collections with no explicit calls to
