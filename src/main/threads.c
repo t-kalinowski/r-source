@@ -134,6 +134,7 @@ struct RTWorker {
     RTQueue resumable;
     RTWorker *next;
     RLiveStacks *stacks;
+    RTTask runner; /* available when runner.map is NULL */
 };
 
 /* Pool state transitions are under pool_mutex. Cancellation is atomic. */
@@ -413,7 +414,9 @@ static RTTask *next_for_worker(RTWorker *worker)
                                                memory_order_relaxed);
         if (at + 1 >= map->length) close_map_locked(map);
         if (at >= map->length) continue;
-        RTTask *task = calloc(1, sizeof(*task));
+        /* Keep one runner per worker. A parked or unpublished runner
+           still owns the slot when another input starts here. */
+        RTTask *task = worker->runner.map ? malloc(sizeof(*task)) : &worker->runner;
         if (!task) {
             map->failed = true;
             close_map_locked(map);
@@ -421,13 +424,10 @@ static RTTask *next_for_worker(RTWorker *worker)
             pthread_cond_signal(&main_wake);
             continue;
         }
-        task->job = map->entry.job;
+        *task = (RTTask) { .job = map->entry.job, .map = map, .handle = 1,
+                           .event_fd = -1 };
         task->job.task = task;
         task->job.map_first = at;
-        task->map = map;
-        task->handle = 1;
-        task->event_fd = -1;
-        atomic_init(&task->cancel, 0);
         task->next_sibling = map->runners;
         if (map->runners) map->runners->previous_sibling = task;
         map->runners = task;
@@ -711,9 +711,16 @@ static void reap_main(void)
             *task->previous = task->next;
             if (task->next) task->next->previous = task->previous;
             --live_tasks;
-            if (task->map) drop_map_locked(task->map);
+            char *message = task->error;
+            if (task->map) {
+                drop_map_locked(task->map);
+                if (task == &task->worker->runner) {
+                    task->map = NULL;
+                    task = NULL;
+                }
+            }
             pthread_mutex_unlock(&pool_mutex);
-            free(task->error);
+            free(message);
             free(task);
         } else {
             publication_pending = 0;
