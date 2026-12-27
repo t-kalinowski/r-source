@@ -140,7 +140,8 @@ counts() - before</code></pre>
 @DRAW_TIMES@
       </div>
       <p id="request-note" role="status"></p>
-      <p>Both cache examples include a call to <code>gc()</code>. It still takes time even though the caller now runs it before dispatch. The table shows medians of 15 runs after warmup, before and after moving ordinary reads onto workers.</p>
+      <p>The table compares builds <code>63aab4ed51</code> and <code>@MEASURED_BUILD@</code> before and after ordinary reads moved to workers. Each value is the median of 15 runs after warmup. Both cache timings include <code>gc()</code>.</p>
+      <p>In the download, the caller runs <code>gc()</code>, computes the reference values and creates the cache before starting the map. This lets us count just the requests for writes.</p>
       <p><a href="downloads/coordination.R" download>Download coordination.R</a> · <a href="https://github.com/t-kalinowski/r-source/blob/@REF@/@EXAMPLES@/README.md#bootstrap-coordination-before-and-after">See the measurements</a></p>
     </details>
     <details>

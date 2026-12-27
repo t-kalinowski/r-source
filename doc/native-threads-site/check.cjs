@@ -27,8 +27,8 @@ async function main() {
         server.listen(0, "127.0.0.1");
         await once(server, "listening");
         const page = await browser.newPage();
-        const run = input => execFileSync("docker",
-            ["run", "--rm", "-i", "r-threads:" + version, "Rscript", "--vanilla", "-"],
+        const run = (input, ...args) => execFileSync("docker",
+            ["run", "--rm", "-i", "r-threads:" + version, "Rscript", "--vanilla", "-", ...args],
             { input, encoding: "utf8" });
         await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
         const errors = [];
@@ -250,9 +250,16 @@ async function main() {
         assert.ok(updateText.includes("list2env()"));
         const saveUpdates = page.waitForEvent("download");
         await publish.click();
-        const updateLog = run(await readFile(await (await saveUpdates).path()));
-        assert.match(updateLog, /Each draw\s+400\s/);
-        assert.match(updateLog, /After the map\s+0\s/);
+        const updateScript = await readFile(await (await saveUpdates).path(), "utf8");
+        // Check every observation in the exported data, including the serial control.
+        run(updateScript + `
+            rows <- read.csv(commandArgs(TRUE))
+            live <- rows$width > 1 & rows$when == "each"
+            stopifnot(identical(unique(rows$width), 1:5),
+                      identical(unique(rows$when), c("each", "after")),
+                      all(table(rows$width, rows$when) == 15),
+                      identical(rows$requests, ifelse(live, 400L, 0L)))
+        `, "publish.csv");
         await workload.selectOption("bootstrap");
         assert.equal(await publish.count(), 0);
         await breakdown.click();
@@ -288,10 +295,17 @@ async function main() {
                      data + "#bootstrap-coordination-before-and-after");
         const coordinationDownload = page.waitForEvent("download");
         await link("Download coordination.R").click();
-        const script = await readFile(await (await coordinationDownload).path());
-        const resultLog = run(script);
-        assert.match(resultLog, /Classed cache\s+[\d.]+\s+\d+\s+24\s/);
-        assert.match(resultLog, /poll\s+2002\s+0\s/);
+        const script = await readFile(await (await coordinationDownload).path(), "utf8");
+        const resultLog = run(script + `
+            rows <- read.csv(commandArgs(TRUE)[2L])
+            expected <- c("Classed cache" = 24L, "Plain cache" = 24L,
+                          "Scores only, mean" = 0L, "Scores only, mean.default" = 0L)
+            stopifnot(identical(rows$workers, rep(4L, 60)),
+                      identical(rows$workload, rep(names(expected), each = 15)),
+                      identical(rows$session_requests, rep(unname(expected), each = 15)))
+        `, "4", "coordination.csv");
+        assert.deepEqual(resultLog.trim().split(/\s+/).slice(-8),
+            ["requests", "session_requests", "wait", "2002", "0", "poll", "2002", "0"]);
         const outside = work => middle(phases.filter(o => o.name === work && o.threads === 5)
             .map(o => 100 * (o.start + o.finish) / o.total)).toFixed(1) + "%";
         const visits = middle(jobs.filter(o => o.name === "pi" && o.mode === "futures").map(o => o.session));

@@ -159,7 +159,7 @@ drawTable <- function(field, label, display) {
               collapse = "\n")
     }, "")
     paste(c(sprintf('<table class="instructions" aria-label="%s">', label),
-        '<thead><tr><th scope="col">12 draws</th><th scope="col">Earlier</th><th scope="col">Now</th></tr></thead>',
+        '<thead><tr><th scope="col">12 draws</th><th scope="col">Before</th><th scope="col">After</th></tr></thead>',
         groups, '</table>'), collapse = "\n")
 }
 page[page == "@SESSION_REQUESTS@"] <- drawTable(coordination$session_requests,

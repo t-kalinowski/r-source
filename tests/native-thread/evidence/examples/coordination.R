@@ -12,7 +12,11 @@ bootstrap <- function(cache_class = "boot_cache") {
     on.exit(options(old))
     x <- faithful$waiting
 
-    mtlapply(1:12, function(i, ref, cache) {
+    # Prepare both values here so only writes need the session during the map.
+    gc()
+    ref <- list(mu = mean(x), se = sd(x) / sqrt(length(x)))
+    cache <- structure(new.env(parent = emptyenv()), class = cache_class)
+    mtlapply(1:12, function(i) {
         key <- path.expand(paste0("~/boot-", i, ".rds"))
         if (!exists(key, cache, inherits = FALSE)) {
             set.seed(i)
@@ -23,11 +27,7 @@ bootstrap <- function(cache_class = "boot_cache") {
         options(boot.last = key)
         if (abs(cache[[key]]) > 2) warning("Extreme draw ", i)
         list(z = cache[[key]], done = length(cache))
-    }, ref = {
-        # Both expressions in ... run once in the caller before dispatch.
-        gc()
-        list(mu = mean(x), se = sd(x) / sqrt(length(x)))
-    }, cache = structure(new.env(parent = emptyenv()), class = cache_class))
+    })
 }
 
 # Return just the scores. Compare S3 dispatch with a direct call to
@@ -45,8 +45,8 @@ scores <- function(statistic) {
     })
 }
 
-# Count completed requests. Counts vary with the order in which workers
-# ask for help. Pause times are elapsed seconds, summed across pauses.
+# The total number of shared operations can vary with scheduling.
+# Pause times are elapsed seconds, summed across pauses.
 counts <- function() {
     fields <- c("requests", "session_requests", "joint_collections",
                 "park_seconds", "gc_pause_seconds", "native_pause_seconds")

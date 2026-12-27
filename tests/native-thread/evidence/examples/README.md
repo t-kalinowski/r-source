@@ -205,7 +205,10 @@ the two approaches. Before each trial we reset every cache entry to
 mean and every cache entry against the serial result.
 
 Run `Rscript --vanilla publish.R` with the fork. An optional file path
-saves the observations as CSV.
+saves the observations as CSV. The script forces the cache argument
+before starting the map so the workers only need the session for writes.
+To repeat the original measurements, use the script and R from
+`c6c8fefdf3`.
 
 ### Starting and finishing small maps
 
@@ -324,8 +327,9 @@ case puts the 60 long calls first and 1,140 short calls last. It scales
 about as well as the balanced loop. A worker can take any unclaimed input.
 An input already running stays with its worker.
 
-The caller evaluates arguments supplied in `...` once before dispatch,
-even when the function never uses them. In the [control](cost.csv)
+On `c6c8fefdf3` the caller evaluated arguments supplied in `...` once
+before dispatch, even when the function never used them. The current
+fork evaluates each argument on first use. In the [control](cost.csv)
 the argument and uneven maps both made zero session requests. The
 loop with a free variable made 3,145,865 shared
 operations, of which zero needed the session. Each lookup still follows
@@ -570,7 +574,7 @@ To time other worker counts, pass the width and a CSV path. For example,
 The `ms` column includes the explicit `gc()` in both cache cases.
 At width one the caller does all the work.
 
-| 12 draws | Earlier session requests | Now | Earlier ms | Now ms |
+| 12 draws | Earlier session requests | Later session requests | Earlier ms | Later ms |
 | --- | ---: | ---: | ---: | ---: |
 | Classed cache, progress option and warning | 1,113 | 24 | 20.88 | 16.44 |
 | Plain environment, progress option and warning | 454 | 24 | 16.60 | 15.49 |
@@ -589,11 +593,17 @@ run on workers.
 The explicit `gc()` explains much of the time in the first two rows.
 On the earlier build a worker first forced the reference statistic
 during the map. The median pause for that collection was 14.99 ms
-with the classed cache. Now the caller evaluates the cache and reference
-statistic before dispatch. There were no joint collections in these
-runs, but the caller still pays for `gc()`. The whole classed example
-took 14.03 ms at width one. For just 12 scores, even the read-only
-version with `mean()` was close to its serial time of 0.37 ms.
+with the classed cache. On `c6c8fefdf3` the caller evaluated the cache
+and reference statistic before dispatch. There were no joint collections
+in those runs, but the caller still paid for `gc()`. The whole classed
+example took 14.03 ms at width one. For just 12 scores, even the
+read-only version with `mean()` was close to its serial time of 0.37 ms.
+
+To repeat the original comparison, use `coordination.R` from
+`c6c8fefdf3` with both builds. That script passed the cache and
+reference statistic through `...`. The download computes both in
+the caller before the map so requests to evaluate lazy arguments
+do not enter the count.
 
 The last comparison reads one unchanged variable 2,000 times in a
 future. In the original build, an immediate `wait()` sent zero of 2,002
