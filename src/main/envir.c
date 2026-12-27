@@ -1436,6 +1436,11 @@ static void live_assign(RLiveJob *job)
             job->failure = "cannot write active binding";
         else if (cell ? BINDING_IS_LOCKED(cell) : FRAME_IS_LOCKED(env))
             job->failure = "cannot change locked binding or environment";
+        else if (job->mode == LIVE_SET && symbol == R_SeedsSymbol && env == R_GlobalEnv) {
+            /* Only the requesting interpreter can switch its stream.
+               Let it take exclusive access before changing the seed. */
+            job->mode = LIVE_EXCLUSIVE;
+        }
         else {
             R_live_share(job);
             PROTECT(job->value);
@@ -2891,6 +2896,7 @@ void setVar(SEXP symbol, SEXP value, SEXP rho)
         if (R_borrowed(rho)) {
             R_live->job->value = value;
             R_live_lookup(rho, symbol, LIVE_SET);
+            if (R_live->job->mode == LIVE_EXCLUSIVE) break;
             return;
         }
 #endif

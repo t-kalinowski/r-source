@@ -256,6 +256,34 @@ for (kind in c("Mersenne-Twister", "L'Ecuyer-CMRG")) {
     set.seed(17L, kind)
     stopifnot(identical(wait(background(swap, private)), expected),
               identical(.Random.seed, after))
+
+    # With no prior seed read, the target of the inherited assignment
+    # determines whether the draw belongs to the session or the worker.
+    replace_seed <- local(function(seed) {
+        .Random.seed <<- seed
+        runif(2L)
+    })
+    assign_seed <- local(function(seed) {
+        assign(".Random.seed", seed, inherits = TRUE)
+        runif(2L)
+    })
+    set.seed(123L, kind)
+    session <- runif(2L)
+    advanced <- .Random.seed
+    set.seed(17L, kind)
+    worker <- wait(background(runif(2L)))
+    for (fn in list(replace_seed, assign_seed)) {
+        set.seed(17L, kind)
+        job <- background(fn, private)
+        stopifnot(identical(wait(job), session), identical(.Random.seed, advanced))
+        frame <- environment(fn)
+        frame$.Random.seed <- NULL
+        set.seed(17L, kind)
+        job <- background(fn, private)
+        stopifnot(identical(wait(job), worker), identical(.Random.seed, after),
+                  identical(frame$.Random.seed, private), thread_info(job)[["exclusive"]] == 0)
+    }
+
     # Each package swaps in a different state, advances it, then restores
     # the caller's seed. No task leaves a change for its successor.
     states <- lapply(1:12, function(i) { set.seed(i, kind); .Random.seed })
