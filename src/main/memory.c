@@ -737,7 +737,8 @@ _Static_assert(sizeof(struct sxpinfo_struct) == 8, "R node header layout");
 
 #define LIVE_IDLE_BYTES (1024 * 1024)
 #define LIVE_IDLE_PAGES (LIVE_IDLE_BYTES / LIVE_PAGE_SIZE)
-_Static_assert(R_PAGE_SIZE + sizeof(RLocalPage) <= LIVE_PAGE_SIZE,
+_Static_assert(R_PAGE_SIZE <= LIVE_PAGE_DATA &&
+               LIVE_PAGE_DATA + sizeof(RLocalPage) < LIVE_PAGE_SIZE,
                "worker page metadata");
 _Static_assert((R_PAGE_SIZE - sizeof(PAGE_HEADER)) / sizeof(SEXPREC) + LIVE_SLOT_BASE
                <= 64 * LIVE_PAGE_WORDS, "worker page slot indices");
@@ -1179,8 +1180,14 @@ static void GetNewPage(int node_class)
 #ifdef R_LIVE_RUNTIME
     if (R_private_heap()) {
         live_reserve(R_live->heap, page_count);
-        page = aligned_alloc(LIVE_PAGE_SIZE, LIVE_PAGE_SIZE);
-        if (!page) R_live_fail("cannot allocate worker page");
+        /* Leave room for malloc's bookkeeping between successive page
+           boundaries. Requesting a full alignment unit here can put
+           each allocation two units away from its predecessor. */
+        void *block;
+        if (posix_memalign(&block, LIVE_PAGE_SIZE,
+                           LIVE_PAGE_DATA + sizeof(RLocalPage)))
+            R_live_fail("cannot allocate worker page");
+        page = block;
         ++R_live->job->new_pages;
         ++R_live_heap->pages;
         *R_live_page(page) = (RLocalPage) {
@@ -1404,7 +1411,7 @@ attribute_hidden void R_live_pin_result(SEXP x)
 static void live_mark_pins(RLiveHeap *h)
 {
     for (RLocalPage *page = h->touched; page; page = page->next) {
-        char *data = (char *)(page + 1) - LIVE_PAGE_SIZE + sizeof(PAGE_HEADER);
+        char *data = (char *)page - LIVE_PAGE_DATA + sizeof(PAGE_HEADER);
         for (int k = 0; k < LIVE_PAGE_WORDS; ++k) {
             uint64_t word = page->pins[k];
             while (word) {

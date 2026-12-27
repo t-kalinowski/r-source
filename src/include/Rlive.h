@@ -58,6 +58,7 @@ extern attribute_hidden _Thread_local RLiveHeap *R_live_heap
    allocation range. The header indexes its private slots. Retiring a
    range clears the page's bits together, without visiting its objects. */
 #define LIVE_PAGE_SIZE 8192
+#define LIVE_PAGE_DATA 8000
 #define LIVE_PAGE_WORDS 3
 #define LIVE_LARGE 1
 #define LIVE_LARGE_PINNED 2
@@ -76,7 +77,7 @@ extern R_INLINE __attribute__((gnu_inline, always_inline))
 RLocalPage *R_live_page(void *node)
 {
     uintptr_t page = (uintptr_t)node & ~(uintptr_t)(LIVE_PAGE_SIZE - 1);
-    return (RLocalPage *)(page + LIVE_PAGE_SIZE - sizeof(RLocalPage));
+    return (RLocalPage *)(page + LIVE_PAGE_DATA);
 }
 
 #ifndef TESTING_WRITE_BARRIER
