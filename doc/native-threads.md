@@ -56,10 +56,12 @@ argument can call `wait()`, even when every input running so far needs
 that argument.
 
 The default width is two. Set `options(threads = n)` with `n` from 1
-through 8 to limit concurrent work. Reducing the limit affects dispatch.
-It leaves active jobs and existing threads alone. At width one and for
-empty input, `mtlapply()` uses the ordinary `lapply()` evaluator in the
-calling session. At width one `background()` still runs on a worker.
+through 8 to limit concurrent work. Increasing the width lets queued
+jobs start without another submission. A smaller width takes effect
+as workers yield or finish. Existing threads stay available to resume
+suspended calls. At width one and for empty input, `mtlapply()` uses
+the ordinary `lapply()` evaluator in the calling session. At width one
+`background()` still runs on a worker.
 
 A worker that calls `mtlapply()` runs the inner loop itself. This
 also works when every worker is busy. Each inner position gets its

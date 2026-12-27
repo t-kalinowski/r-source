@@ -51,6 +51,9 @@ thread_poll()
 Set the maximum number of active workers with \code{options(threads = n)}.
 The default is two. This prototype accepts integers from one to eight.
 Maps and futures use the same pool, which grows on demand.
+While work is pending, changing the width applies to queued jobs
+without another submission. A smaller width takes effect as workers
+yield or finish. It does not cancel jobs or destroy idle threads.
 Waiting evaluations keep their stacks and release their worker slots.
 Each resumes on the operating system thread where it started, even
 if the width has since changed.

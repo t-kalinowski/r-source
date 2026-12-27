@@ -30,7 +30,9 @@ attribute_hidden bool R_thread_is_worker(void)
 }
 #endif
 
-attribute_hidden int R_thread_width(void)
+/* Invalid settings are diagnosed at submission, including before a
+   pool exists. They leave the dispatch limit of an active pool alone. */
+static int configured_width(void)
 {
     SEXP setting = GetOption1(install("threads"));
     if (isNull(setting)) return 2;
@@ -38,9 +40,17 @@ attribute_hidden int R_thread_width(void)
     if (OBJECT(setting) || (TYPEOF(setting) != INTSXP && TYPEOF(setting) != REALSXP) ||
         XLENGTH(setting) != 1 || !R_FINITE(n = asReal(setting)) ||
         n < 1 || n > RT_MAX_WORKERS || n != (int)n)
+        return 0;
+    return (int)n;
+}
+
+attribute_hidden int R_thread_width(void)
+{
+    int count = configured_width();
+    if (!count)
         error("options(threads=) must be an integer from 1 to %d in this experimental backend",
               RT_MAX_WORKERS);
-    return (int)n;
+    return count;
 }
 
 #ifdef R_NATIVE_THREADS
@@ -1600,6 +1610,26 @@ static void grow_pool(int count)
     if (status) error("cannot create native thread: %s", strerror(status));
 }
 
+static void resize_pool(int count)
+{
+    if (count > worker_count) grow_pool(count);
+    if (pool_limit != count) {
+        pthread_mutex_lock(&pool_mutex);
+        pool_limit = count;
+        dispatch_locked();
+        pthread_mutex_unlock(&pool_mutex);
+    }
+}
+
+/* Work may already be queued when options(threads = ...) changes.
+   Do not wait for another submission to make the new slots available. */
+attribute_hidden void R_thread_resize(void)
+{
+    if (pool_pid != getpid() || shutting_down) return;
+    int count = configured_width();
+    if (count) resize_pool(count);
+}
+
 static void initialize_pool(int count)
 {
     if (R_thread_custom_connections)
@@ -1626,13 +1656,7 @@ static void initialize_pool(int count)
         pool_started = 1;
         R_live_refresh_gc_budget();
     }
-    if (count > worker_count) grow_pool(count);
-    if (pool_limit != count) {
-        pthread_mutex_lock(&pool_mutex);
-        pool_limit = count;
-        dispatch_locked();
-        pthread_mutex_unlock(&pool_mutex);
-    }
+    resize_pool(count);
 }
 
 static void check_future_process(void)

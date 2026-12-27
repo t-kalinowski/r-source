@@ -22,6 +22,7 @@ extern attribute_hidden void (*R_thread_prepare_exit)(void);
 attribute_hidden int R_thread_width(void);
 #ifdef R_NATIVE_THREADS
 attribute_hidden bool R_thread_is_worker(void);
+attribute_hidden void R_thread_resize(void);
 #endif
 attribute_hidden void R_thread_select_wait(int);
 attribute_hidden void R_thread_trust_finalizer(R_CFinalizer_t);
