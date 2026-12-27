@@ -251,13 +251,14 @@ requiring contiguous data can allocate a private buffer for the job.
 The session defers automatic compilation of uncompiled closures while
 jobs are outstanding. Existing compiled code can still run.
 
-Before an unaudited native callback in the session, workers pause at
-evaluator checkpoints. If the callback re-enters R and calls
+When the session calls an unaudited native routine directly, workers
+pause at evaluator checkpoints. If the routine calls back into R with
 \code{wait}, \code{wait_any} or \code{mtlapply}, workers run while
 the session waits. They pause again before an interrupt handler runs
 or the callback regains control. Otherwise, workers resume when the
-outermost callback returns or unwinds. A long native call in the
-session can delay progress.
+outermost callback returns or unwinds. When the session runs the
+routine on behalf of a worker, the callback can only read completed
+results. A long native call in the session can delay progress.
 During in-place replacement a coercion method or handler cannot
 submit work or block on an unfinished job. Live custom connections and
 custom-allocated vectors prevent submission. The pool cannot be reused
@@ -374,9 +375,11 @@ local collections. \code{bytecode} counts entries into the worker bytecode evalu
 \code{host_calls} counts handoffs to the session thread.
 \code{promoted} is 1 if the job switched to the session allocator and
 retained exclusive access through the end of its invocation.
-\code{thread_info()$exclusive_jobs} is the cumulative count of such
-jobs, including map workers. A zero flag alone cannot establish that
-two jobs ran simultaneously.
+\code{thread_info()$exclusive_jobs} counts jobs that took exclusive
+access, even for a single host call. \code{thread_info()$promoted_jobs}
+counts those that switched to the session allocator. Both totals
+include map workers. A zero flag alone cannot establish that two jobs
+ran simultaneously.
 For a finished job, \code{requests} counts all shared operations,
 including interning and ordinary reads handled by the worker.
 \code{session_requests} counts the subset that needed the session thread.

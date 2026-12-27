@@ -93,7 +93,8 @@ dependencies in arbitrary expressions.
 
 ### Choosing a worker count
 
-Try widths one through the number of physical cores available to R.
+Try widths from one up to the number of physical cores available to R,
+with a maximum of eight workers.
 Time the whole call, including collection. Keep the input and total work
 fixed and check that all answers agree. A job has to do enough work to
 cover wakeup, private allocation and result publication. A single long
@@ -496,10 +497,13 @@ session to retrieve and remove completed registrations. `events$pending()`
 counts distinct futures still registered. Never read or close a borrowed
 descriptor yourself.
 
-The session pauses readers around unaudited native callbacks. Workers
-can run during a blocking `wait()`, `wait_any()` or `mtlapply()` in a
-callback. They pause again before R invokes a handler or returns to
-native code. A cooperating host can use `R_ThreadWait_v1` for a blocking
+When the session calls an unaudited native routine directly, it pauses
+readers. Workers can run during a blocking `wait()`, `wait_any()` or
+`mtlapply()` in a callback. They pause again before R invokes a handler
+or returns to native code. If the session runs the routine on behalf of
+a worker, the callback can only read completed results.
+
+A cooperating host can use `R_ThreadWait_v1` for a blocking
 system call that cannot touch R data. See the
 [Shiny and Plumber integrations](../tests/native-thread/integration/README.md).
 

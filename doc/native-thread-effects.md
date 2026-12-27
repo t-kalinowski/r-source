@@ -1,7 +1,7 @@
 # Native calls and shared state
 
-Workers share one heap. Each thread in the pool has its own allocation
-area and each job has its own evaluation state. The session owns shared
+Workers share one heap. Each evaluation has its own allocation area and
+keeps it while parked on a worker. The session owns shared
 bindings. R's copy-on-modify rules let a worker keep using an ordinary
 vector after the session changes its binding. Environments have reference
 semantics. A native routine can also bypass copy-on-modify by writing
@@ -202,8 +202,8 @@ mutable static storage in its dependencies.
 Use the [supported C API](native-threads.md#package-author-opt-in).
 Read borrowed inputs with accessors such as `REAL_RO` or `INTEGER_ELT`.
 Allocate private outputs and scratch space. Finish using borrowed data
-pointers before an interrupt check or callback. A worker has its own
-protection stack and error handlers. A pthread started by a package
+pointers before an interrupt check or callback. Each evaluation has its
+own protection stack and error handlers. A pthread started by a package
 has neither.
 
 For a reviewed registration in an existing binary, the caller can
