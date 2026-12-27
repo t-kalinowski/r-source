@@ -53,7 +53,10 @@ caller evaluates a supplied argument when an input first needs it.
 Other inputs share its value. The order of first use can vary.
 Unused arguments stay unevaluated, including on empty input. An
 argument can call `wait()`, even when every input running so far needs
-that argument.
+that argument. While the session runs a map, a child future can also
+request a supplied argument. The session evaluates it on the caller's
+random stream. If a restart or interrupt leaves the expression before it
+returns, the requesting child receives an error.
 
 The default width is two. Set `options(threads = n)` with `n` from 1
 through 8 to limit concurrent work. Increasing the width lets queued

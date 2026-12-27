@@ -114,6 +114,7 @@ TSAN_OPTIONS=halt_on_error=1:history_size=7 setarch x86_64 -R \
 | `nested-stacks.R` | Native callback waits, `Cstack_info()` across a wait, interrupt polls, collection while parked, last-error state, cancellation and recovery from C and protection stack overflows at `--max-ppsize=30000` and `90000`. |
 | `live-expressions.R` | Live reads before and during execution, expression frames and returned closures. |
 | `live-map.R`, `live-calls.R` | Direct result storage, private answers across GC, parallel and recursive maps, lazy map arguments, nested waits and host collection, missing arguments, private frames and dynamic calls. |
+| `shared-promises.R` | Grouped reads, shared arguments first used in a child, nested waits, caller random streams, cancellation and interrupted evaluation. |
 | `nested-map.R` | Maps within futures, parallel maps and native callbacks, with independent positions, random streams, error recovery and cancellation. |
 | `live-handlers.R`, `live-warnings.R`, `live-classes.R` | Local handlers, exit actions, typed conditions, restarts and ordered warning delivery. |
 | `live-s3.R`, `live-references.R` | S3 dispatch and inheritance, mutable reference attributes and environment enumeration. |

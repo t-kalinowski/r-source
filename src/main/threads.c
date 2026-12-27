@@ -92,6 +92,7 @@ typedef struct { RTTask *head, *tail; } RTQueue;
 struct RTTask {
     RLiveJob job;
     RTMap *map;
+    RLiveArguments *arguments;
     RTTask *next, **previous, *reap_next;
     RTTask *queue_next, *queue_previous;
     RTTask *parent, *consumers, *last_consumer;
@@ -115,7 +116,8 @@ struct RTMap {
     RTMap *next, **previous;
     RTTask entry;
     RTTask *runners;
-    RTQueue results, forces;
+    RTQueue results;
+    RLiveArguments arguments;
     R_xlen_t length;
     int refs, running, stopped;
     bool queued, failed;
@@ -152,7 +154,8 @@ static unsigned long completed_sequence;
 static RTTask *all_tasks, *reap_tasks;
 /* Remain registered through warnings, unwinding and the last writer. */
 static RTMap *all_maps;
-static RTQueue ready, handoffs;
+static RLiveArguments *active_arguments;
+static RTQueue ready, handoffs, argument_requests;
 enum { PROGRESS_READY, WAIT_FUTURE, WAIT_MAP };
 static atomic_int progress_wait;
 static int live_tasks;
@@ -178,7 +181,7 @@ static double parked_at, park_seconds, gc_wait_seconds, gc_pause_seconds, native
 static atomic_int live_paused, requests_pending, publication_pending;
 static atomic_bool gc_requested;
 static size_t retired_nodes, retired_vectors, gc_node_budget, gc_vector_budget;
-enum { LIVE_IDLE, LIVE_REQUEST, LIVE_MAP_ARGUMENT };
+enum { LIVE_IDLE, LIVE_REQUEST, LIVE_MAP_ARGUMENT, LIVE_FORCING_ARGUMENT };
 static RLiveJob *requests;
 static pthread_cond_t live_wake = PTHREAD_COND_INITIALIZER;
 static void wake_main_locked(void);
@@ -344,6 +347,49 @@ static void resume_task_locked(RTTask *task)
     atomic_store_explicit(&worker->yield, true, memory_order_relaxed);
 }
 
+static void resume_argument_locked(RTTask *task)
+{
+    dequeue_locked(&argument_requests, task);
+    task->arguments = NULL;
+    task->job.pending = LIVE_IDLE;
+    resume_task_locked(task);
+    dispatch_locked();
+}
+
+static void open_arguments_locked(RLiveArguments *args, SEXP dots)
+{
+    *args = (RLiveArguments){ .dots = dots, .streams = R_live_streams,
+                             .previous = active_arguments };
+    active_arguments = args;
+}
+
+static void close_arguments_locked(void)
+{
+    RLiveArguments *args = active_arguments;
+    active_arguments = args->previous;
+    /* An independently retained child can outlive the caller. A request
+       not yet evaluated continues as an ordinary shared promise. */
+    RTTask *next;
+    for (RTTask *t = argument_requests.head; t; t = next) {
+        next = t->queue_next;
+        if (t->arguments == args) resume_argument_locked(t);
+    }
+}
+
+attribute_hidden void R_live_open_arguments(RLiveArguments *args, SEXP dots)
+{
+    pthread_mutex_lock(&pool_mutex);
+    open_arguments_locked(args, dots);
+    pthread_mutex_unlock(&pool_mutex);
+}
+
+attribute_hidden void R_live_close_arguments(void)
+{
+    pthread_mutex_lock(&pool_mutex);
+    close_arguments_locked();
+    pthread_mutex_unlock(&pool_mutex);
+}
+
 static void wake_waiter_locked(RTTask *task)
 {
     for (R_xlen_t i = 0; i < task->nwait; ++i) {
@@ -502,11 +548,11 @@ static void signal_cancel_locked(RTTask *task)
         return;
     }
     RLiveJob *job = &task->job;
-    if (job->pending == LIVE_MAP_ARGUMENT) {
-        dequeue_locked(&task->map->forces, task);
-        job->pending = LIVE_IDLE;
-        resume_task_locked(task);
-        dispatch_locked();
+    if (job->pending == LIVE_MAP_ARGUMENT || job->pending == LIVE_FORCING_ARGUMENT) {
+        /* The caller can cancel the requesting future inside the
+           expression. Keep its interpreter until the reply is ready. */
+        if (shutting_down || job->pending == LIVE_MAP_ARGUMENT)
+            resume_argument_locked(task);
         return;
     }
     if (!job->pending) {
@@ -857,11 +903,10 @@ static bool map_argument(RLiveJob *job)
 /* Passing ... through a call wraps each supplied promise in another
    promise. After FUN shares its frame, a binding lookup can encounter
    the wrapper before the evaluator reaches the original argument. */
-static bool forwarded_map_argument(RLiveJob *job)
+static bool forwarded_map_argument(SEXP promise, SEXP dots)
 {
-    if (!job->map || R_live_on_host()) return false;
-    for (SEXP p = PRCODE(job->value); TYPEOF(p) == PROMSXP; p = PRCODE(p))
-        if (R_live_map_dot(job->dots, p)) return true;
+    for (SEXP p = promise; TYPEOF(p) == PROMSXP; p = PRCODE(p))
+        if (R_live_map_dot(dots, p)) return true;
     return false;
 }
 
@@ -881,14 +926,74 @@ static SEXP map_argument_error(SEXP condition, void *data)
 static void resolve_map_argument(void *data)
 {
     RLiveJob *job = data;
-    /* Deliver the condition at the point of use if there are handlers
-       in FUN or an exclusive call that must finish unwinding there. */
-    SEXP value = job->host_call || job->promoted ||
+    /* An independent future owns its errors. Deliver conditions inside
+       FUN as well when it has handlers or an exclusive call to unwind. */
+    SEXP value = !job->map || job->host_call || job->promoted ||
         job->interpreter->handlers != R_NilValue ?
         R_tryCatchError(force_map_argument, job, map_argument_error, job) :
         force_map_argument(job);
     MARK_NOT_MUTABLE(value);
     job->value = value;
+}
+
+typedef struct {
+    RLiveJob *job;
+    RLiveStreams *streams;
+} RTArgumentCall;
+
+static SEXP resolve_child_argument(void *data)
+{
+    RTArgumentCall *call = data;
+    RLiveJob *job = call->job;
+    R_live_streams = job->task->arguments->streams;
+    resolve_map_argument(job);
+    if (job->mode != LIVE_ARGUMENT_ERROR) job->mode = LIVE_PROMISE;
+    return R_NilValue;
+}
+
+static void finish_child_argument(void *data)
+{
+    RTArgumentCall *call = data;
+    RLiveJob *job = call->job;
+    R_live_streams = call->streams;
+    if (job->mode == LIVE_FORCE) job->failure = "map argument evaluation was interrupted";
+    pthread_mutex_lock(&pool_mutex);
+    resume_argument_locked(job->task);
+    pthread_mutex_unlock(&pool_mutex);
+}
+
+/* A nested wait can serve another argument, including one supplied
+   to an enclosing map. Leave duplicate readers parked until the first
+   evaluation finishes. Only a map's own loop can serve its runners. */
+static bool service_argument_locked(RTMap *map)
+{
+    if (!map && (servicing || R_live_writer)) return false;
+    RTTask *task;
+    for (task = argument_requests.head; task; task = task->queue_next) {
+        if (task->job.pending == LIVE_FORCING_ARGUMENT) continue;
+        if (task->map) {
+            if (task->map == map) break;
+            continue;
+        }
+        SEXP p = task->job.env;
+        while (TYPEOF(p) == PROMSXP && PRSEEN(p) != 1) p = PRCODE(p);
+        if (TYPEOF(p) != PROMSXP) break;
+    }
+    if (!task) return false;
+    task->job.pending = LIVE_FORCING_ARGUMENT;
+    pthread_mutex_unlock(&pool_mutex);
+    if (task->map) {
+        /* On unwind release_map cancels the requesting runner. */
+        resolve_map_argument(&task->job);
+        pthread_mutex_lock(&pool_mutex);
+        resume_argument_locked(task);
+    } else {
+        /* A child can outlive the map or its caller's error handler. */
+        RTArgumentCall call = { &task->job, R_live_streams };
+        R_ExecWithCleanup(resolve_child_argument, &call, finish_child_argument, &call);
+        pthread_mutex_lock(&pool_mutex);
+    }
+    return true;
 }
 
 static void serve_request(RLiveJob *job)
@@ -1209,10 +1314,31 @@ static void request_map_argument(RLiveJob *job)
         pthread_mutex_unlock(&pool_mutex);
         return;
     }
+    RLiveArguments *args;
+    if (task->map) args = &task->map->arguments;
+    else {
+        /* The closure may have passed through a shared binding. Match
+           the actual promise rather than retaining its submitter. */
+        args = active_arguments;
+        while (args && !forwarded_map_argument(job->value, args->dots))
+            args = args->previous;
+        if (!args) {
+            pthread_mutex_unlock(&pool_mutex);
+            return;
+        }
+    }
+    if (job->mode == LIVE_FORCE) {
+        /* This request follows the one that found the binding. */
+        ++job->requests;
+        job->env = job->value;
+        if (task->map) job->mode = LIVE_PROMISE;
+    }
     ++job->session_requests;
     end_lookups_locked(task->worker);
     job->pending = LIVE_MAP_ARGUMENT;
-    enqueue_locked(&task->map->forces, task);
+    task->arguments = args;
+    enqueue_locked(&argument_requests, task);
+    if (!task->map) notify_main();
     progress_wait = PROGRESS_READY;
     pthread_cond_signal(&main_wake);
     pthread_mutex_unlock(&pool_mutex);
@@ -1366,11 +1492,11 @@ attribute_hidden SEXP R_live_lookup(SEXP env, SEXP symbol, RLiveLookup mode)
             job->env = job->symbol = job->value = NULL;
             return NULL;
         }
-        if (forwarded_map_argument(job)) {
-            job->env = job->value;
-            job->mode = LIVE_PROMISE;
+        if (!R_live_on_host() && !job->promoted &&
+            (!job->map || forwarded_map_argument(job->value, job->dots))) {
             request_map_argument(job);
             checkpoint(job);
+            if (job->failure) error("%s", job->failure);
         }
     }
     SEXP value = job->value;
@@ -2007,6 +2133,7 @@ SEXP attribute_hidden do_thread_status(SEXP call, SEXP op, SEXP args, SEXP rho)
     RTTask *task = get_future(CAR(args));
     if (!R_live) reap_main();
     pthread_mutex_lock(&pool_mutex);
+    if (!R_live && argument_requests.head) service_argument_locked(NULL);
     RTState state = task->state;
     pthread_mutex_unlock(&pool_mutex);
     return task_status(state, PRIMVAL(op));
@@ -2090,6 +2217,10 @@ static R_xlen_t wait_for_any(RTTask **tasks, R_xlen_t n)
             pthread_mutex_unlock(&pool_mutex);
             reap_main();
             return found;
+        }
+        if (argument_requests.head && service_argument_locked(NULL)) {
+            pthread_mutex_unlock(&pool_mutex);
+            continue;
         }
         /* The caller may be forcing an argument of the map at the
            head of the queue. Run a directly requested job before
@@ -2188,27 +2319,14 @@ static SEXP run_map(void *data)
     ++R_live_jobs;
     if (R_thread_native_parent && !pause_depth) R_live_pause(LIVE_PAUSE_NATIVE);
     pthread_mutex_lock(&pool_mutex);
+    if (TYPEOF(dots) == DOTSXP) open_arguments_locked(&map->arguments, dots);
     queue_map_locked(map);
     while (map->queued || map->runners || map->failed) {
         if (map->failed) {
             pthread_mutex_unlock(&pool_mutex);
             error("cannot allocate map runner");
         }
-        RTTask *request = map->forces.head;
-        if (request) {
-            /* Keep the request linked through evaluation. On unwind
-               release_map() wakes every parked runner for cancellation.
-               Each request refers to the same original promise, so a
-               concurrent request can reuse the cached value. */
-            pthread_mutex_unlock(&pool_mutex);
-            resolve_map_argument(&request->job);
-            pthread_mutex_lock(&pool_mutex);
-            dequeue_locked(&map->forces, request);
-            request->job.pending = LIVE_IDLE;
-            resume_task_locked(request);
-            dispatch_locked();
-            continue;
-        }
+        if (argument_requests.head && service_argument_locked(map)) continue;
         RTTask *task = map->results.head;
         if (!task) {
             wait_for_progress(true);
@@ -2243,6 +2361,7 @@ static void release_map(void *data)
     bool abandoned = map->runners != NULL;
     for (RTTask *task = map->runners; task; task = task->next_sibling)
         drop_handle_locked(task);
+    if (map->arguments.dots) close_arguments_locked();
     drop_map_locked(map);
     pthread_mutex_unlock(&pool_mutex);
     if (abandoned) notify_main();
@@ -2448,6 +2567,11 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
     }
     if (PRIMVAL(op) == 1) {
         drain_notifications(NULL);
+        if (active_arguments) {
+            pthread_mutex_lock(&pool_mutex);
+            service_argument_locked(NULL);
+            pthread_mutex_unlock(&pool_mutex);
+        }
         return R_NilValue;
     }
     if (CAR(args) != R_NilValue) {

@@ -47,6 +47,15 @@ attribute_hidden void R_live_map_finish(RLiveMap *);
 attribute_hidden void R_live_mark_map(RLiveMap *, SEXP *);
 
 typedef struct RTTask RTTask;
+/* The session can run a serial or parallel map. A child that reaches
+   its supplied promises can suspend until the caller evaluates them. */
+typedef struct RLiveArguments {
+    struct RLiveArguments *previous;
+    SEXP dots;
+    RLiveStreams *streams;
+} RLiveArguments;
+attribute_hidden void R_live_open_arguments(RLiveArguments *, SEXP);
+attribute_hidden void R_live_close_arguments(void);
 
 /* Borrowed vector views use a table of object identities. The table
    has power-of-two capacity and is at most half full. */

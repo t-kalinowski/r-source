@@ -35,7 +35,9 @@ static SEXP checkArgIsSymbol(SEXP x) {
 #ifdef R_LIVE_RUNTIME
 static void end_map_streams(void *data)
 {
+    RLiveStreams *streams = data;
     if (R_live) R_live_untrack(data);
+    else if (TYPEOF(streams->dots) == DOTSXP) R_live_close_arguments();
     R_live_end_streams(data);
 }
 #endif
@@ -79,6 +81,7 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
     bool serial = !map && PRIMVAL(op) && n;
     RCNTXT scope;
     RLiveStreams streams;
+    RLiveArguments arguments;
     if (serial) {
         streams = (RLiveStreams) { .seed = R_live_reserve_rng(),
                                    .dots = PROTECT(R_findVarInFrame(rho, R_DotsSymbol)),
@@ -90,6 +93,8 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
         scope.cend = end_map_streams;
         scope.cenddata = &streams;
         R_live_streams = &streams;
+        if (!R_live && TYPEOF(streams.dots) == DOTSXP)
+            R_live_open_arguments(&arguments, streams.dots);
     }
     SEXP ans = PROTECT(map ? R_NilValue : allocVector(VECSXP, n));
     if (!map)

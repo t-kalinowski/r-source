@@ -48,6 +48,104 @@ for (compile in list(identity, compiler::cmpfun)) {
         stopifnot(count == 1L, identical(answer, lapply(2:5, c, 42L)))
     }
 }
+
+# A child may be the first reader of a supplied argument. Its caller
+# is waiting for it, and the argument in turn waits on a fresh future.
+# The argument still uses the map caller's generator exactly once.
+reader <- function(i, y) wait(background(list(y, y)))
+forward <- function(i, ...) wait(background(list(..1, ..1)))
+indirect <- function(i, y) {
+    read <- function() y
+    wait(then(background(i), function(k) list(read(), read())))
+}
+for (kind in c("Mersenne-Twister", "L'Ecuyer-CMRG")) {
+    set.seed(35L, kind)
+    invisible(runif(6L))
+    shared <- runif(2L)
+    invisible(runif(6L))
+    after <- runif(3L)
+    for (compile in list(identity, compiler::cmpfun))
+        for (fun in list(reader, forward, indirect))
+            for (width in c(1L, 2L)) {
+                options(threads = width)
+                count <- 0L
+                set.seed(35L, kind)
+                answer <- mtlapply(1:3, compile(fun), y = {
+                    count <- count + 1L
+                    draw <- runif(2L)
+                    stopifnot(identical(wait(background(47L)), 47L))
+                    draw
+                })
+                stopifnot(identical(answer, rep(list(list(shared, shared)), 3L)),
+                          count == 1L, identical(runif(3L), after))
+            }
+}
+
+# A child inside an inner map can request an outer map's argument,
+# even when the inner map has its own supplied arguments.
+options(threads = 1L)
+for (nested in list(function(i, y) mtlapply(1L, function(j) wait(background(y))),
+                    function(i, y) mtlapply(1L, function(j, z) wait(background(y)),
+                                             z = stop("unused"))))
+    stopifnot(identical(mtlapply(1L, nested, y = wait(background(47L))),
+                        list(list(47L))))
+
+# A force can ask another child to read a different argument of the
+# same map. Keep duplicate readers of y parked while servicing z.
+for (width in c(1L, 2L)) {
+    options(threads = width)
+    gate <- new.env(parent = emptyenv())
+    answer <- mtlapply(1:2, function(i, y, z) {
+        if (i == 1L) gate$read <- function() z
+        else while (is.null(gate$read)) {}
+        wait(background(y))
+    }, y = wait(background(gate$read())), z = wait(background(47L)))
+    stopifnot(identical(answer, list(47L, 47L)))
+}
+
+# A session running the serial loop can also poll its child. Keep the
+# first force independent of wait(), which only collects a ready result.
+options(threads = 1L)
+for (check in c(FALSE, TRUE)) {
+    gate <- new.env(parent = emptyenv())
+    answer <- mtlapply(1L, function(i, y) {
+        child <- background({ force(y); gate$ready <- TRUE; y })
+        if (check) while (!resolved(child)) {}
+        else while (is.null(gate$ready)) thread_poll()
+        wait(child)
+    }, y = wait(background(42L)))
+    stopifnot(identical(answer, list(42L)))
+}
+
+# A child reading just this name makes one request for the binding and
+# another for its value. Neither request needs exclusive access.
+answer <- mtlapply(1L, function(i, y) {
+    gate$child <- background(y)
+    wait(gate$child)
+}, y = 42L)
+info <- thread_info(gate$child)
+stopifnot(identical(answer, list(42L)), info[["exclusive"]] == 0,
+          info[["requests"]] >= info[["session_requests"]])
+
+# Leave the map while the first child is requesting y. The interruption
+# must not restart y or prevent the other child from reading z.
+for (request_cancel in c(TRUE, FALSE)) {
+    left <- withRestarts(mtlapply(1L, function(i, y, z) {
+        gate$first <- background(y)
+        gate$other <- background(z)
+        wait(gate$first)
+    }, y = {
+        stopifnot(identical(wait(background(42L)), 42L))
+        if (request_cancel) stopifnot(cancel(gate$first))
+        invokeRestart("leave")
+    }, z = 47L), leave = function() TRUE)
+    first <- tryCatch(wait(gate$first), error = identity)
+    stopifnot(isTRUE(left), identical(wait(gate$other), 47L),
+              inherits(first, "thread_error"))
+    if (request_cancel) stopifnot(inherits(first, "thread_cancelled"))
+    else stopifnot(identical(conditionMessage(first), "map argument evaluation was interrupted"))
+}
+
 options(threads = 3L)
 
 # A factory can return a closure without touching an argument. The first

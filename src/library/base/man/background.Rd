@@ -72,6 +72,11 @@ use can vary. Unused arguments stay unevaluated, including on empty
 input. A returned closure can first use an argument after the map
 returns. If the map exits early, R requests cancellation of its
 unfinished work.
+When the session runs a map, a child future can request one of its
+supplied arguments while the map is active. The session still evaluates
+the argument. If a nonlocal exit interrupts that evaluation, the child
+receives an error at the point of use. Other child futures remain
+independent.
 In a parallel map, warnings and messages from supplied expressions use
 the caller's condition handlers. Catch or suppress them in the supplied
 expression or around \code{mtlapply}. A handler inside \code{FUN} can
