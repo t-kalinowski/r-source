@@ -322,7 +322,16 @@ if (scenario == "environment") {
     future <- background(42L)
     stopifnot(identical(wait(future), 42L))
     fd <- file.path("/proc/self/fd", thread_event_fd(future))
+    # Both ends name the same pipe. A child can reuse descriptor numbers.
+    pool <- Sys.readlink(file.path("/proc/self/fd", thread_event_fd()))
+    pool_ends <- function() {
+        paths <- list.files("/proc/self/fd", full.names = TRUE)
+        paths[which(Sys.readlink(paths) == pool)]
+    }
+    ends <- pool_ends()
+    stopifnot(startsWith(pool, "pipe:["), length(ends) == 2L)
     child <- parallel::mcparallel({
+        stopifnot(!length(pool_ends()))
         expect_error(background(1L), "after fork")
         info <- tryCatch(thread_info(), error = conditionMessage)
         result <- tryCatch(wait(future), error = conditionMessage)
@@ -335,7 +344,8 @@ if (scenario == "environment") {
     answer <- parallel::mccollect(child)[[1L]]
     stopifnot(is.character(answer), length(answer) == 2L,
               all(grepl("after fork", answer, fixed = TRUE)),
-              file.exists(fd), identical(wait(future), 42L),
+              identical(pool_ends(), ends), file.exists(fd),
+              identical(wait(future), 42L),
               identical(wait(background(21L * 2L)), 42L))
 
     # Only the parent has a worker holding the LAPACK module.
@@ -349,6 +359,7 @@ if (scenario == "environment") {
     if (resolved(job)) wait(job)
     path <- getLoadedDLLs()[["lapack"]][["path"]]
     child <- parallel::mcparallel({
+        stopifnot(!length(pool_ends()))
         expect_error(cancel(job), "after fork")
         dyn.unload(path)
         options(threads = 1L)
@@ -359,7 +370,8 @@ if (scenario == "environment") {
     answer <- parallel::mccollect(child)[[1L]]
     expect_error(dyn.unload(path), "in use by a worker")
     gate <- TRUE
-    stopifnot(identical(wait(job), diag(2L)), identical(answer, TRUE))
+    stopifnot(identical(wait(job), diag(2L)), identical(answer, TRUE),
+              identical(pool_ends(), ends))
 } else stop("unknown lifecycle scenario: ", scenario)
 
 cat("PASS ", scenario, "\n", sep = "")

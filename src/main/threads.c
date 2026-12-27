@@ -1999,15 +1999,25 @@ static void adopt_worker_allocations(void)
 
 attribute_hidden void R_live_resume(void)
 {
-    if (!pause_depth || --pause_depth) return;
+    bool paused = pause_depth != 0;
+    if (paused && --pause_depth) return;
     if (pool_inherited) {
         /* parallel::mcparallel() returns from the outer native call
-           before running R in the child. The child has no workers,
-           but the session can already see strings they interned. */
+           before running R in the child. Detach even an idle pool.
+           Its pipe can wake the child, but only the parent may drain it. */
+        int fd = notification_pipe[0];
+        if (fd < 0) return;
+        removeInputHandler(&R_InputHandlers,
+                           getInputHandler(R_InputHandlers, fd));
+        close(fd);
+        close(notification_pipe[1]);
+        notification_pipe[0] = notification_pipe[1] = -1;
+        /* The session can already see strings interned by workers. */
         R_live_jobs = 0;
         adopt_worker_allocations();
         return;
     }
+    if (!paused) return;
     pthread_mutex_lock(&pool_mutex);
     resume_readers_locked();
     pthread_mutex_unlock(&pool_mutex);
