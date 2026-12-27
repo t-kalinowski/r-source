@@ -1,5 +1,8 @@
 # Timing worker stack switches
 
+The [consecutive jobs comparison](consecutive/) measures how often a worker
+can start another job on its current stack and what changes for real waits.
+
 At the intermediate revision `edd2341600`, entering an evaluation stack
 and returning from it took a median **1.115 µs per map runner**. A parent
 that had to give up the worker and resume later spent **1.091 µs** on

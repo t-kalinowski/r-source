@@ -1,0 +1,5 @@
+name,workload,calls,jobs,entry_exit_pairs,avoided_pairs,reused,waits,pair,median_ns,mad_ns,clock_ns,max_runners_per_pair
+control,map,24576,42197,42197,0,0.0,0,enter+exit,1115.5,4.5,17.0,1
+control,wait,24576,24582,24582,0,0.0,24576,park+resume,1086.5,3.5,17.0,
+chained,map,24576,40232,2259,37973,0.943851,0,enter+exit,1158.5,6.5,17.0,863
+chained,wait,24576,24582,24582,0,0.0,24576,park+resume,1081.0,2.0,17.0,
