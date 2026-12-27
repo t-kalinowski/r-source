@@ -86,7 +86,6 @@ typedef struct RTLocalArgument {
     SEXP promise, value;
     RLiveStreams *streams;
     struct RTLocalArgument *previous;
-    bool allow_name; /* at most one local name after the ... wrappers */
 } RTLocalArgument;
 /* A task can answer a child while waiting for its own argument. Keep
    the outstanding promise and reply separate from the current lookup. */
@@ -1053,34 +1052,46 @@ static void finish_nested_argument(void *data)
     pthread_mutex_unlock(&pool_mutex);
 }
 
-/* Two copies of ... can have different wrappers and the same original
-   promise. Park duplicate readers, but let R diagnose recursion when
-   the caller was already evaluating this promise on entry to the map. */
+/* Different sequences of ... wrappers and local names can forward the
+   same promise. Check each link afresh in case a name was rebound. */
 typedef enum { ARG_READY, ARG_PENDING, ARG_RETRY } RTArgumentState;
 static RTArgumentState argument_state(RTArgument *request, RTTask *owner)
 {
-    for (SEXP p = request->promise; TYPEOF(p) == PROMSXP; p = PRCODE(p)) {
-        /* Only the session reads PRSEEN on shared promises. */
-        if (!owner && PRSEEN(p) == 1) {
+    SEXP p = request->promise, checkpoint = NULL;
+    bool names = owner || R_PendingPromises != request->scope->pending;
+    for (unsigned int depth = 1; TYPEOF(p) == PROMSXP; ++depth) {
+        /* A cycle of defaults belongs to the evaluator. Remember one
+           promise at doubled depths, as in missing_chain. */
+        if (p == checkpoint) return ARG_READY;
+        if ((depth & (depth - 1)) == 0) checkpoint = p;
+        if (owner && !R_live_watch_promise(&owner->job, p)) return ARG_RETRY;
+        bool pending = PRSEEN(p) == 1;
+        SEXP next = R_NilValue;
+        if (!pending && !PROMISE_IS_EVALUATED(p)) {
+            next = PRCODE(p);
+            if (names && TYPEOF(next) != PROMSXP) next = R_live_argument_binding(p);
+        }
+        if (owner) R_live_leave_promise(&owner->job);
+        if (!pending) {
+            p = next;
+            continue;
+        }
+        /* Search the caller's stacks only once, at the first active
+           promise. A force already active on map entry is recursive. */
+        if (!owner) {
             for (RPRSTACK *s = request->scope->pending; s; s = s->next)
                 if (s->promise == p) return ARG_READY;
             return ARG_PENDING;
         }
-        if (!owner && R_PendingPromises == request->scope->pending) continue;
-        /* In f(x = arg, y = arg), look up arg anew. Its binding may
-           have changed while the other reader was parked. */
-        SEXP pending = TYPEOF(PRCODE(p)) == PROMSXP ? R_NilValue :
-            R_live_argument_binding(p);
-        if (!pending) return ARG_RETRY;
-        if (owner)
-            for (RTLocalArgument *a = owner->forcing; a != request->scope->forcing;
-                 a = a->previous)
-                if (a->promise == p || a->promise == pending) return ARG_PENDING;
+        for (RTLocalArgument *a = owner->forcing; a != request->scope->forcing;
+             a = a->previous)
+            if (a->promise == p) return ARG_PENDING;
         /* A worker force begun before publication is also on the
            ordinary pending stack, even after the promise is shared. */
         for (RPRSTACK *s = R_PendingPromises; s && s != request->scope->pending;
              s = s->next)
-            if (s->promise == p || s->promise == pending) return ARG_PENDING;
+            if (s->promise == p) return ARG_PENDING;
+        return ARG_READY;
     }
     return ARG_READY;
 }
@@ -1162,8 +1173,7 @@ static void serve_request(RLiveJob *job)
         /* Report a direct formal while the session still owns this
            lookup. Do not follow arbitrary expression dependencies. */
         RTLocalArgument *a = job->task->forcing;
-        job->length = a && a->allow_name &&
-            R_live_argument_binding(a->promise) == job->value;
+        job->length = a && R_live_argument_binding(a->promise) == job->value;
     }
     if (argument) R_live_streams = streams;
     if (job->mode == LIVE_NAMESPACE) R_live_resume();
@@ -1681,9 +1691,7 @@ static SEXP local_argument(SEXP promise, RLiveStreams *owner)
         errorcall(R_GlobalContext->call,
                   _("promise already under evaluation: recursive default argument reference or earlier problems?"));
     RTTask *task = R_live->job->task;
-    RTLocalArgument *a = task->forcing;
-    bool allow_name = owner || (a && a->allow_name && PRCODE(a->promise) == promise);
-    RTLocalArgument call = { promise, NULL, R_live_streams, a, allow_name };
+    RTLocalArgument call = { promise, NULL, R_live_streams, task->forcing };
     task->forcing = &call;
     if (owner && R_live_map_dot(owner->dots, promise)) R_live_streams = owner->previous;
     return R_ExecWithCleanup(force_local_argument, &call, finish_local_argument, &call);

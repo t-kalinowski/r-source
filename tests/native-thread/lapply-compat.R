@@ -84,7 +84,7 @@ for (read in list(direct, function(i, y) wait(background(y)),
               identical(conditionMessage(actual), conditionMessage(expected)))
 }
 
-# Two copies of ... or two uses of a formal can refer to one promise.
+# Direct and forwarded uses of a formal can refer to one promise.
 # Occupy one slot so the helper returning 47L can only run after the
 # second reader has requested y and released the remaining slot.
 options(threads = 2L)
@@ -92,7 +92,10 @@ held <- background(repeat {})
 while (thread_status(held) == "queued") thread_poll()
 twice <- function(...) mtlapply(1:2, read, ..., ...)
 named <- function(arg) mtlapply(1:2, read, x = arg, y = arg)
-for (map in list(twice, named, compiler::cmpfun(named))) for (child in c(FALSE, TRUE)) {
+separate <- function(left, right) mtlapply(1:2, read, x = left, y = right)
+converge <- function(arg) separate(arg, arg)
+maps <- list(twice, named, compiler::cmpfun(named), converge)
+for (map in maps) for (child in c(FALSE, TRUE)) {
     gate <- new.env(parent = emptyenv())
     gate$started <- FALSE
     count <- 0L

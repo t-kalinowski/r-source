@@ -75,6 +75,7 @@ inside <- function(fun, map) {
 }
 forward <- function(x, fun, ...) mtlapply(x, fun, ...)
 named <- function(x, fun, y) mtlapply(x, fun, y = y)
+relay <- function(x, fun, y) named(x, fun, y = y)
 reference <- function() {
     invisible(runif(6L))
     draw <- runif(2L)
@@ -86,7 +87,7 @@ for (kind in c("Mersenne-Twister", "L'Ecuyer-CMRG")) {
     expected <- wait(background(reference))
     for (width in c(1L, 2L)) for (compile in list(identity, compiler::cmpfun)) {
         options(threads = width)
-        maps <- list(mtlapply, forward, compile(named))
+        maps <- list(mtlapply, forward, compile(named), compile(relay))
         for (map in maps) for (read in list(published, child_first)) {
             set.seed(37L, kind)
             job <- background(inside, compile(read), map)
@@ -94,6 +95,16 @@ for (kind in c("Mersenne-Twister", "L'Ecuyer-CMRG")) {
         }
     }
 }
+
+# The end of a chain can belong to an outer map. Its caller still
+# supplies the value and advances its own stream.
+options(threads = 2L)
+set.seed(51L)
+invisible(runif(6L))
+expected <- runif(1L)
+set.seed(51L)
+answer <- mtlapply(1L, function(i, y) relay(1L, child_first, y), y = runif(1L))
+stopifnot(identical(answer, list(list(expected))))
 
 # An exclusive child cannot resume a different worker to force its
 # argument. The owner can still force it, and a deferred wrapper can
@@ -155,7 +166,12 @@ recursive_default <- function(map, read) {
     f <- function(arg = map(1L, read, y = arg)) arg
     tryCatch(f(), error = identity)
 }
-for (case in list(recursive, recursive_default)) {
+recursive_chain <- function(map, read) {
+    pass <- function(x) map(1L, read, y = x)
+    f <- function(arg = pass(arg)) arg
+    tryCatch(f(), error = identity)
+}
+for (case in list(recursive, recursive_default, recursive_chain)) {
     expected <- case(lapply, direct)
     stopifnot(inherits(expected, "error"))
     for (read in list(direct, child_first)) {
@@ -164,6 +180,23 @@ for (case in list(recursive, recursive_default)) {
                   identical(conditionMessage(actual), conditionMessage(expected)))
     }
 }
+
+# A second child can encounter a cycle of unforced defaults while
+# the owner is evaluating an unrelated argument. Let R report it.
+cycle <- function(x = y, y = x) x
+expected <- tryCatch(cycle(), error = conditionMessage)
+job <- background({
+    state <- new.env(parent = emptyenv())
+    run <- function(value, x = y, y = x) {
+        mtlapply(1L, function(i, first, second) {
+            state$read <- function() second
+            wait(background(first))
+        }, first = value, second = x)
+    }
+    run(tryCatch(wait(background(state$read())), error = conditionMessage))
+})
+stopifnot(identical(wait(job), list(expected)),
+          thread_info(job)[["exclusive"]] == 0)
 
 # Whether the frame becomes shared before the first force or during it,
 # both readers of a forwarded argument must see one evaluation. The
@@ -191,7 +224,10 @@ duplicate <- function(map, publish) {
 }
 copies <- function(read, ...) mtlapply(1L, read, ..., ...)
 pair <- function(read, arg) mtlapply(1L, read, x = arg, y = arg)
-for (map in list(copies, pair, compiler::cmpfun(pair))) for (publish in c(FALSE, TRUE)) {
+separate <- function(read, left, right) mtlapply(1L, read, x = left, y = right)
+converge <- function(read, arg) separate(read, arg, arg)
+maps <- list(copies, pair, compiler::cmpfun(pair), converge, compiler::cmpfun(converge))
+for (map in maps) for (publish in c(FALSE, TRUE)) {
     job <- background(duplicate, map, publish)
     stopifnot(identical(wait(job), list(list(list(47L, 47L)), 1L)),
               thread_info(job)[["exclusive"]] == 0)
@@ -199,27 +235,32 @@ for (map in list(copies, pair, compiler::cmpfun(pair))) for (publish in c(FALSE,
 
 # Both readers are parked before the first force. Rebinding arg makes
 # the second lookup independent, even across a collection.
-job <- background({
+rebind <- function(chain) {
     state <- new.env(parent = emptyenv())
     state$ready <- FALSE
     run <- function(arg) {
         state$replace <- function() arg <<- 71L
-        mtlapply(1L, function(i, x, y) {
+        read <- function(i, x, y) {
             first <- background(x)
             state$second <- background(y)
             marker <- background({ state$ready <- TRUE; TRUE })
             while (!state$ready) {}
             wait(first)
-        }, x = arg, y = arg)
+        }
+        if (chain) separate(read, arg, arg)
+        else mtlapply(1L, read, x = arg, y = arg)
     }
     run({
         state$replace()
         invisible(gc())
         wait(state$second)
     })
-})
-stopifnot(identical(wait(job), list(71L)),
-          thread_info(job)[["exclusive"]] == 0)
+}
+for (chain in c(FALSE, TRUE)) {
+    job <- background(rebind, chain)
+    stopifnot(identical(wait(job), list(71L)),
+              thread_info(job)[["exclusive"]] == 0)
+}
 
 # A restarted argument can wait again after a caught error and can
 # change to exclusive execution before returning its result.
