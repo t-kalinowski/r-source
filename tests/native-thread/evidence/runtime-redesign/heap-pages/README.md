@@ -94,6 +94,46 @@ taskset -c 3-5 "$Rscript" --vanilla "$bench" 2 full balanced temporary
 taskset -c 3-5 "$Rscript" --vanilla "$bench" 2 full distinct
 ```
 
+## Allocation headers
+
+Starting with the selected build above, the next comparison adds the size
+class directly to each new header and updates the allocation count and
+free cursor once per new page. The table uses the same paired time ratios
+and quartiles. Increments improved in both series. The second series found
+little difference for temporary lists and no clear improvement for the
+interpreted loop.
+
+| Workload | Serial, 10 rounds | Two workers, 10 rounds | Two workers, 8 more rounds |
+|---|---:|---:|---:|
+| Increment | 0.964 (0.951–0.990) | 0.976 (0.934–0.999) | 0.957 (0.942–0.963) |
+| Balanced arithmetic | 0.978 (0.962–1.009) | 0.992 (0.960–1.014) | 0.999 (0.926–1.013) |
+| Distinct results | 0.960 (0.932–0.982) | 0.970 (0.904–1.018) | — |
+| Temporary nested lists | 0.980 (0.951–1.032) | 0.970 (0.907–0.992) | 1.001 (0.989–1.015) |
+| List allocation and reads | — | — | 0.966 (0.951–0.982) |
+| Interpreted arithmetic | — | — | 1.022 (0.970–1.059) |
+
+Use the same benchmark and CPU settings with `full increment balanced
+distinct temporary` at widths zero and two. For the second series, insert
+the following calls just before `data <- do.call(rbind, records)` in a
+copy of the benchmark. Run it with `2 full increment balanced temporary
+allocate interpreted`.
+
+```r
+measure("allocate", rep.int(8192L, 4L), compiler::cmpfun(function(n) {
+    total <- 0
+    for (j in seq_len(n)) {
+        y <- list(j, j + 1L)
+        total <- total + y[[1L]] + y[[2L]]
+    }
+    total
+}), 24L)
+measure("interpreted", rep.int(4096L, 4L), function(n) {
+    total <- 0
+    for (j in seq_len(n)) total <- total + (j %% 97L)
+    total
+}, 24L)
+```
+
 ## Reproducing the page allocation and release measurements
 
 Set `reference` and `packed` to the respective paths to `bin/Rscript`.
