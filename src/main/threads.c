@@ -185,6 +185,7 @@ enum { LIVE_IDLE, LIVE_REQUEST, LIVE_MAP_ARGUMENT, LIVE_FORCING_ARGUMENT };
 static RLiveJob *requests;
 static pthread_cond_t live_wake = PTHREAD_COND_INITIALIZER;
 static void wake_main_locked(void);
+static bool service_argument_locked(RTMap *);
 static void notify_main(void);
 
 static int terminal(RTState state) { return state >= RT_SUCCESS; }
@@ -804,6 +805,13 @@ static void drain_notifications(void *unused)
     if (notification_pipe[0] >= 0)
         while (read(notification_pipe[0], bytes, sizeof(bytes)) > 0) {}
     reap_main();
+    /* Only the session changes its stack of active maps. One descriptor
+       notification can cover several children awaiting arguments. */
+    if (!R_live && active_arguments) {
+        pthread_mutex_lock(&pool_mutex);
+        while (service_argument_locked(NULL)) {}
+        pthread_mutex_unlock(&pool_mutex);
+    }
 }
 
 static int condition_wait(pthread_cond_t *condition)
@@ -2567,11 +2575,6 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
     }
     if (PRIMVAL(op) == 1) {
         drain_notifications(NULL);
-        if (active_arguments) {
-            pthread_mutex_lock(&pool_mutex);
-            service_argument_locked(NULL);
-            pthread_mutex_unlock(&pool_mutex);
-        }
         return R_NilValue;
     }
     if (CAR(args) != R_NilValue) {

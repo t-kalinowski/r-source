@@ -139,6 +139,21 @@ if (scenario == "environment") {
     invisible(gc())
     released <- TRUE
     stopifnot(identical(wait(reader), list(2, weight)))
+} else if (scenario == "argument_select") {
+    # Let the registered pool handler serve the child's argument while
+    # the serial caller sleeps. The driver interrupts only on completion.
+    options(threads = 1L)
+    answer <- mtlapply(1L, function(i, y) {
+        child <- background(y)
+        caught <- tryCatch({
+            cat("COMPLETION_FD=", thread_event_fd(child), "\n", sep = "")
+            Sys.sleep(Inf)
+            FALSE
+        }, interrupt = function(e) TRUE)
+        stopifnot(caught, resolved(child))
+        wait(child)
+    }, y = wait(background(47L)))
+    stopifnot(identical(answer, list(47L)))
 } else if (scenario == "interrupt_wait") {
     # The first completion proves that the wait inside the callback
     # admitted readers. The interrupt handler runs in that same callback.
