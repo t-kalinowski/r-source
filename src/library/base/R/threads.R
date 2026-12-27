@@ -37,10 +37,7 @@ then <- function(future, FUN, ...)
 mtlapply <- function(X, FUN, ...) {
     FUN <- match.fun(FUN)
     if (!is.vector(X) || is.object(X)) X <- as.list(X)
-    width <- .Internal(threadPrepare(FUN, X))
-    if (width == 1L) return(.Internal(threadLapply(X, FUN)))
-    .Internal(threadMap(quote(.Internal(threadLapply(X, FUN))),
-                        environment(), X, names(X)))
+    .Internal(threadLapply(X, FUN))
 }
 
 print.thread_future <- function(x, ...) {

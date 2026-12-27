@@ -4,6 +4,7 @@ import argparse
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 RUN_PROBE = "source(Sys.getenv('R_NATIVE_TEST_SCRIPT'))"
@@ -35,6 +36,17 @@ def environment(rscript: str, temporary: Path) -> dict[str, str]:
         "XDG_STATE_HOME": str(temporary / "state"),
     })
     return env
+
+
+def test_load(env: dict[str, str]) -> None:
+    # An embedding host can load libR after its own threads have started.
+    # Use a fresh loader with the same library search path as the hosts.
+    library = Path(env["R_HOME"]) / "lib" / "libR.so"
+    subprocess.run(
+        [sys.executable, "-c", "import ctypes, sys; ctypes.CDLL(sys.argv[1])", library],
+        env=env, check=True,
+    )
+    print("PASS dynamic loading of libR")
 
 
 def check_result(path: Path) -> None:
@@ -98,11 +110,10 @@ def main() -> None:
     parser.add_argument("--rsession")
     parser.add_argument("--ark")
     args = parser.parse_args()
-    if not args.rsession and not args.ark:
-        parser.error("provide --rsession or --ark")
     with tempfile.TemporaryDirectory(prefix="r-native-embed-") as path:
         temporary = Path(path)
         env = environment(args.rscript, temporary)
+        test_load(env)
         if args.rsession:
             test_rstudio(args.rsession, env, temporary)
         if args.ark:

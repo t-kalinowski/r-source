@@ -115,6 +115,8 @@ bool Rf_asBool2(SEXP x,SEXP call);
    code should be re-installed when this changes */
 #define R_INTERNALS_UUID "2fdf6c18-697a-4ba7-b8ef-11c0d92f1327"
 
+#define R_ERROR_BUFFER_SIZE 8192
+
 #if defined(R_CORE_EXECUTION) && !defined(__MAIN__) && defined(R_NATIVE_THREADS)
 # define R_LIVE_RUNTIME 1
 # include <Rlive.h>
@@ -182,8 +184,8 @@ struct sxpinfo_struct {
 #ifdef R_NATIVE_THREADS
     unsigned short named; /* independently addressable for atomic updates */
     /* The immediate binding and promise tags use only the low byte of
-       extra. Keep that byte in place. The high byte is zero on every
-       session object, as it is in the ordinary interpreter. */
+       extra. Keep that byte in place. The high byte distinguishes
+       separate allocations and slots in worker pages. */
 # ifdef WORDS_BIGENDIAN
     unsigned char worker, extra;
 # else
@@ -260,6 +262,21 @@ typedef struct SEXPREC {
 	struct promsxp_struct promsxp;
     } u;
 } SEXPREC;
+
+#ifdef R_LIVE_RUNTIME
+/* A worker can see only its own private objects and shared objects.
+   Read the tag separately from the adjacent atomic reference count.
+   Other slots in the same word can be allocated concurrently. */
+extern R_INLINE __attribute__((gnu_inline, always_inline))
+bool R_live_owned(SEXP x)
+{
+    unsigned int tag = __atomic_load_n(&x->sxpinfo.worker, __ATOMIC_RELAXED);
+    if (tag < LIVE_SLOT_BASE) return tag != 0;
+    uint64_t word = __atomic_load_n(&R_live_page(x)->owned[tag / 64],
+                                    __ATOMIC_RELAXED);
+    return (word >> (tag % 64)) & 1;
+}
+#endif
 
 /* The generational collector uses a reduced version of SEXPREC as a
    header in vector nodes.  The layout MUST be kept consistent with
@@ -1032,6 +1049,9 @@ extern0 SEXP	R_DotEnvSymbol;     /* ".Environment" */
 extern0 SEXP	R_ExactSymbol;	    /* "exact" */
 extern0 SEXP	R_MapplyDotsSymbol; /* "dots" */
 extern0 SEXP	R_RecursiveSymbol;  /* "recursive" */
+extern0 SEXP	R_ThreadsSymbol;    /* "threads" */
+extern0 SEXP	R_ThreadsNativeSymbol; /* "threads.native" */
+extern0 SEXP	R_ThreadsRNGSymbol; /* "threads.rng" */
 extern0 SEXP	R_WholeSrcrefSymbol;   /* "wholeSrcref" */
 extern0 SEXP	R_TmpvalSymbol;     /* "*tmp*" */
 extern0 SEXP	R_UseNamesSymbol;   /* "use.names" */
@@ -2483,6 +2503,7 @@ SEXP mkPRIMSXP (int, int);
 SEXP mkPROMISE(SEXP, SEXP);
 SEXP R_mkEVPROMISE(SEXP, SEXP);
 SEXP R_mkEVPROMISE_NR(SEXP, SEXP);
+SEXP R_listFromArgs(SEXP, int);
 SEXP mkQUOTE(SEXP);
 SEXP mkSYMSXP(SEXP, SEXP);
 SEXP mkTrue(void);

@@ -19,29 +19,40 @@ import time
 
 
 SCENARIOS = (
-    "environment", "resize", "cancellation", "shutdown", "live_shutdown", "interrupt_select",
-    "live_select", "interrupt_callback", "interrupt_nested", "interrupt_wait",
-    "notification", "fork",
+    "environment", "resize", "cancellation", "quit_cancel", "shutdown", "live_shutdown",
+    "promoted_shutdown", "host_shutdown", "host_promoted_shutdown", "interrupt_select",
+    "live_select", "argument_select", "interrupt_callback", "interrupt_nested", "interrupt_wait",
+    "notification", "fork", "vector_limit", "node_limit", "gc_inhibited",
 )
 
 
 def run(rscript: str, scenario: str, tmpdir: str, timeout: int = 25) -> None:
     program = Path(__file__).with_suffix(".R")
+    if scenario == "quit_cancel":
+        command = [str(Path(rscript).with_name("R")), "--vanilla", "--no-echo",
+                   "--no-readline", "--interactive"]
+    else:
+        command = [rscript, "--vanilla", str(program), scenario]
     process = subprocess.Popen(
-        [rscript, "--vanilla", str(program), scenario],
+        command,
         env=dict(os.environ, TMPDIR=tmpdir),
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         start_new_session=True,
     )
     selector = selectors.DefaultSelector()
     selector.register(process.stdout, selectors.EVENT_READ)
+    selector.register(process.stderr, selectors.EVENT_READ)
     deadline = time.monotonic() + timeout
     output = bytearray()
+    diagnostics = bytearray()
     buffered = bytearray()
     notification_fd = None
     completion: Path | None = None
     notified = False
     try:
+        if scenario == "quit_cancel":
+            process.stdin.write(program.with_name("quit-cancel.R").read_bytes())
+            process.stdin.close()
         while selector.get_map():
             now = time.monotonic()
             if now > deadline:
@@ -64,6 +75,11 @@ def run(rscript: str, scenario: str, tmpdir: str, timeout: int = 25) -> None:
                 if not chunk:
                     selector.unregister(key.fileobj)
                     continue
+                # R can write a marker in parts while a worker reports a
+                # diagnostic. Only stdout carries the control protocol.
+                if key.fileobj is process.stderr:
+                    diagnostics.extend(chunk)
+                    continue
                 output.extend(chunk)
                 buffered.extend(chunk)
                 while b"\n" in buffered:
@@ -81,6 +97,14 @@ def run(rscript: str, scenario: str, tmpdir: str, timeout: int = 25) -> None:
                         )
         status = process.wait(timeout=max(0.1, deadline - time.monotonic()))
         message = output.decode(errors="replace")
+        if scenario in ("vector_limit", "node_limit"):
+            kind = "vector" if scenario == "vector_limit" else "cons"
+            if f"Recovered from {scenario}\n" not in message:
+                raise RuntimeError(f"{scenario}: did not recover from the first error\n{message}")
+            if status != 1 or f"{kind} memory limit of ".encode() not in diagnostics:
+                raise RuntimeError(f"{scenario}: expected a memory-limit error, got {status}\n{message}")
+            print(f"PASS {scenario}")
+            return
         if status != 0:
             raise RuntimeError(f"{scenario}: R exited with {status}\n{message}")
         if scenario != "shutdown" and f"PASS {scenario}\n" not in message:
@@ -98,11 +122,14 @@ def run(rscript: str, scenario: str, tmpdir: str, timeout: int = 25) -> None:
             print(output.decode(errors="replace"), end="", file=sys.stderr)
         raise
     finally:
+        if diagnostics:
+            print(diagnostics.decode(errors="replace"), end="", file=sys.stderr)
         if notification_fd is not None:
             os.close(notification_fd)
         selector.close()
         process.stdin.close()
         process.stdout.close()
+        process.stderr.close()
 
 
 if __name__ == "__main__":

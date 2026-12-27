@@ -1,0 +1,13 @@
+stage,region,readers,case,opens,closes
+control,1,0,interpreted,0,0
+control,2,0,compiled,0,0
+control,3,0,tiny,0,0
+control,4,1,interpreted,6,6
+control,5,1,compiled,6,6
+control,6,1,tiny,32,32
+finish,1,0,interpreted,0,0
+finish,2,0,compiled,0,0
+finish,3,0,tiny,0,0
+finish,4,1,interpreted,4,4
+finish,5,1,compiled,4,4
+finish,6,1,tiny,22,22

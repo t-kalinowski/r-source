@@ -1,0 +1,231 @@
+diff --git a/src/include/Rlivecontext.h b/src/include/Rlivecontext.h
+index 53c63949dd..a969d27dff 100644
+--- a/src/include/Rlivecontext.h
++++ b/src/include/Rlivecontext.h
+@@ -349,7 +349,7 @@ attribute_hidden SEXP R_live_radixsort(SEXP, SEXP, SEXP, SEXP);
+ 
+ attribute_hidden RLiveHeap *R_live_begin_job(int);
+ attribute_hidden RLiveLimit R_live_adopt(RLiveJob *);
+-attribute_hidden void R_live_promote(RLiveJob *, RLiveInterpreter *);
++attribute_hidden bool R_live_promote(RLiveJob *, RLiveInterpreter *);
+ attribute_hidden void R_live_publish_preserved(RLiveJob *);
+ attribute_hidden void R_live_exclusive(void);
+ attribute_hidden SEXP R_live_host_call(SEXP (*)(void *), void *);
+diff --git a/src/main/envir.c b/src/main/envir.c
+index 064288c2ff..200003d9d4 100644
+--- a/src/main/envir.c
++++ b/src/main/envir.c
+@@ -1051,12 +1051,12 @@ static R_INLINE void note_seed(SEXP env, SEXP symbol)
+ static R_INLINE void write_seed(SEXP env, SEXP symbol, SEXP value)
+ {
+     if (symbol == R_SeedsSymbol && env == R_GlobalEnv && R_live_streams) {
+-        R_live_streams->session_rng = true;
+         if (R_live_heap) {
+             PROTECT(value);
+             R_live_exclusive();
+             UNPROTECT(1);
+         }
++        R_live_streams->session_rng = true;
+     }
+ }
+ 
+diff --git a/src/main/memory.c b/src/main/memory.c
+index 5d76b5078b..71bee5e293 100644
+--- a/src/main/memory.c
++++ b/src/main/memory.c
+@@ -1695,6 +1695,18 @@ static R_INLINE size_t vector_cells(SEXP x)
+     return cls < NUM_SMALL_NODE_CLASSES ? NodeClassSize[cls] : 0;
+ }
+ 
++/* Collect before marking any part of a transfer. The parked worker's
++   frame and the value being shared are still roots of its private area. */
++static bool check_transfer_limit(RLiveJob *job)
++{
++    RLiveHeap *h = job->heap;
++    live_peak(job);
++    bool check = heap_limit(R_NodesInUse + h->nodes, R_SmallVallocSize +
++                            R_LargeVallocSize + h->small + h->large);
++    if (check && R_GCEnabled && !R_in_gc) R_gc_no_finalizers(0);
++    return check;
++}
++
+ /* The worker is parked and the mark stack is sized for all its nodes.
+    No allocation or collection can interrupt this. */
+ static bool transfer_marked(RLiveJob *job, bool check_limit)
+@@ -1747,8 +1759,11 @@ attribute_hidden void R_live_publish_preserved(RLiveJob *job)
+ /* The session is about to sleep. A collection on the worker must also
+    trace the suspended caller's registers and stacks. These are pointers
+    into the original stack, valid until the session resumes. */
+-attribute_hidden void R_live_promote(RLiveJob *job, RLiveInterpreter *session)
++attribute_hidden bool R_live_promote(RLiveJob *job, RLiveInterpreter *session)
+ {
++    bool check = check_transfer_limit(job);
++    live_mark_roots(job->interpreter);
++    if (!transfer_marked(job, check)) return false;
+     *session = (RLiveInterpreter) {
+         .heap = job->heap, .stack = R_PPStack, .stack_top = R_PPStackTop,
+         .bcbase = R_BCNodeStackBase, .bctop = R_BCNodeStackTop,
+@@ -1759,9 +1774,7 @@ attribute_hidden void R_live_promote(RLiveJob *job, RLiveInterpreter *session)
+         .vstack = R_VStack
+     };
+     job->suspended = session;
+-    live_peak(job);
+-    live_mark_roots(job->interpreter);
+-    transfer_marked(job, false);
++    return true;
+ }
+ 
+ /* Transfer the graph reachable from the right-hand side. The worker is
+@@ -1774,12 +1787,7 @@ attribute_hidden bool R_live_share(RLiveJob *job)
+         MARK_NOT_MUTABLE(job->value);
+         if (job->preserved == R_NilValue) return true;
+     }
+-    live_peak(job);
+-    /* A collection must precede marking. While the worker is parked
+-       the collector keeps job->value rooted in its private area. */
+-    bool check = heap_limit(R_NodesInUse + h->nodes, R_SmallVallocSize +
+-                            R_LargeVallocSize + h->small + h->large);
+-    if (check && R_GCEnabled && !R_in_gc) R_gc_no_finalizers(0);
++    bool check = check_transfer_limit(job);
+     live_mark(job->value, h);
+     if (!transfer_marked(job, check)) return false;
+ 
+diff --git a/src/main/threads.c b/src/main/threads.c
+index 717b31b398..ce77a1359c 100644
+--- a/src/main/threads.c
++++ b/src/main/threads.c
+@@ -1307,21 +1307,22 @@ static void serve_request(RLiveJob *job)
+ /* The host can run ordinary package code with the caller's private
+    pages. Transfer ownership only when an operation needs the session
+    heap, including one reached inside the foreign call. */
+-static void promote(RLiveJob *job, RLiveInterpreter *session)
++static bool promote(RLiveJob *job, RLiveInterpreter *session)
+ {
+-    R_live_promote(job, session);
++    if (!R_live_promote(job, session)) return false;
+     job->promoted = true;
+     ++promoted_jobs;
++    return true;
+ }
+ 
+ static void grant_exclusive(RLiveJob *job)
+ {
+     RLiveInterpreter session;
+     R_live_pause(LIVE_PAUSE_NATIVE);
+-    if (!job->host_calls) ++exclusive_jobs;
+     RLiveHostCall *call = job->host_call;
+-    if (!call || !call->native) promote(job, &session);
+-    if (call) {
++    bool granted = (call && call->native) || promote(job, &session);
++    if (granted && !job->host_calls) ++exclusive_jobs;
++    if (granted && call) {
+         call->session = &session;
+         serve_host_call(job);
+     }
+@@ -1690,6 +1691,14 @@ static void request_map_argument(RLiveJob *job)
+     }
+ }
+ 
++/* Build the condition in the worker's allocation area. The session
++   may not have room for another allocation. */
++NORET static void share_error(RLiveJob *job)
++{
++    job->env = job->symbol = job->value = NULL;
++    errorcall(R_NilValue, "%s", job->message);
++}
++
+ attribute_hidden void R_live_exclusive(void)
+ {
+     RLiveJob *job = R_live->job;
+@@ -1699,12 +1708,17 @@ attribute_hidden void R_live_exclusive(void)
+         R_live = NULL;
+         promote(job, job->host_call->session);
+         R_live = job->interpreter;
+-        return;
+     }
+-    job->mode = LIVE_EXCLUSIVE;
+-    ++job->requests;
+-    session_request(job);
+-    if (!job->promoted) R_live_fail("background computation cancelled");
++    else {
++        job->mode = LIVE_EXCLUSIVE;
++        ++job->requests;
++        session_request(job);
++    }
++    if (!job->promoted) {
++        if (job->mode != LIVE_SHARE_ERROR) R_live_fail("background computation cancelled");
++        R_live_heap = job->heap;
++        share_error(job);
++    }
+     R_live_heap = NULL;
+ }
+ 
+@@ -1741,6 +1755,7 @@ static SEXP host_call(SEXP (*invoke)(void *), void *data, bool native)
+         c->global = context;
+         R_live_fail("background computation cancelled");
+     }
++    if (!native && !job->promoted) share_error(job);
+     if (call.failed) longjmp(*R_live->escape, 1);
+     if (call.target) R_jumpctxt(call.target, call.mask, call.value);
+     checkpoint(job);
+@@ -1881,12 +1896,7 @@ attribute_hidden SEXP R_live_lookup(SEXP env, SEXP symbol, RLiveLookup mode)
+     job->mode = mode;
+     job->failure = NULL;
+     dispatch_request(job, direct);
+-    if (job->mode == LIVE_SHARE_ERROR) {
+-        /* Build the condition in the worker's allocation area. The
+-           session may not have room for another allocation. */
+-        job->env = job->symbol = job->value = NULL;
+-        errorcall(R_NilValue, "%s", job->message);
+-    }
++    if (job->mode == LIVE_SHARE_ERROR) share_error(job);
+     if (job->failure && !isSymbol(symbol))
+         R_live_fail("%s", job->failure);
+     if (job->failure)
+diff --git a/tests/native-thread/live-pressure.R b/tests/native-thread/live-pressure.R
+index fe5e9d93b3..a4f599563d 100644
+--- a/tests/native-thread/live-pressure.R
++++ b/tests/native-thread/live-pressure.R
+@@ -115,3 +115,42 @@ stopifnot(identical(wait(writer), TRUE), length(target$value[[1L]]) == cells,
+           identical(target$value[[1L]], target$value[[2L]]),
+           gc()["Vcells", "gc trigger"] <= limit * cells_per_mb)
+ cat("A failed shared write leaves the previous binding intact\n")
++
++# Forcing a shared promise needs exclusive access. Its worker would
++# have to move the entire live frame onto the session heap first.
++target$value <- 42L
++delayedAssign("marker", 1L)
++publish <- compiler::cmpfun(function(n) {
++    x <- numeric(n)
++    marker
++    target$value <- x
++    TRUE
++})
++cells <- as.integer((limit + 8) * cells_per_mb)
++before <- thread_info()$exclusive_jobs
++writer <- background(publish, cells)
++failed <- tryCatch(wait(writer), error = identity)
++stopifnot(inherits(failed, "thread_error"),
++          grepl("mem.maxVSize()", conditionMessage(failed), fixed = TRUE),
++          identical(thread_status(writer), "failed"),
++          identical(target$value, 42L), thread_info(writer)[["exclusive"]] == 0,
++          thread_info()$exclusive_jobs == before)
++
++# A failed seed replacement must not switch the worker to the caller's
++# generator. Releasing the private vector then lets the same job retry.
++set.seed(47L)
++draw <- wait(background(runif(1L)))
++previous <- .Random.seed
++set.seed(47L)
++before <- thread_info()$exclusive_jobs
++writer <- background({
++    x <- numeric(cells)
++    message <- tryCatch(.Random.seed <<- previous, error = conditionMessage)
++    stopifnot(grepl("mem.maxVSize()", message, fixed = TRUE), x[[1L]] == 0)
++    x <- NULL
++    list(runif(1L), marker)
++})
++stopifnot(identical(wait(writer), list(draw, 1L)), identical(.Random.seed, previous),
++          thread_info()$exclusive_jobs == before + 1,
++          gc()["Vcells", "gc trigger"] <= limit * cells_per_mb)
++cat("A worker can retry exclusive access after releasing a large value\n")

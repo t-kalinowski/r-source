@@ -1,0 +1,27 @@
+--- parents.R
++++ queue.R
+@@ -12,3 +12,3 @@
+     lines <- readLines("/proc/self/status")
+-    field <- match(c("VmRSS", "VmHWM"), sub(":.*", "", lines))
++    field <- match(c("VmRSS", "VmHWM", "VmSize", "VmPeak"), sub(":.*", "", lines))
+     as.numeric(sub("^\\S+:\\s*([0-9]+).*", "\\1", lines[field]))
+@@ -79,7 +79,15 @@
+ if (mode == "queue") {
+-    result <- data.frame(parents = n, drain_ms = elapsed,
+-                         cpu_ms = 1000 * sum(usage[1:2]), queued_kib = before[1L],
+-                         drained_kib = after[1L], peak_kib = after[2L],
+-                         reclaim_ms = reclaim, idle_kib = memory()[1L])
++    idle <- memory()
++    result <- data.frame(parents = n, burst_ms = elapsed, system_ms = 1000 * usage[[2L]],
++                         before_vm_kib = before[3L], after_vm_kib = after[3L],
++                         peak_vm_kib = after[4L], idle_vm_kib = idle[3L],
++                         held_vm_kib = idle[3L] - before[3L],
++                         held_rss_kib = idle[1L] - before[1L],
++                         cpu_ms = 1000 * sum(usage[1:2]), before_rss_kib = before[1L],
++                         after_rss_kib = after[1L], peak_kib = after[2L],
++                         reclaim_ms = reclaim, idle_kib = idle[1L])
+ }
+ write.csv(result, row.names = FALSE)
++
++stopifnot(any(endsWith(readLines("/proc/self/maps"),
++                       normalizePath(Sys.getenv("EXPECTED_LIBR"), mustWork = TRUE))))

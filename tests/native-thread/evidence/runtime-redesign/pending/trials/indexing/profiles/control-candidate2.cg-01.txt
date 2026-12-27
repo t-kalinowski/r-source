@@ -1,0 +1,8 @@
+creator: callgrind-3.22.0
+thread: 1
+events: Ir
+totals: 666885
+Annotated
+666,885  PROGRAM TOTALS
+9,020  src/main/memory.c:CONS_NR
+9,020  src/main/memory.c:CONS_NR [libR.so]

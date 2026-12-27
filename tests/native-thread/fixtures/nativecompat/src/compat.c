@@ -5,6 +5,7 @@
 #include <R_ext/Rdynload.h>
 #include <R_ext/Utils.h>
 #include <R_ext/Visibility.h>
+#include <pthread.h>
 
 static SEXP native_hold(SEXP x, SEXP f) {
     const double *p = REAL_RO(x);
@@ -34,12 +35,42 @@ static SEXP native_apply(SEXP f, SEXP x) {
     return out;
 }
 static SEXP native_protect(SEXP count, SEXP f) {
+    pthread_t owner = pthread_self();
     int n = Rf_asInteger(count);
     SEXP call = PROTECT(Rf_lang1(f));
+    SEXP token = PROTECT(Rf_ScalarInteger(n));
     for (int i = 0; i < n; ++i) PROTECT(R_NilValue);
     SEXP result = Rf_eval(call, R_GlobalEnv);
-    UNPROTECT(n + 1);
+    if (!pthread_equal(owner, pthread_self())) Rf_error("callback changed worker");
+    if (TYPEOF(token) != INTSXP || INTEGER(token)[0] != n)
+        Rf_error("lost a protected value during the callback");
+    UNPROTECT(n + 2);
     return result;
+}
+/* Consume C stack without adding R expressions or protection entries.
+   Reading the local array after recursion keeps the frame live. */
+static int recurse(int n) {
+    if (n <= 0) return 0;
+    volatile char frame[4096];
+    int i = n % sizeof(frame);
+    frame[i] = 1;
+    R_CheckStack();
+    return recurse(n - 1) + frame[i];
+}
+static SEXP native_recurse(SEXP n) {
+    return Rf_ScalarInteger(recurse(Rf_asInteger(n)));
+}
+static SEXP native_checkpoint(SEXP before, SEXP after) {
+    SEXP first = PROTECT(Rf_lang1(before));
+    SEXP second = PROTECT(Rf_lang1(after));
+    Rf_eval(first, R_GlobalEnv);
+    R_CheckUserInterrupt();
+    SEXP result = Rf_eval(second, R_GlobalEnv);
+    UNPROTECT(2);
+    return result;
+}
+static SEXP external_checkpoint(SEXP args) {
+    return native_checkpoint(CADR(args), CADDR(args));
 }
 static SEXP native_context(SEXP env) {
     return Rf_ScalarLogical(R_GetCurrentEnv() == env);
@@ -213,6 +244,8 @@ const R_CallMethodDef attribute_visible R_ThreadSharedMethods_v1[] = {
     {"native_context", (DL_FUNC) &native_context, 1},
     {"native_apply", (DL_FUNC) &native_apply, 2},
     {"native_protect", (DL_FUNC) &native_protect, 2},
+    {"native_recurse", (DL_FUNC) &native_recurse, 1},
+    {"native_checkpoint", (DL_FUNC) &native_checkpoint, 2},
     {"native_option", (DL_FUNC) &native_option, 1},
     {"native_read", (DL_FUNC) &native_read, 3},
     {"native_bind", (DL_FUNC) &native_bind, 4},
@@ -249,6 +282,8 @@ static const R_CallMethodDef methods[] = {
     {"native_worker", (DL_FUNC) &native_worker, 1},
     {"native_apply", (DL_FUNC) &native_apply, 2},
     {"native_protect", (DL_FUNC) &native_protect, 2},
+    {"native_recurse", (DL_FUNC) &native_recurse, 1},
+    {"native_checkpoint", (DL_FUNC) &native_checkpoint, 2},
     {"native_error", (DL_FUNC) &native_error, 0},
     {"native_pointer", (DL_FUNC) &native_pointer, 0},
     {"native_trycatch", (DL_FUNC) &native_trycatch, 2},
@@ -257,6 +292,7 @@ static const R_CallMethodDef methods[] = {
     {NULL, NULL, 0}
 };
 const R_ExternalMethodDef attribute_visible R_ThreadSharedExternalMethods_v1[] = {
+    {"external_checkpoint", (DL_FUNC) &external_checkpoint, 2},
     {"native_nargs", (DL_FUNC) &native_nargs, -1},
     {NULL, NULL, 0}
 };
@@ -265,6 +301,7 @@ const R_ExternalMethodDef attribute_visible R_ThreadSharedExternal2Methods_v1[] 
     {NULL, NULL, 0}
 };
 static const R_ExternalMethodDef external[] = {
+    {"external_checkpoint", (DL_FUNC) &external_checkpoint, 2},
     {"native_nargs", (DL_FUNC) &native_nargs, -1},
     {"native_frame", (DL_FUNC) &native_frame, 0},
     {"native_unlisted", (DL_FUNC) &native_nargs, -1},

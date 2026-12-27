@@ -66,6 +66,15 @@ for (fn in list(call, compiler::cmpfun(call))) {
     stopifnot(identical(mtlapply(1:12, fn), lapply(1:12, expected)))
 }
 
+# A fresh reply can be the only reference to its vector while the
+# worker is parked and a different callback collects on the host.
+reply <- function(i) native_callback(function() {
+    invisible(gc())
+    list(i, rep.int(i, 4096L))
+})
+stopifnot(identical(mtlapply(1:24, reply),
+                    lapply(1:24, function(i) list(i, rep.int(i, 4096L)))))
+
 # A callback can catch errors and re-enter R. An uncaught error releases
 # the interpreter even when a handler unwinds the native call.
 test <- function(x) native_callback(function() {
@@ -142,8 +151,7 @@ stopifnot(identical(mtlapply(1:24, check_host), expected),
           thread_info()$session_requests - before == 24)
 
 # Each of the first calls hands control to the host. A replacement
-# runner must be able to grow its output when the remaining calls stay
-# on workers, retaining both the answers and their original positions.
+# runner must keep writing to the correct positions in the same list.
 mixed <- function(i) {
     if (i <= 20L) .External(reg$.External$native_nargs, i)
     i
@@ -176,8 +184,37 @@ read <- function() native_callback(function() {
     list(resolved(ready), thread_status(ready), wait(ready), wait_any(list(ready)))
 })
 stopifnot(identical(wait(background(read())), read()))
+
+# A supplied map argument runs on the caller even when first requested
+# after promotion or inside a host callback. Make the probe eligible
+# for worker execution so it identifies the actual caller's OS thread.
+old <- options(threads.native = list(reg$.External$native_external_thread))
+where <- function() .External(reg$.External$native_external_thread)
+stopifnot(identical(wait(background(where())), FALSE))
+promoted <- function(i, y) { invisible(parse(text = "1L")); y }
+host_request <- function(i, y) native_callback(function() y)
+for (fn in list(function(i, y) y, promoted, host_request)) {
+    set.seed(47L)
+    invisible(runif(6L))
+    expected <- list(TRUE, 13L, runif(1L))
+    after <- runif(2L)
+    set.seed(47L)
+    answer <- mtlapply(1:2, fn, y = {
+        thread_poll()
+        invisible(gc())
+        list(where(), wait(ready), runif(1L))
+    })
+    stopifnot(identical(answer, rep(list(expected), 2L)),
+              identical(runif(2L), after))
+}
+options(old)
+
 busy <- background(repeat {})
 while (thread_status(busy) == "queued") {}
+for (fn in list(promoted, host_request)) {
+    err <- tryCatch(mtlapply(1L, fn, y = wait(busy)), error = identity)
+    stopifnot(inherits(err, "thread_error"), grepl("unresolved", conditionMessage(err)))
+}
 for (read in list(function() wait(busy), function() wait_any(list(busy)))) {
     err <- tryCatch(wait(background(native_callback(read))), error = identity)
     stopifnot(inherits(err, "thread_error"), grepl("unresolved", conditionMessage(err)))

@@ -1,0 +1,55 @@
+--- a/src/main/live.c
++++ b/src/main/live.c
+@@ -272,7 +272,6 @@ static SEXP live_events(SEXP, SEXP, SEXP, SEXP);
+ /* The instruction stream and implementation addresses are shared.
+    Select variants only where the worker needs a different service. */
+-static CCODE worker_entry(const FUNTAB *op)
++static CCODE worker_entry(CCODE f)
+ {
+-    CCODE f = op->cfun;
+     /* Process changes use the real session state with all other
+        interpreters parked. Nested callbacks already on the host stay there. */
+@@ -300,12 +299,4 @@ static CCODE worker_entry(const FUNTAB *op)
+         if (f == do_wrap_meta) return live_wrap_meta;
+         if (f == do_radixsort) return R_live_radixsort;
+-        if (f == do_thread_events) return op->code == 3 ? live_events : unsupported;
+-        if (f == do_attrgets && op->code != 0) return exclusive; /* @<- */
+-        if (f == R_do_data_class && op->code == 1) return exclusive; /* .cache_class */
+-        /* Rank distributions keep process-wide work tables. Only the
+-           Bessel functions need the three-argument entry point here. */
+-        if (f == do_math2 && op->code >= 21 && op->code <= 23) return exclusive;
+-        if (f == do_math3 && op->code != 43 && op->code != 44) return exclusive;
+-        if (f == do_lapack && op->code >= 1000) return exclusive; /* library probes */
+         return f;
+     }
+@@ -313,8 +304,28 @@ static CCODE worker_entry(const FUNTAB *op)
+ }
+
++static CCODE worker_variant(CCODE f, int code)
++{
++    if (f == do_thread_events) return code == 3 ? live_events : unsupported;
++    if (f == do_attrgets && code != 0) return exclusive; /* @<- */
++    if (f == R_do_data_class && code == 1) return exclusive; /* .cache_class */
++    /* Rank distributions keep process-wide work tables. Only the
++       Bessel functions need the three-argument entry point here. */
++    if (f == do_math2 && code >= 21 && code <= 23) return exclusive;
++    if (f == do_math3 && code != 43 && code != 44) return exclusive;
++    if (f == do_lapack && code >= 1000) return exclusive; /* library probes */
++    return f;
++}
++
+ attribute_hidden void R_live_init_evaluator(void)
+ {
+-    for (int i = 0; R_FunTab[i].name; i++)
+-        R_live_dispatch[i] = worker_entry(&R_FunTab[i]);
++    /* Adjacent primitives often share one C function. Search the access
++       tables once per run, then check each primitive's operation code. */
++    CCODE entry = NULL;
++    for (int i = 0; R_FunTab[i].name; i++) {
++        const FUNTAB *op = &R_FunTab[i];
++        if (!i || op->cfun != R_FunTab[i-1].cfun)
++            entry = worker_entry(op->cfun);
++        R_live_dispatch[i] = worker_variant(entry, op->code);
++    }
+     R_init_c_handlers();
+     R_live_init_bytecode();

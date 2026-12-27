@@ -1,5 +1,71 @@
 # Native threads follow-up
 
+## Runtime redesign checkpoint, 27 December 2026
+
+This section records the current redesign. The older dated checklists below
+describe their own revisions. The latest complete validation is at
+`edd2341600`. Later changes have focused checks and paired measurements,
+with final verification still pending.
+
+- [x] Use one shared map descriptor and atomic input counter, with one
+  direct store per answer. Keep parked evaluations rooted and pinned to
+  their original OS worker. Compare dispatch, allocation retirement and
+  direct stores in the [stage study](tests/native-thread/evidence/runtime-redesign/stages/README.md).
+- [x] Keep map arguments lazy, force requested expressions on their caller
+  and preserve the caller's RNG across nested waits and native callbacks.
+  Exercise forwarded arguments, duplicate readers and escaped closures
+  through the [public tests](tests/native-thread/README.md).
+- [x] Apply width changes to queued work, prefer a requested future and
+  withdraw that preference when its waiter is cancelled. Reuse stacks
+  between completed jobs and keep one runner ready for successive map
+  inputs on each worker.
+- [x] Coordinate session collection with active and parked evaluations.
+  Retain private collection after the
+  [temporary-allocation comparison](tests/native-thread/evidence/runtime-redesign/stages/README.md#why-automatic-private-collection-remains).
+  Enforce heap limits on pending answers, shared assignments and
+  operations that switch a worker to the session heap.
+- [x] Preserve interactive exit cancellation, `.Last()` unwinds and worker
+  requests during shutdown. Reject inherited pools after `fork()`, detach
+  the child's pipe and preserve the parent's jobs and descriptors.
+- [x] At `edd2341600`, pass all 137 native-thread checks on two regular
+  builds, the Ubuntu installer and ASan, TSan and UBSan builds. Complete
+  upstream, strict-barrier, ABI and package checks for that revision.
+- [x] Measure pool process checks, stack reuse, lazy readers, publication,
+  shared writes and individual and sustained maps separately. Record
+  losses as well as gains. The
+  [literal two-input comparison](tests/native-thread/evidence/runtime-redesign/dispatch/literal/README.md)
+  still misses the goal of beating `lapply()`.
+- [x] At `5cc107b261`, release notification descriptors when pool startup
+  fails and permit a later successful submission. The
+  [public regression](tests/native-thread/evidence/runtime-redesign/dispatch/startup/failure.R)
+  first reproduced two leaked pipe ends per rejected attempt. It and
+  17 focused checks passed in each regular, ASan and TSan build.
+- [x] Save [unmerged trials](tests/native-thread/evidence/runtime-redesign/pending/trials/README.md),
+  the [pending guide change](tests/native-thread/evidence/runtime-redesign/pending/guide-comparison.md)
+  and [ownership tooling](tests/native-thread/evidence/runtime-redesign/ownership/README.md)
+  with their measured results or remaining checks.
+- [ ] Decide whether to select the pool mutex and polling policy from the
+  workers' initial CPU affinity. The completed one- and six-CPU trials
+  include 64 additional processes. Review individual calls and CPU use
+  alongside continuous-loop gains before merging.
+- [ ] Repeat matched builds for the combined runtime with GCC 13 and GCC
+  14, strict barriers, ASan, TSan, UBSan and no native backend. Rerun the
+  full public suite, upstream checks, host integration and shutdown tests.
+  The earlier complete run does not verify later runtime changes.
+- [ ] Rebuild the Ubuntu installer, rerun its public suite and package
+  replay, and record the new artifact checksums.
+- [ ] Complete the final combined comparisons against stock R,
+  `e898f6b99e` and `a10bc7ef5e`. Include serial controls, literal calls,
+  idle CPU, automatic GC, peak and retained memory, and ownership costs.
+- [ ] Replace the guide's temporary measurement fixture with verified
+  data, finish the results and validation reports, and run the guide
+  checks at all four screen widths. Preserve the unfinished guide change
+  as a pending patch until those data exist.
+- [ ] Complete an independent indexing comparison on the combined runtime
+  before deciding whether to merge interpreted scalar extraction. This
+  comparison has not run. The grouped promise-publication trial remains
+  unmerged after arithmetic slowed by roughly 12–19%.
+
 ## Nested maps and futures, 25 December 2026
 
 - [x] Run [nested maps](tests/native-thread/nested-map.R) on the calling

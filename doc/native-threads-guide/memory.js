@@ -72,7 +72,7 @@ function memory() {
         detail = "Both jobs receive the original R vector. The collector traces the queued arguments and the workers’ live references.";
     } else if (done && edit) {
         heading = "The result is 8,000,000 · 2 · 9";
-        detail = "The session adopts the worker’s new vector. Its address stays the same. The caller now has both the original x and the modified y.";
+        detail = "The worker publishes its new vector without moving it. The caller now has both the original x and the modified y.";
     } else if (done) {
         heading = "The result is 8,000,000 · 9 · 2";
         detail = "The sum uses the original values. Worker 2 returns the original vector itself. The result needs no new storage for its elements.";
@@ -92,10 +92,10 @@ function memory() {
 function slots() {
     const stages = {
         start: [["a", "tmp", "tmp"], [], "The first call creates <code>a</code> and two temporary objects. Only this worker can reach them."],
-        publish: [["a"], ["a"], "The caller keeps <code>a</code>. The worker can reuse the two temporary slots as soon as the call ends."],
-        next: [["a", "b", "tmp", "tmp"], ["a"], "The second call builds <code>b</code> on the same page while the caller still holds <code>a</code>."],
-        local: [["a", "b"], ["a"], "The worker still needs <code>b</code>. Its local collector reclaims the two temporaries and leaves the shared result <code>a</code> alone."],
-        full: [[null, "b"], ["b"], "The caller has received <code>b</code> and dropped the last reference to <code>a</code>. A full collection can now recycle the slot that held <code>a</code>."]
+        publish: [["a", "tmp", "tmp"], ["a", "tmp"], "The caller keeps <code>a</code>. The finished call publishes its allocations together. Shared GC can reclaim the two temporaries."],
+        next: [["a", "tmp", "tmp", "b", "tmp b", "tmp b"], ["a", "tmp"], "The second call builds <code>b</code> in the free tail of the same page while the caller still holds <code>a</code>."],
+        local: [["a", "tmp", "tmp", "b"], ["a", "tmp"], "The worker still needs <code>b</code>. Its local collector reclaims this call’s two temporaries. Shared slots from the previous call wait for shared GC."],
+        full: [[null, null, null, "b"], ["b"], "The caller has received <code>b</code> and dropped the last reference to <code>a</code>. Shared GC can recycle <code>a</code> and the first call’s temporaries."]
     };
     const [values, shared, note] = stages[state.slots];
     get("slots").innerHTML = Array.from({length: 6}, (_, i) => {

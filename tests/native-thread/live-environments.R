@@ -284,7 +284,7 @@ frame_cost <- function(fn, n) {
     frame <- list2env(values, parent = emptyenv())
     job <- background(fn, frame)
     stopifnot(identical(wait(job), fn(frame)))
-    thread_info(job)[c("requests", "peak_roots")]
+    thread_info(job)[c("requests", "session_requests")]
 }
 resume <- function(x) mget(c("none", ls(x, sorted = FALSE), "other"),
                            x, ifnotfound = list(identity))
@@ -297,5 +297,5 @@ for (fn in list(function(x) as.list(x),
 # eapply evaluates `[[` once per element after reading the frame.
 each <- function(x) eapply(x, identity)
 stopifnot(identical(frame_cost(each, 512L) - frame_cost(each, 256L),
-                    c(requests = 256, peak_roots = 0)))
+                    c(requests = 256, session_requests = 0)))
 cat("Dynamic lookup, private frame changes and environment mapping passed\n")

@@ -29,9 +29,22 @@ typedef struct {
  size_t defaultSize;
 } R_StringBuffer;
 
+/* Each encoder returns a pointer that stays valid until its next call. */
+#define R_ENCODE_SIZE 1000
+typedef struct {
+    char logical[R_ENCODE_SIZE], integer[R_ENCODE_SIZE], raw[10];
+    char env[R_ENCODE_SIZE], extptr[R_ENCODE_SIZE];
+    char real[R_ENCODE_SIZE], real_dec[2*R_ENCODE_SIZE];
+    char drop[R_ENCODE_SIZE], drop_dec[2*R_ENCODE_SIZE];
+    char real2[R_ENCODE_SIZE], cplx[R_ENCODE_SIZE + 3];
+} R_EncodeBuffers;
+
 #ifdef R_LIVE_RUNTIME
 struct RLiveBuffers {
     R_StringBuffer bind, paste, character, string;
+    R_EncodeBuffers encode;
+    char last_error[R_ERROR_BUFFER_SIZE + 1], condition[R_ERROR_BUFFER_SIZE];
+    char path[R_PATH_MAX];
 };
 #endif
 

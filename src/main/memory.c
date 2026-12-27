@@ -269,6 +269,7 @@ static void R_gc_internal(R_size_t size_needed);
 static void R_gc_no_finalizers(R_size_t size_needed);
 static void R_gc_lite(void);
 static void mem_err_heap(R_size_t size);
+static void mem_err_cons(void);
 static void mem_err_malloc(R_size_t size);
 
 #ifdef R_LIVE_RUNTIME
@@ -280,16 +281,14 @@ _Static_assert(__atomic_always_lock_free(sizeof(unsigned short), 0),
                "native threads need lock-free reference counts");
 #endif
 
-/* Fresh nodes start unmarked with a zero reference count. Build the
-   complete header before storing it, including the private heap tag. */
-static R_INLINE struct sxpinfo_struct fresh_header(SEXPTYPE type, bool track)
+/* Fresh nodes start unmarked with a zero reference count.
+   The allocator supplies the worker tag for its kind of storage. */
+static R_INLINE struct sxpinfo_struct fresh_header(SEXPTYPE type, bool track,
+                                                   int cls)
 {
-    struct sxpinfo_struct info = { .type = type };
+    struct sxpinfo_struct info = { .type = type, .gccls = cls };
 #ifdef COMPUTE_REFCNT_VALUES
     info.spare = !track;
-#endif
-#ifdef R_LIVE_RUNTIME
-    info.worker = R_private_heap();
 #endif
     return info;
 }
@@ -572,7 +571,6 @@ static R_size_t R_V_maxused=0;
 static int NodeClassSize[NUM_SMALL_NODE_CLASSES] = { 0, 1, 2, 4, 8, 16 };
 
 #define NODE_CLASS(s) ((s)->sxpinfo.gccls)
-#define SET_NODE_CLASS(s,v) (((s)->sxpinfo.gccls) = (v))
 
 
 /* Node Generations. */
@@ -679,17 +677,34 @@ typedef struct RLocalVector {
     size_t bytes;
 } RLocalVector;
 
-/* One persistent, single-writer allocation area per pool thread. Its
-   lists contain only slots that have never been published. */
+/* A suspended evaluation keeps its allocation area. Its worker can
+   take an idle area or start a new one without scanning parked jobs. */
+typedef struct {
+    _Alignas(64) RLiveHeap *all;
+    RLiveHeap *idle;
+} RLiveAreas;
+
+/* These lists belong to the session's young generation. Grouping
+   published slots by allocator lets a partial collection return dead
+   slots in bulk, even when live answers remain on those same pages. */
+typedef struct RLiveYoung {
+    SEXPREC peg;
+    size_t count;
+} RLiveYoung;
+
 struct RLiveHeap {
+    RLiveAreas *owner;
+    RLiveHeap *next, *next_idle;
     RHeapClass classes[NUM_NODE_CLASSES];
+    size_t occupied[NUM_SMALL_NODE_CLASSES];
+    RLocalPage *touched;
     R_size_t nodes, small, large, nsize, vsize;
-    R_size_t peak_nodes, peak_vectors;
-    size_t epoch, pages, mixed;
-    bool active;
+    size_t pages;
+    bool active, recycled;
     SEXP *work, *forwarded;
     size_t used, work_size;
     RLocalVector *spare;
+    RLiveYoung young[NUM_SMALL_NODE_CLASSES];
 };
 #endif
 
@@ -700,7 +715,7 @@ static struct {
     RGeneration old[NUM_NODE_CLASSES];
     RHeapClass shared[NUM_NODE_CLASSES];
 #ifdef R_LIVE_RUNTIME
-    _Alignas(64) RLiveHeap local[RT_MAX_WORKERS];
+    RLiveAreas local[RT_MAX_WORKERS];
 #endif
 } R_Heap;
 #define R_OldHeap R_Heap.old
@@ -713,29 +728,40 @@ static struct {
 #define R_SmallVallocSize R_HEAP_STATE(R_SmallVallocSize, small)
 #define R_NSize R_HEAP_STATE(R_NSize, nsize)
 #define R_VSize R_HEAP_STATE(R_VSize, vsize)
-#define R_N_maxused R_HEAP_STATE(R_N_maxused, peak_nodes)
-#define R_V_maxused R_HEAP_STATE(R_V_maxused, peak_vectors)
 #define R_VStack R_EXEC_STATE(R_VStack, vstack)
 
 _Static_assert(sizeof(struct sxpinfo_struct) == 8, "R node header layout");
 
-/* The worker owns the page metadata even when individual slots have
-   joined a shared generation. Count each page once per invocation. */
-#define LIVE_PAGE_SIZE 8192
 #define LIVE_IDLE_BYTES (1024 * 1024)
 #define LIVE_IDLE_PAGES (LIVE_IDLE_BYTES / LIVE_PAGE_SIZE)
-typedef struct {
-    size_t published;
-    bool reordered;
-} RLocalPage;
-_Static_assert(R_PAGE_SIZE + sizeof(RLocalPage) <= LIVE_PAGE_SIZE,
+_Static_assert(R_PAGE_SIZE <= LIVE_PAGE_DATA &&
+               LIVE_PAGE_DATA + sizeof(RLocalPage) < LIVE_PAGE_SIZE,
                "worker page metadata");
-_Static_assert(R_PAGE_SIZE % _Alignof(RLocalPage) == 0, "worker page alignment");
+_Static_assert((R_PAGE_SIZE - sizeof(PAGE_HEADER)) / sizeof(SEXPREC) + LIVE_SLOT_BASE
+               <= 64 * LIVE_PAGE_WORDS, "worker page slot indices");
 
-static R_INLINE RLocalPage *live_page(void *node)
+/* Fresh pages and pages recovered by an idle area have no published
+   slots with physical tags. Reserve their free slots in one operation,
+   including slots the local collector will recycle during this job. */
+static R_INLINE void live_claim_page(RLiveHeap *h, RLocalPage *page, bool whole)
 {
-    uintptr_t page = (uintptr_t)node & ~(uintptr_t)(LIVE_PAGE_SIZE - 1);
-    return (RLocalPage *)(page + R_PAGE_SIZE);
+    page->next = h->touched;
+    h->touched = page;
+    page->mode = whole ? LIVE_PAGE_PRIVATE : LIVE_PAGE_MIXED;
+    if (whole) memset(page->owned, 0xff, sizeof(page->owned));
+}
+
+/* A single writer can change the private slots on a mixed page.
+   Readers only inspect bits for slots already published. */
+static R_INLINE void live_claim(RLiveHeap *h, SEXP x)
+{
+    RLocalPage *page = R_live_page(x);
+    if (page->mode == LIVE_PAGE_SHARED) live_claim_page(h, page, h->recycled);
+    if (page->mode == LIVE_PAGE_PRIVATE) return;
+    unsigned int tag = x->sxpinfo.worker;
+    uint64_t *word = &page->owned[tag / 64];
+    uint64_t bits = __atomic_load_n(word, __ATOMIC_RELAXED);
+    __atomic_store_n(word, bits | (UINT64_C(1) << (tag % 64)), __ATOMIC_RELAXED);
 }
 
 /* Only the collector writes this report. Accumulate worker cells while
@@ -743,6 +769,7 @@ static R_INLINE RLocalPage *live_page(void *node)
    allocations against the session's allocation cursor or thresholds. */
 typedef struct { R_size_t nodes, vectors; } RHeapUsage;
 static RHeapUsage joint_usage;
+static RHeapUsage live_gc_limit;
 
 /* Reserve one mark entry per possible node before expanding this heap.
    A joint collection cannot allocate or raise an error on the worker. */
@@ -763,6 +790,20 @@ static void live_reserve(RLiveHeap *h, size_t extra)
     }
 }
 #endif
+
+static R_INLINE struct sxpinfo_struct small_header(SEXP x, int cls,
+                                                    SEXPTYPE type, bool track)
+{
+    struct sxpinfo_struct info = fresh_header(type, track, cls);
+#ifdef R_LIVE_RUNTIME
+    if (R_private_heap()) {
+        live_claim(R_live_heap, x);
+        ++R_live_heap->occupied[cls];
+        info.worker = x->sxpinfo.worker;
+    }
+#endif
+    return info;
+}
 
 #define NEXT_NODE(s) (s)->gengc_next_node
 #define PREV_NODE(s) (s)->gengc_prev_node
@@ -907,6 +948,20 @@ static void live_reserve(RLiveHeap *h, size_t extra)
     DO_CHILDREN4(__n__,dc__action__,dc__action__,dc__extra__)
 
 
+#ifdef R_LIVE_RUNTIME
+/* A slot leaves its allocator's young list exactly once, either when
+   traced or when aged through an old-to-new edge. */
+static R_INLINE void live_age_slot(SEXP x)
+{
+    if (x->sxpinfo.worker >= LIVE_SLOT_BASE) {
+        --R_live_page(x)->young->count;
+        x->sxpinfo.worker = 0;
+    }
+}
+#else
+#define live_age_slot(x) ((void)0)
+#endif
+
 /* Forwarding Nodes.  These macros mark nodes or children of nodes and
    place them on the forwarding list.  The forwarding list is assumed
    to be in a local variable of the caller named named
@@ -915,6 +970,7 @@ static void live_reserve(RLiveHeap *h, size_t extra)
 #define MARK_AND_UNSNAP_NODE(s) do {		\
 	SEXP mu__n__ = (s);			\
 	CHECK_FOR_FREE_NODE(mu__n__);		\
+	live_age_slot(mu__n__);			\
 	MARK_NODE(mu__n__);			\
 	UNSNAP_NODE(mu__n__);			\
     } while (0)
@@ -1121,11 +1177,20 @@ static void GetNewPage(int node_class)
 #ifdef R_LIVE_RUNTIME
     if (R_private_heap()) {
         live_reserve(R_live->heap, page_count);
-        page = aligned_alloc(LIVE_PAGE_SIZE, LIVE_PAGE_SIZE);
-        if (!page) R_live_fail("cannot allocate worker page");
+        /* Leave room for malloc's bookkeeping between successive page
+           boundaries. Requesting a full alignment unit here can put
+           each allocation two units away from its predecessor. */
+        void *block;
+        if (posix_memalign(&block, LIVE_PAGE_SIZE,
+                           LIVE_PAGE_DATA + sizeof(RLocalPage)))
+            R_live_fail("cannot allocate worker page");
+        page = block;
         ++R_live->job->new_pages;
         ++R_live_heap->pages;
-        *live_page(page) = (RLocalPage) {0};
+        *R_live_page(page) = (RLocalPage) {
+            .node_size = node_size, .young = &R_live_heap->young[node_class]
+        };
+        live_claim_page(R_live_heap, R_live_page(page), true);
     } else
 #endif
     page = malloc(R_PAGE_SIZE);
@@ -1138,28 +1203,32 @@ static void GetNewPage(int node_class)
 #ifdef R_MEMORY_PROFILING
     R_ReportNewPage();
 #endif
-    page->next = R_GenHeap[node_class].pages;
-    R_GenHeap[node_class].pages = page;
-    R_GenHeap[node_class].PageCount++;
+    RHeapClass *c = &R_GenHeap[node_class];
+    page->next = c->pages;
+    c->pages = page;
+    c->PageCount++;
+    c->AllocCount += page_count;
 
     data = PAGE_DATA(page);
-    base = R_GenHeap[node_class].New;
+    base = c->New;
+    struct sxpinfo_struct info = fresh_header(NILSXP, true, node_class);
+#ifdef PROTECTCHECK
+    info.type = NEWSXP;
+#endif
     for (i = 0; i < page_count; i++, data += node_size) {
 	s = (SEXP) data;
-	R_GenHeap[node_class].AllocCount++;
 	SNAP_NODE(s, base);
 #if  VALGRIND_LEVEL > 1
 	if (NodeClassSize[node_class] > 0)
 	    VALGRIND_MAKE_MEM_NOACCESS(STDVEC_DATAPTR(s), NodeClassSize[node_class]*sizeof(VECREC));
 #endif
-	s->sxpinfo = fresh_header(NILSXP, true);
-	SET_NODE_CLASS(s, node_class);
-#ifdef PROTECTCHECK
-	SET_TYPEOF(s, NEWSXP);
+#ifdef R_LIVE_RUNTIME
+	if (R_private_heap()) info.worker = i + LIVE_SLOT_BASE;
 #endif
+	s->sxpinfo = info;
 	base = s;
-	R_GenHeap[node_class].Free = s;
     }
+    c->Free = base;
 }
 
 static void ReleasePage(PAGE_HEADER *page, int node_class)
@@ -1172,20 +1241,6 @@ static void ReleasePage(PAGE_HEADER *page, int node_class)
     page_count = (R_PAGE_SIZE - sizeof(PAGE_HEADER)) / node_size;
     data = PAGE_DATA(page);
 
-#ifdef R_LIVE_RUNTIME
-    /* A page untouched by a sweep or publication is still contiguous. */
-    if (R_private_heap() && !live_page(page)->reordered) {
-        SEXP first = (SEXP) (data + (page_count - 1) * node_size);
-        SEXP last = (SEXP) data;
-        SEXP prev = PREV_NODE(first), next = NEXT_NODE(last);
-        SET_NEXT_NODE(prev, next);
-        SET_PREV_NODE(next, prev);
-        R_GenHeap[node_class].AllocCount -= page_count;
-        R_GenHeap[node_class].PageCount--;
-        free(page);
-        return;
-    }
-#endif
     for (i = 0; i < page_count; i++, data += node_size) {
 	s = (SEXP) data;
 	UNSNAP_NODE(s);
@@ -1195,9 +1250,16 @@ static void ReleasePage(PAGE_HEADER *page, int node_class)
     free(page);
 }
 
+static bool page_in_use(PAGE_HEADER *page, int node_size, int page_count)
+{
+    char *data = PAGE_DATA(page);
+    for (int j = 0; j < page_count; ++j, data += node_size)
+        if (NODE_IS_MARKED((SEXP) data)) return true;
+    return false;
+}
+
 static void TryToReleasePages(void)
 {
-    SEXP s;
     int i;
     static int release_count = 0;
 
@@ -1218,19 +1280,8 @@ static void TryToReleasePages(void)
 	    /* all nodes in New space should be both free and unmarked */
 	    for (page = R_GenHeap[i].pages, rel_pages = 0, last = NULL;
 		 rel_pages < maxrel_pages && page != NULL;) {
-		int j, in_use;
-		char *data = PAGE_DATA(page);
-
 		next = page->next;
-		for (in_use = 0, j = 0; j < page_count;
-		     j++, data += node_size) {
-		    s = (SEXP) data;
-		    if (NODE_IS_MARKED(s)) {
-			in_use = 1;
-			break;
-		    }
-		}
-		if (! in_use) {
+		if (!page_in_use(page, node_size, page_count)) {
 		    ReleasePage(page, i);
 		    if (last == NULL)
 			R_GenHeap[i].pages = next;
@@ -1286,27 +1337,34 @@ static R_INLINE R_size_t getVecSizeInVEC(SEXP s)
 #ifdef R_LIVE_RUNTIME
 attribute_hidden RLiveHeap *R_live_begin_job(int index)
 {
-    RLiveHeap *h = &R_Heap.local[index];
-    /* A nested call uses the same allocation area. Its caller's private
-       nodes stay in place until the outermost invocation returns. */
-    ++h->epoch;
-    if (R_live->outer) return h;
-    if (!h->classes[0].New) {
+    RLiveAreas *areas = &R_Heap.local[index];
+    RLiveHeap *h = areas->idle;
+    if (!h) {
+        h = calloc(1, sizeof(*h));
+        if (!h) R_live_fail("cannot allocate worker storage");
+        h->owner = areas;
+        h->next = areas->all;
+        areas->all = areas->idle = h;
         for (int i = 0; i < NUM_NODE_CLASSES; i++) {
             RHeapClass *c = &h->classes[i];
             c->Free = c->New = &c->NewPeg;
             SET_PREV_NODE(c->New, c->New);
             SET_NEXT_NODE(c->New, c->New);
         }
+        for (int i = 0; i < NUM_SMALL_NODE_CLASSES; ++i) {
+            SEXP peg = &h->young[i].peg;
+            SET_PREV_NODE(peg, peg);
+            SET_NEXT_NODE(peg, peg);
+        }
     }
-    /* An idle area may have recovered slots during a full collection.
+    /* An idle area may have recovered slots during a collection.
        Its previous mark stack may also have been released. */
     live_reserve(h, 0);
+    areas->idle = h->next_idle;
     h->active = true;
     /* Short-lived lists fit a cycle in the reusable page budget. */
     h->nsize = 8192;
     h->vsize = 1048576;
-    h->peak_nodes = h->peak_vectors = 0;
     return h;
 }
 
@@ -1333,6 +1391,35 @@ static void live_trace(RLiveHeap *h)
     }
 }
 
+/* Until the runner finishes, the session cannot follow a private
+   answer through its output list. Keep one bit per distinct answer,
+   independent of how many map positions refer to it. */
+attribute_hidden void R_live_pin_result(SEXP x)
+{
+    if (R_LIVE_FOREIGN(x)) return;
+    unsigned int tag = x->sxpinfo.worker;
+    if (tag < LIVE_SLOT_BASE) x->sxpinfo.worker = LIVE_LARGE_PINNED;
+    else R_live_page(x)->pins[tag / 64] |= UINT64_C(1) << (tag % 64);
+}
+
+static void live_mark_pins(RLiveHeap *h)
+{
+    for (RLocalPage *page = h->touched; page; page = page->next) {
+        char *data = (char *)page - LIVE_PAGE_DATA + sizeof(PAGE_HEADER);
+        for (int k = 0; k < LIVE_PAGE_WORDS; ++k) {
+            uint64_t word = page->pins[k];
+            while (word) {
+                int slot = 64 * k + __builtin_ctzll(word) - LIVE_SLOT_BASE;
+                live_mark((SEXP)(data + slot * page->node_size), h);
+                word &= word - 1;
+            }
+        }
+    }
+    SEXP large = h->classes[LARGE_NODE_CLASS].New;
+    for (SEXP x = NEXT_NODE(large); x != large; x = NEXT_NODE(x))
+        if (x->sxpinfo.worker == LIVE_LARGE_PINNED) live_mark(x, h);
+}
+
 static void live_mark_roots(RLiveInterpreter *c)
 {
     RLiveHeap *h = c->heap;
@@ -1342,6 +1429,7 @@ static void live_mark_roots(RLiveInterpreter *c)
         live_mark(job->symbol, h);
         live_mark(job->value, h);
         live_mark(job->preserved, h);
+        if (job->map) live_mark_pins(h);
     }
     live_mark(c->current, h);
     live_mark(c->returned, h);
@@ -1436,10 +1524,8 @@ static void live_release_large(RLiveHeap *h)
     }
 }
 
-static void live_sweep(RLiveJob *job)
+static void live_sweep(RLiveHeap *h)
 {
-    RLiveHeap *h = job->heap;
-    live_peak(job);
     live_trace(h);
 
     /* The mark stack already enumerates every survivor. Gather these
@@ -1448,6 +1534,7 @@ static void live_sweep(RLiveJob *job)
        This avoids walking every temporary allocation. */
     h->nodes = h->used;
     h->small = 0;
+    memset(h->occupied, 0, sizeof(h->occupied));
     for (int i = 0; i < NUM_NODE_CLASSES; ++i)
         h->classes[i].Free = h->classes[i].New;
     for (size_t k = 0; k < h->used; ++k) {
@@ -1460,7 +1547,7 @@ static void live_sweep(RLiveJob *job)
         c->Free = x;
         if (i < NUM_SMALL_NODE_CLASSES) {
             h->small += NodeClassSize[i];
-            live_page(x)->reordered = true;
+            ++h->occupied[i];
         }
     }
     h->used = 0;
@@ -1476,38 +1563,24 @@ attribute_hidden void R_live_collect(void)
     double start = R_live_time();
     ++R_live->job->collections;
     R_in_gc = TRUE;
-    for (RLiveInterpreter *c = R_live; c; c = c->outer)
-        live_mark_roots(c);
-    live_sweep(R_live->job);
+    live_mark_roots(R_live);
+    live_peak(R_live->job);
+    live_sweep(R_live->heap);
     R_in_gc = FALSE;
     R_live->job->collection_seconds += R_live_time() - start;
 }
 
-/* Trace local roots without changing the parked thread's lists. */
-static void live_mark_parked(RLiveJob *job, SEXP *list)
+/* A suspended lookup can reenter the worker to evaluate another
+   argument. Its original promise and reply both live on the shared heap. */
+attribute_hidden void R_live_mark_argument(SEXP promise, SEXP reply, SEXP *list)
 {
-    RLiveHeap *h = job->heap;
-    h->forwarded = list;
-    if (job->suspended) live_mark_roots(job->suspended);
-    live_mark_roots(job->interpreter);
-    live_trace(h);
-    joint_usage.nodes += h->used;
-    for (size_t i = 0; i < h->used; ++i) {
-        SEXP x = h->work[i];
-        int cls = NODE_CLASS(x);
-        joint_usage.vectors += cls == LARGE_NODE_CLASS ?
-            getVecSizeInVEC(x) : NodeClassSize[cls];
-        UNMARK_NODE(x);
-    }
-    h->used = 0;
-    h->forwarded = NULL;
+    ForwardThreadRoot(promise, list);
+    ForwardThreadRoot(reply, list);
 }
 
-/* The session owns these references until publication, including
-   while the call is queued without a handle. New session nodes reach
-   the worker through these roots, other session roots or a handoff.
-   Never read the worker's private heap on a young pass. */
-attribute_hidden void R_live_mark_job(RLiveJob *job, SEXP *list, int joint)
+/* Each live invocation owns a distinct allocation area, including
+   suspended callers sharing a worker with their children. */
+attribute_hidden void R_live_mark_job(RLiveJob *job, SEXP *list, bool defer_result)
 {
     ForwardThreadRoot(job->call, list);
     ForwardThreadRoot(job->box, list);
@@ -1515,15 +1588,30 @@ attribute_hidden void R_live_mark_job(RLiveJob *job, SEXP *list, int joint)
     ForwardThreadRoot(job->dots, list);
     ForwardThreadRoot(job->native_policy, list);
     ForwardThreadRoot(job->forcing, list);
-    if (joint && job->heap) live_mark_parked(job, list);
-    else if (joint || job->promoted) ForwardThreadRoot(job->result, list);
-    if (job->count) {
-        if (!joint)
-            for (size_t i = 0; i < job->slots; i++)
-                if (job->borrowed[i]) ForwardThreadRoot(job->borrowed[i], list);
-        memset(job->borrowed, 0, job->slots * sizeof(SEXP));
-        job->count = 0;
+    if (job->heap) {
+        live_peak(job);
+        job->heap->forwarded = list;
+        if (job->suspended) live_mark_roots(job->suspended);
+        live_mark_roots(job->interpreter);
     }
+    else if (!defer_result) ForwardThreadRoot(job->result, list);
+}
+
+static void collect_areas(void)
+{
+    R_size_t nodes = R_NodesInUse, vectors = R_LargeVallocSize + R_SmallVallocSize;
+    for (int i = 0; i < RT_MAX_WORKERS; ++i)
+        for (RLiveHeap *h = R_Heap.local[i].all; h; h = h->next) {
+            if (!h->forwarded) continue;
+            nodes += h->nodes;
+            vectors += h->large + h->small;
+            live_sweep(h);
+            h->forwarded = NULL;
+            joint_usage.nodes += h->nodes;
+            joint_usage.vectors += h->large + h->small;
+        }
+    if (nodes > R_N_maxused) R_N_maxused = nodes;
+    if (vectors > R_V_maxused) R_V_maxused = vectors;
 }
 
 /* Move an object out of its private heap. Only the session may link it
@@ -1533,22 +1621,18 @@ static void live_detach_node(RLiveJob *job, SEXP x)
 {
     RLiveHeap *h = job->heap;
     int cls = NODE_CLASS(x);
+    if (job->map && cls < NUM_SMALL_NODE_CLASSES) {
+        unsigned int tag = x->sxpinfo.worker;
+        R_live_page(x)->pins[tag / 64] &= ~(UINT64_C(1) << (tag % 64));
+    }
     x->sxpinfo.worker = 0;
     UNSNAP_NODE(x);
     h->classes[cls].AllocCount--;
     h->nodes--;
-    if (cls == LARGE_NODE_CLASS) {
-        R_size_t size = getVecSizeInVEC(x);
-        h->large -= size;
-        job->adopted_bytes += size * sizeof(VECREC) + sizeof(SEXPREC_ALIGN);
-    } else {
-        RLocalPage *page = live_page(x);
-        if (page->published != h->epoch) {
-            if (!page->published) ++h->mixed;
-            page->published = h->epoch;
-            ++job->adopted_pages;
-            job->adopted_bytes += LIVE_PAGE_SIZE;
-        }
+    if (cls == LARGE_NODE_CLASS)
+        h->large -= getVecSizeInVEC(x);
+    else {
+        --h->occupied[cls];
         h->small -= NodeClassSize[cls];
     }
 }
@@ -1597,13 +1681,54 @@ attribute_hidden void R_live_adopt_pending(RLiveJob *job)
 
 static void publish_preserved(SEXP);
 
+static R_INLINE RLiveLimit heap_limit(size_t nodes, size_t vectors)
+{
+    if (nodes >= R_MaxNSize) return LIVE_NODE_LIMIT;
+    if (vectors >= R_MaxVSize) return LIVE_VECTOR_LIMIT;
+    return LIVE_FITS;
+}
+
+static R_INLINE size_t vector_cells(SEXP x)
+{
+    int cls = NODE_CLASS(x);
+    if (cls == LARGE_NODE_CLASS) return getVecSizeInVEC(x);
+    return cls < NUM_SMALL_NODE_CLASSES ? NodeClassSize[cls] : 0;
+}
+
+/* Collect before marking any part of a transfer. The parked worker's
+   frame and the value being shared are still roots of its private area. */
+static bool check_transfer_limit(RLiveJob *job)
+{
+    RLiveHeap *h = job->heap;
+    live_peak(job);
+    bool check = heap_limit(R_NodesInUse + h->nodes, R_SmallVallocSize +
+                            R_LargeVallocSize + h->small + h->large);
+    if (check && R_GCEnabled && !R_in_gc) R_gc_no_finalizers(0);
+    return check;
+}
+
 /* The worker is parked and the mark stack is sized for all its nodes.
    No allocation or collection can interrupt this. */
-static void transfer_marked(RLiveJob *job)
+static bool transfer_marked(RLiveJob *job, bool check_limit)
 {
     RLiveHeap *h = job->heap;
     live_mark(job->preserved, h);
     live_trace(h);
+    if (check_limit) {
+        /* Count each new object once, excluding the worker's other
+           allocations. Reject the entire write before moving any node. */
+        size_t vectors = R_SmallVallocSize + R_LargeVallocSize;
+        for (size_t k = 0; k < h->used; ++k)
+            vectors += vector_cells(h->work[k]);
+        RLiveLimit limit = heap_limit(R_NodesInUse + h->used, vectors);
+        if (limit) {
+            for (size_t k = 0; k < h->used; ++k) UNMARK_NODE(h->work[k]);
+            h->used = 0;
+            R_live_limit_message(job->message, limit);
+            job->mode = LIVE_SHARE_ERROR;
+            return false;
+        }
+    }
     for (size_t k = 0; k < h->used; ++k) {
         SEXP x = h->work[k];
         UNMARK_NODE(x);
@@ -1620,6 +1745,7 @@ static void transfer_marked(RLiveJob *job)
     }
     if (R_VSize < R_SmallVallocSize + R_LargeVallocSize)
         R_VSize = R_SmallVallocSize + R_LargeVallocSize;
+    return true;
 }
 
 /* An ordinary DLL can make a preserved object visible through static
@@ -1627,14 +1753,17 @@ static void transfer_marked(RLiveJob *job)
    another native call can obtain a pointer into this private heap. */
 attribute_hidden void R_live_publish_preserved(RLiveJob *job)
 {
-    if (job->preserved != R_NilValue) transfer_marked(job);
+    if (job->preserved != R_NilValue) transfer_marked(job, false);
 }
 
 /* The session is about to sleep. A collection on the worker must also
    trace the suspended caller's registers and stacks. These are pointers
    into the original stack, valid until the session resumes. */
-attribute_hidden void R_live_promote(RLiveJob *job, RLiveInterpreter *session)
+attribute_hidden bool R_live_promote(RLiveJob *job, RLiveInterpreter *session)
 {
+    bool check = check_transfer_limit(job);
+    live_mark_roots(job->interpreter);
+    if (!transfer_marked(job, check)) return false;
     *session = (RLiveInterpreter) {
         .heap = job->heap, .stack = R_PPStack, .stack_top = R_PPStackTop,
         .bcbase = R_BCNodeStackBase, .bctop = R_BCNodeStackTop,
@@ -1645,24 +1774,22 @@ attribute_hidden void R_live_promote(RLiveJob *job, RLiveInterpreter *session)
         .vstack = R_VStack
     };
     job->suspended = session;
-    live_peak(job);
-    live_mark_roots(job->interpreter);
-    transfer_marked(job);
+    return true;
 }
 
 /* Transfer the graph reachable from the right-hand side. The worker is
    parked. Its mark stack is already sized for every private node, so no
    allocation or collection can interrupt the transfer. */
-attribute_hidden void R_live_share(RLiveJob *job)
+attribute_hidden bool R_live_share(RLiveJob *job)
 {
     RLiveHeap *h = job->heap;
     if (R_LIVE_FOREIGN(job->value)) {
         MARK_NOT_MUTABLE(job->value);
-        if (job->preserved == R_NilValue) return;
+        if (job->preserved == R_NilValue) return true;
     }
-    live_peak(job);
+    bool check = check_transfer_limit(job);
     live_mark(job->value, h);
-    transfer_marked(job);
+    if (!transfer_marked(job, check)) return false;
 
     /* A default argument may publish its own frame. The session needs
        to know which evaluations it must unwind if the worker exits. */
@@ -1674,91 +1801,166 @@ attribute_hidden void R_live_share(RLiveJob *job)
         if (q == R_NilValue) job->forcing = CONS(p->promise, job->forcing);
     }
     UNPROTECT(1);
+    return true;
 }
 
-/* Keep at most 1 MiB of wholly unused pages per thread. A page with
-   shared slots stays in the heap directory until a full collection. */
-static void live_rewind(RLiveHeap *h)
-{
-    for (int i = 0; i < NUM_SMALL_NODE_CLASSES; ++i) {
-        RHeapClass *c = &h->classes[i];
-        PAGE_HEADER **link = &c->pages;
-        while (h->pages - h->mixed > LIVE_IDLE_PAGES && *link) {
-            PAGE_HEADER *page = *link;
-            if (live_page(page)->published) link = &page->next;
-            else {
-                *link = page->next;
-                ReleasePage(page, i);
-                --h->pages;
-            }
-        }
-        c->Free = NEXT_NODE(c->New);
-    }
-    live_release_large(h);
-    h->nodes = h->small = 0;
-    if (h->work_size > LIVE_IDLE_BYTES / sizeof(SEXP)) {
-        free(h->work);
-        h->work = NULL;
-        h->work_size = 0;
-    }
-    h->active = false;
-}
-
-/* Detach only the escaping slots. The worker may start another call
-   before the session has had time to handle this completion. No other
-   thread can follow a result until its generation links are installed. */
+/* Retire this evaluation's private access before it leaves the worker.
+   Unreachable temporaries enter the same young generation as answers.
+   The session installs these lists before tracing any of their nodes. */
 attribute_hidden void R_live_finish_job(RLiveJob *job)
 {
     RLiveHeap *h = job->heap;
     R_live_heap = h;
     live_peak(job);
-    live_mark(job->result, h);
+
     /* A DLL can retain objects even after a failed or cancelled call. */
-    live_mark(job->preserved, h);
-    live_trace(h);
-    for (size_t k = 0; k < h->used; ++k) {
-        SEXP x = h->work[k];
-        int cls = NODE_CLASS(x);
-        RLiveRun *run = &job->result_nodes[cls];
-        UNMARK_NODE(x);
-        if (job->preserved != R_NilValue) MARK_NOT_MUTABLE(x);
-        live_detach_node(job, x);
-        if (cls == LARGE_NODE_CLASS) job->result_vectors += getVecSizeInVEC(x);
-        if (run->last) SET_NEXT_NODE(run->last, x);
-        else run->first = x;
-        SET_PREV_NODE(x, run->last);
-        run->last = x;
-        ++run->count;
+    for (SEXP p = job->preserved; p != R_NilValue; p = CDR(p))
+        MARK_NOT_MUTABLE(CAR(p));
+
+    while (h->touched) {
+        RLocalPage *page = h->touched;
+        h->touched = page->next;
+        for (int k = 0; k < LIVE_PAGE_WORDS; ++k)
+            __atomic_store_n(&page->owned[k], 0, __ATOMIC_RELAXED);
+        if (job->map) memset(page->pins, 0, sizeof(page->pins));
+        page->mode = LIVE_PAGE_SHARED;
     }
-    h->used = 0;
-    if (R_live->outer) ++h->epoch;
-    else live_rewind(h);
+    h->recycled = false;
+    for (int i = 0; i < NUM_NODE_CLASSES; ++i) {
+        RHeapClass *c = &h->classes[i];
+        size_t count = i < NUM_SMALL_NODE_CLASSES ? h->occupied[i] : c->AllocCount;
+        if (!count) continue;
+        /* Local sweeps can reorder slots, but allocated nodes are
+           always the prefix before Free. Keep the tail for reuse. */
+        RLiveRun *run = &job->result_nodes[i];
+        run->first = NEXT_NODE(c->New);
+        run->last = PREV_NODE(c->Free);
+        run->count = count;
+        if (i == LARGE_NODE_CLASS)
+            for (SEXP x = run->first; x != c->Free; x = NEXT_NODE(x))
+                x->sxpinfo.worker = 0;
+        SET_NEXT_NODE(c->New, c->Free);
+        SET_PREV_NODE(c->Free, c->New);
+        SET_PREV_NODE(run->first, NULL);
+        SET_NEXT_NODE(run->last, NULL);
+        c->AllocCount -= count;
+    }
+    job->result_vectors = h->large;
+    memset(h->occupied, 0, sizeof(h->occupied));
+    h->nodes = h->large = h->small = 0;
+    h->active = false;
+    h->next_idle = h->owner->idle;
+    h->owner->idle = h;
     job->heap = NULL;
 }
 
-attribute_hidden void R_live_adopt(RLiveJob *job)
+/* Count allocation prefixes, including dead temporaries, without
+   traversing a returned value. The scheduler holds the pool lock. */
+attribute_hidden void R_live_retired_usage(RLiveJob *job,
+                                         size_t *nodes, size_t *vectors)
 {
-    if (job->pending_nodes) R_live_adopt_pending(job);
+    *nodes = *vectors = 0;
     if (!job->preserved) return;
+    *vectors = job->result_vectors;
+    for (int i = 0; i < NUM_NODE_CLASSES; ++i) {
+        size_t count = job->result_nodes[i].count;
+        *nodes += count;
+        if (i < NUM_SMALL_NODE_CLASSES)
+            *vectors += count * NodeClassSize[i];
+    }
+}
+
+/* Adoption can raise the vector threshold before any session allocation
+   occurs. Keep the collection budget from the last actual collection. */
+attribute_hidden void R_live_refresh_gc_budget(void)
+{
+    size_t vectors = R_SmallVallocSize + R_LargeVallocSize;
+    live_gc_limit = (RHeapUsage) { R_NSize, R_VSize };
+    R_live_set_gc_budget(R_NSize > R_NodesInUse ? R_NSize - R_NodesInUse : 0,
+                         R_VSize > vectors ? R_VSize - vectors : 0);
+}
+
+/* Shared assignments can publish and discard values repeatedly while
+   their producing invocation remains active. Adoption must not erase
+   the shared trigger by raising R_VSize to the current allocation. */
+attribute_hidden bool R_live_shared_gc_due(void)
+{
+    return R_NodesInUse >= live_gc_limit.nodes ||
+        R_SmallVallocSize + R_LargeVallocSize >= live_gc_limit.vectors;
+}
+
+attribute_hidden void R_live_collect_shared(void)
+{
+    R_gc_lite();
+    /* Allocation checks normally follow collection. Pressure collection
+       needs the same failure path when retained results leave no room. */
+    if (NO_FREE_NODES()) mem_err_cons();
+    if (!VHEAP_FREE() || R_SmallVallocSize + R_LargeVallocSize >= R_MaxVSize)
+        mem_err_heap(0);
+}
+
+attribute_hidden RLiveLimit R_live_adopt(RLiveJob *job)
+{
+    /* A finished call no longer needs its inputs. Only the answer and
+       other live roots should retain them at the next collection. */
+    job->call = job->parent_box = job->dots = job->native_policy = NULL;
+    if (job->pending_nodes) R_live_adopt_pending(job);
+    if (!job->preserved) return LIVE_FITS;
     for (int i = 0; i < NUM_NODE_CLASSES; i++) {
         RLiveRun *run = &job->result_nodes[i];
         if (!run->count) continue;
         RHeapClass *to = &R_GenHeap[i];
-        SEXP prev = PREV_NODE(to->Free);
+        SEXP end = to->Free;
+        if (i < NUM_SMALL_NODE_CLASSES) {
+            RLiveYoung *young = R_live_page(run->first)->young;
+            young->count += run->count;
+            end = &young->peg;
+            R_SmallVallocSize += run->count * NodeClassSize[i];
+        }
+        SEXP prev = PREV_NODE(end);
         SET_NEXT_NODE(prev, run->first);
         SET_PREV_NODE(run->first, prev);
-        SET_NEXT_NODE(run->last, to->Free);
-        SET_PREV_NODE(to->Free, run->last);
+        SET_NEXT_NODE(run->last, end);
+        SET_PREV_NODE(end, run->last);
         to->AllocCount += run->count;
         R_NodesInUse += run->count;
-        if (i < NUM_SMALL_NODE_CLASSES)
-            R_SmallVallocSize += run->count * NodeClassSize[i];
     }
     R_LargeVallocSize += job->result_vectors;
     if (R_VSize < R_SmallVallocSize + R_LargeVallocSize)
         R_VSize = R_SmallVallocSize + R_LargeVallocSize;
     if (job->preserved != R_NilValue) publish_preserved(job->preserved);
     job->preserved = NULL;
+    return heap_limit(R_NodesInUse, R_SmallVallocSize + R_LargeVallocSize);
+}
+
+/* Only unmarked nodes remain. An idle area can take them back now.
+   Active areas have mark stacks sized for the slots they already own.
+   A full collection rebuilds all free lists from physical pages. */
+static void recycle_young_slots(bool full)
+{
+    for (int w = 0; w < RT_MAX_WORKERS; ++w) {
+        for (RLiveHeap *h = R_Heap.local[w].all; h; h = h->next) {
+            if (h->active && !full) continue;
+            /* Every survivor has lost its physical tag in live_age_slot.
+               The next job in this area can claim entire pages again. */
+            if (!h->active) h->recycled = true;
+            for (int i = 0; i < NUM_SMALL_NODE_CLASSES; ++i) {
+                RLiveYoung *young = &h->young[i];
+                if (!young->count) continue;
+                if (full) {
+                    BULK_MOVE(&young->peg, R_GenHeap[i].New);
+                }
+                else {
+                    RHeapClass *c = &h->classes[i];
+                    BULK_MOVE(&young->peg, c->New);
+                    c->Free = NEXT_NODE(c->New);
+                    c->AllocCount += young->count;
+                    R_GenHeap[i].AllocCount -= young->count;
+                }
+                young->count = 0;
+            }
+        }
+    }
 }
 #endif
 
@@ -1832,6 +2034,12 @@ static void AdjustHeapSize(R_size_t size_needed)
 
 	if (R_MaxNSize >= R_NSize + change)
 	    R_NSize += change;
+#ifdef R_LIVE_RUNTIME
+        /* A batch can leave more live cells than a single normal
+           growth step would accommodate. Respect mem.maxNSize(). */
+        if (R_NodesInUse >= R_NSize)
+            R_NSize = NNeeded < R_MaxNSize ? NNeeded : R_MaxNSize;
+#endif
     }
     else if (node_occup < R_NShrinkFrac) {
 	R_NSize -= (R_size_t)(R_NShrinkIncrMin + R_NShrinkIncrFrac * R_NSize);
@@ -1845,8 +2053,15 @@ static void AdjustHeapSize(R_size_t size_needed)
 	R_VSize = VNeeded;
     if (vect_occup > R_VGrowFrac) {
 	R_size_t change = (R_size_t)(R_VGrowIncrMin + R_VGrowIncrFrac * R_VSize);
-	if (R_MaxVSize - R_VSize >= change)
+	if (R_VSize <= R_MaxVSize && R_MaxVSize - R_VSize >= change)
 	    R_VSize += change;
+#ifdef R_LIVE_RUNTIME
+        /* Adoption can reach the trigger between ordinary allocations.
+           Use available headroom even if a full growth step will not fit. */
+        if (R_SmallVallocSize + R_LargeVallocSize >= R_VSize &&
+            R_VSize < R_MaxVSize)
+            R_VSize = VNeeded < R_MaxVSize ? VNeeded : R_MaxVSize;
+#endif
     }
     else if (vect_occup < R_VShrinkFrac) {
 	R_VSize -= (R_size_t)(R_VShrinkIncrMin + R_VShrinkIncrFrac * R_VSize);
@@ -1868,8 +2083,10 @@ static void AdjustHeapSize(R_size_t size_needed)
   if (an__n__ && NODE_GEN_IS_YOUNGER(an__n__, an__g__)) { \
     if (NODE_IS_MARKED(an__n__)) \
        R_OldHeap[NODE_CLASS(an__n__)].OldCount[NODE_GENERATION(an__n__)]--; \
-    else \
+    else { \
+      live_age_slot(an__n__); \
       MARK_NODE(an__n__); \
+    } \
     SET_NODE_GENERATION(an__n__, an__g__); \
     UNSNAP_NODE(an__n__); \
     SET_NEXT_NODE(an__n__, forwarded_nodes); \
@@ -1963,6 +2180,59 @@ static R_INLINE void drop_stored_reference(SEXP old)
 #endif
 
 
+#ifdef R_LIVE_RUNTIME
+/* Hide all slots from the ordinary vector tracer until the last writer
+   exits. TRUELENGTH keeps the full vector charged even after unwind. */
+attribute_hidden void R_live_map_start(RLiveMap *map, SEXP answer)
+{
+    map->answer = answer;
+    SET_STDVEC_TRUELENGTH(answer, STDVEC_LENGTH(answer));
+    SET_GROWABLE_BIT(answer);
+    SET_STDVEC_LENGTH(answer, 0);
+}
+
+/* Only the runner claiming this index can write it. The slot starts
+   at NULL and no reader can inspect it while the runner is writing. */
+attribute_hidden void R_live_map_store(RLiveMap *map, R_xlen_t i, SEXP value)
+{
+    R_live_pin_result(value);
+    FIX_REFCNT(map->answer, R_NilValue, value);
+    SET_VECTOR_ELT_0(map->answer, i, value);
+}
+
+/* During a session pause the map owns published answers. Active
+   evaluations trace their private answers in their own areas. */
+attribute_hidden void R_live_mark_map(RLiveMap *map, SEXP *list)
+{
+    SEXP answer = map->answer;
+    if (!answer) return;
+    ForwardThreadRoot(answer, list);
+    for (R_xlen_t i = 0; i < STDVEC_TRUELENGTH(answer); ++i) {
+        SEXP x = VECTOR_ELT_0(answer, i);
+        if (x != R_NilValue && R_LIVE_FOREIGN(x))
+            ForwardThreadRoot(x, list);
+    }
+}
+
+/* The list can have aged before a runner stored a young value. Record
+   one old-to-young edge for the whole list once all writers are done. */
+attribute_hidden void R_live_map_finish(RLiveMap *map)
+{
+    SEXP answer = map->answer;
+    map->answer = NULL;
+    SET_STDVEC_LENGTH(answer, STDVEC_TRUELENGTH(answer));
+    SET_STDVEC_TRUELENGTH(answer, 0);
+    SETLEVELS(answer, LEVELS(answer) & ~GROWABLE_MASK);
+    if (NODE_IS_MARKED(answer)) {
+#ifdef EXPEL_OLD_TO_NEW
+        DO_CHILDREN(answer, AgeNodeAndChildren, NODE_GENERATION(answer));
+#else
+        old_to_new(answer, NULL);
+#endif
+    }
+}
+#endif
+
 /* Node Sorting.  SortNodes attempts to improve locality of reference
    by rearranging the free list to place nodes on the same place page
    together and order nodes within pages.  This involves a sweep of the
@@ -1975,66 +2245,95 @@ static R_INLINE void drop_stored_reference(SEXP old)
 #ifdef SORT_NODES
 #ifdef R_LIVE_RUNTIME
 /* During the full free-list rebuild an idle worker can reclaim dead
-   slots alongside live results. Give excess pages to the session.
+   slots alongside live results. Only give excess pages to the session
+   if they still hold live objects. Release empty excess pages now.
    Never disturb the links of an active allocation area. */
-static void sort_local_pages(int cls, int node_size, int page_count)
+static void sort_local_pages(RLiveHeap *h, int cls, int node_size, int page_count)
 {
     RHeapClass *to = &R_GenHeap[cls];
-    for (int w = 0; w < RT_MAX_WORKERS; ++w) {
-        RLiveHeap *h = &R_Heap.local[w];
-        RHeapClass *c = &h->classes[cls];
-        PAGE_HEADER **link = &c->pages;
-        while (*link) {
-            PAGE_HEADER *page = *link;
-            if (!live_page(page)->published) {
-                link = &page->next;
+    RHeapClass *c = &h->classes[cls];
+    if (h->active) {
+        /* Reserve the unused tail too. Its slots have physical tags
+           but may have no current allocation bit. */
+        for (SEXP x = c->Free; x != c->New; x = NEXT_NODE(x))
+            live_claim(h, x);
+    }
+    else {
+        /* All remaining slots on this list are free. Rebuild the
+           list from physical pages alongside the session's list. */
+        to->AllocCount += c->AllocCount;
+        c->AllocCount = 0;
+        SET_NEXT_NODE(c->New, c->New);
+        SET_PREV_NODE(c->New, c->New);
+    }
+    PAGE_HEADER **link = &c->pages;
+    while (*link) {
+        PAGE_HEADER *page = *link;
+        char *data = PAGE_DATA(page);
+        bool reclaim = h == h->owner->idle && h->pages <= LIVE_IDLE_PAGES;
+        if (h->active || reclaim)
+            link = &page->next;
+        else {
+            *link = page->next;
+            --c->PageCount;
+            --h->pages;
+            if (!page_in_use(page, node_size, page_count)) {
+                to->AllocCount -= page_count;
+                free(page);
                 continue;
             }
-            char *data = PAGE_DATA(page);
-            bool reclaim = !h->active && h->pages <= LIVE_IDLE_PAGES;
-            bool shared = false;
-            for (int j = 0; j < page_count; ++j, data += node_size) {
-                SEXP x = (SEXP) data;
-                if (NODE_IS_MARKED(x)) {
-                    shared = true;
-                    continue;
-                }
-                if (reclaim) {
-                    if (R_LIVE_FOREIGN(x)) {
-                        x->sxpinfo.worker = 1;
-                        SNAP_NODE(x, c->New);
-                        ++c->AllocCount;
-                        --to->AllocCount;
-                    }
-                    continue;
-                }
-                if (R_LIVE_PRIVATE(x)) {
-                    if (h->active) continue;
-                    UNSNAP_NODE(x);
-                    x->sxpinfo.worker = 0;
-                    --c->AllocCount;
-                    ++to->AllocCount;
-                }
-                SNAP_NODE(x, to->New);
+            page->next = to->pages;
+            to->pages = page;
+            ++to->PageCount;
+        }
+        for (int j = 0; j < page_count; ++j, data += node_size) {
+            SEXP x = (SEXP) data;
+            if (NODE_IS_MARKED(x)) {
+                x->sxpinfo.worker = 0;
+                continue;
             }
-            if (h->active || reclaim) {
-                if (reclaim && !shared) {
-                    *live_page(page) = (RLocalPage) { .reordered = true };
-                    --h->mixed;
-                }
-                link = &page->next;
+            if (h->active && R_LIVE_PRIVATE(x)) continue;
+            if (reclaim) {
+                x->sxpinfo.worker = j + LIVE_SLOT_BASE;
+                SNAP_NODE(x, c->New);
+                ++c->AllocCount;
+                --to->AllocCount;
             }
             else {
-                *link = page->next;
-                page->next = to->pages;
-                to->pages = page;
-                --c->PageCount;
-                ++to->PageCount;
-                --h->pages;
-                --h->mixed;
+                x->sxpinfo.worker = 0;
+                SNAP_NODE(x, to->New);
             }
         }
-        if (!h->active && c->New) c->Free = NEXT_NODE(c->New);
+    }
+    if (!h->active) c->Free = NEXT_NODE(c->New);
+}
+
+/* Keep a single warm area per worker. The full free-list rebuild
+   returned every page from the remaining idle areas to the session. */
+static void release_idle_areas(void)
+{
+    for (int i = 0; i < RT_MAX_WORKERS; ++i) {
+        RLiveAreas *areas = &R_Heap.local[i];
+        if (!areas->idle) continue;
+        if (areas->idle->work_size > LIVE_IDLE_BYTES / sizeof(SEXP)) {
+            free(areas->idle->work);
+            areas->idle->work = NULL;
+            areas->idle->work_size = 0;
+        }
+        if (!areas->idle->next_idle) continue;
+        areas->idle->next_idle = NULL;
+        RLiveHeap **link = &areas->all;
+        while (*link) {
+            RLiveHeap *h = *link;
+            if (h->active || h == areas->idle)
+                link = &h->next;
+            else {
+                *link = h->next;
+                live_trim_vectors(&h->spare, 0);
+                free(h->work);
+                free(h);
+            }
+        }
     }
 }
 #endif
@@ -2062,10 +2361,15 @@ static void SortNodes(void)
 	    }
 	}
 #ifdef R_LIVE_RUNTIME
-        sort_local_pages(i, node_size, page_count);
+        for (int w = 0; w < RT_MAX_WORKERS; ++w)
+            for (RLiveHeap *h = R_Heap.local[w].all; h; h = h->next)
+                sort_local_pages(h, i, node_size, page_count);
 #endif
 	R_GenHeap[i].Free = NEXT_NODE(R_GenHeap[i].New);
     }
+#ifdef R_LIVE_RUNTIME
+    release_idle_areas();
+#endif
 }
 #endif
 
@@ -2372,8 +2676,11 @@ void R_RunExitFinalizers(void)
 
 void R_RunPendingFinalizers(void)
 {
-    if (R_finalizers_pending)
-	RunFinalizers();
+    if (!R_finalizers_pending) return;
+#ifdef R_LIVE_RUNTIME
+    if (R_live_defer_finalizers()) return;
+#endif
+    RunFinalizers();
 }
 
 void R_RegisterFinalizerEx(SEXP s, SEXP fun, Rboolean onexit)
@@ -2436,11 +2743,67 @@ static void ForwardThreadRoot(SEXP root, SEXP *list)
     *list = forwarded_nodes;
 }
 
+#ifdef R_LIVE_RUNTIME
+/* At a finite limit, trace unpublished answers after the other roots.
+   Count only cells not already retained by those roots or earlier answers. */
+static void mark_answer(RLiveAnswer *answer)
+{
+    SEXP forwarded_nodes = NULL;
+    if (answer->map) R_live_mark_map(answer->map, &forwarded_nodes);
+    else FORWARD_NODE(answer->value);
+    while (forwarded_nodes) {
+        SEXP x = forwarded_nodes;
+        forwarded_nodes = NEXT_NODE(x);
+        ++answer->nodes;
+        answer->vectors += vector_cells(x);
+        PROCESS_ONE_NODE(x);
+        DO_CHILDREN(x, FC_FORWARD_NODE, 0);
+    }
+}
+
+static bool reject_answers(RLiveAnswer *answers)
+{
+    size_t nodes = R_NodesInUse, vectors = R_SmallVallocSize + R_LargeVallocSize;
+    if (!heap_limit(nodes, vectors)) return false;
+    for (RLiveAnswer *a = answers; a; a = a->next) {
+        nodes -= a->nodes;
+        vectors -= a->vectors;
+    }
+    /* Already published objects cannot be withdrawn. */
+    if (heap_limit(nodes, vectors)) return false;
+    bool rejected = false;
+    for (RLiveAnswer *a = answers; a; a = a->next) {
+        RLiveLimit limit = heap_limit(nodes + a->nodes, vectors + a->vectors);
+        if (!limit) {
+            nodes += a->nodes;
+            vectors += a->vectors;
+            continue;
+        }
+        if (a->map) {
+            /* Writers are stopped. Keep the hidden list rooted until
+               the last one exits, but remove every completed store. */
+            SEXP result = a->value;
+            for (R_xlen_t i = 0; i < STDVEC_TRUELENGTH(result); ++i) {
+                FIX_REFCNT(result, VECTOR_ELT_0(result, i), R_NilValue);
+                SET_VECTOR_ELT_0(result, i, R_NilValue);
+            }
+        }
+        R_live_reject_answer(a->task, limit);
+        rejected = true;
+    }
+    return rejected;
+}
+#endif
+
 static int RunGenCollect(R_size_t size_needed)
 {
 #ifdef R_LIVE_RUNTIME
-    bool outer = R_begin_table_update();
-    int paused = 0;
+    bool paused = R_live_jobs != 0;
+    if (paused) R_live_prepare_gc();
+    R_live_clear_thread_options();
+    /* Reclaim older garbage before enforcing a finite heap limit. */
+    bool limited = heap_limit(R_NodesInUse, R_SmallVallocSize + R_LargeVallocSize);
+    if (limited) num_old_gens_to_collect = NUM_OLD_GENERATIONS;
 #endif
     int i, gen, gens_collected;
     RCNTXT *ctxt;
@@ -2465,10 +2828,6 @@ static int RunGenCollect(R_size_t size_needed)
 
  again:
     gens_collected = num_old_gens_to_collect;
-#ifdef R_LIVE_RUNTIME
-    /* A young collection can escalate within this same invocation. */
-    if (R_live_jobs && !paused) paused = R_live_prepare_gc(gens_collected);
-#endif
 
 #ifndef EXPEL_OLD_TO_NEW
     /* eliminate old-to-new references in generations to collect by
@@ -2597,7 +2956,11 @@ static int RunGenCollect(R_size_t size_needed)
     FORWARD_NODE(R_PreciousList);
 #ifdef R_LIVE_RUNTIME
     joint_usage.nodes = joint_usage.vectors = 0;
-    if (R_live_jobs) R_live_visit_roots(&forwarded_nodes);
+    RLiveAnswer *answers = NULL;
+    if (paused) {
+        answers = R_live_visit_roots(&forwarded_nodes, !gens_collected, limited);
+        collect_areas();
+    }
 #endif
 
     for (i = 0; i < R_PPStackTop; i++)	   /* Protected pointers */
@@ -2614,6 +2977,9 @@ static int RunGenCollect(R_size_t size_needed)
 
     /* main processing loop */
     PROCESS_NODES();
+#ifdef R_LIVE_RUNTIME
+    for (RLiveAnswer *a = answers; a; a = a->next) mark_answer(a);
+#endif
 
     /* identify weakly reachable nodes */
     {
@@ -2740,27 +3106,42 @@ static int RunGenCollect(R_size_t size_needed)
     }
 #endif
 
+#ifdef R_LIVE_RUNTIME
+    recycle_young_slots(gens_collected == NUM_OLD_GENERATIONS);
+#endif
     /* reset Free pointers */
     for (i = 0; i < NUM_NODE_CLASSES; i++)
 	R_GenHeap[i].Free = NEXT_NODE(R_GenHeap[i].New);
 
 
     /* update heap statistics */
-    R_Collected = R_NSize;
+    R_NodesInUse = 0;
     R_SmallVallocSize = 0;
     for (gen = 0; gen < NUM_OLD_GENERATIONS; gen++) {
 	for (i = 1; i < NUM_SMALL_NODE_CLASSES; i++)
 	    R_SmallVallocSize += R_OldHeap[i].OldCount[gen] * NodeClassSize[i];
 	for (i = 0; i < NUM_NODE_CLASSES; i++)
-	    R_Collected -= R_OldHeap[i].OldCount[gen];
+	    R_NodesInUse += R_OldHeap[i].OldCount[gen];
     }
-    R_NodesInUse = R_NSize - R_Collected;
+    /* A worker can add an entire batch between session allocations.
+       Clamp the free count so that overshooting the trigger requests
+       an older generation instead of wrapping to a large free count. */
+    R_Collected = R_NSize > R_NodesInUse ? R_NSize - R_NodesInUse : 0;
+#ifdef R_LIVE_RUNTIME
+    /* Free rejected answers before signalling any error. Another
+       result may still keep part of a rejected answer alive. */
+    if (answers && reject_answers(answers)) goto again;
+    /* Undo the temporary increase made during adoption once the live
+       vectors fit again. VHEAP_FREE() uses unsigned subtraction. */
+    if (R_VSize > R_MaxVSize && R_SmallVallocSize + R_LargeVallocSize < R_MaxVSize)
+        R_VSize = R_MaxVSize;
+#endif
 
     if (num_old_gens_to_collect < NUM_OLD_GENERATIONS) {
 	if (R_Collected < R_MinFreeFrac * R_NSize ||
 	    VHEAP_FREE() < size_needed + R_MinFreeFrac * R_VSize) {
 	    num_old_gens_to_collect++;
-	    if (R_Collected <= 0 || VHEAP_FREE() < size_needed)
+	    if (!R_Collected || VHEAP_FREE() < size_needed)
 		goto again;
 	}
 	else num_old_gens_to_collect = 0;
@@ -2785,8 +3166,8 @@ static int RunGenCollect(R_size_t size_needed)
 #endif
 
 #ifdef R_LIVE_RUNTIME
+    R_live_refresh_gc_budget();
     if (paused) R_live_resume();
-    R_end_table_update(outer);
 #endif
     return gens_collected;
 }
@@ -2900,35 +3281,30 @@ attribute_hidden SEXP do_gc(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     SEXP value;
     checkArity(op, args);
-    int reset_max = asLogical(CADR(args));
-    R_size_t used;
 #ifdef R_LIVE_RUNTIME
-    RHeapUsage traced = {0};
     if (R_private_heap()) {
-        /* Local collection does not run session finalizers. */
-        if (asLogical(CAR(args)) == TRUE)
-            R_live_fail("verbose gc is not supported in a shared-heap worker");
-        R_gc_internal(0);
-        used = R_NodesInUse;
+        /* The session runs the collector and updates the same peaks
+           regardless of which interpreter requested the report. */
+        double start = R_live_time();
+        SEXP report = R_live_lookup(args, op, LIVE_GC);
+        ++R_live->job->collections;
+        R_live->job->collection_seconds += R_live_time() - start;
+        return report;
     }
+#endif
+    int reset_max = asLogical(CADR(args));
+    int ogc = gc_reporting;
+    gc_reporting = asLogical(CAR(args));
+    if (asLogical(CADDR(args)))
+        R_gc();
     else
-#endif
-    {
-        R_size_t onsize = R_NSize /* can change during collection */;
-        int ogc = gc_reporting;
-        gc_reporting = asLogical(CAR(args));
-        int full = asLogical(CADDR(args));
-        if (full)
-            R_gc();
-        else
-            R_gc_lite();
+        R_gc_lite();
 
-        gc_reporting = ogc;
-        used = onsize - R_Collected;
+    gc_reporting = ogc;
+    R_size_t used = R_NodesInUse;
 #ifdef R_LIVE_RUNTIME
-        traced = joint_usage;
+    RHeapUsage traced = joint_usage;
 #endif
-    }
     /*- now return the [used , gc trigger size] for cells and heap */
     PROTECT(value = allocVector(REALSXP, 14));
     R_size_t vectors = R_VSize - VHEAP_FREE();
@@ -2965,36 +3341,59 @@ attribute_hidden SEXP do_gc(SEXP call, SEXP op, SEXP args, SEXP rho)
     return value;
 }
 
+#define NODE_LIMIT_MSG _("cons memory limit of %llu nodes reached, see mem.maxNSize()")
+#define VECTOR_LIMIT_MSG _("vector memory limit of %0.1f %s reached, see mem.maxVSize()")
+
+static double vector_limit(const char **unit)
+{
+    double l = R_GetMaxVSize() / 1024.0;
+    *unit = "Kb";
+    if (l > 1024.0*1024.0) {
+        l /= 1024.0*1024.0;
+        *unit = "Gb";
+    } else if (l > 1024.0) {
+        l /= 1024.0;
+        *unit = "Mb";
+    }
+    return l;
+}
+
+#ifdef R_LIVE_RUNTIME
+attribute_hidden void R_live_limit_message(char *buf, RLiveLimit limit)
+{
+    if (limit == LIVE_NODE_LIMIT)
+        snprintf(buf, RT_ERROR_SIZE, NODE_LIMIT_MSG, (unsigned long long)R_MaxNSize);
+    else {
+        const char *unit;
+        double l = vector_limit(&unit);
+        snprintf(buf, RT_ERROR_SIZE, VECTOR_LIMIT_MSG, l, unit);
+    }
+}
+#endif
+
 NORET static void mem_err_heap(R_size_t size)
 {
     if (R_MaxVSize == R_SIZE_T_MAX)
 	errorcall(R_NilValue, _("vector memory exhausted"));
-    else {
-	double l = R_GetMaxVSize() / 1024.0;
-	const char *unit = "Kb";
-
-	if (l > 1024.0*1024.0) {
-	    l /= 1024.0*1024.0;
-	    unit = "Gb";
-	} else if (l > 1024.0) {
-	    l /= 1024.0;
-	    unit = "Mb";
-	}
-	errorcall(R_NilValue,
-	          _("vector memory limit of %0.1f %s reached, see mem.maxVSize()"),
-	          l, unit);
-    }
+    const char *unit;
+    double l = vector_limit(&unit);
+    errorcall(R_NilValue, VECTOR_LIMIT_MSG, l, unit);
 }
 
 NORET static void mem_err_cons(void)
 {
     if (R_MaxNSize == R_SIZE_T_MAX)
         errorcall(R_NilValue, _("cons memory exhausted"));
-    else
-        errorcall(R_NilValue,
-	          _("cons memory limit of %llu nodes reached, see mem.maxNSize()"),
-	          (unsigned long long)R_MaxNSize);
+    errorcall(R_NilValue, NODE_LIMIT_MSG, (unsigned long long)R_MaxNSize);
 }
+
+#ifdef R_LIVE_RUNTIME
+NORET attribute_hidden void R_live_signal_limit(RLiveLimit limit)
+{
+    if (limit == LIVE_NODE_LIMIT) mem_err_cons();
+    mem_err_heap(0);
+}
+#endif
 
 NORET static void mem_err_malloc(R_size_t size)
 {
@@ -3008,15 +3407,10 @@ NORET static void mem_err_malloc(R_size_t size)
 static int R_StandardPPStackSize, R_RealPPStackSize;
 
 #ifdef R_LIVE_RUNTIME
-attribute_hidden RLiveStacks *R_live_new_stacks(int index)
+attribute_hidden int R_live_protect_size(int *capacity)
 {
-    RLiveStacks *stacks = malloc(sizeof(*stacks) + R_RealPPStackSize * sizeof(SEXP));
-    if (stacks) {
-        stacks->start = 0;
-        stacks->worker_index = index;
-        stacks->protect_size = R_StandardPPStackSize;
-    }
-    return stacks;
+    *capacity = R_RealPPStackSize;
+    return R_StandardPPStackSize;
 }
 #endif
 
@@ -3080,7 +3474,7 @@ attribute_hidden void InitMemory(void)
        since the write barrier prevents assignments to R_NilValue's fields.
        because of checks for nil */
     GET_FREE_NODE(R_NilValue);
-    R_NilValue->sxpinfo = fresh_header(NILSXP, true);
+    R_NilValue->sxpinfo = fresh_header(NILSXP, true, 0);
     CAR0(R_NilValue) = R_NilValue;
     CDR(R_NilValue) = R_NilValue;
     TAG(R_NilValue) = R_NilValue;
@@ -3278,7 +3672,7 @@ SEXP allocSExp(SEXPTYPE t)
 	    mem_err_cons();
     }
     GET_FREE_NODE(s);
-    s->sxpinfo = fresh_header(t, true);
+    s->sxpinfo = small_header(s, 0, t, true);
     CAR0(s) = R_NilValue;
     CDR(s) = R_NilValue;
     TAG(s) = R_NilValue;
@@ -3295,7 +3689,7 @@ static SEXP allocSExpNonCons(SEXPTYPE t)
 	    mem_err_cons();
     }
     GET_FREE_NODE(s);
-    s->sxpinfo = fresh_header(t, true);
+    s->sxpinfo = small_header(s, 0, t, true);
     TAG(s) = R_NilValue;
     ATTRIB(s) = R_NilValue;
     return s;
@@ -3324,7 +3718,7 @@ SEXP cons(SEXP car, SEXP cdr)
     else
 	QUICK_GET_FREE_NODE(s);
 
-    s->sxpinfo = fresh_header(LISTSXP, true);
+    s->sxpinfo = small_header(s, 0, LISTSXP, true);
     CAR0(s) = CHK(car); if (car) INCREMENT_REFCNT(car);
     CDR(s) = CHK(cdr); if (cdr) INCREMENT_REFCNT(cdr);
     TAG(s) = R_NilValue;
@@ -3353,7 +3747,7 @@ attribute_hidden SEXP CONS_NR(SEXP car, SEXP cdr)
     else
 	QUICK_GET_FREE_NODE(s);
 
-    s->sxpinfo = fresh_header(LISTSXP, false);
+    s->sxpinfo = small_header(s, 0, LISTSXP, false);
     CAR0(s) = CHK(car);
     CDR(s) = CHK(cdr);
     TAG(s) = R_NilValue;
@@ -3403,7 +3797,7 @@ SEXP NewEnvironment(SEXP namelist, SEXP valuelist, SEXP rho)
     else
 	QUICK_GET_FREE_NODE(newrho);
 
-    newrho->sxpinfo = fresh_header(ENVSXP, true);
+    newrho->sxpinfo = small_header(newrho, 0, ENVSXP, true);
     FRAME(newrho) = valuelist; INCREMENT_REFCNT(valuelist);
     ENCLOS(newrho) = CHK(rho); if (rho != NULL) INCREMENT_REFCNT(rho);
     HASHTAB(newrho) = R_NilValue;
@@ -3446,7 +3840,7 @@ attribute_hidden SEXP mkPROMISE(SEXP expr, SEXP rho)
        substitute() and the like */
     ENSURE_NAMEDMAX(expr);
 
-    s->sxpinfo = fresh_header(PROMSXP, true);
+    s->sxpinfo = small_header(s, 0, PROMSXP, true);
     PRCODE(s) = CHK(expr); INCREMENT_REFCNT(expr);
     PRENV(s) = CHK(rho); INCREMENT_REFCNT(rho);
     PRVALUE0(s) = R_UnboundValue;
@@ -3593,9 +3987,8 @@ SEXP allocVector3(SEXPTYPE type, R_xlen_t length, R_allocator_t *allocator)
 	    }
 	    VALGRIND_MAKE_MEM_UNDEFINED(STDVEC_DATAPTR(s), actual_size);
 #endif
-	    s->sxpinfo = fresh_header(type, true);
+	    s->sxpinfo = small_header(s, node_class, type, true);
 	    SETSCALAR(s, 1);
-	    SET_NODE_CLASS(s, node_class);
 	    R_SmallVallocSize += alloc_size;
 	    /* Note that we do not include the header size into VallocSize,
 	       but it is counted into memory usage via R_NodesInUse. */
@@ -3744,8 +4137,7 @@ SEXP allocVector3(SEXPTYPE type, R_xlen_t length, R_allocator_t *allocator)
 #if VALGRIND_LEVEL > 1
 	    VALGRIND_MAKE_MEM_UNDEFINED(STDVEC_DATAPTR(s), actual_size);
 #endif
-	    s->sxpinfo = fresh_header(type, true);
-	    SET_NODE_CLASS(s, node_class);
+	    s->sxpinfo = small_header(s, node_class, type, true);
 	    R_SmallVallocSize += alloc_size;
 	    SET_STDVEC_LENGTH(s, (R_len_t) length);
 	}
@@ -3798,8 +4190,11 @@ SEXP allocVector3(SEXPTYPE type, R_xlen_t length, R_allocator_t *allocator)
 			      _("cannot allocate vector of size %0.f %s"),
 			      dsize, "Kb");
 	    }
-	    s->sxpinfo = fresh_header(type, true);
-	    SET_NODE_CLASS(s, node_class);
+	    struct sxpinfo_struct info = fresh_header(type, true, node_class);
+#ifdef R_LIVE_RUNTIME
+	    if (R_private_heap()) info.worker = LIVE_LARGE;
+#endif
+	    s->sxpinfo = info;
 	    if (!allocator) R_LargeVallocSize += size;
 	    R_GenHeap[node_class].AllocCount++;
 	    R_NodesInUse++;
@@ -3870,6 +4265,23 @@ attribute_hidden SEXP R_live_new_string(R_len_t len)
     return s;
 }
 #endif
+
+/* After allocation, filling the list from evaluated arguments cannot
+   allocate or call back into R. There is no old reference to drop, and
+   the destination cannot age or escape while its slots are filled. */
+attribute_hidden SEXP R_listFromArgs(SEXP args, int n)
+{
+    SEXP list = allocVector(VECSXP, n);
+    for (int i = 0; i < n; ++i, args = CDR(args)) {
+	SEXP value = CAR(args);
+#ifndef SWITCH_TO_REFCNT
+	if (NAMED(value)) ENSURE_NAMEDMAX(value);
+#endif
+	INCREMENT_REFCNT(value);
+	SET_VECTOR_ELT_0(list, i, value);
+    }
+    return list;
+}
 
 SEXP allocList(int n)
 {
@@ -4071,8 +4483,6 @@ static void R_gc_internal(R_size_t size_needed)
     R_CHECK_THREAD;
 #ifdef R_LIVE_RUNTIME
     if (R_private_heap()) {
-        R_N_maxused = R_MAX(R_N_maxused, R_NodesInUse);
-        R_V_maxused = R_MAX(R_V_maxused, R_VSize - VHEAP_FREE());
         R_live_collect();
         /* If most nodes survive, give a growing result room to finish
            before tracing its contents again. */
@@ -4105,7 +4515,6 @@ static void R_gc_internal(R_size_t size_needed)
     }
     gc_pending = FALSE;
 
-    R_size_t onsize = R_NSize /* can change during collection */;
     double ncells, vcells, vfrac, nfrac;
     SEXPTYPE first_bad_sexp_type = 0;
 #ifdef PROTECTCHECK
@@ -4163,7 +4572,7 @@ static void R_gc_internal(R_size_t size_needed)
     }
 
     if (gc_reporting) {
-	ncells = onsize - R_Collected;
+	ncells = R_NodesInUse;
 	vcells = R_VSize - VHEAP_FREE();
 #ifdef R_LIVE_RUNTIME
         if (joint_usage.nodes) {
@@ -4310,16 +4719,8 @@ NORET void R_signal_protect_error(void)
     /* condition is pre-allocated and protected with R_PreserveObject */
     SEXP cond = R_getProtectStackOverflowError();
 
-    int limit = R_RealPPStackSize;
-#ifdef R_LIVE_RUNTIME
-    /* Each child addresses only the tail beyond its suspended callers.
-       All invocations on this stack share one emergency allowance. */
-    if (R_live)
-        for (RLiveInterpreter *c = R_live->outer; c; c = c->outer)
-            limit -= c->stack_top;
-#endif
-    if (R_PPStackSize < limit) {
-	R_PPStackSize = limit;
+    if (R_PPStackSize < R_RealPPStackSize) {
+	R_PPStackSize = R_RealPPStackSize;
 	/* allow calling handlers */
 	R_signalErrorCondition(cond, R_NilValue);
     }
@@ -5503,7 +5904,7 @@ attribute_hidden SEXP R_live_immediate(SEXP cell)
 attribute_hidden bool R_LIVE_PRIVATE(SEXP x)
 {
     if (!x) error("invalid object in ownership check");
-    return __atomic_load_n(&x->sxpinfo.worker, __ATOMIC_RELAXED);
+    return R_live_owned(x);
 }
 
 attribute_hidden R_xlen_t *(R_live_hash_count)(void) { return R_live_hash_count(); }

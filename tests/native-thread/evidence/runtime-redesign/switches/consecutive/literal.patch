@@ -1,0 +1,57 @@
+--- literal.c
++++ extended.c
+@@ -1,5 +1,4 @@
+-/* Build once with the pristine public headers. R_HOME and LD_LIBRARY_PATH
+-   select the same build for both the interpreter and the library tree. */
++/* Private extension of dispatch/literal/literal.c for matched overlays. */
+ #define _POSIX_C_SOURCE 200809L
+ #define R_NO_REMAP
+ #include <Rembedded.h>
+@@ -111,6 +110,6 @@
+ int main(int argc, char **argv)
+ {
+-    assert(argc == 4);
++    assert(argc == 5);
+     int width = atoi(argv[1]);
+     int stock = !strcmp(argv[2], "stock");
+     int smoke = !strcmp(argv[3], "smoke");
+@@ -123,8 +122,28 @@
+              "{options(threads=%dL, warn=2L); compiler::enableJIT(0L); gc.time(TRUE);"
+              " stopifnot(!interactive(), R.home() == Sys.getenv('R_HOME'))}", width ? width : 1);
+     run(setup);
+-    SEXP call = PROTECT(parse(width ? "mtlapply(1:2, identity)" : "lapply(1:2, identity)"));
+-    SEXP reference = PROTECT(parse("list(1L, 2L)"));
++    run("stopifnot(any(endsWith(readLines('/proc/self/maps'), "
++        "normalizePath(Sys.getenv('EXPECTED_LIBR'), mustWork = TRUE))))");
++    assert(!stock && (width == 2 || width == 5));
++    int count;
++    const char *expression, *answer;
++    if (!strcmp(argv[4], "identity")) {
++        expression = "mtlapply(1:2, identity)";
++        answer = "list(1L, 2L)";
++        count = 50000;
++    } else if (!strcmp(argv[4], "increment")) {
++        run("increment <- compiler::cmpfun(function(i) i + 1L)");
++        expression = "mtlapply(1:200, increment)";
++        answer = "lapply(1:200, increment)";
++        count = 2000;
++    } else {
++        assert(!strcmp(argv[4], "future"));
++        expression = "wait(background(identity, 1L))";
++        answer = "1L";
++        count = 10000;
++    }
++    SEXP call = PROTECT(parse(expression));
++    SEXP reference = PROTECT(parse(answer));
+     SEXP expected = PROTECT(Rf_eval(reference, R_GlobalEnv));
+     SEXP check = PROTECT(parse(stock ?
+         "stopifnot(identical(.Random.seed, target))" :
+@@ -142,7 +161,7 @@
+         sample("warm", i, 1, width, call, expected, check, idle);
+     for (int i = 1; i <= (smoke ? 1 : 7); i++)
+         sample("burst", i, 40, width, call, expected, check, idle);
+-    int n = smoke ? 256 : 50000;
++    int n = smoke ? 256 : count;
+     sample("drop", 1, n, width, call, expected, check, idle);
+     sample("keep", 1, n, width, call, expected, check, idle);
+     UNPROTECT(5);

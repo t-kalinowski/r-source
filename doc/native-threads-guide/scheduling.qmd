@@ -15,7 +15,7 @@ The session and workers submit jobs to the same pool. Each worker takes one job 
       <button data-value="nested" aria-pressed="false">Nested future</button>
     </div>
   </div>
-  <p class="intro">A continuation enters the queue when its input is ready. A worker that calls <code>wait()</code> can wait for another worker or run its own queued child. Try the nested future with one worker, then two.</p>
+  <p class="intro">A continuation enters the queue when its input is ready. An evaluation that calls <code>wait()</code> parks its stack and releases the worker to run other work. Try the nested future with one worker, then two.</p>
   <div class="lab scheduler">
     <div class="lab-stage">
       <div class="sched-controls">
@@ -44,7 +44,9 @@ The session and workers submit jobs to the same pool. Each worker takes one job 
 ::: {.reading}
 ## How the pool handles each call
 
-Use `mtlapply(X, FUN, ...)` for independent calls. The caller evaluates all supplied arguments in `...` once in call order, including unused arguments. At width one, with empty input or inside a worker, it then runs the loop locally. Otherwise each worker takes one index at a time from a common queue. As soon as it finishes, it can take the next input. The caller puts results back into input order and restores names.
+Use `mtlapply(X, FUN, ...)` for independent calls. The caller evaluates a supplied argument when a call first needs it. All calls share the value. Unused arguments stay lazy, and different arguments can be requested in either order.
+
+At width one or inside a worker, the caller runs the loop locally. An empty input starts no workers. In a parallel map, each worker takes one index at a time from a shared counter and writes its answer into that position in the result list. If a call parks, another input can start on the same worker.
 
 ```r
 options(threads = 4L)
@@ -58,11 +60,17 @@ Use `background()` for a single task. `resolved(f)` counts success, failure and 
 
 Use `then(f, fun, ...)` to pass a result to another job. The caller evaluates extra arguments at submission. The continuation needs a worker only once the result is ready.
 
-A worker can submit a child with `background()` or `then()` and return its future or wait for it. With one worker, a wait can run the child in the caller's slot. With more workers, the child may already be running elsewhere.
+A worker can submit a child with `background()` or `then()` and return its future or wait for it. A wait parks the evaluation and releases its execution slot. If the requested job is ready to start, it gets priority over calls waiting to resume. The parked evaluation resumes on its original worker when a result and a slot are available.
 
-A worker can also read any completed result, wait for publication or wait for a job that started earlier. R rejects cycles and waits on unrelated jobs that are still queued or started later. A worker with exclusive access cannot block on unfinished work.
+Changing `options(threads = n)` changes how many evaluations can run at once, including work already in the queue. A worker with a parked evaluation can still resume it after a width reduction.
 
-The session or a worker can call `cancel(f)`. If `f` is running a child in its own slot, cancellation interrupts both. A child running on another worker continues. Keep the child's future if you want to cancel it separately.
+Each parked evaluation keeps its stacks and the objects it needs. On Linux, the runtime reserves 16 MiB of address space for each evaluation's C stack, plus space for bytecode and protected objects. Stack pages use physical memory as the evaluation touches them.
+
+A worker can start another job on the stack of a completed call, with fresh interpreter state. A busy worker can keep two sets of stacks for reuse. Before sleeping, it releases the spare and keeps one set. Pages touched by a deep call on that stack can stay resident after `gc()`.
+
+A worker can wait for any future, including an unrelated queued job. A circular wait can remain parked. Cancel one of the jobs to break it. The session remains responsive while waiting. A worker with exclusive access cannot block on unfinished work.
+
+The session or a worker can call `cancel(f)`. Cancelling a parked evaluation wakes it to unwind. A child with its own future continues, including on the same worker. Keep the child's future if you want to cancel it separately.
 :::
 
 ```{=html}

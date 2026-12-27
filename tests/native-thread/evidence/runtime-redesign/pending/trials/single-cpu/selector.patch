@@ -1,0 +1,46 @@
+--- a/src/main/threads.c
++++ b/src/main/threads.c
+@@ -52,6 +52,7 @@
+ 
+ #ifdef R_NATIVE_THREADS
+ #include <pthread.h>
++#include <sched.h>
+ #include <stdatomic.h>
+ #include <unistd.h>
+ #include <fcntl.h>
+@@ -155,7 +156,10 @@
+ };
+ 
+ /* Pool state transitions are under pool_mutex. Cancellation is atomic. */
+-static pthread_mutex_t pool_mutex = PTHREAD_MUTEX_INITIALIZER;
++static pthread_mutex_t adaptive_lock = PTHREAD_ADAPTIVE_MUTEX_INITIALIZER_NP;
++static pthread_mutex_t single_cpu_lock = PTHREAD_MUTEX_INITIALIZER;
++static pthread_mutex_t *pool_lock = &adaptive_lock;
++#define pool_mutex (*pool_lock)
+ static pthread_cond_t main_wake = PTHREAD_COND_INITIALIZER;
+ static RTWorker workers[RT_MAX_WORKERS];
+ static int worker_count, pool_limit, pool_started, reaping, shutting_down;
+@@ -283,6 +287,7 @@
+    before sleeping so a submission cannot slip between the two waits. */
+ static void poll_locked(atomic_int *flag, int *window)
+ {
++    if (pool_lock == &single_cpu_lock) return;
+     int us = *window ? *window : 32;
+     double until = R_live_time() + us * 1e-6;
+     pthread_mutex_unlock(&pool_mutex);
+@@ -2171,6 +2176,15 @@
+ 
+ static void grow_pool(int count)
+ {
++    /* Choose once before creating workers. If they inherit just
++       one CPU, spinning competes with the thread that can reply. */
++    if (!worker_count) {
++        cpu_set_t mask;
++        bool single = sched_getaffinity(0, sizeof(mask), &mask) == 0 &&
++            CPU_COUNT(&mask) == 1;
++        pool_lock = single ? &single_cpu_lock : &adaptive_lock;
++    }
++
+     /* Workers inherit a blocked asynchronous mask. Keep synchronous
+        faults unblocked. Only the main thread handles signals for R. */
+     sigset_t blocked, previous;

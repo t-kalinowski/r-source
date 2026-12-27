@@ -1,0 +1,29 @@
+creator: callgrind-3.22.0
+thread: 2
+events: Ir
+totals: 18173211
+fn=(990) do_subset2
+cfn=(990)
+calls=2800 937
+* 5338068
+Annotated
+18,173,211  PROGRAM TOTALS
+17,262,426  src/main/eval.c:R_forceAndCall
+17,125,226  src/main/eval.c:R_forceAndCall [libR.so]
+5,338,068  src/main/subset.c:do_subset2
+5,338,068  src/main/subset.c:do_subset2 [libR.so]
+2,864,768  src/main/subset.c:R_DispatchOrEvalSP [libR.so]
+2,386,500  src/main/subset.c:do_subset2_dflt [libR.so]
+1,781,847  src/main/eval.c:Rf_evalListKeepMissing
+1,560,647  src/main/eval.c:Rf_evalListKeepMissing [libR.so]
+1,395,300  src/include/Rinlinedfuns.h:do_subset2_dflt
+542,848  src/main/memory.c:CONS_NR
+524,968  src/main/memory.c:CONS_NR [libR.so]
+137,200  src/include/Rinlinedfuns.h:R_forceAndCall
+117,600  src/include/Defn.h:Rf_evalListKeepMissing
+92,400  src/include/Rinlinedfuns.h:Rf_evalListKeepMissing
+72,800  src/include/Rinlinedfuns.h:R_DispatchOrEvalSP
+19,600  src/include/Defn.h:R_DispatchOrEvalSP
+16,800  src/include/Rlive.h:CONS_NR
+11,200  src/include/Rlive.h:Rf_evalListKeepMissing
+1,080  src/include/Rinlinedfuns.h:CONS_NR

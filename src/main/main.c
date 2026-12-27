@@ -1557,10 +1557,14 @@ void R_dot_Last(void)
 {
     SEXP cmd;
 
-    /* Run the .Last function. */
-    /* Errors here should kick us back into the repl. */
-
-    R_GlobalContext = R_ToplevelContext = R_SessionContext = &R_Toplevel;
+#ifdef R_NATIVE_THREADS
+    /* Keep nested callbacks and C cleanup frames on the stack. If .Last
+       fails, a map must release its arguments and a native call must
+       resume paused workers before control returns to the prompt. */
+    if (R_ToplevelContext == &R_Toplevel && !R_thread_native_parent &&
+	!R_live_writer && !countContexts(CTXT_CCODE, 0))
+#endif
+	R_GlobalContext = R_ToplevelContext = R_SessionContext = &R_Toplevel;
     PROTECT(cmd = install(".Last"));
     R_CurrentExpr = R_findVar(cmd, R_GlobalEnv);
     if (R_CurrentExpr != R_UnboundValue && TYPEOF(R_CurrentExpr) == CLOSXP) {

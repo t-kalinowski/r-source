@@ -228,11 +228,11 @@ addInputHandler(InputHandler *handlers, int fd, InputHandlerProc handler,
 		int activity)
 {
     InputHandler *input, *tmp;
+    if (fd >= FD_SETSIZE)
+	error("file descriptor is too large for select()");
     input = R_Calloc(1, InputHandler);
 
     input->activity = activity;
-    if (fd >= FD_SETSIZE)
-	error("file descriptor is too large for select()");
     input->fileDescriptor = fd;
     input->handler = handler;
 
@@ -1291,9 +1291,11 @@ void Rstd_CleanUp(SA_TYPE saveact, int status, int runLast)
 	} else
 	    saveact = SaveAction;
     }
-    switch (saveact) {
-    case SA_SAVE:
-	if(runLast) R_dot_Last();
+    /* Cancelling at the prompt or an error in .Last can resume the
+       session. Stop workers only after both, before saving the workspace. */
+    if(runLast && (saveact == SA_SAVE || saveact == SA_NOSAVE)) R_dot_Last();
+    if (R_thread_prepare_exit) R_thread_prepare_exit();
+    if(saveact == SA_SAVE) {
 	if(R_DirtyImage) R_SaveGlobalEnv();
 #if defined(HAVE_LIBREADLINE) && defined(HAVE_READLINE_HISTORY_H)
 	if(R_Interactive && UsingReadline) {
@@ -1305,13 +1307,6 @@ void Rstd_CleanUp(SA_TYPE saveact, int status, int runLast)
 			    R_HistoryFile);
 	}
 #endif
-	break;
-    case SA_NOSAVE:
-	if(runLast) R_dot_Last();
-	break;
-    case SA_SUICIDE:
-    default:
-	break;
     }
     R_RunExitFinalizers();
     CleanEd();

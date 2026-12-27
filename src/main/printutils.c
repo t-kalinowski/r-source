@@ -122,7 +122,12 @@ R_size_t R_Decode2Long(char *p, int *ierr)
 
 /* There is no documented (or enforced) limit on 'w' here,
    so use snprintf */
-#define NB 1000
+#define NB R_ENCODE_SIZE
+static R_EncodeBuffers encode_buffers;
+#ifdef R_LIVE_RUNTIME
+# define encode_buffers R_EXEC_STATE(encode_buffers, buffers->encode)
+#endif
+
 const char *EncodeLogical(int x, int w)
 {
     /* fast path when 'w' fits exactly */
@@ -133,7 +138,7 @@ const char *EncodeLogical(int x, int w)
     } else
 	if(w == 5) return "FALSE";
     /* general case */
-    static R_THREAD_LOCAL char buff[NB];
+    char *buff = encode_buffers.logical;
     if(x == NA_LOGICAL) snprintf(buff, NB, "%*s", min(w, (NB-1)), CHAR(R_print.na_string));
     else if(x) snprintf(buff, NB, "%*s", min(w, (NB-1)), "TRUE");
     else snprintf(buff, NB, "%*s", min(w, (NB-1)), "FALSE");
@@ -143,7 +148,7 @@ const char *EncodeLogical(int x, int w)
 
 const char *EncodeInteger(int x, int w)
 {
-    static R_THREAD_LOCAL char buff[NB];
+    char *buff = encode_buffers.integer;
     if(x == NA_INTEGER) snprintf(buff, NB, "%*s", min(w, (NB-1)), CHAR(R_print.na_string));
     else snprintf(buff, NB, "%*d", min(w, (NB-1)), x);
     buff[NB-1] = '\0';
@@ -153,7 +158,7 @@ const char *EncodeInteger(int x, int w)
 attribute_hidden
 const char *EncodeRaw(Rbyte x, const char * prefix)
 {
-    static R_THREAD_LOCAL char buff[10];
+    char *buff = encode_buffers.raw;
     snprintf(buff, 10, "%s%02x", prefix, x);
     return buff;
 }
@@ -162,7 +167,7 @@ attribute_hidden
 const char *EncodeEnvironment(SEXP x)
 {
     const void *vmax = vmaxget();
-    static R_THREAD_LOCAL char ch[1000];
+    char *ch = encode_buffers.env;
     if (x == R_GlobalEnv)
 	snprintf(ch, 1000,  "<environment: R_GlobalEnv>");
     else if (x == R_BaseEnv)
@@ -184,7 +189,7 @@ const char *EncodeEnvironment(SEXP x)
 attribute_hidden
 const char *EncodeExtptr(SEXP x)
 {
-    static char buf[1000];
+    char *buf = encode_buffers.extptr;
     snprintf(buf, 1000, "<pointer: %p>", R_ExternalPtrAddr(x));
     return buf;
 }
@@ -202,8 +207,8 @@ const char *EncodeReal(double x, int w, int d, int e, char cdec)
 
 const char *EncodeReal0(double x, int w, int d, int e, const char *dec)
 {
-    static R_THREAD_LOCAL char buff[NB];
-    static R_THREAD_LOCAL char buff2[2*NB];
+    char *buff = encode_buffers.real;
+    char *buff2 = encode_buffers.real_dec;
     char fmt[20], *out = buff;
 
     /* IEEE allows signed zeros (yuck!) */
@@ -251,8 +256,8 @@ const char *EncodeReal0(double x, int w, int d, int e, const char *dec)
 static const char
 *EncodeRealDrop0(double x, int w, int d, int e, const char *dec)
 {
-    static R_THREAD_LOCAL char buff[NB];
-    static R_THREAD_LOCAL char buff2[2*NB];
+    char *buff = encode_buffers.drop;
+    char *buff2 = encode_buffers.drop_dec;
     char fmt[20], *out = buff;
 
     /* IEEE allows signed zeros (yuck!) */
@@ -350,7 +355,7 @@ attribute_hidden SEXP R_live_string_elt(SEXP state, R_xlen_t i)
 attribute_hidden
 const char *EncodeReal2(double x, int w, int d, int e)
 {
-    static R_THREAD_LOCAL char buff[NB];
+    char *buff = encode_buffers.real2;
     char fmt[20];
 
     /* IEEE allows signed zeros (yuck!) */
@@ -379,12 +384,12 @@ const char *EncodeReal2(double x, int w, int d, int e)
     return buff;
 }
 
-#define NB3 NB+3
+#define NB3 (NB + 3)
 const char
 *EncodeComplex(Rcomplex x, int wr, int dr, int er, int wi, int di, int ei,
 	       const char *dec)
 {
-    static R_THREAD_LOCAL char buff[NB3];
+    char *buff = encode_buffers.cplx;
 
     /* IEEE allows signed zeros; strip these here */
     if (x.r == 0.0) x.r = 0.0;

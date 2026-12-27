@@ -9,13 +9,15 @@ sample_mean <- function(i) {
 }
 
 update_each <- function(input, cache) {
-    mtlapply(input, function(i, cache) {
+    # Resolve the cache before starting the map so only writes need the session.
+    force(cache)
+    mtlapply(input, function(i) {
         value <- sample_mean(i)
         key <- paste0("draw-", i)
         cache[[key]] <- value
         options(boot.last = key)
         value
-    }, cache)
+    })
 }
 
 update_after <- function(input, cache) {

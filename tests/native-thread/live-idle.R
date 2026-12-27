@@ -16,6 +16,22 @@ thread_poll()
 stopifnot(identical(wait(job), 42L), thread_info(job)[["lookups"]] > 0,
           thread_info(job)[["session_requests"]] == 0)
 
+# A child may need two trips to the caller, first to find a binding and
+# then to request its supplied argument. Each must wake the idle host.
+answer <- mtlapply(1L, function(i, y) {
+    child <- NULL
+    job <- native_idle(fd, function() {
+        child <<- background(y)
+        thread_poll()
+        child
+    }, function() {
+        thread_poll()
+        resolved(child)
+    })
+    wait(job)
+}, y = wait(background(42L)))
+stopifnot(identical(answer, list(42L)))
+
 # Reading an option no longer wakes the host. Removing it returns its
 # old value and drops its sole reference in the same call. Collect
 # before the parked worker can read that reply.
@@ -49,7 +65,7 @@ for (compiled in c(FALSE, TRUE)) {
     stopifnot(is.null(getOption("worker.payload")), !finalized,
               identical(result[[1L]]$worker.payload$id, 42L), info[["session_requests"]] == 1,
               info[["bytecode"]] == if (compiled) 3L else 1L,
-              info[["adopted_pages"]] > 0,
+              info[["peak_heap_bytes"]] > 0,
               thread_info()$joint_collections >= before + 3L)
     rm(job, hosted, result)
     invisible(gc())

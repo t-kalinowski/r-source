@@ -20,13 +20,14 @@ child <- function(i, gate, mode) {
     list(x, previous)
 }
 
-parent <- function(i, gate, mode) {
+parent <- function(i, gate, mode, pool) {
     previous <- gctorture2(11L)
     keep <- rep.int(i, 8192L)
     gate$ready <- TRUE
-    while (is.null(gate$start)) {}
+    while (is.null(pool$submit)) {}
     job <- background(child, i, gate, mode)
     gate$job <- job
+    while (is.null(pool$start)) {}
     value <- wait(job)
     restored <- gctorture2(0L)
     invisible(gc())
@@ -36,8 +37,9 @@ parent <- function(i, gate, mode) {
 run <- function(width, f, mode) {
     options(threads = width)
     slots <- seq_len(width)
+    pool <- new.env(parent = emptyenv())
     gates <- lapply(slots, function(i) new.env(parent = emptyenv()))
-    jobs <- lapply(slots, function(i) background(f, i, gates[[i]], mode))
+    jobs <- lapply(slots, function(i) background(f, i, gates[[i]], mode, pool))
 
     # Occupy every slot before any parent submits a child. A worker can
     # now make progress only by running its own child in the same slot.
@@ -45,7 +47,16 @@ run <- function(width, f, mode) {
         while (is.null(gates[[i]]$ready) && !resolved(jobs[[i]])) thread_poll()
         if (resolved(jobs[[i]])) stop(wait(jobs[[i]]))
     }
-    for (gate in gates) gate$start <- TRUE
+    pool$submit <- TRUE
+    for (i in slots) {
+        while (is.null(gates[[i]]$job) && !resolved(jobs[[i]])) thread_poll()
+        if (resolved(jobs[[i]])) stop(wait(jobs[[i]]))
+        stopifnot(thread_status(gates[[i]]$job) == "queued")
+    }
+    # A collection can stop several parents as they release their slots.
+    # Each requested child is already eligible when its parent waits.
+    pool$start <- TRUE
+    invisible(gc(full = FALSE))
     for (i in slots) {
         while (is.null(gates[[i]]$active) && !resolved(jobs[[i]])) thread_poll()
         if (resolved(jobs[[i]])) stop(wait(jobs[[i]]))
@@ -69,7 +80,13 @@ run <- function(width, f, mode) {
                   info[["host_calls"]] == as.integer(mode == "host"))
     }
 }
-for (mode in c("private", "native", "host", "promote")) {
+modes <- c("private", "native", "host", "promote")
+requested <- commandArgs(TRUE)
+if (length(requested)) {
+    stopifnot(length(requested) == 1L, requested %in% modes)
+    modes <- requested
+}
+for (mode in modes) {
     for (f in list(parent, compiler::cmpfun(parent))) {
         for (width in c(1L, 2L, 4L, 8L)) {
             run(width, f, mode)

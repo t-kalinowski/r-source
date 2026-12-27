@@ -30,6 +30,21 @@ map reserves six draws from the enclosing invocation and uses a separate
 stream for each inner position. The outer stream resumes after those
 six draws, even when the caller catches an error from the inner map.
 
+Random draws in `...` use the caller's generator if a supplied
+argument is first evaluated while the map is active. For example, in
+`mtlapply(1:2, function(i, y) c(y, runif(1L)), y = runif(1L))`, the
+caller reserves six draws, then draws `y` once for both inputs. Each
+call of `FUN` makes its other draw from that input's stream. Two
+different arguments can be requested in either order. Evaluate them
+in the caller before the map if the order matters.
+
+A child can first request an argument through a shared closure. While
+the map is active, the draw still belongs to the caller. For a map
+started in the session, this also holds when a native callback first
+reads the argument while the session is waiting inside another map.
+See the [stream checks](../tests/native-thread/rng-streams.R) and the
+[limits on exclusive access](native-threads.md#futures-inside-a-worker).
+
 ```r
 set.seed(42)
 a <- background(runif(3))
@@ -137,11 +152,13 @@ replay <- function(seeds, x) {
 }
 ```
 
-R evaluates the arguments in `...` once in the caller, even for a
-one-worker map. If you pass `x = runif(1)`, every call receives the same
-value. Put the draw inside `FUN` for separate values. Results can still
-depend on scheduling if the code reads changing bindings or submits
-new work in completion order.
+Even in a one-worker map, the caller evaluates a supplied argument
+when an input first needs it. If you pass `x = runif(1)`, all calls
+that use `x` share one draw. An unused argument consumes no draws.
+A closure that first uses `x` after the map returns forces
+an ordinary promise. Put the draw inside `FUN` for separate values.
+Results can still depend on scheduling if the code reads changing
+bindings or submits new work in completion order.
 
 ## What other implementations do
 

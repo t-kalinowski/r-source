@@ -1,0 +1,110 @@
+--- a/src/main/threads.c
++++ b/src/main/threads.c
+@@ -189,8 +189,30 @@
+ static size_t host_calls, promoted_jobs;
+
++typedef struct {
++    size_t updates, requests, with_reader, seen, locked, polls;
++    size_t cleared, late, rechecked, blocked, waits;
++} WriterCounts;
++
++static WriterCounts writer_current, writer_snapshots[64];
++static size_t writer_index;
++
++static void writer_snapshot(void)
++{
++    if (writer_index == 64) abort();
++    writer_current.updates = table_updates;
++    writer_current.requests = completed_session_requests;
++    writer_snapshots[writer_index++] = writer_current;
++}
++
+ static int sample_writer_mode;
+ static void sample_writer_exit(void)
+ {
+     fprintf(stderr, "WRITER_MODE=%d\n", sample_writer_mode);
++    for (size_t i = 0; i < writer_index; ++i) {
++        WriterCounts c = writer_snapshots[i];
++        fprintf(stderr, "WRITER_COUNTERS=%zu,%zu,%zu,%zu,%zu,%zu,%zu,%zu,%zu,%zu,%zu\n",
++                c.updates, c.requests, c.with_reader, c.seen, c.locked, c.polls, c.cleared,
++                c.late, c.rechecked, c.blocked, c.waits);
++    }
+ }
+ static void sample_writer_init(void)
+@@ -286,6 +308,7 @@
+    The flag is only a hint outside the lock. Recheck it under the mutex
+    before sleeping so a submission cannot slip between the two waits. */
+-static void poll_locked(atomic_int *flag, int *window)
+-{
++static bool poll_locked(atomic_int *flag, int *window)
++{
++    bool observed = false;
+     int us = *window ? *window : 32;
+     double until = R_live_time() + us * 1e-6;
+@@ -293,5 +316,8 @@
+     do {
+         for (int i = 0; i < 32; ++i) {
+-            if (!atomic_load_explicit(flag, memory_order_relaxed)) goto done;
++            if (!atomic_load_explicit(flag, memory_order_relaxed)) {
++                observed = true;
++                goto done;
++            }
+ #if defined(__i386__) || defined(__x86_64__)
+             __builtin_ia32_pause();
+@@ -303,4 +329,5 @@
+     if (*flag) *window = us > 16 ? us / 2 : us;
+     else *window = us < 128 ? us * 2 : us;
++    return observed;
+ }
+
+@@ -1325,24 +1352,38 @@
+     ++table_updates;
+     tables_closed = 1;
++    bool saw_reader = false;
+     for (int i = 0; i < worker_count; ++i) {
+         RTWorker *worker = &workers[i];
+         if (!worker->reading) continue;
++        bool held = false, observed = false;
++        size_t waits = 0;
+         pthread_mutex_lock(&pool_mutex);
+         if (worker->reading) {
+-            /* A short lookup can finish while the writer is still
+-               preparing to sleep. Let the reader drop its slot. */
++            held = true;
+             static int spin;
+             bool must_wait = true;
+             if (sample_writer_mode) {
+-                poll_locked(&worker->reading, &spin);
++                observed = poll_locked(&worker->reading, &spin);
+                 must_wait = worker->reading;
+             }
+             if (must_wait) {
+-                do pthread_cond_wait(&readers_done, &pool_mutex);
+-                while (worker->reading);
++                do {
++                    ++waits;
++                    pthread_cond_wait(&readers_done, &pool_mutex);
++                } while (worker->reading);
+             }
+         }
+         pthread_mutex_unlock(&pool_mutex);
+-    }
++        saw_reader = true;
++        ++writer_current.seen;
++        writer_current.locked += held;
++        writer_current.polls += held && sample_writer_mode;
++        writer_current.cleared += observed;
++        writer_current.late += held && !observed && !waits;
++        writer_current.rechecked += observed && waits;
++        writer_current.blocked += waits != 0;
++        writer_current.waits += waits;
++    }
++    writer_current.with_reader += saw_reader;
+ }
+
+@@ -2975,4 +3016,5 @@
+     SET_VECTOR_ELT(result, 11, ScalarReal((double)completed_requests));
+     SET_VECTOR_ELT(result, 12, ScalarReal((double)completed_session_requests));
++    writer_snapshot();
+     SET_VECTOR_ELT(result, 13, ScalarReal((double)table_updates));
+     SET_VECTOR_ELT(result, 14, ScalarReal((double)exclusive_jobs));

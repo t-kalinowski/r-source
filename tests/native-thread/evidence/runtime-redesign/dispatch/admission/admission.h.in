@@ -1,0 +1,39 @@
+/* Diagnostic only. All three definitions are in the same object. The
+   linker puts one first at a page boundary and calls that address. */
+attribute_hidden void trial_initialize(RTTask *, RTMap *);
+#define INITIALIZER(name) \
+    __attribute__((used, noinline, section(".trial_" #name))) \
+    static void trial_##name(RTTask *task, RTMap *map)
+
+@INITIALIZERS@
+
+#include <sched.h>
+static void pin_trial(unsigned cpu)
+{
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    CPU_SET(cpu, &set);
+    if (sched_setaffinity(0, sizeof(set), &set) != 0) abort();
+}
+
+typedef struct {
+    int inputs, at, worker, local;
+    double claim, begin, end, registered;
+} Admission;
+static Admission observations[16384];
+static unsigned total_admissions;
+
+static void report_admissions(void)
+{
+    FILE *out = fopen(getenv("ENTRY_TRACE"), "w");
+    if (!out) abort();
+    fprintf(out, "inputs,at,worker,local,prepare_ns,copy_ns,register_ns,total_ns\n");
+    for (unsigned i = 0; i < total_admissions; ++i) {
+        Admission *p = observations + i;
+        fprintf(out, "%d,%d,%d,%d,%.0f,%.0f,%.0f,%.0f\n",
+                p->inputs, p->at, p->worker, p->local, 1e9 * (p->begin - p->claim),
+                1e9 * (p->end - p->begin), 1e9 * (p->registered - p->end),
+                1e9 * (p->registered - p->claim));
+    }
+    if (fclose(out)) abort();
+}

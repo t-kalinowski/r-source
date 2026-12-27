@@ -1,0 +1,131 @@
+diff --git a/PROJECT.md b/PROJECT.md
+index e9cfd65..f97cb53 100644
+--- a/PROJECT.md
++++ b/PROJECT.md
+@@ -7,7 +7,8 @@ with `wait()` or pass to `then()`.
+
+ [Try the fork](https://t-kalinowski.github.io/r-source/) ·
+ [Build and API](doc/native-threads.md) ·
+-[Validation](doc/native-thread-validation.md) ·
++[Runtime results](tests/native-thread/evidence/runtime-redesign/README.md) ·
++[Validation](tests/native-thread/evidence/runtime-redesign/validation.md) ·
+ [Tests](tests/native-thread/README.md)
+
+ ## One process, one pool
+@@ -85,9 +86,9 @@ Each runner takes its cursor on entry to the outer loop. A nested
+ if all slots are busy. The [nested map tests](tests/native-thread/nested-map.R)
+ cover native callbacks, errors and cancellation.
+
+-Arguments in `...` stay lazy. A worker that needs an unevaluated map
+-argument queues the original promise on the map and suspends. The
+-caller evaluates it outside the pool mutex. This leaves slots available
++Arguments in `...` stay lazy. A worker can request an unevaluated map
++argument and suspend while the caller evaluates the original promise
++outside the pool mutex. This leaves slots available
+ for work such as `wait(background(42L))` inside the argument. Later
+ reads use the promise's cached value. A returned closure can first
+ force an argument after the map has finished.
+@@ -128,11 +129,16 @@ determines completion order when it publishes each result. The
+ scheduler never follows a chain of waits. A real cycle can remain
+ suspended until someone cancels a participant.
+
+-Each evaluation is a green thread pinned to its OS worker. A suspended
+-call releases its slot. The worker can resume a ready evaluation, run
+-a [requested future](tests/native-thread/nested-wait.R) or take more
+-work from the queue, including another input of the same map. Workers
+-with ready stacks take turns using the available slots. After a
++Each evaluation is a green thread pinned to its OS worker. A parked
++call releases its slot. A [requested future](tests/native-thread/nested-wait.R)
++that is ready to start gets priority over calls waiting to resume.
++For `wait_any()`, the caller gives this preference to one eligible
++future. If the caller is cancelled or another result ends the wait,
++the scheduler withdraws only that caller's request.
++
++Workers can use released slots to resume ready calls or start new
++work, including another input of the same map. Workers with ready
++stacks take turns using the available slots. After a
+ [width reduction](tests/native-thread/live-pool.R) a worker can still
+ resume its own calls, even if it can no longer start new jobs.
+
+@@ -186,12 +192,15 @@ without depending on elapsed time.
+
+ ## Ownership and collection
+
++Private access belongs to one evaluation. If a call parks, another
++call on the same worker uses a separate allocation area.
++
+ | From | To | Rule while a worker runs |
+ | --- | --- | --- |
+ | Session | Session | Normal R references. The session applies each shared assignment and removal, including those requested by a worker. |
+-| Worker | Same worker | Normal R references, mutation and copy-on-modify. |
+-| Worker | Session | Borrow an existing `SEXP`. The session keeps it reachable. |
+-| Session or another worker | Worker's private pages | Forbidden until ownership transfers. |
++| Worker evaluation | Its private objects | Normal R references, mutation and copy-on-modify. |
++| Worker evaluation | Shared object | Borrow an existing `SEXP`. The session keeps it reachable. |
++| Session or another evaluation | A worker evaluation's private objects | Forbidden until ownership transfers. |
+
+ 1. **An in-place writer needs exclusive access.** Each allocator owns
+    disjoint nodes. Check the destination before writing, including
+@@ -304,12 +313,17 @@ authors can also supply a [registration table](doc/native-threads.md#package-aut
+ R cannot make a DLL's static buffers or external libraries reentrant.
+ A package-created thread has no R interpreter.
+
+-When the caller blocks in `wait()`, `wait_any()` or `mtlapply()` inside
+-a native callback, the suspended caller cannot use its pointers.
+-Workers can run during the blocking interval. The session restores the
+-pause before running a handler or returning to the caller. The
+-[host wait API](tests/native-thread/integration/README.md#keeping-the-loop-responsive)
+-makes the same promise explicit for a host's own blocking system call.
++When the session calls an unaudited native routine directly, workers
++pause. If the routine calls back into R, workers can run while the
++session blocks in `wait()`, `wait_any()` or `mtlapply()`. The session
++restores the pause before running a handler or returning to native code.
++When the session runs the routine for a worker, the callback can only
++read completed results. During an in-place replacement, a callback
++cannot submit work or wait for an unfinished job.
++
++The [host wait API](tests/native-thread/integration/README.md#keeping-the-loop-responsive)
++lets workers run while a host blocks in a system call. During that
++interval the host must neither call R nor access R data.
+
+ A worker hands the result back before the job becomes terminal.
+ A host must service the pool descriptor as well as any individual
+@@ -320,7 +334,8 @@ queued work, wakes parked workers and joins the threads.
+
+ ## Current validation
+
+-See [checks and measurements](doc/native-thread-validation.md) and the
++See the [runtime results](tests/native-thread/evidence/runtime-redesign/README.md),
++[validation checks](tests/native-thread/evidence/runtime-redesign/validation.md) and
+ [200-package study](tests/native-thread/compatibility/README.md).
+ Ordinary use of an existing package, use while another job runs and use
+ inside the worker are different tests. For a performance report include
+diff --git a/doc/native-thread-validation.md b/doc/native-thread-validation.md
+index daf9fc4..f81be05 100644
+--- a/doc/native-thread-validation.md
++++ b/doc/native-thread-validation.md
+@@ -4,6 +4,10 @@ These checks cover the Linux/glibc preview at `c6c8fefdf3` on
+ Ubuntu 24.04 x86-64, tested on 22 December 2026. The starting point is R 4.6.2 at
+ `e85781e32cde2aa7021b921ee183972bd7988448` (SVN revision 90785).
+
++For the redesigned runtime, see the
++[current checks](../tests/native-thread/evidence/runtime-redesign/validation.md)
++and [measurements](../tests/native-thread/evidence/runtime-redesign/README.md).
++
+ ## What works with existing packages?
+
+ The [package study](../tests/native-thread/compatibility/README.md)
+diff --git a/doc/native-threads.md b/doc/native-threads.md
+index d3df716..0a6cec5 100644
+--- a/doc/native-threads.md
++++ b/doc/native-threads.md
+@@ -6,7 +6,8 @@ calls and `background()` for a future you can collect later.
+
+ [Downloads and examples](https://t-kalinowski.github.io/r-source/) ·
+ [Implementation](../PROJECT.md) ·
+-[Validation](native-thread-validation.md) ·
++[Runtime results](../tests/native-thread/evidence/runtime-redesign/README.md) ·
++[Validation](../tests/native-thread/evidence/runtime-redesign/validation.md) ·
+ [Package comparison](../tests/native-thread/compatibility/README.md)
+
+ ## Build

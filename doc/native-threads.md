@@ -48,24 +48,53 @@ stopifnot(identical(counts, lapply(1:4, count)))
 
 A worker claims one index, calls `FUN` and takes the next available
 index. A faster worker can process more inputs. Results keep the input
-order and names. Before processing any inputs, the caller evaluates
-all supplied arguments in `...` once in call order. This includes
-unused arguments, even at width one or with empty input. An argument
-can call `wait()`. If it raises an error, the map never starts.
+order and names. Arguments in `...` are lazy, as in `lapply()`. The
+caller evaluates a supplied argument when an input first needs it.
+Other inputs share its value. The order of first use can vary.
+Unused arguments stay unevaluated, including on empty input. An
+argument can call `wait()`, even when every input running so far needs
+that argument. A child future or another input can first request an
+argument through a shared closure. While the map is active, the session
+or worker that called it evaluates the argument on its own random
+stream. If a restart or interrupt leaves the expression before it
+returns, the requesting child receives an error.
+
+If argument matching rejects an extra argument forwarded through
+`...`, the error reports the original expression without forcing
+the promise. This also applies to ordinary serial calls in this build.
 
 The default width is two. Set `options(threads = n)` with `n` from 1
-through 8 to limit concurrent work. Reducing the limit affects dispatch.
-It leaves active jobs and existing threads alone. At width one and for
-empty input, `mtlapply()` uses the ordinary `lapply()` evaluator in the
-calling session. At width one `background()` still runs on a worker.
+through 8 to limit concurrent work. Increasing the width lets queued
+jobs start without another submission. A smaller width takes effect
+as workers yield or finish. Existing threads stay available to resume
+suspended calls. At width one and for empty input, `mtlapply()` uses
+the ordinary `lapply()` evaluator in the calling session. At width one
+`background()` still runs on a worker.
 
 A worker that calls `mtlapply()` runs the inner loop itself. This
 also works when every worker is busy. Each inner position gets its
 own random stream, just as it would at width one.
 
+Here a child first reads `value`. The worker running `forward()`
+evaluates `x` once, even though each input starts a separate child.
+That worker can wait for the future that supplies `42L`.
+
+```r
+child <- function(i, value) wait(background(value))
+forward <- function(x) mtlapply(1:2, child, value = x)
+job <- background(forward(wait(background(42L))))
+stopifnot(identical(wait(job), list(42L, 42L)))
+```
+
+If two readers request the same argument while it is being evaluated,
+R follows direct forwarding through `...`, positions such as `..2`
+and local names, even across several calls. It does not trace
+dependencies in arbitrary expressions.
+
 ### Choosing a worker count
 
-Try widths one through the number of physical cores available to R.
+Try widths from one up to the number of physical cores available to R,
+with a maximum of eight workers.
 Time the whole call, including collection. Keep the input and total work
 fixed and check that all answers agree. A job has to do enough work to
 cover wakeup, private allocation and result publication. A single long
@@ -115,7 +144,7 @@ stopifnot(wait(job) == 2500000, sum(x) == 2500009,
 A worker can call `background()` and `then()`. The jobs it submits are
 its children. A child can run on another worker, and a caller can
 return a future for the session to wait on later. With one worker,
-the caller can run its own queued children when it reaches a wait.
+the caller releases its slot when it needs to wait for a result.
 
 ```r
 old <- options(threads = 1L)
@@ -134,23 +163,46 @@ up `x` in the enclosing frame and finds `2L`. To finish the wait, the
 worker runs the child first and the continuation once the session
 publishes the child's result.
 
-A worker can read any completed future and wait for its own children,
-an earlier running job or a result awaiting publication. It cannot
-wait for itself, create a cycle or block while it holds exclusive
-access. An unrelated queued job or one that started later is ineligible.
-For `wait_any()`, one eligible job suffices. If the worker starts a
-child itself, it finishes running that child before returning the index
-of the earliest completion.
+A worker can wait for any future, including a later submission.
+When the caller parks, a requested job that is ready to start gets
+the released slot ahead of calls waiting to resume. For `wait_any()`
+the preference applies to one eligible job. It ends if another result
+arrives first or the caller is cancelled. A waiting call resumes
+on the same OS worker, which may have run other
+jobs or map inputs in the meantime. A busy worker can yield at an R
+interrupt check or between map inputs. While holding exclusive access
+or calling back on the session thread, a worker can only read completed
+results. This restriction also applies to a map argument requested
+during that period. If the session owns the argument, it can evaluate
+it on its own random stream with a separate handler stack. Handle
+warnings and messages inside the supplied expression in this case.
+If another worker owns the argument, that worker is paused. A first
+read raises an error that the reader can catch. Reading a value the
+owner has already computed still works.
 
-Workers can handle errors from `wait()` with `tryCatch()` and request
-cancellation with `cancel()`. Cancelling a waiting caller also interrupts
-a child running in the caller's slot. A child on a different worker
-keeps running. Retain its future to cancel it separately or collect
-its result and warnings in the session.
+Checking `resolved()` or `thread_status()` can
+serve an argument request but keeps the worker's slot occupied.
 
-Nested waits in the same slot share the worker's C stack and the
-protection stack set by `--max-ppsize`. Each suspended call keeps its
-entries. For a long sequence of dependent calls, build a chain with
+Workers can handle errors from `wait()` with `tryCatch()`. A circular
+wait can last indefinitely. Use `cancel()` to interrupt a waiter.
+A child with its own live future keeps running, even on the same
+worker. Retain its future to cancel it separately or collect its
+result and warnings in the session.
+
+Each suspended call retains its own C and bytecode stacks, the
+protection stack set by `--max-ppsize` and all reachable R objects.
+Each evaluation reserves 16 MiB of address space for the C stack.
+Linux allocates physical memory as the evaluation uses the pages.
+A worker can start another job on the stack of a completed call.
+Each job starts with fresh interpreter state. Resuming a parked call
+switches back to that call's own stack and interpreter.
+
+A busy worker can keep two sets of stacks for reuse. Before sleeping,
+it releases the spare and keeps one set. Pages touched by a deep
+call on the retained stack can stay resident after `gc()`.
+`Cstack_info()` reports the current call's C stack usage and evaluation
+depth, excluding other calls parked on the same worker.
+For a long sequence of dependent calls, build a chain with
 `then()` and wait once on the last future. Each predecessor returns
 before the next call starts. The [stack test](../tests/native-thread/nested-depth.R)
 exercises both patterns with a single worker.
@@ -229,30 +281,53 @@ See [random numbers in threaded R](native-thread-rng.md) for details.
 ## One heap and local collection
 
 A worker runs the same evaluator and bytecode as the session. It has
-its own protection stack, handlers and evaluation frames. Each thread
-in the pool keeps an allocation area in R's heap across calls. Getting
-a small object usually means advancing a local pointer. When the area
-fills, that worker traces its own roots and stops at shared objects.
-Other workers can keep computing.
+its own protection stack, handlers and evaluation frames. Each evaluation
+uses a separate area in R's heap. A worker reuses idle areas across
+calls. Allocating a small object advances a local pointer and marks
+the slot private. When the area fills, that worker traces its own roots
+and stops at shared objects. Other workers can keep computing.
 
-A worker traces the objects reachable from a result or shared assignment.
-The session links those objects into R's shared generations without
-moving them. A returned closure can keep its frame alive on a page
-where the next call allocates a temporary list. Large vectors keep
-their separate allocations. After a temporary vector dies, the worker
-can reuse its storage for another vector of the same byte size, even
-of a different type. Each worker can keep up to 1 MiB of such storage
-in addition to 1 MiB of empty small-object pages.
+At completion the worker releases private access to all remaining
+allocations together. The session links them into its young generation
+without moving them or tracing the result. Dead temporaries stay there
+until collection. Assigning to a shared binding during a call still
+requires tracing the assigned value. A returned closure can keep its
+frame alive on a page where the next call allocates a temporary list.
+Large vectors keep their separate allocations. If local collection
+reclaims a vector, the worker can reuse its storage for another vector
+of the same byte size, even of a different type.
 
-A young session collection briefly closes reads of shared tables.
-An older-generation collection pauses active workers to trace their
-stacks. A full collection also redistributes free slots on mixed pages.
-In the session, `gc()` reports live cells across the heap. A worker's
-`gc()` normally reports only its own area. Compare `thread_info()`
-before and after a call to see new pages (`worker_pages`), local
-collections (`worker_collections`), reused vector blocks
-(`worker_vector_reuses`) and session passes with active jobs
-(`young_collections` and `joint_collections`).
+For a parallel map the session allocates the result list once. Each
+worker stores its answers directly at the claimed indices. The list
+stays hidden until all workers finish. If the call fails or a warning
+handler exits early, the runtime keeps the list alive until the last
+runner stops using it.
+
+The limits set by `mem.maxVSize()` and `mem.maxNSize()` apply to
+the session heap. A worker can allocate more in its private area.
+If accepting pending results would fill the heap, a full collection
+counts the objects each answer would add to the live set. A completed
+call no longer keeps its inputs alive on its own. The session fails
+a future or map whose answer still cannot fit. Repeated calls to
+`wait()` on a failed future report the error again.
+
+During a call the worker can catch an error from assigning a value
+that would exceed a heap limit. The old shared binding remains in
+place. Switching to the session heap for exclusive access can also
+fail, since all live objects in the worker's frames have to fit.
+Releasing a large private object can allow another attempt to succeed.
+
+Every session collection pauses workers and traces all their stacks.
+A partial collection returns dead young slots to idle workers. A full
+collection also redistributes free slots on older pages. Calling
+`gc()` from any thread reports live cells across the heap and counts
+shared objects once. Calling `gc(reset = TRUE)` from any thread resets
+the same peaks. Compare `thread_info()` before and after a call to see
+new pages (`worker_pages`), worker requests for collection
+(`worker_collections`), reused vector blocks (`worker_vector_reuses`)
+and session passes with active jobs (`joint_collections`). The time
+waiting for workers to stop (`gc_wait_seconds`) and time spent collecting
+while they are stopped (`gc_pause_seconds`) are measured separately.
 
 ## Worker limits
 
@@ -268,7 +343,11 @@ attribute wrappers over supported storage.
 
 Use a fresh process for experiments. Live custom connections and
 custom-allocated vectors prevent submission. A worker cannot unload a
-DLL. A pool cannot be reused after a fork.
+DLL. A forked child cannot use an inherited pool or its futures.
+Changing the width alone does not start the pool. If the parent has
+never started one, a child created by `parallel::mcparallel()` can
+start its own. This check relies on the standard `fork()` handlers
+and on the native call returning before the child runs R code.
 
 ### Existing package binaries
 
@@ -372,10 +451,11 @@ The following operations have direct coverage in the public API tests.
 * `Rf_error`, `Rf_errorcall`, `Rf_warning`, `Rf_warningcall` and
   `Rf_warningcall_immediate` run worker condition handlers. For an
   unhandled warning, a negative `warn` suppresses it and `warn >= 2`
-  converts it to an error. Otherwise the session receives it on first
-  wait, including immediate warnings. `R_CheckUserInterrupt` checks cancellation and allows the
-  session to park this worker. `R_CheckStack` and `R_CheckStack2`
-  use the current worker's stack bounds.
+  converts it to an error. Otherwise the session delivers the warning
+  as workers return results in a parallel map or when it first calls
+  `wait()` on a future. This includes immediate warnings. `R_CheckUserInterrupt`
+  checks cancellation and allows the session to park this worker.
+  `R_CheckStack` and `R_CheckStack2` use the current worker's stack bounds.
 * The constants `R_NilValue` and `NA_INTEGER` have session identity.
   External routines can traverse the evaluated argument list with
   `CAR` and `CDR`. The first element identifies the routine.
@@ -445,10 +525,13 @@ session to retrieve and remove completed registrations. `events$pending()`
 counts distinct futures still registered. Never read or close a borrowed
 descriptor yourself.
 
-The session pauses readers around unaudited native callbacks. Workers
-can run during a blocking `wait()`, `wait_any()` or `mtlapply()` in a
-callback. They pause again before R invokes a handler or returns to
-native code. A cooperating host can use `R_ThreadWait_v1` for a blocking
+When the session calls an unaudited native routine directly, it pauses
+readers. Workers can run during a blocking `wait()`, `wait_any()` or
+`mtlapply()` in a callback. They pause again before R invokes a handler
+or returns to native code. If the session runs the routine on behalf of
+a worker, the callback can only read completed results.
+
+A cooperating host can use `R_ThreadWait_v1` for a blocking
 system call that cannot touch R data. See the
 [Shiny and Plumber integrations](../tests/native-thread/integration/README.md).
 
@@ -467,7 +550,7 @@ binding read can skip the timer if the worker holds read permission
 or can get it immediately. The lookup still counts toward `requests`.
 A timed request can finish on the worker.
 
-`thread_info(job)` also reports worker identity, private collections,
-peak heap size and storage adopted by the session. See `?background`
+`thread_info(job)` also reports worker identity, collections and
+peak local heap size. See `?background`
 for the [full counter definitions](../src/library/base/man/background.Rd) and the
 [test guide](../tests/native-thread/README.md) for reproducible checks.

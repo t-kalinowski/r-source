@@ -27,8 +27,8 @@ async function main() {
         server.listen(0, "127.0.0.1");
         await once(server, "listening");
         const page = await browser.newPage();
-        const run = input => execFileSync("docker",
-            ["run", "--rm", "-i", "r-threads:" + version, "Rscript", "--vanilla", "-"],
+        const run = (input, ...args) => execFileSync("docker",
+            ["run", "--rm", "-i", "r-threads:" + version, "Rscript", "--vanilla", "-", ...args],
             { input, encoding: "utf8" });
         await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
         const errors = [];
@@ -68,10 +68,13 @@ async function main() {
         assert.equal(lesson.length, 4);
         run(lesson.join("\n") + "\nstopifnot(identical(models, serial), identical(first, serial[[1]]))\n");
         await visit("Packages");
+        assert.match(await main.innerText(), /stock R 4\.6\.2 and build edd2341600/);
+        assert.match(await main.innerText(), /2,218 answers matched stock R byte for byte/);
         const overlap = page.getByText("Did the workers run at the same time?", { exact: true });
         assert.equal(await overlap.count(), 1);
         await overlap.click();
         const evidence = await overlap.locator("..").innerText();
+        assert.match(evidence, /earlier study on build c6c8fefdf3/);
         assert.match(evidence, /16 expressions/);
         assert.match(evidence, /36 of 48 runs with two workers/);
         assert.match(evidence, /48 of 48 with five/);
@@ -86,7 +89,7 @@ async function main() {
         assert.deepEqual(await access.getByRole("rowheader").allTextContents(),
             ["No exclusive access", "Resumed after host calls", "Exclusive to the end", "Total jobs"]);
         assert.deepEqual(await access.getByRole("cell").allTextContents(),
-            ["44", "82", "205", "41", "78", "190", "115", "188", "475", "200", "348", "870"]);
+            ["45", "84", "210", "41", "78", "191", "114", "186", "469", "200", "348", "870"]);
         await visit("Parallel maps");
         const random = await main.locator("pre code.r").innerText();
         run(random + "\nstopifnot(identical(a, b))\n");
@@ -250,9 +253,16 @@ async function main() {
         assert.ok(updateText.includes("list2env()"));
         const saveUpdates = page.waitForEvent("download");
         await publish.click();
-        const updateLog = run(await readFile(await (await saveUpdates).path()));
-        assert.match(updateLog, /Each draw\s+400\s/);
-        assert.match(updateLog, /After the map\s+0\s/);
+        const updateScript = await readFile(await (await saveUpdates).path(), "utf8");
+        // Check every observation in the exported data, including the serial control.
+        run(updateScript + `
+            rows <- read.csv(commandArgs(TRUE))
+            live <- rows$width > 1 & rows$when == "each"
+            stopifnot(identical(unique(rows$width), 1:5),
+                      identical(unique(rows$when), c("each", "after")),
+                      all(table(rows$width, rows$when) == 15),
+                      identical(rows$requests, ifelse(live, 400L, 0L)))
+        `, "publish.csv");
         await workload.selectOption("bootstrap");
         assert.equal(await publish.count(), 0);
         await breakdown.click();
@@ -288,10 +298,17 @@ async function main() {
                      data + "#bootstrap-coordination-before-and-after");
         const coordinationDownload = page.waitForEvent("download");
         await link("Download coordination.R").click();
-        const script = await readFile(await (await coordinationDownload).path());
-        const resultLog = run(script);
-        assert.match(resultLog, /Classed cache\s+[\d.]+\s+\d+\s+24\s/);
-        assert.match(resultLog, /poll\s+2002\s+0\s/);
+        const script = await readFile(await (await coordinationDownload).path(), "utf8");
+        const resultLog = run(script + `
+            rows <- read.csv(commandArgs(TRUE)[2L])
+            expected <- c("Classed cache" = 24L, "Plain cache" = 24L,
+                          "Scores only, mean" = 0L, "Scores only, mean.default" = 0L)
+            stopifnot(identical(rows$workers, rep(4L, 60)),
+                      identical(rows$workload, rep(names(expected), each = 15)),
+                      identical(rows$session_requests, rep(unname(expected), each = 15)))
+        `, "4", "coordination.csv");
+        assert.deepEqual(resultLog.trim().split(/\s+/).slice(-8),
+            ["requests", "session_requests", "wait", "2002", "0", "poll", "2002", "0"]);
         const outside = work => middle(phases.filter(o => o.name === work && o.threads === 5)
             .map(o => 100 * (o.start + o.finish) / o.total)).toFixed(1) + "%";
         const visits = middle(jobs.filter(o => o.name === "pi" && o.mode === "futures").map(o => o.session));
@@ -381,12 +398,30 @@ async function main() {
         const example = await clipboard();
         await button("Copy request counts").click();
         const profile = await clipboard();
-        const counts = run(example + "\n" + profile).trim().split(/\s+/);
         const warm = samplesBySize.filter(s => s.size === 272 && s.n === 200 && s.workers === 5);
         assert.equal(warm.length, 15);
         const reads = warm[0].requests;
-        assert.ok(reads > 0 && warm.every(s => s.requests === reads && s.session_requests === 0));
-        assert.deepEqual(counts.slice(-4), ["requests", "session_requests", String(reads), "0"]);
+        assert.equal(reads, 11805);
+        assert.ok(warm.every(s => s.requests === reads && s.session_requests === 0));
+        // Run the copied example alone. Then reserve one of two workers so exactly
+        // one claims inputs, with one setup operation in place of the recorded five.
+        const counts = run([example, profile,
+            "expected <- lapply(1:200, resample)",
+            "stopifnot(identical(means, expected))",
+            "options(threads = 2L)",
+            "resample <- compiler::cmpfun(resample)",
+            "held <- background(repeat {})",
+            'while (thread_status(held) == "queued") thread_poll()',
+            'stopifnot(thread_status(held) == "running")',
+            // The free worker may have missed the first map. Warm its S3 lookup.
+            "stopifnot(identical(mtlapply(1L, resample), expected[1L]))",
+            profile,
+            "stopifnot(cancel(held), identical(means, expected))"
+        ].join("\n")).trim().split(/\s+/);
+        const parallel = counts.slice(-8, -4);
+        assert.deepEqual(parallel.slice(0, 2), ["requests", "session_requests"]);
+        assert.equal(parallel[3], "0");
+        assert.deepEqual(counts.slice(-4), ["requests", "session_requests", String(reads - 4), "0"]);
         assert.match(await counter.locator("..").innerText(), new RegExp(reads.toLocaleString("en-US")));
         await row(bootstrap, 1).getByRole("button").click();
         await button("Copy map example").click();
@@ -416,11 +451,13 @@ async function main() {
         assert.equal(page.url(), url + "memory.html");
         await visit("Packages");
         assert.equal(page.url(), url + "packages.html");
-        const study = "https://github.com/t-kalinowski/r-source/blob/native-threads-" + version +
-            "/tests/native-thread/compatibility/";
+        const suite = "https://github.com/t-kalinowski/r-source/blob/native-threads-" + version +
+            "/tests/native-thread/";
+        const study = suite + "compatibility/";
         assert.equal(await link("Test method").getAttribute("href"), study + "README.md");
         assert.equal(await link("Results by package").getAttribute("href"), study + "results.csv");
-        assert.equal(await link("Worker counts").getAttribute("href"), study + "workers.csv");
+        assert.equal(await link("Worker counts").getAttribute("href"),
+            suite + "evidence/runtime-redesign/package-workers.csv");
         assert.equal(await link("CPU measurements").getAttribute("href"),
             study + "README.md#did-the-workers-run-at-the-same-time");
         const packages = page.getByRole("combobox", { name: "Look up a package" });
@@ -428,6 +465,7 @@ async function main() {
         const result = page.getByRole("region", { name: "Tested operation" });
         const cpu = result.getByText("CPU overlap", { exact: true });
         assert.equal(await packages.inputValue(), "vctrs");
+        assert.match(await cpu.locator("..").innerText(), /CPU overlap \(earlier build c6c8fefdf3\)/);
         assert.match(await cpu.locator("..").innerText(), /Inconclusive at two workers\. Observed in 3 of 3 runs at five\./);
         await packages.selectOption("magrittr");
         assert.match(await cpu.locator("..").innerText(), /Repeat.*1 of 3.*five/);
@@ -435,6 +473,7 @@ async function main() {
         assert.match(await cpu.locator("..").innerText(), /Observed in 3 of 3 runs at two workers and 3 of 3 at five\./);
         const both = /Matched at 2 and 5 workers/;
         for (const [name, call, worker, repeats] of [
+            ["clipr", /clipr::clipr_available\(\)/, /no exclusive access/, both],
             ["withr", /withr::with_options/, /no exclusive access/, /digits option/],
             ["dplyr", /dplyr::summarise/, /exclusive access through completion/, /summarise contexts/],
             ["lubridate", /lubridate::ymd\("2024-02-29"\)/, /exclusive access through completion/, /LC_TIME/],

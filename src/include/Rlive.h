@@ -14,7 +14,6 @@ typedef struct RLiveInterpreter {
     RLiveHeap *heap;
     RLiveJob *job;
     struct RLiveMap *map; /* consumed by the outermost threadLapply */
-    struct RLiveInterpreter *outer; /* suspended on the same pthread */
     struct RCNTXT *global, *session, *exit;
     /* Qualify the lvalue selected by R_EXEC_STATE. Otherwise GCC can
        hoist a load of the session's top-level context out of a worker's
@@ -27,6 +26,7 @@ typedef struct RLiveInterpreter {
     SEXP bcbody, vector_views, current, returned, source, handlers, restarts, warnings, vstack;
     int depth, limit, keep, bcactive, gc_enabled, in_gc, jit;
     int force_wait, force_gap;
+    int in_error, immediate_warning, no_break_warning;
     Rboolean inhibit_release;
     void *latin1, *utf8, *ucsmb, *ucsutf8, *latin1_wide, *utf8_wide;
     struct R_PrintData *printing;
@@ -53,12 +53,34 @@ extern attribute_hidden _Thread_local RLiveHeap *R_live_heap
    address keeps these lvalues and preserves the session's data ABI. */
 #define R_EXEC_STATE(name, field) (*(R_running_worker() ? &R_live->field : &name))
 
-/* A worker can reach only its own private objects and session objects.
-   Publication clears this byte before any other worker can see the value.
-   Load just this byte. Otherwise GCC can combine a test of TYPEOF and
-   ownership into a single word load spanning the session's refcount. */
+/* A page can hold results from earlier jobs alongside the current
+   allocation range. The header indexes its private slots. Retiring a
+   range clears the page's bits together, without visiting its objects. */
+#define LIVE_PAGE_SIZE 8192
+#define LIVE_PAGE_DATA 8000
+#define LIVE_PAGE_WORDS 3
+#define LIVE_LARGE 1
+#define LIVE_LARGE_PINNED 2
+#define LIVE_SLOT_BASE 3
+enum { LIVE_PAGE_SHARED, LIVE_PAGE_PRIVATE, LIVE_PAGE_MIXED };
+typedef struct RLocalPage {
+    uint64_t owned[LIVE_PAGE_WORDS];
+    uint64_t pins[LIVE_PAGE_WORDS];
+    struct RLocalPage *next;
+    struct RLiveYoung *young;
+    int node_size;
+    unsigned char mode;
+} RLocalPage;
+
+extern R_INLINE __attribute__((gnu_inline, always_inline))
+RLocalPage *R_live_page(void *node)
+{
+    uintptr_t page = (uintptr_t)node & ~(uintptr_t)(LIVE_PAGE_SIZE - 1);
+    return (RLocalPage *)(page + LIVE_PAGE_DATA);
+}
+
 #ifndef TESTING_WRITE_BARRIER
-# define R_LIVE_PRIVATE(x) __atomic_load_n(&(x)->sxpinfo.worker, __ATOMIC_RELAXED)
+# define R_LIVE_PRIVATE(x) R_live_owned(x)
 #else
 attribute_hidden bool R_LIVE_PRIVATE(SEXP);
 #endif

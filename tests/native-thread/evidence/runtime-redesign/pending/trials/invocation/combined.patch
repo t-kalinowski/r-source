@@ -1,0 +1,163 @@
+--- a/src/include/Defn.h
++++ b/src/include/Defn.h
+@@ -2501,6 +2501,7 @@
+ SEXP mkFalse(void);
+ SEXP mkPRIMSXP (int, int);
+ SEXP mkPROMISE(SEXP, SEXP);
++void R_finish_promise(SEXP, R_bcstack_t);
+ SEXP R_mkEVPROMISE(SEXP, SEXP);
+ SEXP R_mkEVPROMISE_NR(SEXP, SEXP);
+ SEXP R_listFromArgs(SEXP, int);
+--- a/src/main/envir.c
++++ b/src/main/envir.c
+@@ -1544,9 +1544,7 @@
+     }
+     if (job->mode == LIVE_PROMISE_RESULT) {
+         if (job->value && R_live_share(job)) {
+-            SET_PRVALUE(job->env, job->value);
+-            SET_PRSEEN(job->env, 0);
+-            SET_PRENV(job->env, R_NilValue);
++            R_finish_promise(job->env, SEXP_TO_STACKVAL(job->value));
+         } else SET_PRSEEN(job->env, 2);
+         /* Publishing a frame can register several nested evaluations
+            at once. Leave only active marks for cancellation to unwind. */
+--- a/src/main/eval.c
++++ b/src/main/eval.c
+@@ -1020,16 +1020,9 @@
+             return;
+         }
+ #endif
+-	SET_PRVALUE(e, val);
++	R_finish_promise(e, SEXP_TO_STACKVAL(val));
+ 	ENSURE_NAMEDMAX(val);
+-
+-	/* Pop the stack, unmark the promise and set its value field.
+-	   Also set the environment to R_NilValue to allow GC to
+-	   reclaim the promise environment; this is also useful for
+-	   fancy games with delayedAssign() */
+ 	POP_PENDING_PROMISE(&prstack);
+-	SET_PRSEEN(e, 0);
+-	SET_PRENV(e, R_NilValue);
+ 	UNPROTECT(1); /* e */
+     }
+ }
+@@ -5995,11 +5988,6 @@
+ 	return R_findVar(symbol, rho);
+ }
+ 
+-#ifdef IMMEDIATE_PROMISE_VALUES
+-# define SET_PROMISE_DVAL SET_BNDCELL_DVAL
+-# define SET_PROMISE_IVAL SET_BNDCELL_IVAL
+-# define SET_PROMISE_LVAL SET_BNDCELL_LVAL
+-#endif
+ #define PROMISE_DVAL BNDCELL_DVAL
+ #define PROMISE_IVAL BNDCELL_IVAL
+ #define PROMISE_LVAL BNDCELL_LVAL
+@@ -6041,24 +6029,16 @@
+     }
+ }
+ 
+-static R_INLINE void set_promise_value_from_stack(SEXP prom, R_bcstack_t x)
++static R_INLINE void finish_promise_from_stack(SEXP prom, R_bcstack_t x)
+ {
+ #ifdef IMMEDIATE_PROMISE_VALUES
+     if (x.tag == REALSXP || x.tag == INTSXP || x.tag == LGLSXP) {
+-        /* Publish the tag together with its payload. */
+-        R_PROMISE_UPDATE(prom, {
+-            SET_PROMISE_TAG(prom, x.tag);
+-            switch (x.tag) {
+-            case REALSXP: SET_PROMISE_DVAL(prom, x.u.dval); break;
+-            case INTSXP: SET_PROMISE_IVAL(prom, x.u.ival); break;
+-            case LGLSXP: SET_PROMISE_LVAL(prom, x.u.ival); break;
+-            }
+-        });
++        R_finish_promise(prom, x);
+         return;
+     }
+ #endif
+     SEXP value = STACKVAL_TO_SEXP(x);
+-    SET_PRVALUE(prom, value);
++    R_finish_promise(prom, SEXP_TO_STACKVAL(value));
+     ENSURE_NAMEDMAX(value);
+ }
+ 
+@@ -7750,9 +7730,7 @@
+         return;
+     }
+ #endif
+-    set_promise_value_from_stack(prom, ubval);
+-    SET_PRSEEN(prom, 0);
+-    SET_PRENV(prom, R_NilValue);
++    finish_promise_from_stack(prom, ubval);
+     UNPROTECT(1); /* prom */
+ }
+ 
+--- a/src/main/memory.c
++++ b/src/main/memory.c
+@@ -6267,16 +6267,21 @@
+     return PROMISE_IS_EVALUATED(x);
+ }
+ 
+-void (SET_PRENV)(SEXP x, SEXP v)
++static R_INLINE void prepare_prenv(SEXP x, SEXP v)
+ {
+     FIX_REFCNT(x, PRENV(x), v);
+     CHECK_OLD_TO_NEW(x, v);
++}
++
++void (SET_PRENV)(SEXP x, SEXP v)
++{
++    prepare_prenv(x, v);
+     R_PROMISE_UPDATE(x, PRENV(x) = v);
+ }
+ void (SET_PRCODE)(SEXP x, SEXP v) { FIX_REFCNT(x, PRCODE(x), v); CHECK_OLD_TO_NEW(x, v); PRCODE(x) = v; }
+ attribute_hidden void (SET_PRSEEN)(SEXP x, int v) { SET_PRSEEN(CHK(x), v); }
+ 
+-void (SET_PRVALUE)(SEXP x, SEXP v)
++static R_INLINE void prepare_prvalue(SEXP x, SEXP v)
+ {
+     if (TYPEOF(x) != PROMSXP)
+ 	error("expecting a 'PROMSXP', not a '%s'", R_typeToChar(x));
+@@ -6290,7 +6295,42 @@
+ #endif
+     FIX_REFCNT(x, PRVALUE0(x), v);
+     CHECK_OLD_TO_NEW(x, v);
++}
++
++void (SET_PRVALUE)(SEXP x, SEXP v)
++{
++    prepare_prvalue(x, v);
+     R_PROMISE_UPDATE(x, PRVALUE0(x) = v);
++}
++
++static R_INLINE void store_promise_result(SEXP x, R_bcstack_t value)
++{
++#ifdef IMMEDIATE_PROMISE_VALUES
++    if (value.tag) {
++        SET_PROMISE_TAG(x, value.tag);
++        switch (value.tag) {
++        case REALSXP: SET_BNDCELL_DVAL(x, value.u.dval); break;
++        case INTSXP: SET_BNDCELL_IVAL(x, value.u.ival); break;
++        case LGLSXP: SET_BNDCELL_LVAL(x, value.u.ival); break;
++        }
++        return;
++    }
++#endif
++    PRVALUE0(x) = value.u.sxpval;
++}
++
++/* Publish the result, clear the evaluation mark and release the promise
++   environment under one reader announcement. The evaluator has already
++   boxed any stack value that cannot be stored directly. */
++attribute_hidden void R_finish_promise(SEXP x, R_bcstack_t value)
++{
++    if (!value.tag) prepare_prvalue(x, value.u.sxpval);
++    prepare_prenv(x, R_NilValue);
++    R_PROMISE_UPDATE(x, {
++        store_promise_result(x, value);
++        x->sxpinfo.gp = 0;
++        PRENV(x) = R_NilValue;
++    });
+ }
+ 
+ attribute_hidden

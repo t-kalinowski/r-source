@@ -12,7 +12,7 @@ Use ordinary R values as inputs and results. Unsupported captures can fail at su
 <details>
 <summary>Local writes and shared bindings</summary>
 
-A job runs in a fresh call frame over the closure's actual environment. Workers can create active and delayed bindings locally. They can inspect a shared active binding's function, but cannot invoke its getter or setter during concurrent evaluation. Forcing an unforced shared promise needs exclusive access. Workers support compact integer and double sequences, deferred numeric-to-string conversions and base attribute wrappers over supported storage. Other shared ALTREP methods require separate review.
+A job runs in a fresh call frame over the closure's actual environment. Workers can create active and delayed bindings locally. They can inspect a shared active binding's function, but cannot invoke its getter or setter during concurrent evaluation. Forcing an ordinary unforced shared promise needs exclusive access. Supplied `mtlapply()` arguments are evaluated on demand by the caller. Workers support compact integer and double sequences, deferred numeric-to-string conversions and base attribute wrappers over supported storage. Other shared ALTREP methods require separate review.
 
 Workers run the same compiled body as the session, including calls, indexing and replacement with `<<-`. A failure never causes the body to be retried. The session defers automatic compilation of uncompiled closures while jobs are outstanding.
 
@@ -64,7 +64,9 @@ By default, an ordinary native routine runs on the session's operating system th
 
 For reviewed, registered `.Call` routines, `R_ThreadSharedMethods_v1` opts into concurrent calls in the same loaded library. The session checks the routine and arity and prevents unloading during use. The author must use the supported R API, avoid mutable shared state and finish using borrowed data pointers before a callback or interrupt check. For an existing binary, a list of registration handles in `options(threads.native = ...)` can select individual routines. The corresponding tables for `.External` and `.External2` are `R_ThreadSharedExternalMethods_v1` and `R_ThreadSharedExternal2Methods_v1`.
 
-The session pauses readers before entering unaudited native code. When a native callback invokes `wait()`, `wait_any()` or `mtlapply()`, the suspended callback cannot touch R data, so workers can run during the blocking wait. The session restores the pause before returning to the callback.
+When the session calls an unaudited native routine directly, it pauses readers. Workers can run during a blocking `wait()`, `wait_any()` or `mtlapply()` in a callback. The session restores the pause before returning to the callback. If the session runs the routine on behalf of a worker, the callback can only read completed results.
+
+A callback in a concurrent native routine on a worker can park in `wait()` or `wait_any()`. The worker can enter the same routine again before the callback resumes. A routine that allows these waits must support reentry on that worker.
 
 </details>
 

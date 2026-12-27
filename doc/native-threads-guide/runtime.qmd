@@ -2,16 +2,16 @@
 title: Runtime design
 ---
 
-The session and its workers use the same R evaluator. Each worker has its own call stack and can read objects that are already in the session. The session schedules the work and collects the results.
+The session and its workers use the same R evaluator. Each evaluation has its own stacks. A worker can run another evaluation while the first one waits, then resume the first one on its original stacks.
 
 ## Follow a map through the source
 
-Take `mtlapply(1:4, fit)` from [First steps](first-steps.qmd). With four workers available, the call takes this path through the development branch.
+Take `mtlapply(1:4, fit)` from [First steps](first-steps.qmd). These steps describe the development version with four workers available. The file links open the corresponding files on the public release branch.
 
-1. In [`threads.R`](https://github.com/t-kalinowski/r-source/blob/native-threads-r-4.6.2/src/library/base/R/threads.R), `mtlapply()` finds the function and prepares the inputs. The caller evaluates any extra arguments in `...` once.
-2. In [`threads.c`](https://github.com/t-kalinowski/r-source/blob/native-threads-r-4.6.2/src/main/threads.c), `run_map()` creates a shared counter for the next input and sends work to the thread pool.
-3. In [`apply.c`](https://github.com/t-kalinowski/r-source/blob/native-threads-r-4.6.2/src/main/apply.c), each worker claims an index, calls `fit()` and keeps the index with the result. It can then take another input.
-4. Back in `run_map()`, the session places each result at its original index. Even if `fit(4)` finishes first, its result goes in the fourth position.
+1. In [`threads.R`](https://github.com/t-kalinowski/r-source/blob/native-threads-r-4.6.2/src/library/base/R/threads.R), `mtlapply()` finds the function and prepares the inputs. Extra arguments in `...` stay lazy.
+2. In [`apply.c`](https://github.com/t-kalinowski/r-source/blob/native-threads-r-4.6.2/src/main/apply.c), `do_lapply()` selects the parallel path. The session allocates the four-element result list and queues one map in `run_map()` in [`threads.c`](https://github.com/t-kalinowski/r-source/blob/native-threads-r-4.6.2/src/main/threads.c).
+3. A worker takes an index from a shared counter, calls `fit()` and writes the answer directly into its slot. Even if `fit(4)` finishes first, its result goes in the fourth position. Any available worker can claim the next index.
+4. The session evaluates supplied arguments on first use, handles conditions and waits for the last writer. It restores the input names and returns the list.
 
 See [memory management](memory.qmd) for how results move between threads and [scheduling](scheduling.qmd) for what happens when a worker starts another job.
 
@@ -66,8 +66,8 @@ The value of a name can change between submission and execution. In this example
 
 1. **One evaluator.** The session and workers share the same evaluator, bytecode and public C functions in `libR`. Each call uses the current interpreter's protection stack, handlers, random stream and allocation area. The session keeps the usual exported globals. A package that reads those globals directly bypasses the thread-aware functions.
 2. **Independent evaluation.** Each worker runs R expressions or bytecode in private call frames. Workers look up ordinary bindings while the session runs R, without taking a lock per read. Once a search reaches `.GlobalEnv`, either the session or a worker can remember where it found the binding. All interpreters can reuse that location and read its current value. A worker marks a value shared on first borrow by setting its reference count to the maximum. Subsequent reference updates leave that count alone. Workers intern new strings. The session handles new symbols and lazy loading.
-3. **Local collection.** Each thread in the pool keeps an allocation area across calls. It can collect its own temporary objects while the other threads compute. Its trace stops at shared objects. The session can collect young objects while workers run. To collect older generations it pauses workers and traces their stacks.
-4. **Shared results.** A worker traces from the result or a value it assigns to a shared binding. It separates the reachable objects from its own allocation lists. The session links those objects into R's shared generations without rechecking each element. Vectors and environments keep their addresses.
+3. **Collection.** Each evaluation has its own allocation area. It can collect private temporary objects while other workers compute. A session collection pauses active workers and traces the roots of both running and parked evaluations. Calling `gc()` on any thread reports usage across the heap.
+4. **Shared results.** When a job returns, it gives up private access to its remaining allocations together. The session adds them to its young generation at their original addresses. The next shared collection can reclaim unreachable temporaries. An assignment to a shared binding during a job still traces the objects reachable from the assigned value.
 
 **Choose what to pass.** In `background(f(x))`, the worker looks up both names when it evaluates the call. In `background(f, x)`, the caller supplies their current values. In either case the body of `f` resolves free variables in its enclosing environment as it runs.
 

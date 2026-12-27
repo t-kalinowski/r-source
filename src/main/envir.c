@@ -276,7 +276,9 @@ attribute_hidden Rboolean R_envHasNoSpecialSymbols (SEXP env)
 {
     SEXP frame;
 
-    if (HASHTAB(env) != R_NilValue)
+    /* A private worker cannot classify symbol flags. Leave the hint
+       unset so a later caller searches any frame the worker returns. */
+    if (R_private_heap() || HASHTAB(env) != R_NilValue)
 	return FALSE;
 
     for (frame = FRAME(env); frame != R_NilValue; frame = CDR(frame))
@@ -933,6 +935,7 @@ static void check_binding(SEXP env, SEXP sym)
 }
 
 static SEXP lookup_frame_location(SEXP, SEXP, Rboolean *);
+static int ddVal(SEXP);
 
 typedef enum { BIND_TYPE, BIND_EXPR, BIND_ENV, BIND_FUN } BindingField;
 
@@ -1048,12 +1051,12 @@ static R_INLINE void note_seed(SEXP env, SEXP symbol)
 static R_INLINE void write_seed(SEXP env, SEXP symbol, SEXP value)
 {
     if (symbol == R_SeedsSymbol && env == R_GlobalEnv && R_live_streams) {
-        R_live_streams->session_rng = true;
         if (R_live_heap) {
             PROTECT(value);
             R_live_exclusive();
             UNPROTECT(1);
         }
+        R_live_streams->session_rng = true;
     }
 }
 
@@ -1072,6 +1075,30 @@ static R_INLINE SEXP read_binding(SEXP env, SEXP symbol, bool inherit)
     if (IS_ACTIVE_BINDING(cell)) return NULL;
     if (BNDCELL_TAG(cell)) return R_live ? R_live_immediate(cell) : NULL;
     return CAR0(cell);
+}
+
+/* Follow one direct promise wrapper, local name or ..n. A worker
+   holds a read slot and watches this promise. Inspect only the
+   immediate frame, without invoking a getter or forcing a value. */
+attribute_hidden SEXP R_live_argument_binding(SEXP promise)
+{
+    if (TYPEOF(PRCODE(promise)) == PROMSXP) return PRCODE(promise);
+    SEXP name = PREXPR(promise);
+    if (!isSymbol(name) || name == R_DotsSymbol || name == R_SeedsSymbol)
+        return R_NilValue;
+    SEXP env = PRENV(promise);
+    if (env == R_NilValue || database_frame(env)) return R_NilValue;
+    SEXP key = DDVAL(name) ? R_DotsSymbol : name;
+    SEXP cell = lookup_frame_location(env, key, NULL);
+    if (cell == R_NilValue || IS_ACTIVE_BINDING(cell)) return R_NilValue;
+    SEXP value = cell == key ? SYMVALUE(key) :
+        BNDCELL_TAG(cell) ? R_NilValue : CAR0(cell);
+    if (key == name) return value;
+    /* Leave missing positions and invalid indices to ddfindVar. */
+    int i = ddVal(name);
+    if (i <= 0 || TYPEOF(value) != DOTSXP) return R_NilValue;
+    for (; i > 1 && value != R_NilValue; --i) value = CDR(value);
+    return value == R_NilValue ? R_NilValue : CAR0(value);
 }
 
 static SEXP method_argument(RLiveJob *job, SEXP frame, const char *key)
@@ -1168,62 +1195,15 @@ static SEXP live_frame_values(RLiveJob *job)
     return values;
 }
 
-/* Share the value as soon as it crosses interpreters. The root table
-   protects its lifetime through the next collection independently of
-   its copy-on-modify count. */
-static int add_root(RLiveJob *job, SEXP x, size_t i)
-{
-    SEXP *table = job->borrowed;
-    size_t n = job->slots;
-    if (job->count == n / 2) {
-        size_t size = n ? 2 * n : 16;
-        SEXP *next = calloc(size, sizeof(*next));
-        if (!next) return 0;
-        for (size_t j = 0; j < n; ++j)
-            if (table[j]) next[R_live_slot(next, size, table[j], NULL)] = table[j];
-        free(table);
-        job->borrowed = table = next;
-        job->slots = size;
-        i = R_live_slot(table, size, x, NULL);
-    }
-    MARK_NOT_MUTABLE(x);
-    table[i] = x;
-    if (++job->count > job->peak_roots) job->peak_roots = job->count;
-    return 1;
-}
-
-/* Record each handoff once between session collections. A young pass
-   promotes these roots. A joint pass can trace live references instead. */
-static R_INLINE int record_root(RLiveJob *job, SEXP x)
-{
-    /* Check the actual object after each lookup. A binding that refers to
-       a permanent object now can refer to a collectable one next time. */
-    switch (TYPEOF(x)) {
-    case NILSXP: return 1;
-    case ENVSXP:
-        if (x == R_BaseNamespace || x == R_GlobalEnv ||
-            x == R_BaseEnv || x == R_EmptyEnv) return 1;
-        break;
-    case BUILTINSXP: case SPECIALSXP:
-        if (R_live_permanent_primitive(x)) return 1;
-        break;
-    }
-    size_t n = job->slots;
-    size_t i = n ? R_live_slot(job->borrowed, n, x, NULL) : 0;
-    if (n && job->borrowed[i]) return 1;
-    return add_root(job, x, i);
-}
-
-static void borrow_value(RLiveJob *job, SEXP x)
-{
-    if (!record_root(job, x)) error("cannot record a shared-heap lookup");
-}
-
+/* The live stack keeps a value reachable across collections. Saturate
+   reference counts before the reader leaves the table, so a concurrent
+   replacement cannot modify the borrowed object in place. */
 static R_INLINE SEXP lend_value(RLiveJob *job, SEXP from, SEXP value)
 {
-    if (value != R_UnboundValue && !R_LIVE_PRIVATE(value) &&
-        (!record_root(job, from) || !record_root(job, value)))
-        return NULL;
+    if (value != R_UnboundValue && R_LIVE_FOREIGN(value)) {
+        MARK_NOT_MUTABLE(from);
+        MARK_NOT_MUTABLE(value);
+    }
     R_live_count_lookup(job);
     return value;
 }
@@ -1325,7 +1305,8 @@ attribute_hidden int R_live_try_read(RLiveJob *job)
     if (job->mode == LIVE_STRING) {
         /* Unlike symbols, interned strings can be collected. */
         SEXP s = internChar(job->text, job->length, job->encoding, false);
-        if (s == R_NilValue || !record_root(job, s)) return 0;
+        if (s == R_NilValue) return 0;
+        MARK_NOT_MUTABLE(s);
         job->value = s;
         return 1;
     }
@@ -1335,13 +1316,20 @@ attribute_hidden int R_live_try_read(RLiveJob *job)
         /* Publication makes the value immutable. A session wait can
            still remove warnings from the other slot of this box. */
         job->value = VECTOR_ELT(env, 0);
-        if (!record_root(job, job->value))
-            job->failure = "cannot record a shared future result";
         return 1;
     case LIVE_FRAME_VALUES: case LIVE_MGET:
         return read_group(job);
+    case LIVE_STORAGE: {
+        SEXP owner;
+        value = R_thread_vector_data(env, &owner);
+        /* A locked wrapper must remain the sole owner of its storage.
+           Mark the owner before releasing the read slot. */
+        lend_value(job, env, owner);
+        job->value = value;
+        return 1;
+    }
     case LIVE_PROMISE:
-        /* Map arguments are already forced. */
+        /* Once forced, including by the caller of a map, read directly. */
         value = read_promise(job, env, false);
         if (!value) return 0;
         break;
@@ -1396,10 +1384,7 @@ attribute_hidden int R_live_try_read(RLiveJob *job)
         SEXP a = (ATTRIB)(env);
         job->value = allocVector(LISTSXP, length(a));
         for (SEXP dst = job->value; a != R_NilValue; a = CDR(a), dst = CDR(dst)) {
-            if (!record_root(job, CAR0(a))) {
-                job->failure = "cannot record a shared attribute";
-                return 1;
-            }
+            MARK_NOT_MUTABLE(CAR0(a));
             SET_TAG(dst, TAG(a));
             SETCAR(dst, CAR0(a));
         }
@@ -1427,6 +1412,8 @@ attribute_hidden int R_live_try_read(RLiveJob *job)
 }
 
 static SEXP findRootPromise(SEXP);
+static Rboolean missing_symbol(SEXP, SEXP, SEXP);
+static SEXP argument_missing(SEXP, SEXP, SEXP);
 static int RemoveVariable(SEXP, int, SEXP);
 
 /* Resolve the target and assign on the session thread, without running
@@ -1462,8 +1449,13 @@ static void live_assign(RLiveJob *job)
             job->failure = "cannot write active binding";
         else if (cell ? BINDING_IS_LOCKED(cell) : FRAME_IS_LOCKED(env))
             job->failure = "cannot change locked binding or environment";
+        else if (job->mode == LIVE_SET && symbol == R_SeedsSymbol && env == R_GlobalEnv) {
+            /* Only the requesting interpreter can switch its stream.
+               Let it take exclusive access before changing the seed. */
+            job->mode = LIVE_EXCLUSIVE;
+        }
         else {
-            R_live_share(job);
+            if (!R_live_share(job)) return;
             PROTECT(job->value);
             defineVar(symbol, job->value, env);
             UNPROTECT(1);
@@ -1493,15 +1485,17 @@ static SEXP live_call_error(SEXP condition, void *data)
     return condition;
 }
 
-/* Keep the value itself alive after lookup even if its last binding is
-   subsequently removed. */
 attribute_hidden void R_live_resolve(void *data)
 {
     RLiveJob *job = data;
     SEXP symbol = job->symbol, value = R_UnboundValue;
+    if (job->mode == LIVE_GC) {
+        job->value = do_gc(R_NilValue, symbol, job->env, R_BaseEnv);
+        return;
+    }
     if (job->mode == LIVE_PRESERVE || job->mode == LIVE_RELEASE) {
         /* A released object can still be on the caller's stack. */
-        borrow_value(job, job->env);
+        MARK_NOT_MUTABLE(job->env);
         if (job->mode == LIVE_PRESERVE) R_PreserveObject(job->env);
         else R_ReleaseObject(job->env);
         job->value = R_NilValue;
@@ -1511,14 +1505,14 @@ attribute_hidden void R_live_resolve(void *data)
         job->mode == LIVE_SUBMIT) {
         SEXP (*invoke)(void *) = live_namespace;
         if (job->mode != LIVE_NAMESPACE) {
-            R_live_share(job);
+            if (!R_live_share(job)) return;
             invoke = job->mode == LIVE_OPTIONS ? live_options : R_live_submit;
         }
         PROTECT(job->mode == LIVE_NAMESPACE ? R_NilValue : job->value);
         Rboolean visible = R_Visible;
         value = PROTECT(R_tryCatchError(invoke, job, live_call_error, NULL));
         R_Visible = visible;
-        borrow_value(job, value);
+        MARK_NOT_MUTABLE(value);
         job->value = value;
         UNPROTECT(2);
         return;
@@ -1528,11 +1522,41 @@ attribute_hidden void R_live_resolve(void *data)
         live_assign(job);
         return;
     }
-    if (job->mode == LIVE_PROMISE_RESULT) {
+    if (job->mode == LIVE_PROMISE_BEGIN) {
+        SEXP p = job->env;
+        if (PROMISE_IS_EVALUATED(p)) {
+            job->value = PRVALUE(p);
+            return;
+        }
+        /* Only the session marks a shared promise in progress. A hard
+           worker cancellation leaves its mark for publish_live to clear. */
+        job->length = PRSEEN(p);
+        if (job->length != 1) {
+            job->forcing = CONS(p, job->forcing);
+            SET_PRSEEN(p, 1);
+        }
+        job->value = R_UnboundValue;
+        return;
+    }
+    if (job->mode == LIVE_ARGUMENT_RESULT) {
         R_live_share(job);
-        SET_PRVALUE(job->env, job->value);
-        SET_PRSEEN(job->env, 0);
-        SET_PRENV(job->env, R_NilValue);
+        return;
+    }
+    if (job->mode == LIVE_PROMISE_RESULT) {
+        if (job->value && R_live_share(job)) {
+            SET_PRVALUE(job->env, job->value);
+            SET_PRSEEN(job->env, 0);
+            SET_PRENV(job->env, R_NilValue);
+        } else SET_PRSEEN(job->env, 2);
+        /* Publishing a frame can register several nested evaluations
+           at once. Leave only active marks for cancellation to unwind. */
+        SEXP prev = R_NilValue;
+        for (SEXP p = job->forcing; p != R_NilValue; prev = p, p = CDR(p)) {
+            if (CAR(p) != job->env) continue;
+            if (prev == R_NilValue) job->forcing = CDR(p);
+            else SETCDR(prev, CDR(p));
+            break;
+        }
         return;
     }
     if (job->mode == LIVE_LAPACK) {
@@ -1551,35 +1575,20 @@ attribute_hidden void R_live_resolve(void *data)
         return;
     }
     if (job->mode != LIVE_STRING) R_live_count_lookup(job);
-    if (job->mode == LIVE_MISSING) {
-        SEXP p = findRootPromise(job->env);
-        int missing = !PROMISE_IS_EVALUATED(p) && isSymbol(PREXPR(p)) &&
-            R_isMissing(PREXPR(p), PRENV(p));
-        borrow_value(job, job->env);
-        job->value = missing ? R_TrueValue : R_FalseValue;
+    if (job->mode == LIVE_MISSING_ARGUMENT) {
+        job->value = argument_missing(symbol, job->env, job->forcing);
         return;
     }
-    if (job->mode == LIVE_STORAGE) {
-        /* Only the session can follow the mutable link under a base
-           attribute wrapper. A locked wrapper must retain exclusive
-           ownership of its storage, including its reference count. */
-        SEXP owner;
-        value = R_thread_vector_data(job->env, &owner);
-        if (value == job->env && TYPEOF(value) == STRSXP) {
-            SEXP data = R_live_string_state(value);
-            if (data) {
-                value = data;
-                /* Full expansion drops the source and its print settings. */
-                if (TYPEOF(data) == LISTSXP) borrow_value(job, data);
-            }
+    if (job->mode == LIVE_MISSING) {
+        int missing;
+        if (TYPEOF(job->env) == PROMSXP) {
+            SEXP p = findRootPromise(job->env);
+            missing = !PROMISE_IS_EVALUATED(p) && isSymbol(PREXPR(p)) &&
+                missing_symbol(PREXPR(p), PRENV(p), job->forcing);
+            MARK_NOT_MUTABLE(job->env);
         }
-        if (value == job->env) {
-            job->failure = "cannot dispatch on a shared ALTREP object";
-            return;
-        }
-        borrow_value(job, job->env);
-        borrow_value(job, owner);
-        job->value = value;
+        else missing = missing_symbol(symbol, job->env, job->forcing);
+        job->value = missing ? R_TrueValue : R_FalseValue;
         return;
     }
     if (job->mode == LIVE_NAMED_CLOSURE)
@@ -1600,7 +1609,7 @@ attribute_hidden void R_live_resolve(void *data)
             value = R_NilValue;
     }
     else if (job->mode == LIVE_SAME_POINTER) {
-        borrow_value(job, symbol);
+        MARK_NOT_MUTABLE(symbol);
         value = EXTPTR_PTR(job->env) == EXTPTR_PTR(symbol) ? R_TrueValue : R_FalseValue;
     }
     else if (job->mode == LIVE_ENV_LOCKED)
@@ -1669,10 +1678,8 @@ attribute_hidden void R_live_resolve(void *data)
     }
     if (job->mode == LIVE_DOTS && value == R_UnboundValue) value = R_EmptyEnv;
     if (value != R_UnboundValue) {
-        PROTECT(value);
-        if (job->mode != LIVE_STRING) borrow_value(job, job->env);
-        borrow_value(job, value);
-        UNPROTECT(1);
+        if (job->mode != LIVE_STRING) MARK_NOT_MUTABLE(job->env);
+        MARK_NOT_MUTABLE(value);
     }
     job->value = value;
 }
@@ -2901,6 +2908,7 @@ void setVar(SEXP symbol, SEXP value, SEXP rho)
         if (R_borrowed(rho)) {
             R_live->job->value = value;
             R_live_lookup(rho, symbol, LIVE_SET);
+            if (R_live->job->mode == LIVE_EXCLUSIVE) break;
             return;
         }
 #endif
@@ -3375,6 +3383,7 @@ attribute_hidden SEXP do_mget(SEXP call, SEXP op, SEXP args, SEXP rho)
 	    SETCADDR(query, ScalarInteger(i));
 	    group = R_live_lookup(env, query, LIVE_MGET);
 	    if (group) SETCADDDR(query, group);
+	    else query = NULL; /* continue with individual lookups after a promise */
 	}
 	if (group) {
 	    value = VECTOR_ELT(group, i);
@@ -3450,9 +3459,29 @@ static SEXP findRootPromise(SEXP p) {
     return p;
 }
 
-// missing() for the case of promise aka *un*evaluated symbol:
-attribute_hidden
-Rboolean R_isMissing(SEXP symbol, SEXP rho)
+/* A promise under evaluation is recursive only for the interpreter
+   forcing it. For a parked reader the session maintains that list
+   in job->forcing. NULL denotes a local check on its own pending stack. */
+static bool pending_here(SEXP p, SEXP forcing)
+{
+#ifdef R_LIVE_RUNTIME
+    if (!forcing) {
+        if (R_private_heap() || !R_live_jobs) return true;
+        for (RPRSTACK *s = R_PendingPromises; s; s = s->next)
+            if (s->promise == p) return true;
+        if (!R_live) return false;
+        forcing = R_live->job->forcing;
+    }
+    for (SEXP q = forcing; q != R_NilValue; q = CDR(q))
+        if (CAR(q) == p) return true;
+    return false;
+#else
+    return true;
+#endif
+}
+
+static Rboolean missing_chain(SEXP symbol, SEXP rho, SEXP forcing,
+                              SEXP checkpoint, unsigned int depth)
 {
     int ddv=0;
     SEXP vl, s;
@@ -3473,6 +3502,10 @@ Rboolean R_isMissing(SEXP symbol, SEXP rho)
     if (rho == R_BaseEnv || rho == R_BaseNamespace)
 	return FALSE;  /* is this really the right thing to do? LT */
 
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(rho))
+        return R_live_lookup(rho, symbol, LIVE_MISSING) == R_TrueValue;
+#endif
     vl = findVarLocInFrame(rho, s, NULL);
     if (vl != R_NilValue) {
 	if (DDVAL(symbol)) {
@@ -3495,35 +3528,24 @@ Rboolean R_isMissing(SEXP symbol, SEXP rho)
             return R_live_lookup(p, R_DotsSymbol, LIVE_MISSING) == R_TrueValue;
 #endif
         /* Do not shorten a promise chain in a dots cell another evaluator
-           can be reading. Only the session owns promise cycle detection. */
+           can be reading. */
 # ifdef R_LIVE_RUNTIME
         if (!R_live && !R_live_jobs)
 # endif
             SETCAR(vl, p);
 	if (TYPEOF(p) == PROMSXP && !PROMISE_IS_EVALUATED(p) &&
 	    TYPEOF(PREXPR(p)) == SYMSXP) {
-	    /* This code uses the PRSEEN value to detect cycles.  If a
-	       cycle occurs then a missing argument was encountered,
-	       so the return value is TRUE.  It would be a little
-	       safer to use the promise stack to ensure unsetting of
-	       the bits in the event of a longjump, but doing so would
-	       require distinguishing between evaluating promises and
-	       checking for missingness.  Because of the test above
-	       for an active binding a longjmp should only happen if
-	       the stack check fails.  LT */
-	    if (PRSEEN(p) == 1)
-		return TRUE;
-	    else {
-		int oldseen = PRSEEN(p);
-		SET_PRSEEN(p, 1);
-		PROTECT(p);
-		Rboolean val = R_isMissing(PREXPR(p), PRENV(p));
-		UNPROTECT(1); /* p */
-		/* The oldseen value will usually be 0, but might be 2
-		   from an interrupted evaluation. LT */
-		SET_PRSEEN(p, oldseen);
-		return val;
-	    }
+            if (PRSEEN(p) == 1 && pending_here(p, forcing)) return TRUE;
+            /* Remember one promise at successively doubled depths.
+               A cycle eventually revisits it before the next doubling.
+               This keeps the walk linear without marking promises. */
+            if (p == checkpoint) return TRUE;
+            if ((depth & (depth - 1)) == 0) checkpoint = p;
+            PROTECT(p);
+            Rboolean val = missing_chain(PREXPR(p), PRENV(p), forcing,
+                                         checkpoint, depth + 1);
+            UNPROTECT(1);
+            return val;
 	}
 	else
 	    return FALSE;
@@ -3531,9 +3553,19 @@ Rboolean R_isMissing(SEXP symbol, SEXP rho)
     return FALSE;
 }
 
-// workhorse of do_missing()  == R's missing(); more generally useful -> ./bind.c
-attribute_hidden
-Rboolean R_missing(SEXP var, SEXP rho)
+static Rboolean missing_symbol(SEXP symbol, SEXP rho, SEXP forcing)
+{
+    return missing_chain(symbol, rho, forcing, NULL, 1);
+}
+
+attribute_hidden Rboolean R_isMissing(SEXP symbol, SEXP rho)
+{
+    return missing_symbol(symbol, rho, NULL);
+}
+
+/* Report an unbound name to the calling interpreter so its own
+   handlers can catch the error, even after publication of rho. */
+static SEXP argument_missing(SEXP var, SEXP rho, SEXP forcing)
 {
     int ddv = 0;
     SEXP s = var;
@@ -3546,35 +3578,48 @@ Rboolean R_missing(SEXP var, SEXP rho)
     if (t != R_NilValue) {
 	if (DDVAL(s)) {
 	    if (length(CAR(t)) < ddv  || CAR(t) == R_MissingArg) {
-		return TRUE;
+		return R_TrueValue;
 	    }
 	    else
 		t = nthcdr(CAR(t), ddv-1);
 	}
-	if (BNDCELL_TAG(t)) return FALSE;
+	if (BNDCELL_TAG(t)) return R_FalseValue;
 	if (MISSING(t) || CAR(t) == R_MissingArg) {
-	    return TRUE;
+	    return R_TrueValue;
 	}
     }
-    else  /* it wasn't an argument to the function */
-	error(_("'missing(%s)' did not find an argument"), CHAR(PRINTNAME(var)));
+    else return R_UnboundValue;
 
     t = CAR(t);
     if (TYPEOF(t) != PROMSXP) {
-	return FALSE;
+	return R_FalseValue;
     }
     // deal with promise :
     t = findRootPromise(t);
 #ifdef R_LIVE_RUNTIME
     if (R_borrowed(t))
-        return R_live_lookup(t, R_DotsSymbol, LIVE_MISSING) == R_TrueValue;
-    if (R_live && PROMISE_IS_EVALUATED(t)) return FALSE;
+        return R_live_lookup(t, R_DotsSymbol, LIVE_MISSING);
+    if (R_live && PROMISE_IS_EVALUATED(t)) return R_FalseValue;
 #endif
-    if (!isSymbol(PREXPR(t)))
-	return FALSE;
-    else {
-	return R_isMissing(PREXPR(t), PRENV(t));
-    }
+    return isSymbol(PREXPR(t)) && missing_symbol(PREXPR(t), PRENV(t), forcing) ?
+	R_TrueValue : R_FalseValue;
+}
+
+// workhorse of do_missing()  == R's missing(); more generally useful -> ./bind.c
+attribute_hidden
+Rboolean R_missing(SEXP var, SEXP rho)
+{
+    SEXP result;
+#ifdef R_LIVE_RUNTIME
+    if (R_borrowed(rho))
+        result = R_live_lookup(rho, var, LIVE_MISSING_ARGUMENT);
+    else
+#endif
+        result = argument_missing(var, rho, NULL);
+    if (result == R_UnboundValue)
+	error(_("'missing(%s)' did not find an argument"),
+	      CHAR(PRINTNAME(DDVAL(var) ? R_DotsSymbol : var)));
+    return result == R_TrueValue;
 }
 
 /* this is primitive and a SPECIALSXP */

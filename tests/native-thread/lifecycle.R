@@ -98,6 +98,22 @@ if (scenario == "environment") {
         cat("PASS live_shutdown\n")
         quit(save = "no", status = 0L, runLast = FALSE)
     })
+} else if (scenario %in% c("promoted_shutdown", "host_shutdown", "host_promoted_shutdown")) {
+    # The session evaluates y with the requesting worker still parked.
+    # A host callback also borrows the worker's interpreter.
+    library(threadpolicy)
+    read <- switch(scenario,
+        promoted_shutdown = function(i, y) { invisible(parse(text = "1L")); y },
+        host_shutdown = function(i, y) native_callback(function() y),
+        host_promoted_shutdown = function(i, y) native_callback(function() {
+            invisible(parse(text = "1L"))
+            force(y)
+        }))
+    mtlapply(1L, read, y = {
+        cat("PASS ", scenario, "\n", sep = "")
+        quit(save = "no", status = 0L, runLast = FALSE)
+    })
+    stop("map returned after quit()")
 } else if (scenario == "interrupt_select") {
     future <- background(repeat {})
     caught <- tryCatch({
@@ -139,6 +155,21 @@ if (scenario == "environment") {
     invisible(gc())
     released <- TRUE
     stopifnot(identical(wait(reader), list(2, weight)))
+} else if (scenario == "argument_select") {
+    # Let the registered pool handler serve the child's argument while
+    # the serial caller sleeps. The driver interrupts only on completion.
+    options(threads = 1L)
+    answer <- mtlapply(1L, function(i, y) {
+        child <- background(y)
+        caught <- tryCatch({
+            cat("COMPLETION_FD=", thread_event_fd(child), "\n", sep = "")
+            Sys.sleep(Inf)
+            FALSE
+        }, interrupt = function(e) TRUE)
+        stopifnot(caught, resolved(child))
+        wait(child)
+    }, y = wait(background(47L)))
+    stopifnot(identical(answer, list(47L)))
 } else if (scenario == "interrupt_wait") {
     # The first completion proves that the wait inside the callback
     # admitted readers. The interrupt handler runs in that same callback.
@@ -192,20 +223,155 @@ if (scenario == "environment") {
     close(input)
     thread_poll()
     stopifnot(resolved(future), identical(wait(future), 42L))
+} else if (scenario %in% c("vector_limit", "node_limit")) {
+    # Queue the continuation before the oversized answer can be published.
+    options(threads = 1L)
+    block <- background(repeat {})
+    while (thread_status(block) == "queued") {}
+    if (scenario == "vector_limit") {
+        per_mb <- 1048576 / 8
+        limit <- ceiling(gc()["Vcells", "gc trigger"] / per_mb)
+        stopifnot(mem.maxVSize(limit) == limit)
+        # The result fits alone. Even after collecting the dead allocation,
+        # keeping the other live vector puts the session over the limit.
+        keep <- numeric(16 * per_mb)
+        dead <- numeric(24 * per_mb)
+        rm(dead)
+        build <- numeric
+        n <- as.integer((limit - 8) * per_mb)
+        text <- "mem.maxVSize()"
+    } else {
+        limit <- gc()["Ncells", "gc trigger"]
+        stopifnot(mem.maxNSize(limit) == limit)
+        n <- as.integer(limit + 10000L)
+        build <- function(n) {
+            x <- NULL
+            for (i in seq_len(n)) x <- list(x)
+            x
+        }
+        text <- "mem.maxNSize()"
+    }
+    job <- background(build, n)
+    child <- then(job, identity)
+    other <- background(42L)
+    first <- expect_error({
+        stopifnot(cancel(block))
+        wait(job)
+    }, text)
+    stopifnot(inherits(first, "thread_error"), thread_status(job) == "failed",
+              inherits(expect_error(wait(child), text), "thread_dependency_error"),
+              identical(wait(other), 42L), identical(wait(background(6L * 7L)), 42L))
+    if (scenario == "vector_limit") {
+        stopifnot(keep[[1L]] == 0, gc()["Vcells", "gc trigger"] <= limit * per_mb)
+        # This time only the queued call needs the 16 MiB input. Once the
+        # worker finishes, the replacement vector fits without it.
+        block <- background(repeat {})
+        while (thread_status(block) == "queued") {}
+        keep[[1L]] <- 42
+        size <- as.integer((limit + 8) * per_mb - gc()["Vcells", "used"])
+        replace <- background(rep_len, keep, size)
+        rm(keep)
+        invisible(gc())
+        stopifnot(cancel(block))
+        value <- wait(replace)
+        stopifnot(length(value) == size, value[[1L]] == 42)
+        rm(value, replace)
+        invisible(gc())
+        n <- as.integer((limit + 8) * per_mb)
+        expect_error(wait(background(build, n)), text)
+    }
+    options(threads = 2L)
+    invisible(gc())
+    expect_error(mtlapply(n, build), text)
+    if (scenario == "vector_limit")
+        stopifnot(numeric(8 * per_mb)[[1L]] == 0,
+                  gc()["Vcells", "gc trigger"] <= limit * per_mb)
+    stopifnot(identical(mtlapply(1:2, identity), list(1L, 2L)))
+    cat("Recovered from ", scenario, "\n", sep = "")
+    wait(job)
+    stop("second wait returned an oversized result")
+} else if (scenario == "gc_inhibited") {
+    library(threadpolicy)
+    options(threads = 1L)
+    fd <- thread_event_fd()
+    thread_poll()
+    future <- NULL
+    # ALTREP element callbacks temporarily inhibit collection. Keep an
+    # allocation beyond the shared trigger alive while publishing a job.
+    cells <- as.integer(gc()["Vcells", "gc trigger"] + 1048576L)
+    strings <- native_lazy_strings(1L, function(i) {
+        keep <- numeric(cells)
+        native_idle(fd, function() {
+            future <<- background(function(x) x, 42L)
+        }, function() {
+            thread_poll()
+            resolved(future)
+        })
+        stopifnot(length(keep) == cells)
+        "done"
+    })
+    stopifnot(identical(strings[[1L]], "done"), identical(wait(future), 42L))
+    thread_poll()
 } else if (scenario == "fork") {
+    # Changing the width before the first job leaves both processes
+    # free to start their own pools.
+    stopifnot(thread_info()$workers == 0L)
+    first <- parallel::mcparallel(wait(background(6L * 7L)), silent = TRUE)
+    stopifnot(identical(parallel::mccollect(first)[[1L]], 42L),
+              thread_info()$workers == 0L)
     future <- background(42L)
     stopifnot(identical(wait(future), 42L))
+    fd <- file.path("/proc/self/fd", thread_event_fd(future))
+    # Both ends name the same pipe. A child can reuse descriptor numbers.
+    pool <- Sys.readlink(file.path("/proc/self/fd", thread_event_fd()))
+    pool_ends <- function() {
+        paths <- list.files("/proc/self/fd", full.names = TRUE)
+        paths[which(Sys.readlink(paths) == pool)]
+    }
+    ends <- pool_ends()
+    stopifnot(startsWith(pool, "pipe:["), length(ends) == 2L)
     child <- parallel::mcparallel({
+        stopifnot(!length(pool_ends()))
+        expect_error(background(1L), "after fork")
         info <- tryCatch(thread_info(), error = conditionMessage)
         result <- tryCatch(wait(future), error = conditionMessage)
+        stopifnot(file.exists(fd))
         rm(future)
         gc()
+        stopifnot(!file.exists(fd))
         c(info, result)
     }, silent = TRUE)
     answer <- parallel::mccollect(child)[[1L]]
     stopifnot(is.character(answer), length(answer) == 2L,
               all(grepl("after fork", answer, fixed = TRUE)),
+              identical(pool_ends(), ends), file.exists(fd),
+              identical(wait(future), 42L),
               identical(wait(background(21L * 2L)), 42L))
+
+    # Only the parent has a worker holding the LAPACK module.
+    gate <- FALSE
+    job <- background({
+        value <- solve(diag(2L))
+        while (!gate) {}
+        value
+    })
+    while (!resolved(job) && !thread_info(job)[["native_calls"]]) thread_poll()
+    if (resolved(job)) wait(job)
+    path <- getLoadedDLLs()[["lapack"]][["path"]]
+    child <- parallel::mcparallel({
+        stopifnot(!length(pool_ends()))
+        expect_error(cancel(job), "after fork")
+        dyn.unload(path)
+        options(threads = 1L)
+        stopifnot(identical(mtlapply(1:2, function(i, x) i + x, x = 40L),
+                            list(41L, 42L)))
+        !"lapack" %in% names(getLoadedDLLs())
+    }, silent = TRUE)
+    answer <- parallel::mccollect(child)[[1L]]
+    expect_error(dyn.unload(path), "in use by a worker")
+    gate <- TRUE
+    stopifnot(identical(wait(job), diag(2L)), identical(answer, TRUE),
+              identical(pool_ends(), ends))
 } else stop("unknown lifecycle scenario: ", scenario)
 
 cat("PASS ", scenario, "\n", sep = "")

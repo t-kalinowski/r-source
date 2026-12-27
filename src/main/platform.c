@@ -3459,6 +3459,14 @@ attribute_hidden SEXP do_readlink(SEXP call, SEXP op, SEXP args, SEXP env)
 }
 
 
+/* As in R_CheckStack, probe the real stack even when AddressSanitizer
+   would place a local whose address is taken on its fake stack. */
+static intptr_t attribute_no_sanitizer_instrumentation currentStackUsage(void)
+{
+    int dummy;
+    return R_CStackDir * (R_CStackStart - (uintptr_t) &dummy);
+}
+
 attribute_hidden SEXP do_Cstack_info(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     SEXP ans, nms;
@@ -3468,8 +3476,7 @@ attribute_hidden SEXP do_Cstack_info(SEXP call, SEXP op, SEXP args, SEXP rho)
     PROTECT(nms = allocVector(STRSXP, 4));
     /* FIXME: could be out of range */
     INTEGER(ans)[0] = (R_CStackLimit == -1) ? NA_INTEGER : (int) R_CStackLimit;
-    INTEGER(ans)[1] = (R_CStackLimit == -1) ? NA_INTEGER : (int)
-	(R_CStackDir * (R_CStackStart - (uintptr_t) &ans));
+    INTEGER(ans)[1] = (R_CStackLimit == -1) ? NA_INTEGER : (int) currentStackUsage();
     INTEGER(ans)[2] = R_CStackDir;
     INTEGER(ans)[3] = R_EvalDepth;
     SET_STRING_ELT(nms, 0, mkChar("size"));

@@ -28,7 +28,9 @@ identical(a, b)
 
 This returns `TRUE`. The examples above set a seed inside each call so you can also compare against ordinary `lapply()`.
 
-One difference matters when passing extra arguments. The caller evaluates all arguments in `...` once, before starting the map, even if an argument goes unused or the input is empty. See [scheduling](scheduling.qmd) for nested calls.
+Extra arguments in `...` are lazy, as in `lapply()`. When a worker first needs one, the caller evaluates its original promise and shares the result. Unused arguments stay unevaluated, including on empty input. The timing and order of first use can vary. See [scheduling](scheduling.qmd) for nested calls.
+
+Warnings and messages from these expressions normally use the caller's handlers. If a host callback or a worker with exclusive access first requests the argument, handle warnings and messages inside the supplied expression. The session uses a separate handler stack for that request. An error can be caught inside `FUN`.
 
 ```{=html}
 <script defer src="maps.js"></script>

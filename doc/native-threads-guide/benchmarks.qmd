@@ -5,6 +5,8 @@ include-after-body: _measurements.html
 
 Compare the same work on stock R 4.6.2 and one to five workers on a six-core machine. Try a loop, then a map of tiny calls. The cost of waking workers and returning results matters most when each call does little work.
 
+These measurements cover earlier builds, before workers wrote answers directly into the result list. The [runtime design](runtime.qmd) describes the development version. For paired timings of the redesign, see `tests/native-thread/evidence/runtime-redesign` in the source tree.
+
 ```{=html}
 <section>
   <div class="results">
@@ -33,7 +35,7 @@ Compare the same work on stock R 4.6.2 and one to five workers on a six-core mac
   <div class="reading">
     <details>
       <summary>How do the examples compare with stock R?</summary>
-      <p>Choose a worker count. Times are medians in milliseconds, including submission and retrieval. Stock runs <code>lapply()</code> in one session. “Before” uses the previous fork (<code>2005a248a3</code>). “Now” uses the shared heap. Speedup divides the stock time by the new time.</p>
+      <p>Choose a worker count. Times are medians in milliseconds, including submission and retrieval. Stock runs <code>lapply()</code> in one session. “Before” uses the previous fork (<code>2005a248a3</code>). “After” uses the shared heap (<code>af6c8ed70b</code>). Speedup divides the stock time by the shared-heap time.</p>
       <div class="switch" role="group" aria-label="Workers in the examples" data-controls="demowidth">
         <button data-value="1" aria-pressed="false">1</button>
         <button data-value="2" aria-pressed="false">2</button>
@@ -43,7 +45,7 @@ Compare the same work on stock R 4.6.2 and one to five workers on a six-core mac
       </div>
       <table>
         <caption>Median elapsed milliseconds for the examples</caption>
-        <thead><tr><th>Workload</th><th>Stock</th><th>Before</th><th>Now</th><th>Speedup</th></tr></thead>
+        <thead><tr><th>Workload</th><th>Stock</th><th>Before</th><th>After</th><th>Speedup</th></tr></thead>
         <tbody id="example-times" aria-live="polite"></tbody>
       </table>
       <p id="example-method"></p>
@@ -52,7 +54,7 @@ Compare the same work on stock R 4.6.2 and one to five workers on a six-core mac
       <p>These separate batches hold every result until all jobs finish. The table counts new 8 KiB pages requested by workers. A zero means existing slots were enough for that batch. The counts exclude separate allocations for large vectors.</p>
       <table>
         <caption>Fresh pages per batch of futures</caption>
-        <thead><tr><th>Result or task</th><th>Jobs</th><th>Before</th><th>Now</th></tr></thead>
+        <thead><tr><th>Result or task</th><th>Jobs</th><th>Before</th><th>After</th></tr></thead>
         <tbody id="page-counts" aria-live="polite"></tbody>
       </table>
       <p>Each entry is the median of 20 warmed batches. For this comparison the previous allocator includes the new counters (<code>aa9ed9d3a2</code>). The large lists contain 32,768 integers each. The last row builds 16,384 temporary lists per job and returns a single number.</p>
@@ -80,7 +82,7 @@ Compare the same work on stock R 4.6.2 and one to five workers on a six-core mac
     </details>
     <details>
       <summary>When does GC stop all workers?</summary>
-      <p>When a worker fills its allocation area, it collects local objects independently. A young session collection blocks reads of shared tables while other computation can continue. To reclaim older objects, the session pauses workers and traces their stacks together. A native call that changes shared references can also require a joint trace.</p>
+      <p>When a worker fills its allocation area, it collects local objects independently. In this study, a young session collection blocked reads of shared tables while other computation could continue. The session paused workers to reclaim older objects. In the development version, every session collection pauses workers and traces running and parked evaluations together.</p>
       <p>We ran 30 batches at each width without calling <code>gc()</code>. Choose the number of workers.</p>
       <div class="switch" role="group" aria-label="Workers during automatic GC" data-controls="gcwidth">
         <button data-value="1" aria-pressed="false">1</button>
@@ -116,7 +118,7 @@ Compare the same work on stock R 4.6.2 and one to five workers on a six-core mac
     </details>
     <details>
       <summary>How to reproduce the comparison</summary>
-      <p>Set STOCK and BUILD to the stock and experimental build directories. Each process could use one hardware thread per physical core on an Intel i7-8700K. Each width ran in a fresh process, in ascending order. These timings describe this host and workload.</p>
+      <p>Use the benchmark scripts from <code>af6c8ed70b</code> for this earlier comparison. Set STOCK to the stock R 4.6.2 build directory and BUILD to the build of that revision. Each process could use one hardware thread per physical core on an Intel i7-8700K. Each width ran in a fresh process, in ascending order. These timings describe this host and workload.</p>
       <pre><code>cd tests/native-thread
 export TZ=UTC OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 python3 run-serial-comparison.py "$STOCK/bin/Rscript" &#92;

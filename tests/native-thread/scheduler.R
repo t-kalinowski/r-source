@@ -38,14 +38,14 @@ stopifnot(identical(wait(last), 1000L), identical(collect(), 1L))
 rm(last)
 stopifnot(identical(collect(), 0L))
 
-# Grow a pool with a queued predecessor. Its completion alone must wake
-# enough workers to run all of the continuations, without further submissions.
+# Increasing the width must admit a queued predecessor immediately. Its
+# completion alone wakes enough workers to run all of the continuations.
 busy <- background(repeat {})
 while (thread_status(busy) == "queued") {}
 root <- background(1L)
 children <- lapply(1:7, function(i) then(root, function(x) repeat {}))
 options(threads = 8L)
-invisible(thread_event_fd())
+stopifnot(thread_info()$workers == 8L)
 while (any(vapply(children, thread_status, "") == "queued")) {}
 stopifnot(all(vapply(children, thread_status, "") == "running"),
           identical(wait(root), 1L), all(vapply(children, cancel, FALSE)),

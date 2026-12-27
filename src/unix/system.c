@@ -131,7 +131,9 @@ void R_Busy(int which)
 }
 NORET void R_CleanUp(SA_TYPE saveact, int status, int runLast)
 {
-    if (R_thread_prepare_exit) R_thread_prepare_exit();
+    /* Standard cleanup can still return to the prompt. */
+    if (ptr_R_CleanUp != Rstd_CleanUp && R_thread_prepare_exit)
+	R_thread_prepare_exit();
     ptr_R_CleanUp(saveact, status, runLast);
     // This should not have returned, but belt-and-braces
     exit(status);

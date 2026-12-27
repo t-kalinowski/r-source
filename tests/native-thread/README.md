@@ -92,28 +92,32 @@ TSAN_OPTIONS=halt_on_error=1:history_size=7 setarch x86_64 -R \
 | File | Purpose |
 | --- | --- |
 | `live-lookup.R`, `live-access.R`, `live-strings.R` | Direct lexical lookup, replacement callbacks, captured loop indices, interning and concurrent string reads. |
-| `live-ownership.R`, `live-publication.R`, `live-concurrent.R` | Private allocation, transfer, JIT and worker reuse. |
+| `live-ownership.R`, `live-publication.R`, `live-concurrent.R` | Private allocation, retirement of a job's allocations, reclamation of dead temporaries, JIT and worker reuse. |
 | `shared-heap.R`, `shared-pages.R` | Whole-heap accounting, local collection, reuse of slots beside earlier results and reuse of vector storage across types. |
 | `live-bindings.R`, `live-rebinding.R` | Shared assignment and removal, escaping closures, aliases, concurrent writers, hash growth and collection after rebinding. |
 | `live-options.R` | Session option access from R and C, previous values and validation errors. |
 | `live-roots.R` | Reclamation of expired lookups, closure capture and list elements detached by native code. |
-| `live-generations.R` | Young session collections, promotion, joint tracing after native writes, removed bindings during a worker map and rebinding during an `mget()` callback. |
+| `live-generations.R` | Joint tracing before and after native writes, young and full collections, removed bindings during a worker map and rebinding during an `mget()` callback. |
+| `live-gc.R` | Worker collections, shared peaks, finalizers waiting for another future and allocation torture. |
+| `live-pressure.R` | Collection while a worker is still running, older garbage, failed shared writes, retrying exclusive access and preservation of random streams. |
 | `live-environments.R` | Dynamic lookup, active and delayed bindings, locks, private frame changes, `ls()`, `objects()`, grouped `mget()`, `eapply()` and `as.list()` on environments. |
 | `live-idle.R` | Direct lookups while a stock-built host blocks in `poll()`, a worker in `wait_any()`, joint GC at reply and publication, continuation events and enclosing native scopes. |
 | `live-host-events.R` | A blocking host watches the pool and an event set, wakes on a late subscription and reuses the set across three batches. |
-| `live-completion.R` | FIFO publication, cancelled calls and readiness while the session defers handoffs. |
+| `live-completion.R` | FIFO publication, cancelled calls, deferred handoffs and pending answers that fit separately but exceed the vector limit together. |
 | `live-bytecode.R` | Direct opcode execution, compiled arithmetic, stack roots and operator restrictions. |
 | `live-bytecode-replacement.R` | Local and enclosing assignments, nested replacements and shared call constants. |
 | `live-messages.R` | Direct failures through the base message builder, dots, `lapply` and type names. |
 | `live-dependencies.R` | One-worker continuations, cycles through result environments, shared identity, cancellation and error propagation. |
-| `live-wait.R` | Direct workers in `wait()` and `wait_any()`, completion order, event counts across a wait, handle lifetime during a host callback or worker suspension, cancellation and cycle rejection. |
+| `live-wait.R` | Direct workers in `wait()` and `wait_any()`, completion order, event counts across a wait, handle lifetime during a host callback or worker suspension, cancellation and cycles with another ready input. |
 | `nested-futures.R` | Worker submissions, captured frames that outlive or overlap their callers, continuations and random streams. |
-| `nested-wait.R`, `nested-conditions.R` | Waiting on children, cycle rejection, condition identity, warning delivery and cancellation on the same or another worker. |
+| `nested-wait.R`, `nested-conditions.R` | Waiting on children, cancellation of circular waits, condition identity, warning delivery and independent cancellation on the same or another worker. |
 | `nested-pool.R` | Collection with every worker running a child, including native callbacks and promotion to the session heap. |
-| `nested-depth.R`, `nested-stacks.R` | Worker reuse after C stack overflow and repeated protection stack overflow at `--max-ppsize=30000` and `90000`. |
+| `nested-depth.R` | Chains of 4,096 independent waits and continuations at width one, interpreted and compiled. |
+| `nested-stacks.R` | Native callback waits, `Cstack_info()` across a wait, interrupt polls, collection while parked, last-error state, cancellation and recovery from C and protection stack overflows at `--max-ppsize=30000` and `90000`. |
 | `live-expressions.R` | Live reads before and during execution, expression frames and returned closures. |
-| `live-map.R`, `live-calls.R` | Parallel and recursive maps, computed list elements across GC, eager map arguments, nested waits and host collection, missing arguments, private frames and dynamic calls. |
-| `nested-map.R` | Maps within futures, parallel maps and native callbacks, with independent positions, random streams, error recovery and cancellation. |
+| `live-map.R`, `live-calls.R` | Direct result storage, private answers across GC, parallel and recursive maps, lazy map arguments, nested waits and host collection, missing arguments, private frames and dynamic calls. |
+| `shared-promises.R` | Grouped reads, requests from child futures and parallel inputs, nested session waits, nonlocal exits and retries of published promises. |
+| `nested-map.R` | Worker maps, caller random streams, sibling readers, forwarding arguments across frame publication, typed errors and cancellation. |
 | `live-handlers.R`, `live-warnings.R`, `live-classes.R` | Local handlers, exit actions, typed conditions, restarts and ordered warning delivery. |
 | `live-s3.R`, `live-references.R` | S3 dispatch and inheritance, mutable reference attributes and environment enumeration. |
 | `live-dll.R`, `live-lazy.R`, `live-packages.R` | Registered native routines, DLL lifetime, lazy loading and preinstalled CRAN packages on the session heap. |
@@ -121,7 +125,8 @@ TSAN_OPTIONS=halt_on_error=1:history_size=7 setarch x86_64 -R \
 | `startup.R`, `width.R` | Launchers, eight workers and configured pool width. |
 | `thread-core.R`, `scheduler.R`, `live-dependencies.R`, `completion.R` | Concurrent R evaluation, dependency graphs, errors and completion ordering. |
 | `visibility.R`, `warnings.R`, `conditions.R` | Result visibility, reentrant warning delivery and typed errors. |
-| `lapply-compat.R`, `map.R` | Serial and parallel mapping, alias identity, names, dots, dependency lifetime, nested warning handlers and cleanup on exit. |
+| `live-matching.R` | Positional and named matching, missing defaults, worker handlers and unused-argument errors through forwarded dots. |
+| `lapply-compat.R`, `map.R` | Serial and parallel mapping, alias identity, names, dots, duplicate readers, active bindings, dependency lifetime, nested warning handlers and cleanup on exit. |
 | `jit.R` | First-call compilation of background functions, loops and maps, including disabled JIT and lazy bindings. |
 | `lookups.R` | Literal lexical lookups, function lookup past data, explicit environments, promises and masked operators. |
 | `dots.R` | Enclosing variadic arguments in expressions, maps and returned closures. |
@@ -139,7 +144,7 @@ TSAN_OPTIONS=halt_on_error=1:history_size=7 setarch x86_64 -R \
 | `native-workers.R`, `exports.R` | Stock-built opt-in native routines, C condition APIs and package exports. |
 | `legacy-native.R`, `concurrent-native.R`, `native-dots.R` | Unmodified DLLs, short host calls, preserved objects shared through C storage, simultaneous C API calls, and promise metadata before and after forcing. |
 | `events.R`, `event-sets.R`, `event-load.R` | Completion notifications, duplicate subscriptions, cancellation and collection of abandoned sets. |
-| `lifecycle.py`, `lifecycle.R` | Shutdown with parked readers, SIGINT, notifications and fork rejection. |
+| `lifecycle.py`, `lifecycle.R`, `quit-cancel.R` | Recovery after node and vector limit errors, cancelled interactive quits, errors in `.Last`, shutdown with parked readers or while the session evaluates a map argument for a promoted worker or host callback, SIGINT, notifications and fork rejection. |
 | `gc-torture.R`, `custom-resource-gates.R` | GC, custom native resources and input/result lifetime. |
 | `packages.R`, `library.R` | Existing package binaries and a loaded package library during work. |
 
@@ -152,7 +157,42 @@ R -d "valgrind --tool=helgrind --fair-sched=yes --scheduling-quantum=1000 --erro
   --vanilla --slave -f tests/native-thread/live-strings.R
 ```
 
+## Map argument requests
+
+The map caller owns each supplied promise while the map is active.
+The tests use closures and shared environments to let a child or a
+sibling input reach the promise first. One case makes the session
+wait for a worker's argument while that worker waits for a different
+argument from the session. Both callers must be able to evaluate an
+independent request during a wait.
+
+Each outstanding request keeps its promise and reply in the shared
+root set. A reply can arrive while the requester is evaluating another
+argument. The queue releases the record once both sides have finished.
+Cancellation before evaluation leaves the argument lazy. If the map
+returns first, an independent child can still evaluate its captured
+promise under the ordinary shared binding rules.
+
+For duplicate readers, both session and worker callers follow promise
+wrappers, local names and positions in `...`. Two different names
+can lead to one pending promise through several forwarding calls.
+So can two uses of `..2`, without evaluating `..1`. A caller checks
+each binding again after suspension because it may have changed.
+The check skips active bindings and enclosing environments. It does
+not evaluate expressions to predict dependencies. Other shared
+promises can require exclusive access.
+
+A worker with exclusive access or in a callback on the session cannot
+wait for an unresolved future. Status checks can serve an argument
+request but do not release a slot for queued work. Circular waits
+still require cancellation.
+
 ## Measurement
+
+The [runtime redesign report](evidence/runtime-redesign/README.md)
+compares individual calls, bursts and sustained work with automatic
+collection. The [benchmark guide](map-benchmark.md) covers maps,
+future round trips and shared writes.
 
 The [shared heap study](evidence/2026-12-23-af6c8ed70b/README.md)
 compares stock R with one to five workers, tracks page and vector
@@ -177,8 +217,10 @@ The tiny case runs 40 maps of 200 items. JIT is off and the same
 functions are explicitly compiled on both builds.
 
 For individual futures the script checks worker bytecode and records
-the median first timed request in microseconds, total dispatch and local
-GC time across jobs, and bytes adopted on return. A direct binding read
+the median first timed request in microseconds and total dispatch and
+local GC time across jobs. For complete batches, `worker_pages` counts
+new small-object pages. Submission and retrieval overlap, so neither
+partial measurement reports that count. A direct binding read
 counts toward `requests` and skips the timer if the worker holds
 permission or can regain it immediately. `timed_requests` counts the
 operations covered by `request_ms`. Worker times can overlap.

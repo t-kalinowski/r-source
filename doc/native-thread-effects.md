@@ -1,7 +1,7 @@
 # Native calls and shared state
 
-Workers share one heap. Each thread in the pool has its own allocation
-area and each job has its own evaluation state. The session owns shared
+Workers share one heap. Each evaluation has its own allocation area and
+keeps it while parked on a worker. The session owns shared
 bindings. R's copy-on-modify rules let a worker keep using an ordinary
 vector after the session changes its binding. Environments have reference
 semantics. A native routine can also bypass copy-on-modify by writing
@@ -72,36 +72,32 @@ temporary lists while the other workers keep computing. This works
 because no other interpreter can use a private object concurrently.
 
 For example, suppose a worker returns a closure over a local variable.
-It traces the closure, its frame and everything reachable from that
-frame until it meets shared objects. It detaches the surviving slots
-from its allocation lists and queues them with the result. The worker
-can start another job on the same pages immediately. The session links
-the queued slots into its generations before exposing the closure or
-tracing it in a joint collection. An assignment to a shared binding
-publishes the reachable objects before updating the binding.
+It queues the allocated portions of its lists with the result. It can
+start another job on the same pages immediately. The session links
+the queued allocations into its young generation before exposing the
+closure or tracing it in a joint collection. That collection keeps
+the frame and its contents alive while reclaiming dead temporaries.
+An assignment to a shared binding still publishes just the reachable
+objects before updating the binding.
 
 Suppose a worker reads `x`, then the caller removes `x` while the worker
 is still using the value. The reference count tells R to copy before
 modifying the value. It cannot tell the collector when the last reader
-is done. The session records the handoff separately.
-
-- A **young collection** can use these records to keep the values alive
-  and promote them. It closes shared tables to readers while it runs.
-  Workers doing local computation can continue.
-- A **joint collection** pauses workers and traces their live stacks.
-  This lets the session reclaim older objects that workers no longer
-  hold. A full `gc()` takes this path when jobs are active. So can
-  the next young collection after native code has had exclusive access.
-  A native write could have removed the only recorded path to a value
-  a worker still holds. A full collection also returns dead slots to
-  idle workers and moves excess pages to the session's allocator.
+is done. Each session collection pauses workers and traces their live
+stacks, including suspended callers. This also keeps `x` alive when a
+native write removes the path the worker used to reach it. A full
+collection returns dead slots to idle workers. It frees empty excess
+pages and moves excess pages with live objects to the session's
+allocator. Calling `gc()` on any thread requests a
+session collection.
 
 Compare `thread_info()` before and after the work. The changes in
-`young_collections` and `joint_collections` count session passes with
-jobs outstanding. The changes in `worker_collections` and `worker_pages`
-count local collections and newly allocated small-object pages across
-completed jobs. After `wait(job)`, `thread_info(job)[["collections"]]`
-counts that job's local collections, excluding its final result scan.
+`joint_collections` count session passes with jobs outstanding, including
+the subset of young passes in `young_collections`. The changes in
+`worker_collections` and `worker_pages` count collections requested by
+workers and newly allocated small-object pages across completed jobs.
+After `wait(job)`, `thread_info(job)[["collections"]]` counts that job's
+local collections and explicit requests for collection.
 
 ## Writing a shared binding
 
@@ -206,8 +202,8 @@ mutable static storage in its dependencies.
 Use the [supported C API](native-threads.md#package-author-opt-in).
 Read borrowed inputs with accessors such as `REAL_RO` or `INTEGER_ELT`.
 Allocate private outputs and scratch space. Finish using borrowed data
-pointers before an interrupt check or callback. A worker has its own
-protection stack and error handlers. A pthread started by a package
+pointers before an interrupt check or callback. Each evaluation has its
+own protection stack and error handlers. A pthread started by a package
 has neither.
 
 For a reviewed registration in an existing binary, the caller can

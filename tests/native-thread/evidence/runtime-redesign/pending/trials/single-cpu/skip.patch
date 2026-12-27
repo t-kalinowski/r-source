@@ -1,0 +1,42 @@
+--- a/src/main/threads.c
++++ b/src/main/threads.c
+@@ -52,6 +52,7 @@
+ 
+ #ifdef R_NATIVE_THREADS
+ #include <pthread.h>
++#include <sched.h>
+ #include <stdatomic.h>
+ #include <unistd.h>
+ #include <fcntl.h>
+@@ -159,6 +160,7 @@
+ static pthread_cond_t main_wake = PTHREAD_COND_INITIALIZER;
+ static RTWorker workers[RT_MAX_WORKERS];
+ static int worker_count, pool_limit, pool_started, reaping, shutting_down;
++static bool single_cpu;
+ /* A slot belongs to a running worker. A stack belongs to a task.
+    Retained workers outside the current width can still take a slot to
+    resume a pinned stack. Give those slots out in arrival order. */
+@@ -283,6 +285,7 @@
+    before sleeping so a submission cannot slip between the two waits. */
+ static void poll_locked(atomic_int *flag, int *window)
+ {
++    if (single_cpu) return;
+     int us = *window ? *window : 32;
+     double until = R_live_time() + us * 1e-6;
+     pthread_mutex_unlock(&pool_mutex);
+@@ -2171,6 +2174,15 @@
+ 
+ static void grow_pool(int count)
+ {
++    /* Workers inherit the caller's affinity. If only one CPU is
++       available, polling competes with the thread that can reply.
++       A later affinity change only affects the value of this hint. */
++    if (!worker_count) {
++        cpu_set_t mask;
++        single_cpu = sched_getaffinity(0, sizeof(mask), &mask) == 0 &&
++            CPU_COUNT(&mask) == 1;
++    }
++
+     /* Workers inherit a blocked asynchronous mask. Keep synchronous
+        faults unblocked. Only the main thread handles signals for R. */
+     sigset_t blocked, previous;

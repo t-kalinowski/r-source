@@ -101,6 +101,47 @@ stopifnot(identical(wait(background(replace_first, x)), replace_first(x)),
 x <- named(rep(1.5, 1000L))
 stopifnot(native_materialized(x), identical(wait(background(peek, x)), peek(x)),
           native_materialized(x))
+
+# Drop temporary references so the first pointer request locks the
+# original deferred string vector in its attribute wrapper.
+x <- named(as.character(1:1000))
+invisible(gc())
+stopifnot(!native_materialized(x), identical(wait(background(first, x)), "1"),
+          !native_materialized(x))
+
+# A native write can replace the backing vector while a worker retains
+# the original wrapper. The next read must see the replacement.
+gate <- new.env(parent = emptyenv())
+gate$ready <- gate$resume <- FALSE
+values <- named(as.double(1:1000))
+labels <- named(as.character(1:1000))
+items <- named(rep(list(1L), 1000L))
+observe <- function(x, y, z) {
+    before <- list(x[[1L]], y[[1L]], z[[1L]], stats::var(x))
+    gate$ready <- TRUE
+    while (!gate$resume) {}
+    list(before, list(x[[1L]], y[[1L]], z[[1L]], stats::var(x)))
+}
+job <- background(observe, values, labels, items)
+while (!gate$ready && !resolved(job)) thread_poll()
+stopifnot(gate$ready)
+invisible(native_mutate(values, 42))
+invisible(native_replace_strings(labels))
+native_clear_first(items)
+invisible(gc())
+gate$resume <- TRUE
+stopifnot(identical(wait(job), list(list(1, "1", 1L, stats::var(1:1000)),
+                                    list(42, "replacement", NULL, stats::var(values)))))
+
+# Workers can read base wrappers without a session request for each
+# length or element. Keep the converted strings interned for this check.
+for (x in list(named(as.character(1:1000)), named(1:1000), named(as.double(1:1000)))) {
+    expected <- lapply(x, identity)
+    before <- thread_info()$session_requests
+    answer <- mtlapply(x, identity)
+    stopifnot(identical(answer, expected), thread_info()$session_requests == before)
+}
+
 read_names <- function(x) names(x)
 e$a <- 1L
 stopifnot(identical(wait(background(read_names, e)), "a"))
@@ -120,7 +161,7 @@ generate <- function(start, end) start:end
 for (start in c(100000L, 3e9)) {
     job <- background(generate, start, start - 99999)
     range <- wait(job)
-    stopifnot(thread_info(job)[["adopted_bytes"]] < 100000)
+    stopifnot(thread_info(job)[["peak_heap_bytes"]] < 100000)
     rm(job)
     invisible(gc())
     stopifnot(!native_materialized(range), identical(range, start:(start - 99999)))

@@ -2177,13 +2177,19 @@ static SEXP subassign3(SEXP call, SEXP x, SEXP nlist, SEXP val)
 {
     SEXP t;
     PROTECT_INDEX pvalidx, pxidx;
-    bool S4; SEXP xS4 = R_NilValue;
+    bool S4 = false;
+    SEXP xS4 = R_NilValue;
     int nprotect = 0;
 
     PROTECT_WITH_INDEX(x, &pxidx);
     PROTECT_WITH_INDEX(val, &pvalidx);
     nprotect += 2;
-    S4 = IS_S4_OBJECT(x);
+#ifdef R_LIVE_RUNTIME
+    /* The session changes only the binding of a borrowed environment.
+       Its S4 flag belongs to the session as well. */
+    if (TYPEOF(x) != ENVSXP || !R_borrowed(x))
+#endif
+	S4 = IS_S4_OBJECT(x);
 
     if (MAYBE_SHARED(x) ||
 	((! IS_ASSIGNMENT_CALL(call)) && MAYBE_REFERENCED(x)))
@@ -2353,7 +2359,13 @@ static SEXP subassign3(SEXP call, SEXP x, SEXP nlist, SEXP val)
     if(xS4 != R_NilValue)
 	x = xS4; /* x was an env't, the data slot of xS4 */
     SETTER_CLEAR_NAMED(x);
-    if(S4) SET_S4_OBJECT(x);
+    if (S4) {
+#ifdef R_LIVE_RUNTIME
+	/* An active setter can publish its own environment. */
+	if (R_borrowed(x)) return x;
+#endif
+	SET_S4_OBJECT(x);
+    }
     return x;
 }
 

@@ -1046,10 +1046,8 @@ static const void *altlist_Dataptr_or_null_default(SEXP x)
 }
 
 #ifdef R_LIVE_RUNTIME
-extern attribute_hidden R_altrep_class_t R_deferred_string_class;
-
 /* Base attribute wrappers can replace their backing vector even on a
-   read-only pointer request. Get the vector from its owner and use only
+   read-only pointer request. Follow the link under read permission and use
    worker accessors on it. Keep the original wrapper for attributes. */
 static SEXP wrapped_data(SEXP x)
 {
@@ -1073,9 +1071,8 @@ static SEXP wrapped_STRING(SEXP x, R_xlen_t i)
     return val;
 }
 
-static SEXP wrapped_storage(SEXP x)
+static SEXP wrapped_storage(SEXP data)
 {
-    SEXP data = wrapped_data(x);
     if (TYPEOF(data) != LISTSXP) return data;
     PROTECT(data);
     R_xlen_t n = XLENGTH(CAR(data));
@@ -1091,7 +1088,7 @@ static SEXP expand_private_strings(SEXP x)
     if (R_LIVE_FOREIGN(x)) R_live_fail("cannot modify a shared string vector");
     if (R_altrep_data1(x) != R_NilValue) {
         PROTECT(x);
-        R_set_altrep_data2(x, wrapped_storage(x));
+        R_set_altrep_data2(x, wrapped_storage(R_altrep_data1(x)));
         R_set_altrep_data1(x, R_NilValue);
         UNPROTECT(1);
     }
@@ -1122,7 +1119,11 @@ static void *wrapped_dataptr(SEXP x, Rboolean writable)
 {
     if (!R_LIVE_FOREIGN(x)) return STDVEC_DATAPTR(expand_private_strings(x));
     if (writable) R_live_fail("cannot write to a shared attribute wrapper");
-    SEXP data = R_live_vector_view(x, wrapped_storage);
+    /* A native write can replace the wrapper's backing vector. Keep each
+       pointer alive by its own source, including prior views. An ALTREP
+       source handles its own materialization in DATAPTR_RO. */
+    SEXP data = wrapped_data(x);
+    if (!ALTREP(data)) data = R_live_vector_view(data, wrapped_storage);
     return (void *) DATAPTR_RO(data);
 }
 
@@ -1163,11 +1164,7 @@ static const RLiveMethods *live_methods(SEXP x)
             .Set_elt = wrapped_set_string },
         [VECSXP].ALTLIST = { WRAPPED_METHODS(VECTOR) }
     };
-    if (!R_LIVE_FOREIGN(x)) {
-        if (R_altrep_inherits(x, R_deferred_string_class)) return &wrapped[STRSXP];
-        R_live_fail("unsupported private ALTREP class");
-    }
-    wrapped_data(x); /* the session checks class identity before any method */
+    R_live_check_altrep(x);
     return &wrapped[TYPEOF(x)];
 }
 #undef WRAPPED_NUMERIC

@@ -1,0 +1,29 @@
+creator: callgrind-3.22.0
+thread: 3
+events: Ir
+totals: 4740417
+fn=(990) do_subset2
+cfn=(990)
+calls=802 948
+* 1070579
+Annotated
+4,740,417  PROGRAM TOTALS
+4,470,311  src/main/eval.c:R_forceAndCall
+4,431,013  src/main/eval.c:R_forceAndCall [libR.so]
+1,070,579  src/main/subset.c:do_subset2
+994,389  src/main/subset.c:do_subset2 [libR.so]
+765,861  src/main/subset.c:R_DispatchOrEvalSP [libR.so]
+499,417  src/main/eval.c:Rf_evalListKeepMissing
+436,059  src/main/eval.c:Rf_evalListKeepMissing [libR.so]
+76,190  src/include/Rinlinedfuns.h:do_subset2
+71,149  src/main/memory.c:CONS_NR
+68,632  src/main/memory.c:CONS_NR [libR.so]
+39,298  src/include/Rinlinedfuns.h:R_forceAndCall
+33,684  src/include/Defn.h:Rf_evalListKeepMissing
+31,278  src/include/Rinlinedfuns.h:R_DispatchOrEvalSP
+26,466  src/include/Rinlinedfuns.h:Rf_evalListKeepMissing
+5,614  src/include/Defn.h:R_DispatchOrEvalSP
+3,208  src/include/Rlive.h:Rf_evalListKeepMissing
+2,406  src/include/Rlive.h:CONS_NR
+108  src/include/Rinlinedfuns.h:CONS_NR
+3  src//usr/include/x86_64-linux-gnu/bits/string_fortified.h:CONS_NR

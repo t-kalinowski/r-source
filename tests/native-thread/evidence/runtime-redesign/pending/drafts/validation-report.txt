@@ -1,0 +1,398 @@
+# Validation on Linux
+
+The local builds and the Ubuntu installer used the runtime and tests
+at `edd2341600`. We checked that two local builds, the installed
+interpreter and three sanitizer builds passed the same 137 checks,
+including all 20 scenarios
+in the [lifecycle driver](../../lifecycle.py).
+
+## Runtime and interpreter checks
+
+| Check | Result |
+|---|---|
+| Native-thread suite | 137 checks passed |
+| GCC 14.2 with `-O3` | 137 checks passed |
+| Installed Ubuntu package | 137 checks passed |
+| AddressSanitizer | 137 checks passed |
+| ThreadSanitizer | 137 checks passed |
+| UndefinedBehaviorSanitizer | 137 checks passed |
+| Upstream `make check` | Passed after cleaning the test directory |
+| Upstream developer tests | Passed `IsAs`, `Random`, `Primitive`, `Translation`, `Conditions`, `Misc-dev`, `Docs` and `Regexp` |
+| Local shared builds | Identical public headers and all 1,256 exported symbol names and types |
+| No native backend | Serial maps, matching errors and unavailable-backend checks passed |
+| [Reader and writer contention](../2026-12-23-f0731857c0/contention.R) | All three rounds passed |
+
+[The test guide](../../README.md) lists the scenarios, compiler flags and
+sanitizer commands. The five local runs used
+[`run.sh`](../../run.sh) with fixtures built by pristine R 4.6.2
+(`e85781e32c`) and a package library for all three optional checks.
+The ASan and TSan runs used ASLR disabled for the test process, GCC 13.3
+with `-U_FORTIFY_SOURCE -O1 -g -fno-omit-frame-pointer` and the
+respective sanitizer flag.
+The full ASan run used `detect_leaks=0`. ASan warns that it does
+not fully support `makecontext()` and `swapcontext()`.
+
+We used `detect_leaks=1` for six separate shutdown checks. Two controls
+exited after startup or serial maps. Four more ran parallel maps,
+queued parents that forced lazy arguments, cancellation during a
+width reduction and exit with an unresolved circular wait. In each
+case LeakSanitizer scanned the session thread at exit and reported
+no leaks. It cannot rule out retained memory that is still reachable.
+
+For UBSan we used the same optimization and frame pointer settings
+with `-fsanitize=undefined -fno-sanitize-recover=undefined` and
+`UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`. The build and
+runtime logs showed no UBSan diagnostic. The separate wait test
+also passed under all three sanitizers.
+
+The second unsanitized build used GCC and G++ 14.2 with `-g -O3`,
+and GNU Fortran 13.3 with `-g -O2`. Both regular builds passed all
+71 upstream comparisons, matched the pristine public headers and
+exports and had 144 bytes of static thread-local storage. The GCC 14
+build had no compiler warnings. Four recursive test groups ran
+serially after GNU make reported that it could not use the jobserver.
+
+All nine upstream `make -C tests test-Gct` comparisons passed with
+collection on every allocation. Run `make check` first to generate
+the ordinary outputs used as references.
+
+The original [comparison rule](../../../Makefile.common) filtered out
+every line containing `gctorture()`. That dropped a line in
+[`eval-etc.R`](../../../eval-etc.R) and caused a false mismatch.
+Since `f70a559e24`, the rule excludes just the two echoed commands
+that wrap each test. A small reproduction passed with LF and CRLF
+line endings. Changing either an ordinary result or one containing
+`gctorture()` still failed the comparison.
+
+We also compiled the 23 C files changed under `src/main` and
+`src/unix` since `e898f6b99e` with `-DTESTING_WRITE_BARRIER=1` and the
+regular build's flags. They compiled without warnings.
+
+We configured a separate build with `--enable-strict-barrier`.
+It passed 24 checks, including collection with parked stacks, thread
+settings, map publication, lazy arguments, nested waits and `gc-torture.R`.
+This build enables `PROTECTCHECK` and always runs full collections.
+We tested young collections in the regular and sanitizer suites.
+The strict build emitted macro redefinition warnings for
+`TESTING_WRITE_BARRIER` in four files under `src/appl`
+and `src/library/stats/src` that have not changed since `e898f6b99e`.
+
+A previous ASan run exposed an interleaving in the lifecycle driver.
+A worker diagnostic could split the prefix of `COMPLETION_FD=` from
+the number when the driver merged stderr with stdout. Sending a
+diagnostic between the two writes reproduced it deterministically.
+After separating the pipes in `66f855f04a`, the original 16 scenarios
+and 20 consecutive runs of `argument_select` passed under ASan.
+The descriptor parser and timeouts are unchanged.
+
+These public tests cover interactions that the earlier suite missed.
+
+- [Forking](../../lifecycle.R) before the first job lets the child
+  start its own pool. After startup the child rejects inherited
+  handles and new submissions. Collecting a future closes the child's
+  copy of its event descriptor. While a parent worker holds the LAPACK
+  module, the child can unload its own copy and use a serial map.
+  The parent still sees its descriptor and can finish the original
+  computation. At `a2e6be51bf` the descriptor stayed open in the child
+  and unloading the module failed there. Both idle and busy children
+  also kept the parent's notification pipe until `113ee1702c`.
+  The measurements archive includes four additional checks in
+  `checks/fork/`. They cover pipe ownership, cancellation and events,
+  serial maps with closures and worker strings across three collections.
+- [Shutdown](../../lifecycle.R) calls `quit()` from an argument
+  requested by a worker with exclusive access, a native callback,
+  and a callback that switches to the session heap. At `5d77c48ae6`,
+  the session waited for a worker whose request it could no longer
+  answer. All three cases now exit normally.
+- [Interactive cancellation](../../quit-cancel.R) keeps an existing
+  job alive when the user answers `c` at the Unix console's save
+  prompt. A new submission succeeds after an error in `.Last()`.
+  The test also interrupts a serial map, two parallel maps, a native
+  callback and a `names<-` conversion. Each failed exit returns control
+  to the prompt, and the session finishes with no pending work. In a
+  separate check we used both standard and custom cleanup, with and
+  without a save, and with and without `.Last()`. All eight combinations
+  produced the expected status, output and saved workspace state.
+- [Collection](../../live-gc.R) registers a finalizer that waits for
+  another job. At width one the job needs the requesting worker's
+  slot. At width two it needs the session to run another collection.
+  Both cases stalled at `5d77c48ae6`. The session now releases the
+  waiting workers and finishes publishing results before running
+  those finalizers.
+- [Heap limits](../../live-pressure.R) checks recovery of older
+  garbage, two references to the same vector and an oversized write.
+  A worker can catch the error and retry. A failed attempt to write
+  the global seed leaves the worker's stream and the caller's next
+  draw intact. [Pending answers](../../live-completion.R) holds two
+  vectors that fit separately. Only one fails under their combined
+  pressure. The [lifecycle checks](../../lifecycle.R) cover both heap
+  limits, a discarded input, repeated waits and an unrelated future.
+  We also ran 45 supplemental cases in fresh processes under each
+  of the five local builds. The measurements archive includes the
+  scripts and results under `checks/pressure`.
+- [Overlapping waits](waits.R) parks 108 jobs in nine layers.
+  Each job uses `wait_any()` with repeated futures, then reads both
+  results. The pool alternates between eight and two workers and
+  drops to one while 12 additional readers unwind. Interpreted and
+  compiled jobs retain their original worker and produce the same
+  numbers as the serial calculation. Run this separate check with
+  `Rscript --vanilla tests/native-thread/evidence/runtime-redesign/waits.R`.
+- [Nested waits](../../nested-wait.R) makes a sibling yield the only
+  slot to a parent. When the parent waited on its queued child at
+  `1370f9facd`, the sibling resumed and saw the child still queued.
+  The child now gets the slot first. Separate runs reduced the width
+  from two to one with the parent on either worker. We checked both
+  `wait()` and duplicated handles in `wait_any()`. We also tested
+  interpreted and compiled groups of 2, 8 and 32 parents with a single
+  slot and a ready sibling.
+- [Map progress](../../live-map.R) leaves one worker available.
+  After the caller supplies an argument, a reader waits for a later
+  input to run on that same worker. A separate check in the measurement
+  archive (`checks/waits/stress.R`) parks ten readers and changes the
+  width while the caller evaluates a shared argument. Each build ran
+  72 cases with interpreted or compiled callbacks, full or partial
+  collections, normal returns and errors in callbacks or arguments.
+  We checked the caller's random state after each map and compared
+  successful draws by position with a one-worker map.
+- [Native callbacks](../../nested-stacks.R) keep a third worker busy
+  while two parents park on different queued children. When a duplicated
+  continuation in `wait_any()` is cancelled, the second child loses
+  its preference. The first child must still start before the second
+  parent resumes. A separate test cancelled the second parent itself.
+  We ran both scenarios and the resize and sibling cases above in the
+  regular build, with GCC 14 and under each sanitizer. Four further
+  runs on each build reduced the width from five to one while two
+  parents requested the same child. Cancelling two alternatives left
+  that child ready to start. The child could then park on a continuation.
+  All five calls resumed on their original workers. After collection,
+  no live tasks remained.
+- Three additional checks in the measurement archive ran on both regular
+  builds and with all three sanitizers. With one worker, a queue of 256
+  calls mixed ordinary returns, errors and waiting inside native callbacks.
+  We read the results backwards to check error messages and protected
+  values after stack reuse. A second check temporarily blocked a signal
+  inside native code. The child ran with the worker's usual mask and
+  the parent recovered its own mask after the wait. A third check kept
+  one worker occupied while the other started a new runner on a map that
+  still had a future behind it. The future ran after the remaining inputs.
+- With a single CPU available, two workers changed shared bindings
+  before either input could return. The same check covered a width
+  increase, a nested wait inside a supplied argument and cancellation.
+  In a fresh process a serial map registered an argument before the
+  first worker started. A child requested it, and the caller collected
+  and waited for another future. We checked this on one and six CPUs.
+  The archive includes both scripts under `single-cpu`.
+- [Nested maps](../../nested-map.R) checks a child that first reads
+  an argument forwarded by name or position through multiple calls.
+  Two readers share the first force.
+  If the caller replaces the binding and collects while both readers
+  are parked, the later lookup sees the new value.
+- [Shared promises](../../shared-promises.R) checks `missing()` from
+  another input while the caller evaluates the argument, and from
+  the session while a worker evaluates it. A recursive default and
+  a missing argument still count as missing.
+- [Thread settings](../../live-options.R) switches to explicit random
+  streams before submitting a future. The future restores the caller's
+  previous policy for the next map. In a control build that retained
+  cached option cells after `options()`, the caller's seed advanced
+  unexpectedly with JIT compilation both disabled and enabled.
+- [Random streams](../../rng-streams.R) checks inherited assignment of
+  a saved seed through a shared enclosing environment. Both `<<-` and
+  `assign(inherits = TRUE)` must select the generator corresponding to
+  the binding that receives the value.
+- [Reference objects](../../live-references.R) starts two workers before
+  either writes its binding in the same S4 environment. At
+  `39fa304d6d`, TSan reported concurrent accesses to the S4 flag
+  in `subassign3()`. The session already writes the binding.
+  Workers now leave that flag alone. The test also checks that
+  a serial active setter can temporarily clear the flag.
+
+We also compared [1,272 serial examples](evaluator/comparison/README.md)
+on stock R, `a10bc7ef5e` and the candidate. The uncompressed version 3
+serializations were identical, including 168 duplicate-argument errors.
+These cases covered interpreted and compiled loops, argument matching,
+forwarded dots, missing arguments, method dispatch and list aliases.
+A second comparison used 80 maps. All matched `lapply()` at width one.
+At width three the only differences were the extra `thread_error`
+class on four unused-argument errors. The calls and messages matched.
+A separate probe that replaced the internal `i` in a captured
+`lapply()` frame showed the [change in assignment timing](README.md#what-changed-since-a10bc7ef5e).
+
+To exercise the disabled backend on this Linux host, we set
+`r_cv_header_glibc2=no` at configure time and checked that the resulting
+`config.h` left `R_NATIVE_THREADS` undefined. This tests the serial and
+unavailable-backend paths. It does not establish support for other operating
+systems.
+
+## Installed R and package compatibility
+
+We ran `make check-all` in an offline Ubuntu 24.04 container on the
+build used to produce the installer. We copied the four installed sets
+of vignette PDFs and their indexes back into that build. All 14 base
+and 15 recommended package reports ended with `Status: OK`.
+The code section of `libR.so` matched the installed library before
+and after the checks.
+
+The dependency and documentation checks used the same four local CRAN
+and Bioconductor indexes. We set `R_REPOSITORIES` for the dependency
+checks and `_R_CHECK_XREFS_REPOSITORIES_` for the cross-references.
+The first offline run stopped in the `utils` example for
+`setRepositories()`. Our shortened repository menu omitted R-Forge.
+We restored the distribution's full menu with the four local indexes
+as defaults. The example selects R-Forge by name and then restores
+the old choices. A second run reached `CRANtools.R`, which also
+reads package descriptions and check reports. We added the four
+files it reads from CRAN's `web/packages` and `web/checks` directories
+to the local mirror and started again from the original build.
+The package checks used the optional dependencies available in this
+image. R reported the ones that were missing.
+
+With networking disabled, `internet.R` stopped at its connectivity
+check. The `datetime2.R` output differed from the saved reference in
+the second timezone abbreviation for Monrovia. Stock and threaded R
+produced the same output apart from the elapsed time. The demos
+counted 13 additional functions in base. Comparing the two installed
+base packages gave exactly the names in
+[`threads.R`](../../../../src/library/base/R/threads.R).
+
+The Ubuntu 24.04 amd64 build used [the distribution Dockerfile](../../../../tools/native-threads/Dockerfile)
+and [runtime image](../../../../tools/native-threads/runtime.Dockerfile).
+The [distribution test](../../distribution.R) checks the 15 recommended
+packages, help, vignettes, tracing and worker behavior with the installed R.
+Both the default launcher and `Rscript` passed. We also ran
+[`run.sh`](../../run.sh) inside a container with networking disabled,
+using the Ubuntu stock build to compile both fixtures. The installed
+threaded R loaded those binaries and the same read-only package library
+as the compatibility study, plus the pure R package `assertthat`.
+
+The [startup](../../startup.R)
+and [ordinary concurrency](../../thread-core.R) checks passed, along with
+`live-matching`, `lapply-compat`, `shared-promises`, `live-publication`,
+`live-gc`, `shared-pages`, `live-references`, `live-pool`, `nested-map`
+and `rng-streams` on the installed R, plus the overlapping waits above.
+These additional checks used a read-only copy of the `threadpolicy`
+fixture built with stock R.
+
+The local test installer's SHA-256 was
+`41ec7d75cd43adbd3e1436e55fb62f28a4b4ff0a0ef4c9e765a4c1becb7887b1`.
+The distribution build and the stock Ubuntu build exported 1,258 symbols
+each, including 153 data symbols. Names, types, binding and visibility
+matched. The size of `R_FunTab` changed from 30,760 to 31,400 bytes.
+The library scan found 453 imports from stock R across 102 shared
+libraries. The two [registration tables](../../compatibility/registry.R)
+matched byte for byte, with 2,949 registrations. Symbol checks alone
+cannot establish the compatibility of data layouts.
+
+The [compatibility study](../../compatibility/README.md) defines the
+[package operations](../../compatibility/probes.R) and
+[240 pinned archives](../../compatibility/packages.csv). Stock R 4.6.2
+installed these binaries built for R 4.6.0 in a private library.
+Both interpreters loaded the same
+read-only files. We verified all archive checksums and rechecked the
+141 native file checksums after the run. Each scenario ran in a fresh
+process without network access. We compared the loaded libraries and
+the uncompressed serialization of every answer with a fresh stock reference.
+
+| Scenario | Packages | Matching answers |
+|---|---:|---:|
+| Session before submission | 200 | 200/200 |
+| Session after a wait | 200 | 200/200 |
+| Attach before a job, call during it | 200 | 200/200 |
+| Attach and call during a job | 200 | 200/200 |
+| One job | 200 | 200/200 |
+| Two jobs together | 174 | 348/348 |
+| Five jobs together | 174 | 870/870 |
+
+The 1,548 processes, including the stock references, yielded 2,218
+matching answers. The [per-package results](../../compatibility/results.csv)
+were unchanged.
+The [26 exclusions](../../compatibility/repeat-exclusions.csv) only
+apply to the repeated simultaneous calls. Some operations share a file,
+a process option or an event queue. One matching operation per package
+does not establish compatibility for every API or concurrent workload.
+Warning streams were outside the byte comparisons.
+
+| Width | Worker calls | No exclusive access | Resumed after host calls | Exclusive through return |
+|---:|---:|---:|---:|---:|
+| 1 | 200 | 45 | 41 | 114 |
+| 2 | 348 | 84 | 78 | 186 |
+| 5 | 870 | 210 | 191 | 469 |
+
+The [access counts by package](package-workers.csv) describe how the
+workers ran each operation. They can vary with the order in which a
+package loads its dependencies. They do not measure the time workers
+spent computing simultaneously.
+The [recovery test](../../compatibility/recovery.R) passed for `renv`
+and `lubridate` both during a job and after cancellation and a wait.
+
+## CPU overlap during package calls
+
+We repeated 16 [package operations](../../compatibility/overlap.csv)
+on one logical CPU and on six physical cores. Each run used a fresh
+process. We ran each operation at widths two and five in three rounds,
+reversing the order in the middle round. The operation counts matched
+the earlier default-policy rows for these packages. We checked all
+70,896 answers in each series against the same stock R serializations.
+
+The only routine we explicitly allowed to run on workers was a timer
+compiled with stock R. We checked each worker's Linux thread ID and
+read `CLOCK_THREAD_CPUTIME_ID` inside two `CLOCK_MONOTONIC` readings.
+Every worker recorded a pair of these measurements for every call.
+We added up worker CPU time over those calls and subtracted an
+estimate of measurement overhead. We charged each worker the highest
+CPU total for a worker in either of two equal-length control loops
+returning `TRUE`, one before and one after the package calls.
+
+All 96 runs on **one CPU** included intersecting calls on different
+workers. In none of those runs did adjusted CPU time exceed elapsed
+time from the start of the first call to the end of the last.
+On **six cores**, 90 of 96 runs met both criteria for overlap.
+
+| Workers | Without host calls | With host calls | Inconclusive |
+|---:|---:|---:|---:|
+| 2 | 24 | 21 | 3 |
+| 5 | 24 | 21 | 3 |
+
+The [results by package](package-overlap.csv) give median CPU time
+and elapsed time in milliseconds. The `ratio` and `adjusted` columns
+give the median ratio of worker CPU time to elapsed time before and
+after subtracting the control. All six inconclusive runs on six cores
+used `magrittr`. In one of these runs the estimated overhead exceeded
+the measured CPU time. Workers can spend CPU time polling, handling
+replies and collecting temporary objects. These results establish
+overlap of worker CPU use in the measured intervals. They cannot
+show whether two native package routines ran at the same time or
+whether the package operation ran faster.
+
+## Embedding and event loops
+
+The [embedding test](../../integration/embed.py) loaded `libR.so` with
+the default glibc 2.39 settings. RStudio 2026.07.1+147 and Ark
+0.1.252+264.d90873c from Positron 2026.08.1+2 each used the expected
+R home and passed the API checks, including eight-worker startup.
+The static TLS segment of the local shared library shrank from 31,648
+bytes at `a10bc7ef5e` to 144 bytes (`readelf -Wl libR.so`). Worker
+printing, file path and error buffers live with the evaluation stacks.
+The old allocation prevented Ark from loading the library with the
+default dynamic loader settings.
+
+Stock R installed the [test patches](../../integration/README.md) for
+later 1.4.8, Shiny 1.16.0.9000 and Plumber 1.3.3.9000 in a private
+library with swagger 5.32.1. The [blocking loop](../../integration/direct-loop.R)
+returned all four answers in each of three batches. It drained the
+event set and left no live tasks. The loopback test passed 32
+single and 384 chained HTTP requests against a shared 8 MiB vector,
+plus Shiny tasks and renderers, errors and cancellation.
+
+## Guide
+
+Quarto 1.10.18 rendered the guide. The
+[offline check](../../../../doc/native-threads-guide/check.cjs) ran its
+R examples with the candidate and exercised the site in Chrome 146 at
+320, 390, 900 and 1,440 pixels. It reported no script errors or network
+requests.
+
+We also rendered the versioned site with the local installer and ran
+the [download checks](../../../../doc/native-threads-site/check.cjs).
+The examples use the installed R in a container with networking disabled.
+The guide and site were checked locally.

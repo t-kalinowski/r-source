@@ -194,14 +194,15 @@ attribute_hidden const char *R_ExpandFileName_unix(const char *s, char *buff)
 */
 
 extern Rboolean UsingReadline;
-static R_THREAD_LOCAL char newFileName[R_PATH_MAX];
+static char newFileName[R_PATH_MAX];
 
 const char *R_ExpandFileName(const char *s)
 {
-#if defined(HAVE_LIBREADLINE) && defined(HAVE_TILDE_EXPAND_WORD)
 #ifdef R_NATIVE_THREADS
-    if (R_thread_is_worker()) return R_ExpandFileName_unix(s, newFileName);
+    char *path = R_thread_path_buffer();
+    if (path) return R_ExpandFileName_unix(s, path);
 #endif
+#if defined(HAVE_LIBREADLINE) && defined(HAVE_TILDE_EXPAND_WORD)
     if(UsingReadline) {
 	const char * c = R_ExpandFileName_readline(s, newFileName);
 	/* we can return the result only if tilde_expand is not broken */

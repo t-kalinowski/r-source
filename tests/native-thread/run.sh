@@ -41,11 +41,20 @@ for limit in 30000 90000; do
   echo "PASS nested-stacks $limit"
 done
 
+# Each mode exercises both evaluators and every width on the same pool.
+# Give each independent run its own deadline. Under instrumentation the
+# repeated full collections can outlast a single deadline for all four.
+for mode in private native host promote; do
+  timeout 90 "$thread_rscript" --vanilla "$thread_tests/nested-pool.R" "$mode" \
+    > "$thread_results/nested-pool-$mode.log" 2>&1
+done
+echo "PASS nested-pool"
+
 for test in live-lookup live-ownership live-boundaries live-conditions live-concurrent \
             live-native live-access live-publication live-strings live-roots live-completion \
-            live-bytecode live-bytecode-replacement live-generations live-gc shared-heap \
+            live-bytecode live-bytecode-replacement live-generations live-gc live-pressure shared-heap \
             shared-pages live-messages \
-            live-dependencies live-wait nested-wait nested-depth nested-conditions nested-pool \
+            live-dependencies live-wait nested-wait nested-depth nested-conditions \
             live-idle live-host-events live-expressions nested-futures \
             live-map nested-map \
             live-calls live-environments live-bindings live-rebinding live-frames live-eval \

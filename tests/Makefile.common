@@ -170,14 +170,21 @@ reg-plot-latin1.Rout: reg-plot-latin1.R
 	  $(ECHO) "$(ECHO_T) OK"; \
 	fi
 
+gct-head = .ptime <- proc.time(); gctorture()
+
+## Exclude just the two echoed wrapper commands.  Rdiff ignores the
+## timing line, and the test itself may mention gctorture().
 .R.Rout-gct:
 	@$(ECHO) "running gctorture() + '$<'"
-	@($(ECHO) '.ptime <- proc.time(); gctorture()' ; \
+	@($(ECHO) '$(gct-head)' ; \
 	  cat $< $(srcdir)/gct-foot.R) | $(R) > $@ 2>&1
 	@mv $@ $@.fail; Ro=`basename $@ .Rout-gct`.Rout; \
 	  if test ! -r $${Ro}; then $(MK) $${Ro}; fi; \
 	  $(ECHO) $(ECHO_N) "  comparing '$@' to '$${Ro}' ...$(ECHO_C)"; \
-	  grep -v 'gctorture()' $@.fail | $(RDIFF) - $${Ro} 1 || exit 1; \
+	  awk '{ line = $$0; sub(/\r$$/, "", line) } \
+	       NR == FNR { foot = "> " line; next } \
+	       line != "> $(gct-head)" && line != foot' $(srcdir)/gct-foot.R $@.fail | \
+	    $(RDIFF) - $${Ro} 1 || exit 1; \
 	  mv $@.fail $@; \
 	  $(ECHO) "$(ECHO_T) OK"
 
@@ -185,7 +192,7 @@ R-valgrind = $(R) --debugger="valgrind --tool=memcheck"
 
 .R.Rout-valgct:
 	@$(ECHO) "running gctorture() + valgrind + '$<'"
-	@($(ECHO) '.ptime <- proc.time(); gctorture()' ; \
+	@($(ECHO) '$(gct-head)' ; \
 	  cat $< $(srcdir)/gct-foot.R) | $(R-valgrind) > $@ 2>&1
 	grep "==[0-9]*==" $@
 

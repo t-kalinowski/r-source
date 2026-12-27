@@ -1,0 +1,9 @@
+$visits
+[1] 2
+
+$class
+[1] "simpleError" "error"       "condition"
+
+$message
+[1] "second length callback"
+

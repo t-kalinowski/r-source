@@ -43,7 +43,7 @@ Returning an existing input requires no new storage for its contents. A new 32 M
 
 ```{=html}
 <div class="page-demo">
-  <div class="process-label"><span>Two calls on one worker</span><span>8 KiB page</span></div>
+  <div class="process-label"><span>Two calls on one worker</span><span>8 KiB alignment</span></div>
   <div class="switch" role="group" aria-label="Follow the allocation slots" data-controls="slots">
     <button data-value="start" aria-pressed="false">Build a</button>
     <button data-value="publish" aria-pressed="false">Return a</button>
@@ -57,9 +57,9 @@ Returning an existing input requires no new storage for its contents. A new 32 M
 </div>
 ```
 
-`thread_info()$worker_pages` counts fresh pages allocated by completed jobs. In `thread_info(job)`, `adopted_pages` counts the pages touched by that job's published objects. Adding those counts across jobs can count a page twice. `peak_heap_bytes` estimates the peak local allocation from the job's Ncells and Vcells.
+`thread_info()$worker_pages` counts fresh pages allocated by completed jobs. In `thread_info(job)`, `peak_heap_bytes` estimates peak local allocation from the job's Ncells and Vcells. Completion publishes allocations in bulk. Shared GC then reclaims unreachable temporaries.
 
-Each worker can keep up to 1 MiB of empty pages and another 1 MiB of freed vector storage between calls. A new vector can reuse a block of the same byte size, even when its element type differs. `thread_info()$worker_vector_reuses` counts these allocations. Pages with live results still on them do not count toward the empty page limit.
+A full collection keeps up to 1 MiB of small-object pages and another 1 MiB of freed vector storage per idle worker. A new vector can reuse a block of the same byte size, even when its element type differs. `thread_info()$worker_vector_reuses` counts these allocations. Live results remain reachable while free slots on the same page can be reused.
 
 <details>
 <summary>What if both workers assign to the same name?</summary>

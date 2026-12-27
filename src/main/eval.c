@@ -953,10 +953,31 @@ static R_INLINE void POP_PENDING_PROMISE(RPRSTACK *cellptr)
     R_PendingPromises = cellptr->next;
 }
 
+#ifdef R_LIVE_RUNTIME
+static SEXP eval_map_dot(void *data)
+{
+    SEXP promise = data;
+    return eval(PRCODE(promise), PRENV(promise));
+}
+
+static void restore_map_stream(void *data)
+{
+    R_live_streams = data;
+}
+#endif
+
 static void forcePromise(SEXP e)
 {
     if (! PROMISE_IS_EVALUATED(e)) {
 	PROTECT(e);
+#ifdef R_LIVE_RUNTIME
+        /* Promotion changes the allocator, but the caller of an active
+           map still owns its supplied arguments, even in a child job. */
+        if (R_live && !R_live_heap && R_live_exclusive_argument(e)) {
+            UNPROTECT(1);
+            return;
+        }
+#endif
 	if(PRSEEN(e)) {
 	    if (PRSEEN(e) == 1)
 		errorcall(R_GlobalContext->call,
@@ -975,7 +996,20 @@ static void forcePromise(SEXP e)
 	RPRSTACK prstack;
 	PUSH_PENDING_PROMISE(e, &prstack);
 
-	SEXP val = eval(PRCODE(e), PRENV(e));
+	SEXP val;
+#ifdef R_LIVE_RUNTIME
+        /* A nested map can first use an outer map's supplied argument.
+           Find that map before selecting its caller's generator. */
+        RLiveStreams *streams = R_live_streams;
+        RLiveStreams *owner = streams;
+        while (owner && !(owner->dots && R_live_map_dot(owner->dots, e)))
+            owner = owner->previous;
+        if (owner) {
+            R_live_streams = owner->previous;
+            val = R_ExecWithCleanup(eval_map_dot, e, restore_map_stream, streams);
+        } else
+#endif
+            val = eval(PRCODE(e), PRENV(e));
 #ifdef R_LIVE_RUNTIME
         if (R_borrowed(e)) {
             /* The default argument published the frame containing it. */
@@ -1001,8 +1035,7 @@ static void forcePromise(SEXP e)
 }
 
 /* A shared dots list can contain promises even though ordinary shared
-   lookups return their evaluated values. A first force needs exclusive
-   access to the promise, just as it does for a named argument. */
+   lookups return their evaluated values. */
 static R_INLINE SEXP promiseValue(SEXP e)
 {
 #ifdef R_LIVE_RUNTIME
@@ -1954,27 +1987,29 @@ static R_INLINE SEXP jitBody(SEXP fun)
     return body;
 }
 
-attribute_hidden SEXP do_thread_prepare(SEXP call, SEXP op, SEXP args, SEXP rho)
+/* Both evaluators use the symbols interned by the session during startup. */
+# define EVAL_SYMBOL attribute_hidden SEXP
+EVAL_SYMBOL R_DotInternalSym;
+
+#ifdef R_LIVE_RUNTIME
+/* Compile FUN on the caller. Each runner re-enters the same apply loop
+   with private bindings for X and FUN and the caller's original dots. */
+attribute_hidden SEXP R_live_map_call(SEXP call, SEXP rho, SEXP x)
 {
-    checkArity(op, args);
-    /* Force in call order before choosing the width or starting a runner.
-       Keep the original promises for substitute() and forwarded missing
-       arguments for missing(). */
-    SEXP dots = PROTECT(R_findVarInFrame(rho, R_DotsSymbol));
-    for (SEXP p = dots; p != R_MissingArg && p != R_NilValue; p = CDR(p)) {
-        SEXP arg = CAR(p);
-        if (TYPEOF(arg) == PROMSXP && !PROMISE_IS_EVALUATED(arg) &&
-            !(isSymbol(PREXPR(arg)) && R_isMissing(PREXPR(arg), PRENV(arg))))
-            eval(arg, rho);
-    }
-    UNPROTECT(1);
-    int width = R_thread_width();
-    /* A worker may already occupy the last slot in the pool. */
-    if (R_running_worker() || width == 1 || xlength(CADR(args)) == 0)
-        return ScalarInteger(1);
-    if (TYPEOF(CAR(args)) == CLOSXP) jitBody(CAR(args));
-    return ScalarInteger(width);
+    SEXP fun = PROTECT(R_findVarInFrame(rho, CADDR(call)));
+    if (TYPEOF(fun) == CLOSXP) jitBody(fun);
+    MARK_NOT_MUTABLE(x);
+    MARK_NOT_MUTABLE(fun);
+    SEXP formals = PROTECT(list2(R_MissingArg, R_MissingArg));
+    SET_TAG(formals, CADR(call));
+    SET_TAG(CDR(formals), CADDR(call));
+    SEXP expr = PROTECT(lang2(R_DotInternalSym, call));
+    SEXP loop = PROTECT(mkCLOSXP(formals, expr, R_BaseNamespace));
+    SEXP invocation = lang3(loop, x, fun);
+    UNPROTECT(4);
+    return invocation;
 }
+#endif
 
 static SEXP R_compileExpr(SEXP expr, SEXP rho)
 {
@@ -2712,8 +2747,6 @@ static SEXP EnsureLocal(SEXP symbol, SEXP rho, R_varloc_t *ploc)
 /* to prevent evaluation.  As an example consider */
 /* e <- quote(f(x=1,y=2); names(e) <- c("","a","b") */
 
-/* Both evaluators use the symbols interned by the session during startup. */
-# define EVAL_SYMBOL attribute_hidden SEXP
 EVAL_SYMBOL R_valueSym;
 
 static SEXP replaceCall(SEXP fun, SEXP val, SEXP args, SEXP rhs)
@@ -2829,12 +2862,20 @@ attribute_hidden SEXP do_if(SEXP call, SEXP op, SEXP args, SEXP rho)
 #define IS_USER_DATABASE(rho)					\
     (OBJECT((rho)) && inherits((rho), "UserDefinedDatabase"))
 
-/* A previously private cell can escape through a published closure.
-   Its next use must then go through ordinary shared lookup. */
+/* GET_BINDING_CELL checks ownership before caching a cell. While this
+   evaluation is live, a cached private cell can escape only through
+   individual publication, which clears its tag in live_detach_node.
+   A page can be retired only after these caches go away. */
 static R_INLINE SEXP private_binding(SEXP cell)
 {
 #ifdef R_LIVE_RUNTIME
+# ifdef USE_RINTERNALS
+    if (R_private_heap() &&
+        __atomic_load_n(&cell->sxpinfo.worker, __ATOMIC_RELAXED) == 0)
+        return R_NilValue;
+# else
     if (R_borrowed(cell)) return R_NilValue;
+# endif
 #endif
     return cell;
 }
@@ -2848,8 +2889,11 @@ static R_INLINE SEXP GET_BINDING_CELL(SEXP symbol, SEXP rho)
 	return R_NilValue;
     else {
 	R_varloc_t loc = R_findVarLocInFrame(rho, symbol);
-	return (! R_VARLOC_IS_NULL(loc) && ! IS_ACTIVE_BINDING(loc.cell)) ?
-	    loc.cell : R_NilValue;
+	if (R_VARLOC_IS_NULL(loc)) return R_NilValue;
+#ifdef R_LIVE_RUNTIME
+	if (R_borrowed(loc.cell)) return R_NilValue;
+#endif
+	return IS_ACTIVE_BINDING(loc.cell) ? R_NilValue : loc.cell;
     }
 }
 
@@ -3937,58 +3981,40 @@ attribute_hidden SEXP evalListKeepMissing(SEXP el, SEXP rho)
 
 attribute_hidden SEXP promiseArgs(SEXP el, SEXP rho)
 {
-    SEXP ans, h, tail;
+    SEXP head = R_NilValue, tail = R_NilValue;
+    PROTECT_INDEX index;
 
-    PROTECT(ans = tail = CONS(R_NilValue, R_NilValue));
-
-    while(el != R_NilValue) {
-
-	/* If we have a ... symbol, we look to see what it is bound to.
-	 * If its binding is Null (i.e. zero length)
-	 * we just ignore it and return the cdr with all its
-	 * expressions promised; if it is bound to a ... list
-	 * of promises, we repromise all the promises and then splice
-	 * the list of resulting values into the return value.
-	 * Anything else bound to a ... symbol is an error
-	 */
-
-	/* double promises are needed to make sure a function argument
-	   passed via ... is marked as referenced in the caller and
-	   the callee */
-
-	if (CAR(el) == R_DotsSymbol) {
-	    PROTECT(h = R_findVar(CAR(el), rho));
-	    if (TYPEOF(h) == DOTSXP || h == R_NilValue) {
-		while (h != R_NilValue) {
-		    if (CAR(h) == R_MissingArg)
-		      SETCDR(tail, CONS(CAR(h), R_NilValue));
-                    else
-		      SETCDR(tail, CONS(mkPROMISE(CAR(h), rho), R_NilValue));
-		    tail = CDR(tail);
-		    COPY_TAG(tail, h);
-		    h = CDR(h);
-		}
-	    }
-	    else if (h != R_MissingArg)
+    /* Reserve a slot for the first cell below any protected ... list. */
+    PROTECT_WITH_INDEX(head, &index);
+    for (; el != R_NilValue; el = CDR(el)) {
+	SEXP arg = el;
+	bool dots = CAR(el) == R_DotsSymbol;
+	if (dots) {
+	    PROTECT(arg = R_findVar(R_DotsSymbol, rho));
+	    if (arg == R_MissingArg)
+		arg = R_NilValue;
+	    else if (TYPEOF(arg) != DOTSXP && arg != R_NilValue)
 		error(_("'...' used in an incorrect context"));
-	    UNPROTECT(1); /* h */
 	}
-	else if (CAR(el) == R_MissingArg) {
-	    SETCDR(tail, CONS(R_MissingArg, R_NilValue));
-	    tail = CDR(tail);
-	    COPY_TAG(tail, el);
+
+	/* Forwarded arguments need their own promises so both caller
+	   and callee retain their references. */
+	for (; arg != R_NilValue; arg = dots ? CDR(arg) : R_NilValue) {
+	    SEXP value = CAR(arg);
+	    if (value != R_MissingArg)
+		value = mkPROMISE(value, rho);
+	    SEXP cell = CONS(value, R_NilValue);
+	    if (tail == R_NilValue)
+		REPROTECT(head = cell, index);
+	    else
+		SETCDR(tail, cell);
+	    COPY_TAG(cell, arg);
+	    tail = cell;
 	}
-	else {
-	    SETCDR(tail, CONS(mkPROMISE(CAR(el), rho), R_NilValue));
-	    tail = CDR(tail);
-	    COPY_TAG(tail, el);
-	}
-	el = CDR(el);
+	if (dots) UNPROTECT(1);
     }
     UNPROTECT(1);
-    ans = CDR(ans);
-    DECREMENT_REFCNT(ans);
-    return ans;
+    return head;
 }
 
 
@@ -4680,7 +4706,7 @@ static int R_bcMinVersion = 9;
 EVAL_SYMBOL R_AddSym, R_SubSym, R_MulSym, R_DivSym, R_ExptSym, R_SqrtSym, R_ExpSym;
 EVAL_SYMBOL R_EqSym, R_NeSym, R_LtSym, R_LeSym, R_GeSym, R_GtSym;
 EVAL_SYMBOL R_AndSym, R_OrSym, R_NotSym, R_CSym, R_LogSym;
-EVAL_SYMBOL R_DotInternalSym, R_DotExternalSym, R_DotExternal2Sym;
+EVAL_SYMBOL R_DotExternalSym, R_DotExternal2Sym;
 EVAL_SYMBOL R_DotExternalgraphicsSym, R_DotCallSym, R_DotCallgraphicsSym;
 EVAL_SYMBOL R_DotFortranSym, R_DotCSym;
 #undef EVAL_SYMBOL
@@ -7780,11 +7806,15 @@ static SEXP bcEval_loop(struct bcEval_locals *ploc)
 #ifdef R_LIVE_RUNTIME
   /* Calls can move the stack top and temporarily enter another interpreter.
      They return to this interpreter, even after a private heap is promoted.
-     Select the address once and keep reading and writing the live top. */
+     Its stack limit is fixed, but the top must be read and written live. */
   R_bcstack_t **const stack_top = &R_BCNodeStackTop;
+  R_bcstack_t *const stack_end = R_BCNodeStackEnd;
 # pragma push_macro("R_BCNodeStackTop")
 # undef R_BCNodeStackTop
 # define R_BCNodeStackTop (*stack_top)
+# pragma push_macro("R_BCNodeStackEnd")
+# undef R_BCNodeStackEnd
+# define R_BCNodeStackEnd stack_end
 #endif
 
   struct bcEval_locals locals = *ploc;
@@ -8025,7 +8055,8 @@ static SEXP bcEval_loop(struct bcEval_locals *ploc)
 #ifdef COMPACT_INTSEQ
 	  case INTSEQSXP:
 	    {
-		int *info = INTEGER(seq);
+		/* SETSTACK_INTSEQ stores both endpoints in a plain INTSXP. */
+		const int *info = INTEGER0(seq);
 		int n1 = info[0];
 		int n2 = info[1];
 		int ii = (int) i;
@@ -9002,6 +9033,7 @@ static SEXP bcEval_loop(struct bcEval_locals *ploc)
 }
 
 #ifdef R_LIVE_RUNTIME
+# pragma pop_macro("R_BCNodeStackEnd")
 # pragma pop_macro("R_BCNodeStackTop")
 #endif
 

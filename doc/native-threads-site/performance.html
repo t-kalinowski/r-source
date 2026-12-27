@@ -31,7 +31,7 @@
 @PHASES@
       </table>
       <p id="phase-note" role="status" aria-label="Session work during the map"></p>
-      <p id="publish-note" hidden>If readers can wait, return the 200 means and fill the cache with <code>list2env()</code> in the caller. Set the option once to report completion. In a separate five-worker test this took @AFTER_MAP@ ms, including the update. Writing on each draw took @EACH_DRAW@ ms and let readers see progress. <a href="downloads/publish.R" download>Download publish.R</a></p>
+      <p id="publish-note" hidden>If readers can wait, return the 200 means and fill the cache with <code>list2env()</code> in the caller. Set the option once to report completion. In a separate five-worker test on build <code>@MEASURED_BUILD@</code> this took @AFTER_MAP@ ms, including the update. Writing on each draw took @EACH_DRAW@ ms and let readers see progress. <a href="downloads/publish.R" download>Download publish.R</a></p>
       <p>Start includes waking the pool. The loop time is the average across workers. Spread is the extra time from starting and finishing at different times. Finish includes returning results to the session.</p>
       <p>These stages come from the middle run by elapsed time out of 15 in a separate build with timers. <a href="https://github.com/t-kalinowski/r-source/blob/@REF@/@EXAMPLES@/README.md#what-do-the-workers-have-to-coordinate">How workers coordinate</a></p>
     </details>

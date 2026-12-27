@@ -70,7 +70,7 @@ function runtime() {
         "No worker starts. At width one the caller runs all four calls in sequence using R’s lapply loop." :
         background ?
         "The caller gets two futures. Even after it drops x, both jobs can finish reading the original data. Each wait retrieves one count." :
-        "The caller evaluates x once before the map starts. Each free worker takes the next input. A fast worker can take several in a row. The caller returns the counts in input order.";
+        "The caller evaluates x on first use and shares the value. Each free worker takes the next input and writes each count directly into its place in the result list.";
     get("api-answer").innerHTML = background ?
         "Returned vector<code>c(750000L, 250000L)</code>" :
         "Returned list<code>list(1000000L, 750000L, 500000L, 250000L)</code>";

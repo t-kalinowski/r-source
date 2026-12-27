@@ -94,7 +94,7 @@ struct RLiveRNG {
     RRandomCache params;
 };
 
-/* Square the stream jump once per index bit at first submission. A position
+/* Square the stream jump once per index bit on first use. A position
    then costs one matrix-vector product for each bit set in the index,
    regardless of which worker claimed the previous position. */
 static void init_jumps(void)
@@ -589,6 +589,8 @@ void GetRNGstate(void)
         struct RLiveRNG *rng = start_stream(LECUYER_CMRG);
         rng->reset_kind = s->seed.kind;
         memcpy(rng->state, s->seed.word, sizeof(s->seed.word));
+        static pthread_once_t ready = PTHREAD_ONCE_INIT;
+        pthread_once(&ready, init_jumps);
         R_xlen_t n = s->index;
         for (int bit = 0; n; n >>= 1, bit++)
             if (n & 1) cmrg_jump(&jumps[bit], rng->state);
@@ -850,7 +852,7 @@ attribute_hidden SEXP do_setseed (SEXP call, SEXP op, SEXP args, SEXP env)
 attribute_hidden RLiveSeed R_live_reserve_rng(void)
 {
     RLiveSeed seed = { .kind = RNG_DEFAULT };
-    SEXP opt = GetOption1(install("threads.rng"));
+    SEXP opt = R_live_thread_option(R_ThreadsRNGSymbol);
     if (!isNull(opt)) {
         const char *policy = isString(opt) && XLENGTH(opt) == 1 ?
             CHAR(STRING_ELT(opt, 0)) : "";
@@ -861,8 +863,6 @@ attribute_hidden RLiveSeed R_live_reserve_rng(void)
     GetRNGstate();
     if (STREAM_KIND != MERSENNE_TWISTER && STREAM_KIND != LECUYER_CMRG)
         error("use Mersenne-Twister, L'Ecuyer-CMRG or options(threads.rng='explicit')");
-    static pthread_once_t ready = PTHREAD_ONCE_INIT;
-    pthread_once(&ready, init_jumps);
     seed.kind = STREAM_KIND;
     for (int i = 0; i < 6; i++)
         seed.word[i] = 1 + (unsigned int)(unif_rand() * (cmrg_modulus[i / 3] - 1));

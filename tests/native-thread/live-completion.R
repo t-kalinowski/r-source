@@ -64,3 +64,29 @@ rm(jobs)
 invisible(gc())
 stopifnot(identical(lapply(closures, function(f) f()), as.list(1:64)))
 cat("Pending closures survive allocation and collection before publication\n")
+
+# Hold two answers that fit separately but exceed the vector limit
+# together. One should fit. An unrelated result must still be available.
+per_mb <- 1048576 / 8
+report <- gc()
+limit <- ceiling(report["Vcells", "gc trigger"] / per_mb)
+stopifnot(mem.maxVSize(limit) == limit)
+n <- as.integer(0.6 * (limit * per_mb - report["Vcells", "used"]))
+block <- background(repeat {})
+while (thread_status(block) == "queued") {}
+pair <- list(background(vector, "double", n), background(vector, "double", n))
+small <- background(echo, 42L)
+last <- background(repeat {})
+withCallingHandlers(x[1:3] <- c(7, 8), warning = function(w) {
+    stopifnot(cancel(block))
+    while (is.na(thread_info(last)[["worker"]])) {}
+    invisible(gc())
+    stopifnot(!any(vapply(pair, resolved, FALSE)), cancel(last))
+    invokeRestart("muffleWarning")
+})
+stopifnot(identical(wait(small), 42L))
+values <- lapply(pair, function(job) tryCatch(wait(job), error = identity))
+failed <- vapply(values, inherits, FALSE, "thread_error")
+stopifnot(sum(failed) == 1L, length(values[[which(!failed)]]) == n,
+          grepl("mem.maxVSize()", conditionMessage(values[[which(failed)]]), fixed = TRUE))
+cat("Collecting pending answers rejects only the excess result\n")

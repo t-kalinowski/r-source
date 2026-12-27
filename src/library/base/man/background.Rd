@@ -51,6 +51,12 @@ thread_poll()
 Set the maximum number of active workers with \code{options(threads = n)}.
 The default is two. This prototype accepts integers from one to eight.
 Maps and futures use the same pool, which grows on demand.
+While work is pending, changing the width applies to queued jobs
+without another submission. A smaller width takes effect as workers
+yield or finish. It does not cancel jobs or destroy idle threads.
+Waiting evaluations keep their stacks and release their worker slots.
+Each resumes on the operating system thread where it started, even
+if the width has since changed.
 
 \strong{Parallel application.}
 At one thread, \code{mtlapply} calls the ordinary \code{lapply} evaluator
@@ -59,11 +65,30 @@ available index after finishing its current input. The order of execution
 can vary. The result has the same order and names as \code{X}.
 Inside a worker, \code{mtlapply} runs all its inputs on that worker.
 This leaves parallelism to the outer call and works with a full pool.
-Before processing any inputs, the caller evaluates all supplied
-arguments in \code{...} once in call order. This includes unused arguments,
-even at width one or with empty input. If an argument raises an error, no
-work is submitted. If the map exits early, R requests cancellation of its
+Arguments in \code{...} are lazy, as in \code{lapply}. When an input
+first needs a supplied argument, the caller evaluates the original
+promise. Other inputs share its value. The timing and order of first
+use can vary. Unused arguments stay unevaluated, including on empty
+input. A returned closure can first use an argument after the map
+returns. If the map exits early, R requests cancellation of its
 unfinished work.
+A child future or another input can first use a supplied argument
+through a shared closure. The session or worker that called the map
+can evaluate the argument while waiting for a result, waiting for
+another argument or checking a future's status. The session also
+serves requests in \code{thread_poll} and in the parallel map loop.
+If the map returns before a child's request starts, the child can
+still use the captured promise. This can require exclusive access.
+If cancellation or a nonlocal exit interrupts the caller's evaluation
+of the argument, the child receives an error at the point of use.
+Other child futures remain independent.
+In a parallel map, warnings and messages from supplied expressions
+normally use the caller's condition handlers. When an input or child
+first reads an argument during a host callback or with exclusive
+access, the session evaluates it with a separate handler stack.
+Catch or suppress warnings and messages inside the supplied expression
+in that case. A handler inside \code{FUN} can catch an error from a
+supplied argument.
 
 \strong{Expressions and arguments.}
 In \code{background(f(x))}, the worker looks up both \code{f} and
@@ -92,10 +117,12 @@ only after success, use \code{out$result <- wait(job)} in the caller.
 
 \code{getOption} and \code{options} read and update the session's
 options. This includes \code{warn}. Negative values suppress unhandled
-warnings, values of two or more convert them to errors, and zero and
-one queue them for delivery at \code{wait}. The expression limit and
-partial matching warning settings used by the evaluator are copied at
-submission. Changes to the working directory or process environment
+warnings and values of two or more convert them to errors. With zero or
+one, the session delivers unhandled warnings as workers return results
+in a parallel map or when it first calls \code{wait} on a future.
+The expression limit and partial matching warning settings used by the
+evaluator are copied at submission.
+Changes to the working directory or process environment
 with \code{setwd} or \code{Sys.setenv} affect the whole process.
 
 \strong{Random numbers.}
@@ -107,6 +134,9 @@ cancelled. Each input position gets its own L'Ecuyer-CMRG stream.
 The assignment is independent of scheduling and worker count, including
 a map with one thread. It differs from drawing serially with \code{lapply}.
 An empty map consumes no draws.
+Random draws in a supplied argument use the caller's stream if the
+argument is first evaluated while the map is active. Separate arguments
+can be requested in either order.
 
 R and native routines using the R random number API draw from the same
 stream. A call to \code{set.seed(i)} inside the function resets its
@@ -131,22 +161,29 @@ succeeds.
 A worker can submit a child with \code{background} or \code{then}.
 The child can run alongside its caller or outlive it. The same rules
 for supplied arguments and enclosing environments apply at each level.
-When a worker waits for its own queued child, it can run the child in
-its own slot, even with only one worker. For a continuation, the wait
-follows unfinished predecessors first.
-
 Workers can inspect futures using \code{resolved} and \code{thread_status}
-and read any published result with \code{wait}. A worker can also wait
-for a result awaiting publication or a job that started before it.
-It cannot wait for itself, form a cycle, or wait for an unrelated job
-that is still queued or started later. A worker holding exclusive
-access cannot block on an unfinished job. If all inputs to \code{wait_any}
-are unfinished, at least one must be eligible for a wait. Selection
-leaves the value, warnings and errors for \code{wait}.
+and wait for any future, including one still in the queue. A worker
+that suspends a call in \code{wait} or \code{wait_any} can run another
+job or map input. Checking a future's status leaves the worker's
+slot occupied. When a worker parks, the scheduler gives a requested
+future that is ready to start priority over a call waiting to resume.
+For \code{wait_any}, this preference applies to one eligible future
+and ends when the caller stops waiting. A busy worker can yield at
+evaluator checkpoints to resume a ready call.
+Selection with \code{wait_any} leaves the value,
+warnings and errors for \code{wait}. A worker holding exclusive access
+or calling back on the session thread can only read completed results.
+This restriction also applies while the caller evaluates a map
+argument requested under exclusive access. An input or child with
+exclusive access cannot force an argument owned by a different
+worker, since that worker is paused. It can read the value if the
+argument has already been evaluated. A worker that takes
+exclusive access while evaluating another argument cannot continue
+waiting for an outstanding reply.
 
-Both the session and workers can call \code{cancel}. Cancelling a
-waiting job also cancels a child it is running in the same slot.
-A child running on another worker continues independently.
+Circular waits can remain suspended indefinitely. The session or a
+worker can call \code{cancel} to interrupt a waiting job. Independently
+held children continue, including those running on the same worker.
 Cancellation is cooperative. A long primitive can delay it.
 }
 \section{Supported operations}{
@@ -193,10 +230,21 @@ answers or crash R if a library shares mutable C state or requires a
 particular operating system thread. Raw addresses, \code{.C} and
 \code{.Fortran} still use the session thread.
 
+A concurrent native routine can call back into R on its worker.
+If the callback suspends in \code{wait}, \code{wait_any} or a request
+for a map argument, the worker can run another invocation of the same
+routine. The callback resumes
+on its original operating system thread. Routines allowing such waits
+must support reentry on that thread. Avoid holding a lock across a wait
+if another invocation might need it. An interrupt check alone does
+not switch evaluations while the native routine is active.
+
 Ordinary errors and warnings run worker-local handlers. An uncaught
-error runs exit actions and retains its message and classes at \code{wait}.
-Unhandled warnings are delivered at the first session wait. Cancellation and
-unsupported runtime operations terminate evaluation directly.
+error runs exit actions and retains its message and classes at \code{wait}
+or in \code{mtlapply}. The message saved by \code{try} for
+\code{geterrmessage} stays with the evaluation across a wait.
+Cancellation and unsupported runtime operations terminate evaluation
+directly.
 The worker can format numeric and complex values and deparse ordinary
 expressions. It leaves messages untranslated by default. Calls to
 \code{Sys.time()} read the wall clock. \code{proc.time()} reports
@@ -208,32 +256,61 @@ requiring contiguous data can allocate a private buffer for the job.
 The session defers automatic compilation of uncompiled closures while
 jobs are outstanding. Existing compiled code can still run.
 
-Before an unaudited native callback in the session, workers pause at
-evaluator checkpoints. If the callback re-enters R and calls
+When the session calls an unaudited native routine directly, workers
+pause at evaluator checkpoints. If the routine calls back into R with
 \code{wait}, \code{wait_any} or \code{mtlapply}, workers run while
 the session waits. They pause again before an interrupt handler runs
 or the callback regains control. Otherwise, workers resume when the
-outermost callback returns or unwinds. A long native call in the
-session can delay progress.
+outermost callback returns or unwinds. When the session runs the
+routine on behalf of a worker, the callback can only read completed
+results. A long native call in the session can delay progress.
 During in-place replacement a coercion method or handler cannot
 submit work or block on an unfinished job. Live custom connections and
-custom-allocated vectors prevent submission. The pool cannot be reused
-after a fork.
+custom-allocated vectors prevent submission. A forked child cannot
+use an inherited pool or its futures. If the parent has never started
+a pool, a child created by \code{parallel::mcparallel} can start its
+own. Setting the width alone does not start the pool.
+
+If the session calls \code{\link{quit}} during an operation that
+requires cleanup, such as a map, in-place replacement or native callback,
+\code{.Last} can see the caller's frames and condition handlers.
+This lets R unwind the interrupted call if \code{.Last} signals an error.
 }
 \section{Memory and collection}{
-All interpreters use one heap. Each pool thread has its own allocation
-area and normally collects its temporary objects independently. When a
-worker returns an object or stores it in a shared binding, the object
-joins the shared generations at its original address. The worker can
-reuse other slots on the same page for later calls.
+All interpreters use one heap. Each evaluation has its own allocation
+area, even while suspended on a worker running another evaluation.
+A worker normally collects its temporary objects independently. On
+return its remaining allocations join the shared young generation
+at their original addresses. The next shared collection can reclaim
+dead temporaries and return slots to an idle worker. Assigning to a
+shared binding during a call makes the objects reachable from the
+assigned value shared immediately. The worker can reuse
+other slots on the same page for later calls.
 
-On a worker, \code{gc()} normally collects and reports that worker's
-local area. After switching to the session allocator with exclusive
-access, it runs a session collection. In the session, a young collection
-can run while workers compute. A full \code{gc()} pauses active workers
-and reports live cells across the heap, counting shared objects once.
+Calling \code{gc()} from any thread pauses active workers and collects
+across the heap, including suspended evaluations. Shared objects count
+once. The same peak usage statistics apply to all threads. Calling
+\code{gc(reset = TRUE)} on any thread resets those peaks.
+When a worker requests collection, the session sends the report to
+the worker before running pending finalizers. The worker can resume
+before those finalizers finish.
 The session's collection thresholds apply to its own allocations and
 published objects. Local allocations have independent thresholds.
+
+The limits set by \code{\link{mem.maxVSize}} and \code{\link{mem.maxNSize}}
+apply to the session heap, including published results. A worker's
+temporary allocations can exceed these limits while it runs. When
+the session publishes results, it can collect unreachable objects
+before deciding which results fit. If keeping a result would exceed
+a limit, the map or future fails. The error can be caught at
+\code{mtlapply()} or \code{wait()}. Repeated waits on that future
+signal the error again.
+
+If a value would exceed a limit when assigned to a shared binding,
+the assignment signals an error and leaves the binding unchanged.
+An operation that switches a worker to the session heap needs room
+for all its live private objects. The worker can catch either error,
+release large objects and try again.
 }
 \section{Event loops}{
 \code{thread_event_fd(future)} returns a borrowed integer file descriptor.
@@ -248,10 +325,11 @@ Workers look up ordinary bindings directly, even while the session
 runs other code. A session update can briefly delay a lookup.
 Workers intern strings in the same table as the session. They still
 need the session to resize that table, install new symbols, apply
-shared writes and publish results.
+shared writes, evaluate arguments supplied to a session map and
+publish results.
 An event loop must also watch \code{thread_event_fd()} and call
 \code{thread_poll()} on readability. A job's own descriptor and its event
-set signal completion after the session has adopted or discarded the result.
+set signal completion after the session has published or discarded the result.
 
 Use \code{events <- thread_events()} to watch many futures with a single
 descriptor per set. Watch \code{events$fd} for readability. Register
@@ -292,42 +370,46 @@ across futures. Registrations of one future retain their original order.
 \code{thread_poll} services pending requests and returns \code{NULL}
 invisibly. \code{thread_status} returns a status string.
 
-\code{thread_info()} reports pool size, pending work and live task
-records, including retained futures. While jobs are outstanding,
-\code{young_collections} counts session collection passes that leave
-workers running and \code{joint_collections} counts passes that trace
-parked workers. Both counts are cumulative across jobs.
-\code{worker_collections} counts local collections and \code{worker_pages}
-counts newly allocated 8 KiB small-object pages, excluding reused pages.
+\code{thread_info()} reports pool size and pending work. Each pending
+future or map counts once. \code{live_tasks} counts individual map
+runners and future records, including retained futures.
+While jobs are outstanding,
+\code{joint_collections} counts session collection passes that trace
+worker stacks. \code{young_collections} counts the subset that collect
+only the young generation. Both counts are cumulative across jobs.
+\code{worker_collections} counts collections requested by workers,
+including automatic local collections. \code{worker_pages}
+counts new small-object pages, aligned on 8 KiB boundaries. Reused
+pages do not increase this count.
 \code{worker_vector_reuses} counts allocations served from the worker's
 reserve of vector storage.
 These totals include completed futures and \code{mtlapply} workers.
 \code{table_updates} counts how often the session closes shared tables
-to readers, including for writes, collection and result publication.
+to readers, including for writes and result publication.
 An update counts even if no reader had to wait.
 \code{park_seconds} totals elapsed time waiting for readers to stop.
+\code{gc_wait_seconds} counts the part spent waiting for a collection.
 \code{gc_pause_seconds} and \code{native_pause_seconds} measure the
 subsequent time parked for session collections and native calls.
 A collection inside a native call counts towards that call once.
 \code{thread_info(future)} reports the one-based worker index.
-\code{waiting} is 1
-while the job is suspended in \code{wait} or \code{wait_any}, including
-while its worker runs a child. \code{lookups}
+\code{waiting} is 1 while the job is waiting for a result in
+\code{wait} or \code{wait_any}. \code{lookups}
 counts requests to resolve bindings in session environments. Local reads
-require no such request. \code{peak_roots} counts the most
-distinct session objects lent to a job between session collections,
-excluding the initial call and permanently rooted environments.
+require no such request.
 \code{collections}
-counts private garbage collections, excluding the final scan for surviving
-objects. \code{bytecode} counts entries into the worker bytecode evaluator.
+counts collections requested by this invocation, including automatic
+local collections. \code{bytecode} counts entries into the worker bytecode evaluator.
 \code{native_calls} counts calls through the native interfaces.
 \code{exclusive} is 1 if the job took exclusive access.
 \code{host_calls} counts handoffs to the session thread.
 \code{promoted} is 1 if the job switched to the session allocator and
 retained exclusive access through the end of its invocation.
-\code{thread_info()$exclusive_jobs} is the cumulative count of such
-jobs, including map workers. A zero flag alone cannot establish that
-two jobs ran simultaneously.
+\code{thread_info()$exclusive_jobs} counts jobs that took exclusive
+access, even for a single host call. \code{thread_info()$promoted_jobs}
+counts those that switched to the session allocator. Both totals
+include map workers. A zero flag alone cannot establish that two jobs
+ran simultaneously.
 For a finished job, \code{requests} counts all shared operations,
 including interning and ordinary reads handled by the worker.
 \code{session_requests} counts the subset that needed the session thread.
@@ -340,21 +422,18 @@ the worker can immediately regain read permission. A timed request
 can finish entirely on the worker.
 \code{first_request_seconds} measures the first timed request, if any.
 \code{request_seconds} totals elapsed time for timed requests, including
-scheduling delays. \code{collection_seconds} totals time in private
-collections. These times for different jobs can overlap.
-After a successful call, \code{adopted_pages} counts distinct pages on
-which the job published small objects. \code{adopted_bytes} includes
-these pages and separate allocations for large vectors, including their
-headers. Two calls can publish objects on the same page, so adding these
-figures can count a page more than once.
+scheduling delays. \code{collection_seconds} totals time in collections
+requested by this invocation, including time waiting for the session.
+These times for different jobs can overlap.
 
 \code{peak_heap_bytes} estimates the job's peak local allocation from
 its Ncells and Vcells in the same units as \code{gc()}. It includes
 temporaries and excludes unused slots, borrowed objects, stacks,
-collector metadata and native library allocations. Each worker can keep
-up to 1 MiB of empty pages and a separate 1 MiB of reusable vector
-storage between calls. The latter holds blocks of at least 8 KiB and
-reuses a block only for a vector requiring the same number of bytes.
+collector metadata and native library allocations. A full collection
+retains up to 1 MiB of small-object pages and a separate 1 MiB of
+reusable vector storage per idle worker. The latter holds blocks
+of at least 8 KiB and reuses a block only for a vector requiring the
+same number of bytes.
 }
 \examples{
 \dontrun{

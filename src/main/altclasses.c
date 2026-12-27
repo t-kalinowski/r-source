@@ -654,7 +654,7 @@ static SEXP deferred_string_fixup(SEXP x)
         SEXP arg = PROTECT(shallow_duplicate(CAR(state)));
         SET_ATTRIB(arg, R_NilValue);
         state = MAKE_DEFERRED_STRING_STATE(arg, CDR(state));
-        R_set_altrep_data1(x, state);
+        R_TABLE_UPDATE(R_set_altrep_data1(x, state));
         UNPROTECT(1);
     }
     return state;
@@ -790,7 +790,8 @@ static R_INLINE void expand_deferred_string(SEXP x)
 	else
 	    for (i = 0; i < n; i++)
 		ExpandDeferredStringElt(x, i);
-	CLEAR_DEFERRED_STRING_STATE(x); /* allow arg to be reclaimed */
+	/* Readers can use the expansion only after all its slots are ready. */
+	R_TABLE_UPDATE(CLEAR_DEFERRED_STRING_STATE(x));
 	UNPROTECT(1);
     }
 }
@@ -876,14 +877,13 @@ static SEXP deferred_string_Extract_subset(SEXP x, SEXP indx, SEXP call)
  * Class Object and Method Table
  */
 
-attribute_hidden R_altrep_class_t R_deferred_string_class;
+static R_altrep_class_t R_deferred_string_class;
 
 #ifdef R_LIVE_RUNTIME
-/* Only the owner inspects the mutable state/expansion links. Ignore
-   partially filled string caches while the source is available. */
+/* A worker holds read permission while following a shared state link.
+   Ignore partially filled string caches while the source is available. */
 attribute_hidden SEXP R_live_string_state(SEXP x)
 {
-    if (!R_altrep_inherits(x, R_deferred_string_class)) return NULL;
     SEXP state = DEFERRED_STRING_STATE(x);
     return state == R_NilValue ? DEFERRED_STRING_EXPANDED(x) : state;
 }
@@ -1513,18 +1513,24 @@ static R_INLINE SEXP WRAPPER_WRAPPED_RW(SEXP x)
 		  REFCNT(data));
     }
     else {
-	/* If the data might be shared and is accessed for possible
-	   modification, then it needs to be duplicated now. */
+	/* Readers mark the data shared until the wrapper locks it. Keep
+	   the uniqueness check and lock together, but let a duplicate
+	   method run without holding the table writer. */
+	bool outer = R_begin_table_update();
 	if (MAYBE_SHARED(data)) {
+	    R_end_table_update(outer);
 	    PROTECT(x);
-	    WRAPPER_SET_WRAPPED(x, shallow_duplicate(data));
-	    UNPROTECT(1);
+	    SEXP copy = PROTECT(shallow_duplicate(data));
+	    outer = R_begin_table_update();
+	    WRAPPER_SET_WRAPPED(x, copy);
+	    UNPROTECT(2);
 	    if (REFCNT(WRAPPER_WRAPPED(x)) == 1)
 		WRAPPER_LOCK_DATA(x);
 	    else
 		WRAPPER_SET_DATA_LOCK(x, 2);
 	}
 	else WRAPPER_LOCK_DATA(x);
+	R_end_table_update(outer);
     }
 
     /* The meta data also needs to be cleared as it may no longer be
@@ -2051,6 +2057,16 @@ static R_INLINE int is_wrapper(SEXP x)
     else return FALSE;
 }
 
+#ifdef R_LIVE_RUNTIME
+/* Class identity is immutable. Only methods that follow a mutable link
+   need to request access to the underlying storage. */
+attribute_hidden void R_live_check_altrep(SEXP x)
+{
+    if (R_altrep_inherits(x, R_deferred_string_class)) return;
+    if (!R_LIVE_FOREIGN(x)) R_live_fail("unsupported private ALTREP class");
+    if (!is_wrapper(x)) R_live_fail("cannot dispatch on a shared ALTREP object");
+}
+
 /* An unlocked attribute wrapper duplicates shared data before writing.
    After a pointer request, its backing object must stay exclusively owned.
    Pin the first locked wrapper itself in that case, never its private data. */
@@ -2062,8 +2078,15 @@ attribute_hidden SEXP R_thread_vector_data(SEXP x, SEXP *owner)
         if (*owner == x && !WRAPPER_DATA_IS_LOCKED(x)) *owner = data;
         x = data;
     }
+    /* A second lookup would mark a locked wrapper's deferred strings
+       shared. Follow their state here, still under read permission. */
+    if (R_altrep_inherits(x, R_deferred_string_class)) {
+        x = R_live_string_state(x);
+        if (TYPEOF(x) == LISTSXP) MARK_NOT_MUTABLE(x);
+    }
     return x;
 }
+#endif
 
 static SEXP wrap_meta(SEXP x, int srt, int no_na)
 {

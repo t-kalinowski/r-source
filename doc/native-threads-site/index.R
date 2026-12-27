@@ -3,7 +3,7 @@ version <- commandArgs(trailingOnly = TRUE)
 results <- read.csv("tests/native-thread/compatibility/results.csv",
                     colClasses = "character", na.strings = character())
 source("tests/native-thread/compatibility/probes.R")
-workers <- read.csv("tests/native-thread/compatibility/workers.csv")
+workers <- read.csv("tests/native-thread/evidence/runtime-redesign/package-workers.csv")
 readCPU <- function(file) {
     x <- read.csv(file.path("tests/native-thread/compatibility", file))
     x <- subset(x, policy == "default" & width %in% c(2L, 5L) & package %in% results$package)
@@ -159,7 +159,7 @@ drawTable <- function(field, label, display) {
               collapse = "\n")
     }, "")
     paste(c(sprintf('<table class="instructions" aria-label="%s">', label),
-        '<thead><tr><th scope="col">12 draws</th><th scope="col">Earlier</th><th scope="col">Now</th></tr></thead>',
+        '<thead><tr><th scope="col">12 draws</th><th scope="col">Before</th><th scope="col">After</th></tr></thead>',
         groups, '</table>'), collapse = "\n")
 }
 page[page == "@SESSION_REQUESTS@"] <- drawTable(coordination$session_requests,

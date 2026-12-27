@@ -367,17 +367,10 @@ attribute_hidden SEXP matchArgs_NR(SEXP formals, SEXP supplied, SEXP call)
 	for (b = supplied, i = 0; b != R_NilValue && used[i]; b = CDR(b), i++);
 
 	if (b != R_NilValue) {
-#ifdef R_LIVE_RUNTIME
-            if (R_live) {
-                /* Deparsing arbitrary arguments can run session print code. */
-                if (TAG(b) != R_NilValue)
-                    R_live_fail("unused argument '%s'", CHAR(PRINTNAME(TAG(b))));
-                R_live_fail("unused argument");
-            }
-#endif
-            /* show bad arguments in call without evaluating them */
+            /* Each pass through ... can add a promise. Give the deparser
+               the original expression so it cannot force an unused argument. */
 	    SEXP carB = CAR(b);
-	    if (TYPEOF(carB) == PROMSXP) carB = PREXPR(carB);
+	    while (TYPEOF(carB) == PROMSXP) carB = PREXPR(carB);
 	    SEXP unused = PROTECT(CONS(carB, R_NilValue));
 	    SET_TAG(unused, TAG(b));
 	    SEXP last = unused;
@@ -385,7 +378,7 @@ attribute_hidden SEXP matchArgs_NR(SEXP formals, SEXP supplied, SEXP call)
             for (b = CDR(b), i++; b != R_NilValue; b = CDR(b), i++)
 		if (!used[i]) {
 		    SEXP carB = CAR(b);
-		    if (TYPEOF(carB) == PROMSXP) carB = PREXPR(carB);
+		    while (TYPEOF(carB) == PROMSXP) carB = PREXPR(carB);
 		    SETCDR(last, CONS(carB, R_NilValue));
 		    last = CDR(last);
 		    SET_TAG(last, TAG(b));
@@ -406,6 +399,32 @@ attribute_hidden SEXP matchArgs_NR(SEXP formals, SEXP supplied, SEXP call)
 /* Use matchArgs_RC if the result might escape into R. */
 attribute_hidden SEXP matchArgs_RC(SEXP formals, SEXP supplied, SEXP call)
 {
+    /* A positional call needs no tag matching or used-argument marks.
+       Keep dots, tags and extra arguments on the full matching path. */
+    int n = 0;
+    SEXP f, b = supplied;
+    for (f = formals; f != R_NilValue; f = CDR(f), n++) {
+	if (TAG(f) == R_DotsSymbol) break;
+	if (b != R_NilValue) {
+	    if (TAG(b) != R_NilValue) break;
+	    b = CDR(b);
+	}
+    }
+    if (f == R_NilValue && b == R_NilValue) {
+	SEXP args = PROTECT(allocList(n));
+	b = supplied;
+	for (SEXP a = args; a != R_NilValue; a = CDR(a)) {
+	    SEXP value = R_MissingArg;
+	    if (b != R_NilValue) {
+		value = CAR(b);
+		b = CDR(b);
+	    }
+	    SETCAR(a, value);
+	    if (value == R_MissingArg) INIT_MISSING(a, 1);
+	}
+	UNPROTECT(1);
+	return args;
+    }
     SEXP args = matchArgs_NR(formals, supplied, call);
     /* it would be better not to build this arglist with CONS_NR in
        the first place */

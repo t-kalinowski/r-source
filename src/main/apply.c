@@ -33,10 +33,17 @@ static SEXP checkArgIsSymbol(SEXP x) {
 }
 
 #ifdef R_LIVE_RUNTIME
+static void release_map_streams(void *data)
+{
+    RLiveArguments *args = data;
+    if (args->dots) R_live_close_arguments(args);
+    R_live_end_streams(args->streams);
+}
+
 static void end_map_streams(void *data)
 {
     if (R_live) R_live_untrack(data);
-    R_live_end_streams(data);
+    release_map_streams(data);
 }
 #endif
 
@@ -65,29 +72,38 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
        mtlapply runs its own loop, just like a width-one map. */
     RLiveMap *map = R_live && PRIMVAL(op) ? R_live->map : NULL;
     if (map) R_live->map = NULL;
+    else
+#endif
+    if (PRIMVAL(op)) {
+        int width = R_thread_width();
+        if (!R_running_worker() && width > 1 && n) {
+            SEXP result = R_thread_map(call, rho, XX, n, width);
+            UNPROTECT(1);
+            return result;
+        }
+    }
+#ifdef R_LIVE_RUNTIME
     bool serial = !map && PRIMVAL(op) && n;
     RCNTXT scope;
     RLiveStreams streams;
+    RLiveArguments arguments;
     if (serial) {
         streams = (RLiveStreams) { .seed = R_live_reserve_rng(),
+                                   .dots = PROTECT(R_findVarInFrame(rho, R_DotsSymbol)),
                                    .previous = R_live_streams };
         begincontext(&scope, CTXT_CCODE, R_NilValue, R_BaseEnv, R_BaseEnv,
                      R_NilValue, R_NilValue);
-        /* Cancellation skips ordinary context cleanup. */
-        if (R_live) R_live_track(&streams, R_live_end_streams);
-        scope.cend = end_map_streams;
-        scope.cenddata = &streams;
         R_live_streams = &streams;
+        if (TYPEOF(streams.dots) == DOTSXP)
+            R_live_open_arguments(&arguments, streams.dots);
+        else arguments = (RLiveArguments){ .streams = &streams };
+        /* Cancellation skips ordinary context cleanup. */
+        if (R_live) R_live_track(&arguments, release_map_streams);
+        scope.cend = end_map_streams;
+        scope.cenddata = &arguments;
     }
-    R_xlen_t limit = n;
-    PROTECT_INDEX aidx, indices;
-    SEXP positions = R_NilValue;
-    if (map) n = R_live->job->map_capacity;
-    SEXP ans;
-    PROTECT_WITH_INDEX(ans = allocVector(VECSXP, n), &aidx);
-    if (map)
-	PROTECT_WITH_INDEX(positions = allocVector(REALSXP, n), &indices);
-    else
+    SEXP ans = PROTECT(map ? R_NilValue : allocVector(VECSXP, n));
+    if (!map)
 #else
     SEXP ans = PROTECT(allocVector(VECSXP, n));
 #endif
@@ -102,14 +118,10 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
     SEXP R_fcall = PROTECT(lang3(FUN, tmp, R_DotsSymbol));
     MARK_NOT_MUTABLE(R_fcall);
 
-    /* Create the loop index variable and value */
-    SEXP ind = allocVector(realIndx ? REALSXP : INTSXP, 1);
+    SEXP ind = R_NilValue;
+    R_varloc_t loc = {R_NilValue};
     PROTECT_WITH_INDEX(ind, &pidx);
-    defineVar(isym, ind, rho);
-    INCREMENT_NAMED(ind);
-    R_varloc_t loc = R_findVarLocInFrame(rho, isym);
     PROTECT_WITH_INDEX(loc.cell, &cidx);
-
 
     R_xlen_t i = 0;
     for(;; i++) {
@@ -119,20 +131,40 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 	    /* Finish an item before claiming another. Return warnings
 	       promptly so a handler can resume or cancel the map. */
 	    if (R_live->warnings != R_NilValue || !R_live_heap) break;
-	    /* The index assigns work without publishing data between workers. */
-	    at = atomic_fetch_add_explicit(&map->next, 1, memory_order_relaxed);
-	    if (at >= limit) break;
-	    if (i == n) {
-		n = n > limit / 2 ? limit : 2 * n;
-		REPROTECT(ans = xlengthgets(ans, n), aidx);
-		REPROTECT(positions = xlengthgets(positions, n), indices);
-	    }
-	    REAL(positions)[i] = (double) at;
+	    if (i && R_live_checkpoint(map)) break;
+	    /* Admission already claimed the first input. Later claims
+	       need no pool lock and publish no data between workers. */
+	    at = i ? atomic_fetch_add_explicit(&map->next, 1, memory_order_relaxed)
+	           : R_live->job->map_first;
+	    if (at >= n) break;
 	} else
 #endif
 	if (i == n) break;
+	/* A callback can capture the index or publish the whole frame.
+	   Initialize a new subscript before sharing it. Only a private
+	   frame can keep a writable binding location across calls. */
+#ifdef R_LIVE_RUNTIME
+	bool shared = R_borrowed(rho);
+#else
+	bool shared = false;
+#endif
+	bool bind = !i || shared || ind != R_GetVarLocValue(loc) || MAYBE_SHARED(ind);
+	if (bind)
+	    REPROTECT(ind = allocVector(realIndx ? REALSXP : INTSXP, 1), pidx);
 	if (realIndx) REAL(ind)[0] = (double)(at + 1);
 	else INTEGER(ind)[0] = (int)(at + 1);
+	if (bind) {
+	    defineVar(isym, ind, rho);
+	    INCREMENT_NAMED(ind);
+#ifdef R_LIVE_RUNTIME
+	    /* defineVar can run an active setter that shares rho. */
+	    if (!R_borrowed(rho))
+#endif
+	    {
+		loc = R_findVarLocInFrame(rho, isym);
+		REPROTECT(loc.cell, cidx);
+	    }
+	}
 #ifdef R_LIVE_RUNTIME
 	/* An ordinary lapply inside FUN keeps drawing from the same stream. */
 	if (map || serial) {
@@ -143,30 +175,18 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 #endif
 	tmp = R_forceAndCall(R_fcall, 1, rho);
 	if (MAYBE_REFERENCED(tmp)) tmp = lazy_duplicate(tmp);
-	SET_VECTOR_ELT(ans, i, tmp);
-	if (ind != R_GetVarLocValue(loc) || MAYBE_SHARED(ind)) {
-	    /* ind has been captured or removed by FUN so fix it up */
-	    REPROTECT(ind = duplicate(ind), pidx);
-	    defineVar(isym, ind, rho);
-	    INCREMENT_NAMED(ind);
-	    loc = R_findVarLocInFrame(rho, isym);
-	    REPROTECT(loc.cell, cidx);
-	}
+#ifdef R_LIVE_RUNTIME
+	if (map) R_live_map_store(map, at, tmp);
+	else
+#endif
+	    SET_VECTOR_ELT(ans, i, tmp);
     }
 
 #ifdef R_LIVE_RUNTIME
     if (serial) {
-        end_map_streams(&streams);
+        end_map_streams(&arguments);
         endcontext(&scope);
-    }
-    if (map) {
-	/* The collector in the receiving heap needs the full allocation
-	   even if this worker claimed fewer inputs than expected. */
-	SET_TRUELENGTH(positions, n);
-	SET_GROWABLE_BIT(positions);
-	SETLENGTH(positions, i);
-	ans = CONS(positions, ans);
-	UNPROTECT(1);
+        UNPROTECT(1);
     }
 #endif
     UNPROTECT(6);
@@ -252,13 +272,15 @@ attribute_hidden SEXP do_vapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 	    SEXP val; SEXPTYPE valType;
 	    PROTECT_INDEX indx;
 	    /* A [[ method can retain the subscript from the last call. */
-	    if (!i || MAYBE_SHARED(ind)) {
+	    bool bind = !i || MAYBE_SHARED(ind);
+	    if (bind)
 		REPROTECT(ind = allocVector(realIndx ? REALSXP : INTSXP, 1), pidx);
+	    if (realIndx) REAL(ind)[0] = (double)(i + 1);
+	    else INTEGER(ind)[0] = (int)(i + 1);
+	    if (bind) {
 		defineVar(isym, ind, rho);
 		INCREMENT_NAMED(ind);
 	    }
-	    if (realIndx) REAL(ind)[0] = (double)(i + 1);
-	    else INTEGER(ind)[0] = (int)(i + 1);
 	    val = R_forceAndCall(R_fcall, 1, rho);
 	    if (MAYBE_REFERENCED(val))
 		val = lazy_duplicate(val); // Need to duplicate? Copying again anyway

@@ -138,7 +138,7 @@ invisible(gc())
 stopifnot(identical(out, .Call(language, expr, 0L)),
           identical(expr, quote(list(a, b, c, d))),
           thread_info(job)[["exclusive"]] == 0,
-          thread_info(job)[["adopted_bytes"]] > 0)
+          thread_info(job)[["peak_heap_bytes"]] > 0)
 
 invisible(native_worker)
 invisible(native_error)
@@ -161,7 +161,7 @@ invisible(gc())
 for (job in jobs) {
     out <- wait(job)
     stopifnot(thread_info(job)[["collections"]] > 0,
-              thread_info(job)[["adopted_bytes"]] >= n * 32 * 8,
+              thread_info(job)[["peak_heap_bytes"]] >= n * 32 * 8,
               identical(out[[1L]], as.double(0:31)),
               identical(out[[n]], as.double(n - 1L + 0:31)))
 }

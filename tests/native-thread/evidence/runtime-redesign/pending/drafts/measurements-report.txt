@@ -1,0 +1,306 @@
+# Timing the threaded runtime
+
+All comparisons used Linux x86-64, glibc 2.39 and an Intel Core i7-8700K.
+The [shared builds](../../../README.md#build-and-run) used GCC 13.3,
+`-g -O2` and R's reference BLAS. We restricted each process to CPUs
+0–5, one logical CPU per physical core, and set both `OPENBLAS_NUM_THREADS`
+and `OMP_NUM_THREADS` to one. The configuration flags matched across
+the builds. We compared the executable sections of `libRblas.so` and
+`libRlapack.so` byte for byte. Other processes could run on those cores.
+Medians and unscaled median absolute deviations (MAD) describe the samples
+on this machine. Small differences can be noise.
+
+| Label | Source |
+|---|---|
+| Stock | Pristine R 4.6.2, `e85781e32c` |
+| Baseline | Earlier threaded runtime, `e898f6b99e` |
+| Previous | Shared heap and pinned evaluations at `a10bc7ef5e` |
+| Candidate | `REVISION` |
+
+The [host measurements](host.csv) include the total CPU time of each
+series divided by elapsed time, plus CPU time used by other processes
+on the host and on the selected CPUs. We subtracted the measured
+process tree's user and system time from the change in Linux
+`/proc/stat`. These estimates include scheduling and accounting noise.
+CPU pressure is the fraction of elapsed time with at least one runnable
+task waiting for a CPU on this host (`some` in `/proc/pressure/cpu`).
+The [individual map and operation runs](processes.csv) give the same
+measurements for each process, including startup and checks.
+
+LOAD
+
+## Wall time
+
+RESULTS
+
+Each cell below gives **one warm call / continuous drop / continuous
+keep**. Times are microseconds per call. Drop keeps the last answer.
+Keep retains all of them. Automatic GC remained enabled in both loops.
+A ratio above 1 means the candidate took less time. **Bold** ratios
+mark a lower median on all three measures. Each unbolded comparison
+missed the goal in at least one phase. Individual trials can still differ.
+
+Width one runs maps on the caller. Widths two and five use workers.
+The main benchmark evaluates `x` once and passes it to each timed
+operation. For `identity`, `x` is the range `1:2`. A separate
+[literal call study](../dispatch/literal/README.md) evaluates the
+range inside every timed call.
+The `lapply` column uses the same build and workload as the candidate.
+Stock uses unmodified R's `lapply()`. The baseline column compares the
+same width on `e898f6b99e`. The [full data](maps.csv) include the total
+wall time (`elapsed_ms`) and CPU time (`cpu_ms`) for each fixed batch of
+`calls`. Batch sizes are the same across builds. The file also includes
+MAD, throughput, collection counters, costs of reclamation, memory
+and ratios against width one.
+
+| Workload | Width | µs/call | vs `lapply` | vs stock | vs baseline |
+|---|---:|---|---|---|---|
+MAPTABLE
+
+## Starting and reusing workers
+
+First includes pool creation for a parallel map or a future at any
+positive width. Each series has only one first call per process, so
+`increment` has no first sample. Width zero runs `lapply()`. Idle means
+one call after a warmup and a 100 ms quiet interval. Burst times
+are per call over 40 calls.
+Two consecutive `Sys.time()` readings gave a median interval of
+TIMER µs. Each process measured this interval 101 times. We used
+the median of the 216 process medians and left this cost in all the
+timings. Timing a whole loop reduces the cost per call.
+
+FIRST
+
+LITERAL
+
+## CPU time after a burst
+
+IDLE
+
+## Futures and writes
+
+A `future` call submits and waits for one result. A `batch` submits
+128 futures and waits for all of them in input order. Even at width
+one these use workers. Width zero measures the cost of running the
+callbacks directly with `lapply()`. Each shared-write call updates
+eight environments 512 times each, with integers or two-element lists.
+The table uses the full cost per call, including submission and retrieval.
+
+| Workload | Width | µs/call | vs direct callbacks | vs stock | vs baseline |
+|---|---:|---|---|---|---|
+OPSTABLE
+
+## CPU time
+
+Each cell gives **drop / keep** in microseconds of process CPU time
+per call. This includes the coordinator and all workers. Waiting by
+polling and work on different cores can both increase the CPU cost
+of a faster call.
+
+CPU
+
+## Comparison with the previous shared heap
+
+The [second series](previous.csv) uses the same cases and compares
+with `a10bc7ef5e`. As above, cells give speedups for **warm / drop /
+keep**. Ratios above one mean the current revision took less time.
+
+PREVIOUS
+
+## Changes to serial map times
+
+Every entry below uses `lapply()` with no pool. These comparisons
+isolate changes that also affect the serial evaluator. The first
+three columns of numbers use the [main runs](maps.csv). The last
+column uses each build's width-zero times in the
+[previous-build comparison](previous.csv).
+The order is **warm / drop / keep**. Each speedup divides the
+reference time by the candidate time.
+
+DIRECT
+
+Earlier workloads can change how often R collects. In a separate
+four-round comparison at `068785bb5a`, the serial loop building
+temporary lists took 31% longer than stock R when dropping results.
+Stock R collected 9 times and the threaded build collected 26 times.
+With fresh processes for just that workload, the difference was 6%
+and the counts were 37 and 29, respectively. Comparing runs with
+the same preceding workloads matters even when each batch starts
+with an explicit collection. See `temp-cost` in the measurements archive.
+
+JOINT
+
+## Shared binding latency
+
+[Writer latency](writers.csv) is a separate experiment. Five workers
+read one binding continuously (`read`) or summed 65,536 numbers between
+reads (`mixed`). The session rewrote that binding in a 10,000-write
+burst, then made 500 individually timed assignments with a sum between
+them. The reported percentiles are medians of per-run percentiles.
+All times include clock overhead.
+
+WRITERS
+
+## Collection pauses and shared work
+
+The [shared-heap study](shared.csv) reports elapsed and CPU time in
+milliseconds for the specified number of units. With all workers
+reading a binding, the session called `stats::var(1:10)` and requested
+a full collection (`joint_gc`). Elapsed time includes both calls.
+The GC counters exclude the preceding native call.
+In `native_gc` one worker computed `stats::cov()` on a 4,096 by 128
+matrix while the session did 131,072 additions and requested GC.
+The pending count records how often the job was still outstanding
+just before the request. Wait measures the delay until readers stopped.
+Pause measures the interval before dispatch resumed. The entire call to
+`gc()` can take longer.
+
+SHARED
+
+## Allocation and result size
+
+For `temporary` and `distinct`, the rate counts millions of lists built
+by the R callbacks per second. Each map builds 163,840 or 4,000 lists,
+respectively. For `vector`, the rate counts GiB of numeric payload
+returned per second, at 8 MiB per map. All three rates include the
+cost of dispatching and returning the results. These figures exclude
+objects the interpreter allocates internally from the output count.
+Session GC counts include any automatic collections during verification.
+The `gc_ms` column measures the session's GC time during the timed run.
+The [benchmark definitions](../../../map-benchmark.md) give the number
+of calls per batch.
+
+THROUGHPUT
+
+[Isolated memory runs](memory.csv) measured a single workload per process
+so earlier workloads could not set its high-water mark. The final batch
+retained every answer. We checked those answers, dropped them and ran
+a full collection. The reference answer was still live at that collection,
+including an 8 MiB vector for `vector`. The idle RSS follows a further
+100 ms with no pending jobs. It includes the benchmark itself and memory
+retained by the system allocator. Page counts exclude reused pages and
+separately allocated large vectors.
+
+MEMORY
+
+In a separate six-pair comparison at width two, a process running
+`068785bb5a` kept 56 MiB less resident memory after dropping the
+8 MiB vectors and collecting than one running `a10bc7ef5e`. Keeping
+all twelve results in the next batch took 39.5% longer and incurred
+about 14,300 more minor page faults. After five other workloads the
+same batch took 10.4% less time in four pairs. The `vectors` study
+in the measurements archive separates the effects of allocation order
+and result retention. Fault counts cover the entire process.
+
+## Parked calls
+
+The [resumed-input comparison](../switches/resumed/README.md) measures
+the rest of a map after several readers have waited on a single
+argument. At `2852f8aea1`, 32,768 increments with ten waiting readers
+at width two took 18.3 ms per map when dropping results, down from
+115.8 ms. The process kept 22.8 MiB more resident memory after
+releasing the last result and collecting. At width five those times
+were 8.7 and 52.5 ms and the process kept 18.3 MiB more. The counts
+of live cells after collection matched across builds in every pair.
+
+[Parked map inputs](parked.csv) waited on a single producer. A final
+input requested a measurement on the caller before releasing the
+producer. The waiting inputs resumed on a single worker. The same
+computation in a fresh map could use both workers. Elapsed time for
+the pinned calls includes resumption.
+
+Both tables show the process's address space and resident memory
+while the calls were parked. Stop measures how long the session
+waited for readers. Pause measures the time it kept them stopped
+for collection. After GC shows resident memory after the calls
+returned and the session collected again.
+
+PARKED
+
+The [nested waits](nested.csv) used one worker. Start measures the
+time to reach the deepest call. We collected with all of its parents
+waiting, then let it return. Return includes all the resumptions
+until the session received the outermost result.
+
+NESTED
+
+The [queued parents](../heap-pages/parents/README.md) experiment
+starts with one worker and 1,000 ready jobs. Each job waits on
+one new future. It measures the time to finish the whole queue
+and separately records when the parents resumed.
+
+## Serial R
+
+[Serial timings](serial.csv) cover two processes and 14 warmed samples per
+workload in each configuration. The candidate ran without a pool and
+with five idle workers. Each ratio is candidate time divided by stock
+time, so **a ratio above 1 here means a slowdown**.
+
+SERIAL
+
+## Reproduction
+
+Run from the source root. Use a new directory `$out` and point
+`$stock`, `$baseline`, `$previous` and `$candidate` at the four build
+directories. The [benchmark guide](../../../map-benchmark.md) gives
+the full workload sizes and counter definitions.
+
+```bash
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+suite=tests/native-thread
+evidence=$suite/evidence/runtime-redesign
+driver=(taskset -c 0-5 python3 "$suite/run-shared.py"
+        "$stock/bin/Rscript" "$candidate/bin/Rscript")
+maps=(--maps --widths 1 2 5 --rounds 6)
+cases=(identity increment balanced uneven native distinct named vector temporary interpreted)
+ops=(future batch write_scalar write_list)
+"${driver[@]}" "$out/maps" "${maps[@]}" --baseline "$baseline/bin/Rscript" \
+  --cases "${cases[@]}"
+"${driver[@]}" "$out/other" "${maps[@]}" --baseline "$baseline/bin/Rscript" \
+  --cases "${ops[@]}"
+"${driver[@]}" "$out/previous" "${maps[@]}" --baseline "$previous/bin/Rscript" \
+  --cases "${cases[@]}"
+"${driver[@]}" "$out/previous-ops" "${maps[@]}" --baseline "$previous/bin/Rscript" \
+  --cases "${ops[@]}"
+python3 "$evidence/measurements/pairs.py" "$out" > "$out/pairs.csv"
+taskset -c 0-5 python3 "$suite/run-serial-comparison.py" \
+  "$stock/bin/Rscript" "$candidate/bin/Rscript" --idle-workers 5 --output "$out/serial"
+```
+
+Each map series reversed process order in alternate rounds and used fresh
+processes for each width. [maps.csv](maps.csv) joins the first two
+`summary.csv` files. [previous.csv](previous.csv) uses the last two map series
+with `a10bc7ef5e` in the baseline column. It omits the stock rows.
+The serial runner checked each numerical result against stock R.
+
+[Paired comparisons](pairs.csv) check how often a gain recurred.
+The [comparison script](pairs.py) reads the four series above.
+Take the median time per call within each process for a given workload
+and phase. Divide each reference median by the candidate median in
+the same round. The table reports the median and MAD of those ratios
+and the number of ratios above 1. The baseline and previous columns
+each use six pairs at the stated width. The direct columns use the
+candidate's own width-zero runs from both comparisons, for 12 pairs.
+The `ref_first` and `ref_last` columns separate the medians for rounds
+that ran the reference before or after the candidate.
+Medians of paired ratios can differ from the ratios of pooled medians
+in the timing tables.
+
+Use `taskset -c 0-5 "$build/bin/Rscript" --vanilla` for each of the
+following runs. Reverse build and width order on even rounds. For
+each workload, build and width, take the median over all samples and
+the median of the absolute differences from that median. Empty CSV
+fields indicate unavailable or inapplicable measurements.
+
+- [Shared heap](../../../shared-benchmark.R) takes a width. Run stock at
+  zero followed by baseline and candidate at each width from zero to
+  five, for four rounds. Zero uses `lapply()`. Each run has five samples.
+- [Memory](idle.R) takes a width, `full` and one of `distinct`, `vector`
+  or `temporary`. Run the three cases separately in that order for stock
+  at zero, then baseline and candidate at two and five, for six rounds.
+- [Writer](../../2026-12-23-f0731857c0/writer.R) takes `5 read` or
+  `5 mixed`. Run both for baseline, previous and candidate, for six
+  rounds. Omit the warmup (sample zero).
+- Run [parked.R](../heap-pages/parked.R) with `1 2 16 128 1024` and
+  [nested.R](../heap-pages/nested.R) with `0 16 128 1024 4096`, each
+  in six new candidate processes.

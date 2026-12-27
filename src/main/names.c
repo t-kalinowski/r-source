@@ -658,9 +658,7 @@ FUNTAB R_FunTab[] =
 /* .Internal */
 {"eapply",	do_eapply,	0,	10,	4,	{PP_FUNCALL, PREC_FN,	0}},
 {"lapply",	do_lapply,	0,	10,	2,	{PP_FUNCALL, PREC_FN,	0}},
-{"threadPrepare", do_thread_prepare, 0, 11, 2, {PP_FUNCALL, PREC_FN, 0}},
 {"threadBackground", do_thread_background, 0, 11, 3, {PP_FUNCALL, PREC_FN, 0}},
-{"threadMap", do_thread_background, 1, 11, 4, {PP_FUNCALL, PREC_FN, 0}},
 {"threadLapply", do_lapply, 1, 10, 2, {PP_FUNCALL, PREC_FN, 0}},
 {"threadThen", do_thread_then, 0, 11, 3, {PP_FUNCALL, PREC_FN, 0}},
 {"threadWait", do_thread_wait, 0, 211, 1, {PP_FUNCALL, PREC_FN, 0}},
@@ -1175,6 +1173,9 @@ static void SymbolShortcuts(void)
     R_ExactSymbol = install("exact");
     R_MapplyDotsSymbol = install("dots");
     R_RecursiveSymbol = install("recursive");
+    R_ThreadsSymbol = install("threads");
+    R_ThreadsNativeSymbol = install("threads.native");
+    R_ThreadsRNGSymbol = install("threads.rng");
     R_SrcfileSymbol = install("srcfile");
     R_SrcrefSymbol = install("srcref");
     R_WholeSrcrefSymbol = install("wholeSrcref");

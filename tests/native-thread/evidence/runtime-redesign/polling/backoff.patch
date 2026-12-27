@@ -1,0 +1,20 @@
+--- a/src/main/threads.c
++++ b/src/main/threads.c
+@@ -259,4 +259,10 @@
+ static void poll_locked(atomic_int *flag, int *window)
+ {
++    /* A miss at the shortest window starts a countdown of waits
++       to sleep through. At zero, try the initial window again. */
++    if (*window < 0) {
++        ++*window;
++        return;
++    }
+     int us = *window ? *window : 32;
+     double until = R_live_time() + us * 1e-6;
+@@ -272,5 +278,5 @@
+ done:
+     pthread_mutex_lock(&pool_mutex);
+-    if (*flag) *window = us > 16 ? us / 2 : us;
++    if (*flag) *window = us > 16 ? us / 2 : -6;
+     else *window = us < 128 ? us * 2 : us;
+ }

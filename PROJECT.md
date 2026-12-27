@@ -14,8 +14,8 @@ with `wait()` or pass to `then()`.
 
 R already knows how to keep two references to an ordinary vector and
 copy it when one side modifies it. The worker can use the same rule.
-Give each invocation its own call frames and each worker its own stacks
-and allocation pages. Keep the closure, its enclosing environment and
+Give each invocation its own stacks, call frames and allocation pages.
+Keep the closure, its enclosing environment and
 the objects it reads in the same address space. Workers can evaluate
 R code at the same time without a global interpreter lock.
 
@@ -60,34 +60,43 @@ before executing R.
 
 1. The session resolves `FUN`, prepares `X` and preserves the map
    arguments. Empty maps and width one use the ordinary `lapply` loop.
-2. For a parallel map, the session wakes up to one runner per available
-   slot. All runners use the same atomic next index. The
-   [worker loop](src/main/apply.c) claims one input each time it needs
+2. For a parallel map, the session allocates the final list and queues
+   one descriptor. A worker joins by claiming an input from the shared
+   atomic index. The [worker loop](src/main/apply.c) claims one input each time it needs
    work. A short input never has to wait for the rest of a fixed group.
    A long input already in progress cannot be split.
-3. Each runner owns its answer list and a vector of input indices.
-   The atomic index allocates work. No worker needs to read another
-   worker's answer list. The initial list capacity is an allocation
-   estimate and grows as needed.
-4. The session adopts each part and fills the final list in input order.
-   It restores names. A warning can return a partial list early so an
+3. Each runner writes directly into its claimed slot. The list has
+   length zero during construction, with its allocated size recorded
+   in `TRUELENGTH`. The worker keeps a private answer alive with one
+   bit on its page or in its large vector header. During a session
+   collection all writers stop and the collector also scans the
+   list's shared answers.
+4. Once the last runner exits the session restores the list's length
+   and names. If the list has aged, it records the list once for the
+   generational write barrier. A warning can end a runner early so an
    R handler can resume or unwind the map. A runner that acquired
    exclusive access yields at the end of its current input. The pool
    claims remaining indices from the same cursor. Leaving the map
-   cancels only its own unfinished work.
+   cancels only its own unfinished work. The map retains its list
+   through the last cancellation even if its caller has unwound.
 
 Each runner takes its cursor on entry to the outer loop. A nested
 `mtlapply()` runs locally with its own index and random streams, even
 if all slots are busy. The [nested map tests](tests/native-thread/nested-map.R)
 cover native callbacks, errors and cancellation.
 
-The caller forces all supplied arguments in `...` once, in call order,
-before choosing the width. This includes unused arguments and empty
-maps. By default, the caller reserves six uniform draws for each
+Arguments in `...` stay lazy. A worker that needs an unevaluated map
+argument queues the original promise on the map and suspends. The
+caller evaluates it outside the pool mutex. This leaves slots available
+for work such as `wait(background(42L))` inside the argument. Later
+reads use the promise's cached value. A returned closure can first
+force an argument after the map has finished.
+
+By default, the caller reserves six uniform draws for each
 nonempty map, future or continuation. Each input receives its own
 [random stream](doc/native-thread-rng.md), indexed by position. It
 uses the same stream at width one or after a different worker claims
-that index.
+that index. Supplied arguments draw from the caller's stream.
 
 ### A future
 
@@ -111,27 +120,34 @@ queues the call. A [child](tests/native-thread/nested-futures.R) can
 then run alongside its caller or outlive it. A later assignment to a
 captured binding is visible through the same environment.
 
-A wait creates a dependency only when evaluation reaches it. A worker
-can read any published result, wait for publication in progress or wait
-for an earlier running job. It can also wait for its own child. For a
-queued continuation the scheduler follows unfinished predecessors to
-find the job that must run next. It rejects cycles and never takes
-unrelated queued work. A worker holding exclusive access cannot block.
+When a worker reaches `wait()` or `wait_any()`, it checks for a
+published result and subscribes to the requested futures under the
+pool mutex. The first completion detaches all of the caller's
+registrations and queues it on its original OS worker. The session
+determines completion order when it publishes each result. The
+scheduler never follows a chain of waits. A real cycle can remain
+suspended until someone cancels a participant.
 
-A worker can [run its own queued child](tests/native-thread/nested-wait.R)
-in the same slot even when the pool is full. For `wait_any()` the
-scheduler prefers an eligible job that already has a slot. Otherwise
-it takes the first eligible queued child in the list. The caller resumes
-after the child unwinds, even if another job completed first. The
-session determines completion order when it publishes each result.
+Each evaluation is a green thread pinned to its OS worker. A suspended
+call releases its slot. The worker can resume a ready evaluation, run
+a [requested future](tests/native-thread/nested-wait.R) or take more
+work from the queue, including another input of the same map. Workers
+with ready stacks take turns using the available slots. After a
+[width reduction](tests/native-thread/live-pool.R) a worker can still
+resume its own calls, even if it can no longer start new jobs.
 
-The child uses the remaining space on the worker's protection and
-bytecode stacks. [Nested calls](tests/native-thread/nested-stacks.R)
-share one `--max-ppsize` limit and one allowance for overflow handlers.
-The [full pool test](tests/native-thread/nested-pool.R) checks that
-the collector traces the active call and its suspended callers.
-Cancelling a waiter interrupts any children it is running on the
-same stack. A child on another worker continues independently.
+A busy worker can yield at an R interrupt check or a map boundary.
+Inside concurrent native code, an R callback can suspend on a future or
+request a map argument. The same package routine may be entered again before
+the first call returns. A worker holding exclusive access or calling
+back on the session thread can only read completed results.
+
+[Each evaluation](tests/native-thread/nested-stacks.R) has a guarded
+C stack, bytecode stack and full `--max-ppsize` allowance. The worker
+reuses one set of stacks between jobs. The
+[full pool test](tests/native-thread/nested-pool.R) checks that the
+collector traces both running and suspended calls. Cancelling a
+waiter wakes it to unwind. Its independently held children continue.
 [Worker handlers](tests/native-thread/nested-conditions.R)
 can catch a child's original error. Only a session wait delivers the
 child's queued warnings.
@@ -147,10 +163,9 @@ at that location. There is no need to predict the free variables.
 
 * Workers read ordinary bindings directly while the session evaluates R.
   Maps and futures use the same [binding reader](src/include/Rlivecontext.h).
-  The [search](src/main/envir.c) records borrowed objects as GC roots
-  unless they are already permanent. The root set is keyed by object
-  address. Rebinding a name changes the next lookup even if the
-  previous object is still in that set.
+  The [search](src/main/envir.c) marks borrowed objects as shared for
+  copy-on-modify. Rebinding a name changes the next lookup even if
+  the previous object is still on the worker's stack.
 * Before changing shared bindings or table links, the session closes
   reads and waits for readers to finish. It marks borrowed values as
   shared before a write or collection can remove their last binding.
@@ -188,40 +203,44 @@ without depending on elapsed time.
    selected value. It never retains a writable shared cell or a pointer
    into a hash chain.
 3. **Make live pointers visible to their collector.** Root the invocation
-   before enqueueing. Transfer each lookup result from a protected
-   session slot into the worker's roots without a gap. Cancellation is
+   before enqueueing. Keep each lookup result in a request record or
+   on the worker's stack across every checkpoint. Cancellation is
    a request, never proof that the last reader has stopped.
 4. **Publish only finished graphs.** A worker stops mutating its result
    before the session adopts it. Other interpreters may then borrow it
    under the same rules as any session value.
 
 The [internal object header](src/include/Defn.h) uses the high byte of
-the immediate binding field to distinguish private nodes from session
-nodes. The low byte retains the binding or promise tag. The size of
-the header and the locations of the other fields stay the same. Because
-no private node is visible to another worker, a single ownership bit
-of information is sufficient. The session clears the byte at publication.
+the immediate binding field to identify a worker page slot or a separate
+vector allocation. Zero identifies a shared object directly. The low
+byte retains the binding or promise tag. A bit per physical slot tracks
+private access on each page. The allocating evaluation can reuse free
+slots in any order, even beside objects held by other interpreters.
 
 The [worker collector](src/main/memory.c) marks from the private stacks,
 interpreter state, native preserves and active call. It stops at shared
 objects. A private collection can run on one worker without pausing
-the others. A young
-session collection can trace the job's shared roots while workers run.
-A joint collection parks workers and follows edges out of the live
-private heaps as well. The mark stack is sized when the heap grows so
-the joint trace needs no allocation on a parked thread.
+the others. Every session collection, including a worker's explicit
+`gc()`, parks workers and traces live roots across all allocation
+areas. Suspended callers remain visible. The mark stack is sized when
+the heap grows so the joint trace needs no allocation on a parked thread.
 
 A worker can write any value it produces to an ordinary binding in a
 shared environment. While that worker is parked the session takes
-ownership of the reachable graph and applies the change. A page can
-therefore contain published and private nodes. A final sweep releases
-only wholly empty pages. A worker can retain up to 1 MiB of those empty
-pages for later jobs, taking one page at a time as needed.
+ownership of the reachable graph and applies the change. This clears
+the slot tags individually. Other private objects on those pages stay
+with the evaluation.
 
-When a job finishes, the session adopts surviving pages and large
-vectors without moving the objects. Returning a borrowed input needs
-no new storage for its elements. A small result scattered across pages
-can retain more storage than its payload. The [ownership tests](tests/native-thread/live-ownership.R)
+At completion the worker clears private access once per touched page
+and once per large vector. It detaches each size class's allocated
+prefix and immediately reuses the remaining slots. The session links
+the prefixes into the young generation before reading the result or
+collecting. The worker never traverses the answer. Each allocator has
+a separate list in the young generation. Tracing removes live nodes,
+so a partial collection can return the rest to an idle allocator by
+relinking the list once. A full collection rebuilds free
+lists around old results and keeps one warm area of up to 1 MiB of
+small-object pages per idle worker. The [ownership tests](tests/native-thread/shared-pages.R)
 exercise both early publication and reuse of storage.
 
 ### A counterexample to checking uniqueness only once
@@ -300,6 +319,21 @@ also passes through publication. During shutdown the session cancels
 queued work, wakes parked workers and joins the threads.
 
 ## Current validation
+
+The latest complete validation used `edd2341600`. Both regular builds,
+the Ubuntu installer and the ASan, TSan and UBSan builds passed the same
+137 native-thread checks. Upstream tests, strict-barrier checks, ABI
+comparisons and the package replay also completed for that revision.
+
+Later changes to stack reuse, map scheduling, heap limits and fork cleanup
+have focused public checks and paired measurements. The combined runtime
+still needs the complete build and test matrix, a new installer and final
+comparisons with stock R and the earlier threaded builds. The
+[current checklist](TODO.md#runtime-redesign-checkpoint-27-december-2026)
+tracks that work. The
+[literal two-input study](tests/native-thread/evidence/runtime-redesign/dispatch/literal/README.md)
+still shows a gap to `lapply()`. Speedup proportional to worker count
+remains a goal.
 
 See [checks and measurements](doc/native-thread-validation.md) and the
 [200-package study](tests/native-thread/compatibility/README.md).

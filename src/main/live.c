@@ -14,10 +14,28 @@
 #include "arithmetic.h"
 
 #include "RBufferUtils.h"
-#include <pthread.h>
+#include <sys/mman.h>
+#include <ucontext.h>
+#include <unistd.h>
 #include <math.h>
 #include <errno.h>
 #include <time.h>
+#ifdef __has_feature
+# if __has_feature(thread_sanitizer)
+#  define LIVE_TSAN
+# elif __has_feature(address_sanitizer)
+#  define LIVE_ASAN
+# endif
+#elif defined(__SANITIZE_THREAD__)
+# define LIVE_TSAN
+#elif defined(__SANITIZE_ADDRESS__)
+# define LIVE_ASAN
+#endif
+#ifdef LIVE_TSAN
+# include <sanitizer/tsan_interface.h>
+#elif defined(LIVE_ASAN)
+# include <sanitizer/common_interface_defs.h>
+#endif
 
 attribute_hidden _Thread_local RLiveInterpreter *R_live;
 attribute_hidden _Thread_local RLiveHeap *R_live_heap;
@@ -33,10 +51,11 @@ static const CCODE concurrent[] = {
     do_Math2, do_math2, do_math3, do_cum, do_complex, do_cmathfuns,
     do_subset, do_subset2, do_subset3, do_subassign, do_subassign2,
     do_subassign3, do_is, do_isna, do_isfinite, do_makevector, do_newenv,
-    do_envir, do_stop, do_dotsLength, do_dotsNames, do_dotsElt, do_lapply,
+    do_envir, do_stop, do_geterrmessage, do_seterrmessage,
+    do_dotsLength, do_dotsNames, do_dotsElt, do_lapply,
     do_isvector, do_typeof, do_inherits, do_asatomic, do_islistfactor,
     do_unlist, do_paste, do_filepath, do_sprintf, do_gettext, do_names,
-    do_thread_prepare, do_thread_background, do_thread_then,
+    do_thread_background, do_thread_then,
     do_thread_wait, do_thread_wait_any, do_thread_status, do_thread_cancel, do_thread_events,
     do_format, do_formatinfo, do_nchar, do_diag, do_isnan, do_isinfinite, do_lapack,
     do_substr, do_substrgets, do_startsWith, do_tolower, do_chartr,
@@ -78,7 +97,7 @@ static const CCODE concurrent[] = {
     do_lengths, do_duplicated, do_which, do_makeunique, do_makenames, do_nzchar,
     do_subset_dflt, do_subset2_dflt, do_levelsgets, do_split, do_storage_mode,
     do_tabulate, do_bincode, do_findinterval, do_pmin, do_options,
-    do_systime, do_proctime, do_sysgetpid,
+    do_systime, do_proctime, do_sysgetpid, do_Cstack_info,
     do_setseed, do_RNGkind, do_sample, do_sample2
 };
 
@@ -207,7 +226,7 @@ static SEXP live_sleep(SEXP call, SEXP op, SEXP args, SEXP rho)
     struct timespec start, now;
     clock_gettime(CLOCK_MONOTONIC, &start);
     for (;;) {
-        R_live_checkpoint();
+        R_live_checkpoint(NULL);
         clock_gettime(CLOCK_MONOTONIC, &now);
         double left = time - (now.tv_sec - start.tv_sec)
             - (now.tv_nsec - start.tv_nsec) * 1e-9;
@@ -250,9 +269,22 @@ static SEXP on_host(SEXP call, SEXP op, SEXP args, SEXP rho)
 
 static SEXP live_events(SEXP, SEXP, SEXP, SEXP);
 
+/* Index the concurrent primitives once while building the dispatch table.
+   As in opcode_slot, an odd table size spreads aligned addresses. */
+enum { N_CONCURRENT = sizeof(concurrent) / sizeof(*concurrent),
+       CONCURRENT_SLOTS = 2 * N_CONCURRENT + 1 };
+
+static CCODE *concurrent_slot(CCODE *table, CCODE f)
+{
+    size_t i = (uintptr_t) f % CONCURRENT_SLOTS;
+    while (table[i] && table[i] != f)
+        i = (i + 1) % CONCURRENT_SLOTS;
+    return &table[i];
+}
+
 /* The instruction stream and implementation addresses are shared.
    Select variants only where the worker needs a different service. */
-static CCODE worker_entry(const FUNTAB *op)
+static CCODE worker_entry(const FUNTAB *op, CCODE *table)
 {
     CCODE f = op->cfun;
     /* Process changes use the real session state with all other
@@ -275,12 +307,10 @@ static CCODE worker_entry(const FUNTAB *op)
     };
     for (size_t i = 0; i < sizeof(unsupported_ops) / sizeof(*unsupported_ops); i++)
         if (f == unsupported_ops[i]) return unsupported;
-    for (size_t i = 0; i < sizeof(concurrent) / sizeof(*concurrent); i++) {
-        if (f != concurrent[i]) continue;
+    if (*concurrent_slot(table, f)) {
         if (f == do_syssleep) return live_sleep;
         if (f == do_wrap_meta) return live_wrap_meta;
         if (f == do_radixsort) return R_live_radixsort;
-        if (f == do_thread_background && op->code) return unsupported; /* threadMap */
         if (f == do_thread_events) return op->code == 3 ? live_events : unsupported;
         if (f == do_attrgets && op->code != 0) return exclusive; /* @<- */
         if (f == R_do_data_class && op->code == 1) return exclusive; /* .cache_class */
@@ -296,8 +326,11 @@ static CCODE worker_entry(const FUNTAB *op)
 
 attribute_hidden void R_live_init_evaluator(void)
 {
+    CCODE table[CONCURRENT_SLOTS] = {NULL};
+    for (int i = 0; i < N_CONCURRENT; i++)
+        *concurrent_slot(table, concurrent[i]) = concurrent[i];
     for (int i = 0; R_FunTab[i].name; i++)
-        R_live_dispatch[i] = worker_entry(&R_FunTab[i]);
+        R_live_dispatch[i] = worker_entry(&R_FunTab[i], table);
     R_init_c_handlers();
     R_live_init_bytecode();
 }
@@ -348,6 +381,70 @@ static SEXP thread_condition(RLiveJob *job, SEXP error)
     return cond;
 }
 
+/* One anonymous mapping per active evaluation. Unused stack pages do
+   not occupy physical memory. Leave a guard page past the native stack
+   and reserve another ten percent for R's overflow handler. */
+#define LIVE_STACK_SIZE (16 * 1024 * 1024)
+struct RLiveStacks {
+    ucontext_t caller, context;
+#ifdef LIVE_TSAN
+    void *caller_fiber, *fiber;
+#elif defined(LIVE_ASAN)
+    void *caller_fake, *fake;
+    const void *caller_bottom;
+    size_t caller_size;
+#endif
+    void *mapping;
+    size_t length;
+    RLiveJob *job;
+    int worker_index, protect_size;
+    bool started;
+    char error[RT_ERROR_SIZE];
+    /* Keep large buffers out of libR's static TLS block so an embedding
+       host can dlopen it. A parked evaluation keeps its own buffers. */
+    struct RLiveBuffers buffers;
+    R_bcstack_t bytecode[R_BCNODESTACKSIZE];
+    SEXP protect[];
+};
+static R_FAST_THREAD_LOCAL RLiveStacks *active_stacks;
+
+attribute_hidden char *R_thread_path_buffer(void)
+{
+    return R_live ? R_live->buffers->path : NULL;
+}
+
+attribute_hidden RLiveStacks *R_live_new_stacks(int index)
+{
+    int capacity, limit = R_live_protect_size(&capacity);
+    size_t page = sysconf(_SC_PAGESIZE);
+    size_t length = page + LIVE_STACK_SIZE + sizeof(RLiveStacks)
+        + capacity * sizeof(SEXP);
+    char *base = mmap(NULL, length, PROT_READ | PROT_WRITE,
+                      MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (base == MAP_FAILED) return NULL;
+    char *guard = R_CStackDir == 1 ? base : base + LIVE_STACK_SIZE;
+    if (mprotect(guard, page, PROT_NONE)) {
+        munmap(base, length);
+        return NULL;
+    }
+    RLiveStacks *s = (RLiveStacks *)(base + page + LIVE_STACK_SIZE);
+    s->mapping = base;
+    s->length = length;
+    s->worker_index = index;
+    s->protect_size = limit;
+    s->buffers.bind.defaultSize = s->buffers.paste.defaultSize =
+        s->buffers.character.defaultSize = s->buffers.string.defaultSize = MAXELTSIZE;
+    return s;
+}
+
+attribute_hidden void R_live_free_stacks(RLiveStacks *stacks)
+{
+#ifdef LIVE_TSAN
+    if (stacks->started) __tsan_destroy_fiber(stacks->fiber);
+#endif
+    munmap(stacks->mapping, stacks->length);
+}
+
 static void run_call(RLiveJob *job, RLiveStacks *stacks)
 {
     RLiveInterpreter *c = R_live;
@@ -360,26 +457,11 @@ static void run_call(RLiveJob *job, RLiveStacks *stacks)
     c->limit = c->keep = job->expressions;
     c->gc_enabled = 1;
     c->visible = TRUE;
-    if (!stacks->start) {
-        pthread_attr_t attr;
-        void *stack;
-        size_t size;
-        if (pthread_getattr_np(pthread_self(), &attr))
-            R_live_fail("cannot inspect worker stack");
-        int error_code = pthread_attr_getstack(&attr, &stack, &size);
-        pthread_attr_destroy(&attr);
-        if (error_code) R_live_fail("cannot locate worker stack");
-        stacks->start = (uintptr_t)stack + size;
-        stacks->limit = size - size / 10;
-    }
-    c->start = stacks->start;
-    c->cstack = stacks->limit;
-    /* A child gets the unused tails of both stacks. The waiting caller
-       keeps its stack pointers, so a collection can trace both frames. */
-    RLiveInterpreter *outer = c->outer;
-    c->stack_size = outer ? outer->stack_size - outer->stack_top : stacks->protect_size;
-    c->stack = outer ? outer->stack + outer->stack_top : stacks->protect;
-    c->bcbase = outer ? outer->bctop : stacks->bytecode;
+    c->start = R_CStackDir == 1 ? (uintptr_t)stacks : (uintptr_t)stacks->mapping;
+    c->cstack = LIVE_STACK_SIZE - LIVE_STACK_SIZE / 10;
+    c->stack_size = stacks->protect_size;
+    c->stack = stacks->protect;
+    c->bcbase = stacks->bytecode;
     c->bctop = c->bcprotect = c->bccommitted = c->bcbase;
     c->bcend = stacks->bytecode + R_BCNODESTACKSIZE;
     R_live_heap = c->heap = job->heap = R_live_begin_job(stacks->worker_index);
@@ -421,6 +503,18 @@ static SEXP invoke_call(RLiveJob *job)
     /* Values have already been evaluated. In particular a symbol or a
        call supplied as data must not be evaluated a second time. */
     SEXP call = job->call;
+    if (job->map) {
+        /* The internal map call supplies a vector and function as
+           evaluated values. Bind them in a private frame, keeping the
+           shared argument list intact for the other runners. */
+        SEXP extra = PROTECT(CONS(job->dots, R_NilValue));
+        SET_TAG(extra, R_DotsSymbol);
+        R_live_checkpoint(NULL);
+        SEXP value = applyClosure(call, CAR(call), CDR(call),
+                                  R_GlobalEnv, extra, FALSE);
+        UNPROTECT(1);
+        return value;
+    }
     SEXP args = PROTECT(allocList(length(CDR(call))));
     SEXP p = args;
     for (SEXP a = CDR(call); a != R_NilValue; a = CDR(a), p = CDR(p)) {
@@ -429,17 +523,10 @@ static SEXP invoke_call(RLiveJob *job)
         SETCAR(p, R_mkEVPROMISE(x, x));
         SET_TAG(p, TAG(a));
     }
-    R_live_checkpoint();
+    R_live_checkpoint(NULL);
     SEXP value;
-    if (TYPEOF(CAR(call)) == CLOSXP) {
-        SEXP extra = R_NilValue;
-        if (job->map) {
-            extra = PROTECT(CONS(job->dots, R_NilValue));
-            SET_TAG(extra, R_DotsSymbol);
-        }
-        value = applyClosure(call, CAR(call), args, R_GlobalEnv, extra, TRUE);
-        if (job->map) UNPROTECT(1);
-    }
+    if (TYPEOF(CAR(call)) == CLOSXP)
+        value = applyClosure(call, CAR(call), args, R_GlobalEnv, R_NilValue, TRUE);
     else {
         /* Reuse ordinary builtin dispatch, including the primitive
            gate and visibility. The promises hold already evaluated data. */
@@ -458,35 +545,126 @@ static void evaluate_job(RLiveJob *job, RLiveStacks *stacks)
     if (!setjmp(escape)) run_call(job, stacks);
 }
 
-attribute_hidden int R_live_execute(RLiveJob *job, RLiveStacks *stacks)
+static void run_job(RLiveJob *job, RLiveStacks *stacks)
 {
-    R_PrintData printing = {0};
-    struct RLiveBuffers buffers = {
-        .bind.defaultSize = MAXELTSIZE, .paste.defaultSize = MAXELTSIZE,
-        .character.defaultSize = MAXELTSIZE, .string.defaultSize = MAXELTSIZE
-    };
-    RLiveInterpreter interpreter = {
-        .job = job, .map = job->map, .outer = R_live, .printing = &printing,
-        .decimal = job->outdec, .buffers = &buffers
-    };
-    job->interpreter = R_live = &interpreter;
-    RLiveStreams streams = { .seed = job->seed, .index = 1, .previous = R_live_streams };
-    R_live_streams = &streams;
     job->message = stacks->error;
     job->capacity = sizeof(stacks->error);
+    struct RLiveBuffers *buffers = &stacks->buffers;
+    buffers->last_error[0] = '\0';
+    R_PrintData printing = {0};
+    RLiveInterpreter interpreter = {
+        .job = job, .map = job->map, .printing = &printing,
+        .decimal = job->outdec, .buffers = buffers
+    };
+    job->interpreter = R_live = &interpreter;
+    RLiveStreams streams = { .seed = job->seed, .index = 1 };
+    R_live_streams = &streams;
     evaluate_job(job, stacks);
-    R_FreeStringBuffer(&buffers.bind);
-    R_FreeStringBuffer(&buffers.paste);
-    R_FreeStringBuffer(&buffers.character);
+    R_FreeStringBuffer(&buffers->bind);
+    R_FreeStringBuffer(&buffers->paste);
+    R_FreeStringBuffer(&buffers->character);
     R_live_end_streams(&streams);
-    R_FreeStringBuffer(&buffers.string);
+    R_FreeStringBuffer(&buffers->string);
     invalidate_cached_recodings();
     R_thread_native_parent = NULL;
-    /* Also rewind the cursor after a nonlocal exit or cancellation. */
+    /* Retire allocations even after a nonlocal exit or cancellation. */
     if (job->heap) R_live_finish_job(job);
     job->interpreter = NULL;
-    R_live = interpreter.outer;
-    R_live_heap = R_live ? R_live->heap : NULL;
-    return job->result != NULL && !job->failed;
+}
+
+static void clear_interpreter(void)
+{
+    R_live = NULL;
+    R_live_heap = NULL;
+    R_live_streams = NULL;
+    R_thread_native_parent = NULL;
+}
+
+/* A parked job retains its interpreter and error targets on this stack.
+   A completed job returns to the same loop for reuse with a fresh state. */
+attribute_hidden void R_live_suspend(void)
+{
+    RLiveStacks *s = active_stacks;
+    RLiveInterpreter *c = R_live;
+    RLiveStreams *streams = R_live_streams;
+    R_thread_native_scope *native = R_thread_native_parent;
+    int saved_errno = errno;
+#ifdef LIVE_TSAN
+    __tsan_switch_to_fiber(s->caller_fiber, 0);
+#elif defined(LIVE_ASAN)
+    /* Retain the fake stack only if this evaluation can resume. */
+    if (!c) s->fake = NULL;
+    __sanitizer_start_switch_fiber(c ? &s->fake : NULL,
+                                   s->caller_bottom, s->caller_size);
+#endif
+    if (swapcontext(&s->context, &s->caller)) abort();
+#ifdef LIVE_ASAN
+    __sanitizer_finish_switch_fiber(s->fake, &s->caller_bottom, &s->caller_size);
+#endif
+    if (c) {
+        R_live = c;
+        R_live_heap = c->heap;
+        R_live_streams = streams;
+        R_thread_native_parent = native;
+        errno = saved_errno;
+    }
+}
+
+static void run_stacks(void)
+{
+    RLiveStacks *s = active_stacks;
+#ifdef LIVE_ASAN
+    __sanitizer_finish_switch_fiber(NULL, &s->caller_bottom, &s->caller_size);
+#endif
+    for (;;) {
+        run_job(s->job, s);
+        clear_interpreter();
+        RLiveJob *completed = s->job;
+        s->job = NULL;
+        s->job = R_thread_next_job(completed);
+        if (!s->job) R_live_suspend();
+    }
+}
+
+/* Initialize here so the execution context inherits its worker's
+   signal mask. Never transfer a saved R jump target to another worker. */
+static void start_stacks(RLiveStacks *s)
+{
+    if (getcontext(&s->context)) abort();
+    s->context.uc_stack.ss_sp = R_CStackDir == 1 ?
+        (char *)s - LIVE_STACK_SIZE : s->mapping;
+    s->context.uc_stack.ss_size = LIVE_STACK_SIZE;
+    s->context.uc_stack.ss_flags = 0;
+    s->context.uc_link = NULL;
+    makecontext(&s->context, run_stacks, 0);
+#ifdef LIVE_TSAN
+    /* Keep the sanitizer's recorded frames with their native stack. */
+    s->fiber = __tsan_create_fiber(0);
+#endif
+    s->started = true;
+}
+
+attribute_hidden RLiveJob *R_live_execute(RLiveJob *job, RLiveStacks *s)
+{
+    if (!s->started) start_stacks(s);
+    s->job = job;
+    active_stacks = s;
+#ifdef LIVE_TSAN
+    s->caller_fiber = __tsan_get_current_fiber();
+    __tsan_switch_to_fiber(s->fiber, 0);
+#elif defined(LIVE_ASAN)
+    __sanitizer_start_switch_fiber(&s->caller_fake,
+                                   s->context.uc_stack.ss_sp, LIVE_STACK_SIZE);
+#endif
+    if (swapcontext(&s->caller, &s->context)) abort();
+#ifdef LIVE_ASAN
+    __sanitizer_finish_switch_fiber(s->caller_fake, NULL, NULL);
+#endif
+    /* The original job may already have been published and freed. */
+    active_stacks = NULL;
+    clear_interpreter();
+    RLiveJob *parked = s->job;
+    s->job = NULL;
+    return parked;
 }
 #endif

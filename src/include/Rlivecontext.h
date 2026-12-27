@@ -15,10 +15,18 @@ typedef struct {
 typedef struct RLiveStreams {
     RLiveSeed seed;
     R_xlen_t index;
+    SEXP dots; /* supplied promises use the caller's generator */
     bool session_rng;
     struct RLiveRNG *rng, *storage;
     struct RLiveStreams *previous;
 } RLiveStreams;
+
+static R_INLINE bool R_live_map_dot(SEXP dots, SEXP promise)
+{
+    for (SEXP p = dots; p != R_MissingArg && p != R_NilValue; p = CDR(p))
+        if (CAR(p) == promise) return true;
+    return false;
+}
 
 extern attribute_hidden _Thread_local RLiveStreams *R_live_streams
     __attribute__((tls_model("initial-exec")));
@@ -26,17 +34,38 @@ attribute_hidden RLiveSeed R_live_reserve_rng(void);
 attribute_hidden void R_live_end_streams(void *);
 attribute_hidden void R_live_check_native_rng(void);
 
-/* Workers claim one input at a time. Only the session changes refs.
-   The cursor can outlive the call until cancellation reaches its workers. */
+/* Workers claim one input at a time. The cursor can outlive the call
+   until cancellation reaches every admitted runner. */
 typedef struct RLiveMap {
     _Atomic R_xlen_t next;
-    int refs;
+    SEXP answer;
 } RLiveMap;
 
-typedef struct RTTask RTTask;
+attribute_hidden void R_live_map_start(RLiveMap *, SEXP);
+attribute_hidden void R_live_map_store(RLiveMap *, R_xlen_t, SEXP);
+attribute_hidden void R_live_map_finish(RLiveMap *);
+attribute_hidden void R_live_mark_map(RLiveMap *, SEXP *);
+attribute_hidden void R_live_mark_argument(SEXP, SEXP, SEXP *);
 
-/* Worker roots and borrowed vector views use tables of object identities.
-   Tables have power-of-two capacity and are at most half full. */
+typedef struct RTTask RTTask;
+/* A child that reaches a map's supplied promises can suspend until
+   the session or worker that called the map evaluates them. */
+typedef struct RLiveArguments {
+    struct RLiveArguments *next, **previous;
+    RTTask *owner;
+    /* Promise evaluations already active at map entry. */
+    struct RPRSTACK *pending;
+    struct RTLocalArgument *forcing;
+    SEXP dots;
+    RLiveStreams *streams;
+} RLiveArguments;
+attribute_hidden void R_live_open_arguments(RLiveArguments *, SEXP);
+attribute_hidden void R_live_close_arguments(RLiveArguments *);
+attribute_hidden SEXP R_live_argument_binding(SEXP);
+attribute_hidden SEXP R_live_exclusive_argument(SEXP);
+
+/* Borrowed vector views use a table of object identities. The table
+   has power-of-two capacity and is at most half full. */
 static R_INLINE size_t R_live_slot(SEXP *table, size_t n, SEXP x, SEXP empty)
 {
     uintptr_t key = (uintptr_t)x >> 4;
@@ -47,22 +76,29 @@ static R_INLINE size_t R_live_slot(SEXP *table, size_t n, SEXP x, SEXP empty)
 }
 
 attribute_hidden int R_live_event_count(SEXP);
+attribute_hidden void R_live_check_altrep(SEXP);
 attribute_hidden SEXP R_thread_vector_data(SEXP, SEXP *);
 
 typedef enum {
-    LIVE_FRAME, LIVE_VALUE, LIVE_FUNCTION, LIVE_DOTS, LIVE_PROMISE,
+    /* Requests that R_live_try_read can satisfy on a worker. */
+    LIVE_FRAME, LIVE_VALUE, LIVE_FUNCTION, LIVE_PROMISE,
     LIVE_INSTALL, LIVE_STRING, LIVE_WAIT,
-    LIVE_STORAGE, LIVE_MISSING, LIVE_PARENT, LIVE_ATTRIBUTE,
+    LIVE_STORAGE, LIVE_PARENT, LIVE_ATTRIBUTE,
     LIVE_FRAME_SIZE, LIVE_FRAME_NAMES, LIVE_FRAME_VALUES, LIVE_MGET,
     LIVE_S4, LIVE_EXISTS,
-    LIVE_SUBSTITUTE, LIVE_ENV_LOCKED, LIVE_BINDING_LOCKED, LIVE_BINDING_ACTIVE,
+    LIVE_ENV_LOCKED, LIVE_BINDING_LOCKED, LIVE_BINDING_ACTIVE,
     LIVE_BINDING_INFO, LIVE_PROMISE_INFO,
-    LIVE_OPTION, LIVE_ATTRIBUTE_CELLS, LIVE_SAME_POINTER, LIVE_COLLATION,
+    LIVE_OPTION, LIVE_ATTRIBUTE_CELLS,
+    LIVE_LAST_READ = LIVE_ATTRIBUTE_CELLS,
+
+    LIVE_DOTS, LIVE_MISSING, LIVE_SUBSTITUTE, LIVE_SAME_POINTER, LIVE_COLLATION,
     LIVE_COMPARE_LANGUAGE, LIVE_DEPARSE_OP, LIVE_CHECK_COLON, LIVE_LAPACK,
     LIVE_DEFINE, LIVE_SET,
     LIVE_REMOVE, LIVE_PROMISE_RESULT, LIVE_OPTIONS, LIVE_EXCLUSIVE, LIVE_NAMESPACE,
     LIVE_HOST_CALL, LIVE_FORCE, LIVE_PRESERVE, LIVE_RELEASE,
-    LIVE_NAMED_CLOSURE, LIVE_SUBMIT
+    LIVE_NAMED_CLOSURE, LIVE_SUBMIT, LIVE_GC, LIVE_ARGUMENT_ERROR,
+    LIVE_MISSING_ARGUMENT, LIVE_PROMISE_BEGIN, LIVE_ARGUMENT_RESULT,
+    LIVE_CALLER_ARGUMENT, LIVE_SHARE_ERROR
 } RLiveLookup;
 
 /* One binding location per slot. Only the session traces the cache. */
@@ -85,10 +121,9 @@ static R_INLINE SEXP R_GetGlobalCacheLoc(SEXP symbol)
     return R_UnboundValue;
 }
 
-/* Session-thread count, including queued and unpublished invocations. */
+/* Pending futures and maps. A map counts once, even while its
+   warning handler runs without an active interpreter. */
 extern attribute_hidden int R_live_jobs;
-/* Outermost operation that may have an in-place write in progress. */
-extern attribute_hidden struct RCNTXT *R_live_writer;
 attribute_hidden void R_live_close_reads(void);
 attribute_hidden void R_live_open_reads(void);
 attribute_hidden void R_live_start_write(void);
@@ -122,14 +157,25 @@ attribute_hidden void R_live_stage_group(RLiveJob *, SEXP);
 attribute_hidden void R_live_adopt_pending(RLiveJob *);
 attribute_hidden SEXP R_live_find_tr_symbol(SEXP);
 attribute_hidden SEXP R_live_option(SEXP);
-attribute_hidden void R_live_share(RLiveJob *);
+attribute_hidden SEXP R_live_thread_option(SEXP);
+attribute_hidden void R_live_clear_thread_options(void);
+attribute_hidden bool R_live_share(RLiveJob *);
 
-/* A worker detaches the escaping slots from its allocation lists. Only
-   the session splices these runs into the shared generations. */
+/* Each completed allocation range contributes one run per size class.
+   The session links them before following any pointers into them. */
 typedef struct {
     SEXP first, last;
     size_t count;
 } RLiveRun;
+
+typedef enum { LIVE_FITS, LIVE_NODE_LIMIT, LIVE_VECTOR_LIMIT } RLiveLimit;
+typedef struct RLiveAnswer {
+    struct RLiveAnswer *next;
+    RTTask *task;
+    RLiveMap *map;
+    SEXP value;
+    size_t nodes, vectors;
+} RLiveAnswer;
 
 struct RLiveJob {
     RTTask *task;
@@ -143,15 +189,18 @@ struct RLiveJob {
     SEXP native_policy;
     size_t host_calls;
     _Atomic bool promoted; /* session heap for the rest of this invocation */
-    SEXP *borrowed;
     SEXP pending_nodes; /* awaiting the session's generation lists */
-    RLiveRun result_nodes[8]; /* indexed by R's three-bit node class */
+    union {
+        RLiveRun result_nodes[8]; /* indexed by R's three-bit node class */
+        /* After adoption a collection at the heap limit can measure
+           what keeping this unpublished answer would cost. */
+        RLiveAnswer answer;
+    };
     size_t result_vectors;
     SEXP preserved; /* private native roots until publication */
-    size_t count, slots;
-    /* thread_info() may sample these three while the worker is running. */
-    _Atomic size_t lookups, peak_roots, native_calls;
-    size_t collections, new_pages, vector_reuses, adopted_pages, adopted_bytes, bytecode;
+    /* thread_info() may sample these while the worker is running. */
+    _Atomic size_t lookups, native_calls;
+    size_t collections, new_pages, vector_reuses, bytecode;
     size_t requests, session_requests, timed_requests, peak_heap_bytes;
     double first_request_seconds, request_seconds, collection_seconds;
     DllInfo **libraries; /* membership and lifetime managed by the session */
@@ -161,7 +210,7 @@ struct RLiveJob {
     size_t capacity;
     int expressions;
     RLiveMap *map;
-    R_xlen_t map_capacity;
+    R_xlen_t map_first;
     Rboolean partial_args, partial_dollar, partial_attr;
     MATPROD_TYPE matprod;
     int pcre_limit;
@@ -177,7 +226,7 @@ struct RLiveJob {
     cetype_t encoding;
     const char *failure;
     struct RLiveJob *next;
-    int pending;
+    atomic_int pending;
 };
 
 /* A job has one producer at a time (the worker or the session while it
@@ -281,11 +330,12 @@ attribute_hidden int R_live_ddval(SEXP);
 #define SET_RSTEP(x, v) do { if (!R_running_worker()) (x)->sxpinfo.spare = (v); } while (0)
 #define SET_RTRACE(x, v) do { if (!R_running_worker()) (x)->sxpinfo.trace = (v); } while (0)
 
-/* The session can change flags in a symbol's gp field. Workers search
-   all local frames and recognize ..n by its immutable spelling. */
+/* The session can change flags in a symbol's gp field. Private workers
+   search all local frames. After promotion, the parser and evaluator
+   have exclusive access and can inspect the ordinary symbol flags. */
 #undef IS_SPECIAL_SYMBOL
 #undef DDVAL
-#define IS_SPECIAL_SYMBOL(x) (!R_running_worker() && ((x)->sxpinfo.gp & SPECIAL_SYMBOL_MASK))
+#define IS_SPECIAL_SYMBOL(x) (!R_private_heap() && ((x)->sxpinfo.gp & SPECIAL_SYMBOL_MASK))
 #define DDVAL(x) (R_running_worker() \
                   ? (CHAR(PRINTNAME(x))[0] == '.' && R_live_ddval(PRINTNAME(x))) \
                   : ((x)->sxpinfo.gp & DDVAL_MASK))
@@ -298,8 +348,8 @@ extern attribute_hidden CCODE R_live_dispatch[];
 attribute_hidden SEXP R_live_radixsort(SEXP, SEXP, SEXP, SEXP);
 
 attribute_hidden RLiveHeap *R_live_begin_job(int);
-attribute_hidden void R_live_adopt(RLiveJob *);
-attribute_hidden void R_live_promote(RLiveJob *, RLiveInterpreter *);
+attribute_hidden RLiveLimit R_live_adopt(RLiveJob *);
+attribute_hidden bool R_live_promote(RLiveJob *, RLiveInterpreter *);
 attribute_hidden void R_live_publish_preserved(RLiveJob *);
 attribute_hidden void R_live_exclusive(void);
 attribute_hidden SEXP R_live_host_call(SEXP (*)(void *), void *);
@@ -308,14 +358,25 @@ static R_INLINE bool R_live_on_host(void)
 {
     return R_live->job->host_call != NULL;
 }
-attribute_hidden void R_live_mark_job(RLiveJob *, SEXP *, int);
-attribute_hidden int R_live_prepare_gc(int);
-attribute_hidden void R_live_visit_roots(SEXP *);
+attribute_hidden void R_live_mark_job(RLiveJob *, SEXP *, bool);
+attribute_hidden void R_live_pin_result(SEXP);
+attribute_hidden void R_live_prepare_gc(void);
+attribute_hidden void R_live_reject_answer(RTTask *, RLiveLimit);
+attribute_hidden void R_live_limit_message(char *, RLiveLimit);
+attribute_hidden void R_live_signal_limit(RLiveLimit);
+attribute_hidden RLiveAnswer *R_live_visit_roots(SEXP *, bool, bool);
 attribute_hidden void R_live_init_evaluator(void);
 attribute_hidden void R_live_init_bytecode(void);
 attribute_hidden void R_live_collect(void);
 attribute_hidden void R_live_finish_job(RLiveJob *);
-attribute_hidden void R_live_checkpoint(void);
+attribute_hidden void R_live_retired_usage(RLiveJob *, size_t *, size_t *);
+attribute_hidden void R_live_refresh_gc_budget(void);
+attribute_hidden void R_live_set_gc_budget(size_t, size_t);
+attribute_hidden void R_live_collect_shared(void);
+attribute_hidden bool R_live_shared_gc_due(void);
+attribute_hidden bool R_live_defer_finalizers(void);
+/* At an input boundary a runner can finish instead of parking. */
+attribute_hidden bool R_live_checkpoint(RLiveMap *);
 attribute_hidden void R_live_service(void);
 typedef enum { LIVE_PAUSE_NATIVE, LIVE_PAUSE_GC, LIVE_PAUSE_MUTATION } RLivePause;
 attribute_hidden double R_live_time(void);
@@ -342,18 +403,17 @@ attribute_hidden SEXP R_live_intern(const char *, int, cetype_t);
 attribute_hidden void R_live_resolve(void *);
 attribute_hidden SEXP R_thread_named_closure(SEXP, SEXP);
 attribute_hidden SEXP R_live_submit(void *);
-/* Storage belongs to the pthread. Each job starts with empty stacks
-   and a fresh interpreter. Neither collector visits unused slots. */
+/* The native, bytecode and protection stacks stay at fixed addresses
+   from first entry through unwind. Only the original worker resumes them. */
 #define RT_ERROR_SIZE 4096
-typedef struct {
-    uintptr_t start, limit;
-    int worker_index, protect_size;
-    char error[RT_ERROR_SIZE];
-    R_bcstack_t bytecode[R_BCNODESTACKSIZE];
-    SEXP protect[]; /* --max-ppsize plus the overflow handler's space */
-} RLiveStacks;
+typedef struct RLiveStacks RLiveStacks;
+attribute_hidden int R_live_protect_size(int *);
 attribute_hidden RLiveStacks *R_live_new_stacks(int);
-attribute_hidden int R_live_execute(RLiveJob *, RLiveStacks *);
+attribute_hidden void R_live_free_stacks(RLiveStacks *);
+/* A stack can run several jobs before returning a suspended job or NULL. */
+attribute_hidden RLiveJob *R_live_execute(RLiveJob *, RLiveStacks *);
+attribute_hidden RLiveJob *R_thread_next_job(RLiveJob *);
+attribute_hidden void R_live_suspend(void);
 attribute_hidden int R_language_comparison(void);
 
 static R_INLINE int live_reference(SEXP x)
