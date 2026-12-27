@@ -3981,58 +3981,40 @@ attribute_hidden SEXP evalListKeepMissing(SEXP el, SEXP rho)
 
 attribute_hidden SEXP promiseArgs(SEXP el, SEXP rho)
 {
-    SEXP ans, h, tail;
+    SEXP head = R_NilValue, tail = R_NilValue;
+    PROTECT_INDEX index;
 
-    PROTECT(ans = tail = CONS(R_NilValue, R_NilValue));
-
-    while(el != R_NilValue) {
-
-	/* If we have a ... symbol, we look to see what it is bound to.
-	 * If its binding is Null (i.e. zero length)
-	 * we just ignore it and return the cdr with all its
-	 * expressions promised; if it is bound to a ... list
-	 * of promises, we repromise all the promises and then splice
-	 * the list of resulting values into the return value.
-	 * Anything else bound to a ... symbol is an error
-	 */
-
-	/* double promises are needed to make sure a function argument
-	   passed via ... is marked as referenced in the caller and
-	   the callee */
-
-	if (CAR(el) == R_DotsSymbol) {
-	    PROTECT(h = R_findVar(CAR(el), rho));
-	    if (TYPEOF(h) == DOTSXP || h == R_NilValue) {
-		while (h != R_NilValue) {
-		    if (CAR(h) == R_MissingArg)
-		      SETCDR(tail, CONS(CAR(h), R_NilValue));
-                    else
-		      SETCDR(tail, CONS(mkPROMISE(CAR(h), rho), R_NilValue));
-		    tail = CDR(tail);
-		    COPY_TAG(tail, h);
-		    h = CDR(h);
-		}
-	    }
-	    else if (h != R_MissingArg)
+    /* Reserve a slot for the first cell below any protected ... list. */
+    PROTECT_WITH_INDEX(head, &index);
+    for (; el != R_NilValue; el = CDR(el)) {
+	SEXP arg = el;
+	bool dots = CAR(el) == R_DotsSymbol;
+	if (dots) {
+	    PROTECT(arg = R_findVar(R_DotsSymbol, rho));
+	    if (arg == R_MissingArg)
+		arg = R_NilValue;
+	    else if (TYPEOF(arg) != DOTSXP && arg != R_NilValue)
 		error(_("'...' used in an incorrect context"));
-	    UNPROTECT(1); /* h */
 	}
-	else if (CAR(el) == R_MissingArg) {
-	    SETCDR(tail, CONS(R_MissingArg, R_NilValue));
-	    tail = CDR(tail);
-	    COPY_TAG(tail, el);
+
+	/* Forwarded arguments need their own promises so both caller
+	   and callee retain their references. */
+	for (; arg != R_NilValue; arg = dots ? CDR(arg) : R_NilValue) {
+	    SEXP value = CAR(arg);
+	    if (value != R_MissingArg)
+		value = mkPROMISE(value, rho);
+	    SEXP cell = CONS(value, R_NilValue);
+	    if (tail == R_NilValue)
+		REPROTECT(head = cell, index);
+	    else
+		SETCDR(tail, cell);
+	    COPY_TAG(cell, arg);
+	    tail = cell;
 	}
-	else {
-	    SETCDR(tail, CONS(mkPROMISE(CAR(el), rho), R_NilValue));
-	    tail = CDR(tail);
-	    COPY_TAG(tail, el);
-	}
-	el = CDR(el);
+	if (dots) UNPROTECT(1);
     }
     UNPROTECT(1);
-    ans = CDR(ans);
-    DECREMENT_REFCNT(ans);
-    return ans;
+    return head;
 }
 
 
