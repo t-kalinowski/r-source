@@ -1031,6 +1031,11 @@ static bool argument_in_progress(RTArgument *request, RTTask *owner)
             /* Only the session reads PRSEEN on shared promises. */
             for (RTLocalArgument *a = owner->forcing; a; a = a->previous)
                 if (a->promise == p) return true;
+            /* A force begun before publication is on the ordinary
+               pending stack, even after the promise becomes shared. */
+            for (RPRSTACK *s = R_PendingPromises; s && s != request->scope->pending;
+                 s = s->next)
+                if (s->promise == p) return true;
         } else if (PRSEEN(p) == 1) {
             for (RPRSTACK *s = request->scope->pending; s; s = s->next)
                 if (s->promise == p) return false;
@@ -1610,7 +1615,7 @@ static SEXP local_argument(SEXP promise, RLiveStreams *owner)
     RTTask *task = R_live->job->task;
     RTLocalArgument call = { promise, NULL, R_live_streams, task->forcing };
     task->forcing = &call;
-    if (R_live_map_dot(owner->dots, promise)) R_live_streams = owner->previous;
+    if (owner && R_live_map_dot(owner->dots, promise)) R_live_streams = owner->previous;
     return R_ExecWithCleanup(force_local_argument, &call, finish_local_argument, &call);
 }
 
@@ -1648,6 +1653,7 @@ attribute_hidden SEXP R_live_lookup(SEXP env, SEXP symbol, RLiveLookup mode)
                         CHAR(PRINTNAME(symbol)));
     bool force = job->mode == LIVE_FORCE;
     RLiveStreams *owner = NULL;
+    bool local = false;
     if (force) {
         /* Continue a grouped read at its current key. Each promise
            then follows the same rules as a single binding lookup. */
@@ -1659,9 +1665,15 @@ attribute_hidden SEXP R_live_lookup(SEXP env, SEXP symbol, RLiveLookup mode)
             owner = R_live_streams;
             while (owner && !(owner->dots && forwarded_map_argument(job->value, owner->dots)))
                 owner = owner->previous;
-            if (!owner) {
+            if (owner) local = true;
+            else {
                 request_map_argument(job);
                 checkpoint(job);
+                /* Forwarding ... can put another promise immediately
+                   inside the map's supplied one. Keep the same caller
+                   and stream unless an enclosing map owns that promise. */
+                RTLocalArgument *a = job->task->forcing;
+                local = mode == LIVE_PROMISE && a && PRCODE(a->promise) == job->value;
             }
         }
     }
@@ -1672,11 +1684,11 @@ attribute_hidden SEXP R_live_lookup(SEXP env, SEXP symbol, RLiveLookup mode)
         R_signalErrorCondition(value, R_NilValue);
     }
     bool evaluate = job->mode == LIVE_FORCE;
-    if (evaluate && !owner) R_live_exclusive();
+    if (evaluate && !local) R_live_exclusive();
     job->env = job->symbol = job->value = NULL;
     if (evaluate) {
         PROTECT(value);
-        value = owner ? local_argument(value, owner) : eval(value, R_GlobalEnv);
+        value = local ? local_argument(value, owner) : eval(value, R_GlobalEnv);
         UNPROTECT(1);
     }
     if (force && mode == LIVE_FUNCTION && !isFunction(value) && value != R_MissingArg)

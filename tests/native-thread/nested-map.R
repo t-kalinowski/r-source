@@ -63,9 +63,9 @@ published <- function(i, y) {
     y
 }
 child_first <- function(i, y) wait(background(y))
-inside <- function(fun) {
+inside <- function(fun, map) {
     count <- 0L
-    answer <- mtlapply(1:3, fun, y = {
+    answer <- map(1:3, fun, y = {
         count <- count + 1L
         draw <- runif(2L)
         stopifnot(identical(wait(background(47L)), 47L))
@@ -73,6 +73,7 @@ inside <- function(fun) {
     })
     list(answer, count, runif(3L))
 }
+forward <- function(x, fun, ...) mtlapply(x, fun, ...)
 reference <- function() {
     invisible(runif(6L))
     draw <- runif(2L)
@@ -84,13 +85,49 @@ for (kind in c("Mersenne-Twister", "L'Ecuyer-CMRG")) {
     expected <- wait(background(reference))
     for (width in c(1L, 2L)) for (compile in list(identity, compiler::cmpfun)) {
         options(threads = width)
-        for (read in list(published, child_first)) {
+        for (map in list(mtlapply, forward)) for (read in list(published, child_first)) {
             set.seed(37L, kind)
-            job <- background(inside, compile(read))
+            job <- background(inside, compile(read), map)
             stopifnot(identical(wait(job), expected), thread_info(job)[["exclusive"]] == 0)
         }
     }
 }
+
+# Distinct copies of ... forwarded by a worker refer to one promise.
+twice <- function(...) mtlapply(1L, function(i, x, y) {
+    first <- background(x)
+    second <- background(y)
+    list(wait(first), wait(second))
+}, ..., ...)
+for (width in c(1L, 2L)) {
+    options(threads = width)
+    job <- background({
+        n <- 0L
+        answer <- twice({ n <- n + 1L; wait(background(47L)) })
+        list(answer, n)
+    })
+    stopifnot(identical(wait(job), list(list(list(47L, 47L)), 1L)),
+              thread_info(job)[["exclusive"]] == 0)
+}
+
+# A private force can publish its frame midway through evaluation. The
+# marker needs the reader's slot, so the reader reaches the argument
+# before the first force completes.
+job <- background({
+    state <- new.env(parent = emptyenv())
+    read <- function(...) mtlapply(1L, function(i, x, y) {
+        state$read <- function() y
+        list(x, wait(state$child))
+    }, ..., ...)
+    read({
+        state$child <- background(state$read())
+        marker <- background(0L)
+        while (!resolved(marker)) {}
+        47L
+    })
+})
+stopifnot(identical(wait(job), list(list(47L, 47L))),
+          thread_info(job)[["exclusive"]] == 0)
 
 # A restarted argument can wait again after a caught error and can
 # change to exclusive execution before returning its result.
