@@ -1,0 +1,47 @@
+--- a/src/main/threads.c
++++ b/src/main/threads.c
+@@ -188,4 +188,18 @@
+ static size_t worker_pages, worker_collections, worker_vector_reuses;
+ static size_t host_calls, promoted_jobs;
++
++static int sample_writer_mode;
++static void sample_writer_exit(void)
++{
++    fprintf(stderr, "WRITER_MODE=%d\n", sample_writer_mode);
++}
++static void sample_writer_init(void)
++{
++    const char *v = getenv("WRITER_POLL");
++    if (!v || (*v != '0' && *v != '1') || v[1] || atexit(sample_writer_exit))
++        abort();
++    sample_writer_mode = *v == '1';
++}
++
+ static RLivePause pause_reason;
+ static double parked_at, park_seconds, gc_wait_seconds, gc_pause_seconds, native_pause_seconds;
+@@ -1315,5 +1329,18 @@
+         if (!worker->reading) continue;
+         pthread_mutex_lock(&pool_mutex);
+-        while (worker->reading) pthread_cond_wait(&readers_done, &pool_mutex);
++        if (worker->reading) {
++            /* A short lookup can finish while the writer is still
++               preparing to sleep. Let the reader drop its slot. */
++            static int spin;
++            bool must_wait = true;
++            if (sample_writer_mode) {
++                poll_locked(&worker->reading, &spin);
++                must_wait = worker->reading;
++            }
++            if (must_wait) {
++                do pthread_cond_wait(&readers_done, &pool_mutex);
++                while (worker->reading);
++            }
++        }
+         pthread_mutex_unlock(&pool_mutex);
+     }
+@@ -2141,4 +2168,5 @@
+         addInputHandler(R_InputHandlers, notification_pipe[0], drain_notifications, XActivity);
+         R_thread_prepare_exit = shutdown_pool;
++        sample_writer_init();
+         R_live_init_evaluator();
+         R_check_matrix_data();
