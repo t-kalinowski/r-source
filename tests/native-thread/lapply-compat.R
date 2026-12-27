@@ -63,4 +63,24 @@ for (width in c(1L, 4L)) {
                             lapply(x, function(i, y) substitute(y), y = stop("unused"))))
     }
 }
+
+# Forwarding a promise from inside its own evaluation is recursive.
+# The map cannot wait for another input to complete this promise.
+recursive <- function(map, read) {
+    run <- NULL
+    forward <- function(...) {
+        run <<- function() map(1L, read, ...)
+        ..1
+    }
+    tryCatch(forward(run()), error = identity)
+}
+direct <- function(i, y) y
+expected <- recursive(lapply, direct)
+stopifnot(inherits(expected, "error"))
+for (read in list(direct, function(i, y) wait(background(y)),
+                  function(i, ...) wait(background(..1)))) {
+    actual <- recursive(mtlapply, read)
+    stopifnot(inherits(actual, "error"),
+              identical(conditionMessage(actual), conditionMessage(expected)))
+}
 cat("mtlapply names, lazy dots, empty inputs and NULL results passed\n")
