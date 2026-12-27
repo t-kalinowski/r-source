@@ -279,6 +279,9 @@ Calling \code{gc()} from any thread pauses active workers and collects
 across the heap, including suspended evaluations. Shared objects count
 once. The same peak usage statistics apply to all threads. Calling
 \code{gc(reset = TRUE)} on any thread resets those peaks.
+When a worker requests collection, the session sends the report to
+the worker before running pending finalizers. The worker can resume
+before those finalizers finish.
 The session's collection thresholds apply to its own allocations and
 published objects. Local allocations have independent thresholds.
 }

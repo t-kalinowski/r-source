@@ -2628,8 +2628,11 @@ void R_RunExitFinalizers(void)
 
 void R_RunPendingFinalizers(void)
 {
-    if (R_finalizers_pending)
-	RunFinalizers();
+    if (!R_finalizers_pending) return;
+#ifdef R_LIVE_RUNTIME
+    if (R_live_defer_finalizers()) return;
+#endif
+    RunFinalizers();
 }
 
 void R_RegisterFinalizerEx(SEXP s, SEXP fun, Rboolean onexit)

@@ -72,6 +72,31 @@ child_report <- wait(parent)
 delta <- child_report[[1L]]["Vcells", "used"] - snapshot[["Vcells"]]
 stopifnot(delta >= 1000000L, delta < 2000000L,
           identical(child_report[2:3], list(0, 0)))
+
+# The requester holds the only slot at width one. At width two the
+# peer has a slot but needs the session to collect. Keep the finalizer
+# key alive until both jobs are in place, then let the requester collect.
+for (width in 1:2) {
+    options(threads = width)
+    gate <- new.env(parent = emptyenv())
+    release <- FALSE
+    answer <- NULL
+    requester <- background({ while (!is.null(gate)) {} ; gc() })
+    while (thread_status(requester) == "queued") thread_poll()
+    peer <- background({ while (!release) {} ; gc() ; 42L })
+    if (width == 1L) stopifnot(thread_status(peer) == "queued")
+    else while (thread_status(peer) == "queued") thread_poll()
+    reg.finalizer(gate, function(x) {
+        release <<- TRUE
+        answer <<- wait(peer)
+    })
+    invisible(gc())
+    gate <- NULL
+    if (width == 2L) while (!resolved(requester)) thread_poll()
+    invisible(wait(requester))
+    stopifnot(thread_info(requester)[["collections"]] >= 1,
+              identical(answer, 42L))
+}
 options(threads = 3L)
 
 identity_job <- background(identity, shared)

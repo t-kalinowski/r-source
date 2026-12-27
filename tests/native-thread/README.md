@@ -98,6 +98,7 @@ TSAN_OPTIONS=halt_on_error=1:history_size=7 setarch x86_64 -R \
 | `live-options.R` | Session option access from R and C, previous values and validation errors. |
 | `live-roots.R` | Reclamation of expired lookups, closure capture and list elements detached by native code. |
 | `live-generations.R` | Joint tracing before and after native writes, young and full collections, removed bindings during a worker map and rebinding during an `mget()` callback. |
+| `live-gc.R` | Worker collections, shared peaks, finalizers waiting for another future and allocation torture. |
 | `live-environments.R` | Dynamic lookup, active and delayed bindings, locks, private frame changes, `ls()`, `objects()`, grouped `mget()`, `eapply()` and `as.list()` on environments. |
 | `live-idle.R` | Direct lookups while a stock-built host blocks in `poll()`, a worker in `wait_any()`, joint GC at reply and publication, continuation events and enclosing native scopes. |
 | `live-host-events.R` | A blocking host watches the pool and an event set, wakes on a late subscription and reuses the set across three batches. |

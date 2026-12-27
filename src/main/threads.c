@@ -806,6 +806,25 @@ static bool collection_pending(void)
         R_live_shared_gc_due();
 }
 
+/* A finalizer can wait for a future that needs the requester's slot,
+   a session reply or publication of its result. Retry only finalizers
+   that would have run while one of those operations was blocked. */
+static bool deferred_finalizers;
+
+attribute_hidden bool R_live_defer_finalizers(void)
+{
+    if (!servicing && !reaping) return false;
+    deferred_finalizers = true;
+    return true;
+}
+
+static void run_deferred_finalizers(void)
+{
+    if (!deferred_finalizers || servicing || reaping) return;
+    deferred_finalizers = false;
+    R_RunPendingFinalizers();
+}
+
 static void reap_main(void)
 {
     if (pool_started && pool_pid != getpid()) return;
@@ -855,6 +874,7 @@ static void reap_main(void)
         }
     }
     reaping = 0;
+    run_deferred_finalizers();
 }
 
 static void drain_notifications(void *unused)
@@ -1278,6 +1298,7 @@ attribute_hidden void R_live_service(void)
     }
     if (count) finish_requests(done, count);
     servicing = 0;
+    run_deferred_finalizers();
     service_shared_gc();
 }
 
