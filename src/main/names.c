@@ -1173,6 +1173,9 @@ static void SymbolShortcuts(void)
     R_ExactSymbol = install("exact");
     R_MapplyDotsSymbol = install("dots");
     R_RecursiveSymbol = install("recursive");
+    R_ThreadsSymbol = install("threads");
+    R_ThreadsNativeSymbol = install("threads.native");
+    R_ThreadsRNGSymbol = install("threads.rng");
     R_SrcfileSymbol = install("srcfile");
     R_SrcrefSymbol = install("srcref");
     R_WholeSrcrefSymbol = install("wholeSrcref");

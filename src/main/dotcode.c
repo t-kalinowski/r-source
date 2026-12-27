@@ -851,7 +851,7 @@ attribute_hidden void R_live_register_methods(DllInfo *dll)
    Keep the actual handles rooted. The loader clears them on unload. */
 attribute_hidden SEXP R_live_native_policy(void)
 {
-    SEXP opt = GetOption1(install("threads.native"));
+    SEXP opt = GetOption1(R_ThreadsNativeSymbol);
     if (isNull(opt)) return R_NilValue;
     if (isString(opt) && XLENGTH(opt) == 1) {
         const char *name = CHAR(STRING_ELT(opt, 0));

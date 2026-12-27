@@ -27,7 +27,7 @@ attribute_hidden void (*R_thread_prepare_exit)(void);
    pool exists. They leave the dispatch limit of an active pool alone. */
 static int configured_width(void)
 {
-    SEXP setting = GetOption1(install("threads"));
+    SEXP setting = GetOption1(R_ThreadsSymbol);
     if (isNull(setting)) return 2;
     double n;
     if (OBJECT(setting) || (TYPEOF(setting) != INTSXP && TYPEOF(setting) != REALSXP) ||

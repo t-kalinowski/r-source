@@ -1049,6 +1049,9 @@ extern0 SEXP	R_DotEnvSymbol;     /* ".Environment" */
 extern0 SEXP	R_ExactSymbol;	    /* "exact" */
 extern0 SEXP	R_MapplyDotsSymbol; /* "dots" */
 extern0 SEXP	R_RecursiveSymbol;  /* "recursive" */
+extern0 SEXP	R_ThreadsSymbol;    /* "threads" */
+extern0 SEXP	R_ThreadsNativeSymbol; /* "threads.native" */
+extern0 SEXP	R_ThreadsRNGSymbol; /* "threads.rng" */
 extern0 SEXP	R_WholeSrcrefSymbol;   /* "wholeSrcref" */
 extern0 SEXP	R_TmpvalSymbol;     /* "*tmp*" */
 extern0 SEXP	R_UseNamesSymbol;   /* "use.names" */

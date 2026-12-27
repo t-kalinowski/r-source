@@ -968,7 +968,7 @@ attribute_hidden SEXP do_options(SEXP call, SEXP op, SEXP args, SEXP rho)
 		SET_VECTOR_ELT(value, i, SetOption(tag, duplicate(argi)));
 	    }
 #ifdef R_LIVE_RUNTIME
-	    if (R_live_jobs && streql(CHAR(namei), "threads"))
+	    if (R_live_jobs && tag == R_ThreadsSymbol)
 		R_thread_resize();
 #endif
 	}
