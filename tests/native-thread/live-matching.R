@@ -32,14 +32,27 @@ forward <- function(i, ...) {
 expected <- tryCatch(identity(1L, extra = touch(1L), `other name` = touch(2L)),
                      error = details)
 expected$call <- quote(identity(i, ...))
-options(threads = 1L)
 for (fn in list(forward, compiler::cmpfun(forward))) {
-    for (map in list(lapply, mtlapply)) {
-        result <- map(1:6, fn, extra = touch(1L), `other name` = touch(2L))
-        stopifnot(!forced, identical(result, rep(list(expected), 6L)))
+    serial <- lapply(1:6, fn, extra = touch(1L), `other name` = touch(2L))
+    stopifnot(!forced, identical(serial, rep(list(expected), 6L)))
+    for (width in c(1L, 3L)) {
+        options(threads = width)
+        result <- mtlapply(1:6, fn, extra = touch(1L), `other name` = touch(2L))
+        stopifnot(!forced, identical(result, serial))
     }
 }
-options(threads = 3L)
+
+# The worker's handler should see the same error and call as the session.
+unused <- function(i) {
+    list(tryCatch(identity(i, extra = stop("unused")), error = details),
+         tryCatch(identity(i, 42L), error = details),
+         tryCatch(identity(i, x = i), error = details))
+}
+for (fn in list(unused, compiler::cmpfun(unused))) {
+    expected <- lapply(1:6, fn)
+    stopifnot(identical(mtlapply(1:6, fn), expected),
+              identical(wait(background(fn, 1L)), expected[[1L]]))
+}
 
 select <- function(type = c("pearson", "spearman", "kendall")) {
     type <- match.arg(type)
