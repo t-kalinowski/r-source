@@ -264,8 +264,10 @@ routine on behalf of a worker, the callback can only read completed
 results. A long native call in the session can delay progress.
 During in-place replacement a coercion method or handler cannot
 submit work or block on an unfinished job. Live custom connections and
-custom-allocated vectors prevent submission. The pool cannot be reused
-after a fork.
+custom-allocated vectors prevent submission. A forked child cannot
+use an inherited pool or its futures. If the parent has never started
+a pool, a child created by \code{parallel::mcparallel} can start its
+own. Setting the width alone does not start the pool.
 
 If the session calls \code{\link{quit}} during an operation that
 requires cleanup, such as a map, in-place replacement or native callback,

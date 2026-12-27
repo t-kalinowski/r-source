@@ -343,7 +343,11 @@ attribute wrappers over supported storage.
 
 Use a fresh process for experiments. Live custom connections and
 custom-allocated vectors prevent submission. A worker cannot unload a
-DLL. A pool cannot be reused after a fork.
+DLL. A forked child cannot use an inherited pool or its futures.
+Changing the width alone does not start the pool. If the parent has
+never started one, a child created by `parallel::mcparallel()` can
+start its own. This check relies on the standard `fork()` handlers
+and on the native call returning before the child runs R code.
 
 ### Existing package binaries
 
