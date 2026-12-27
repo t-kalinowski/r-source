@@ -1,5 +1,12 @@
 # Timing map dispatch and publication
 
+The [six paired rounds](results.md) compare the intermediate revision
+`edd2341600` with `e898f6b99e`. They separate pool startup, time to reach
+the workers, overlap between calls and the cost of returning the result.
+See also the [two serial calls](serial/) and [stack transfers](../switches/).
+
+## Running the trace
+
 Run from the source root with Python 3.10 or newer and a completed Linux
 `--enable-R-shlib` build from this checkout. Rebuild after any runtime
 change. Choose a new output directory and separate physical cores for
