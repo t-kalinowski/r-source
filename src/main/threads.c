@@ -2378,6 +2378,7 @@ static void future_finalizer(SEXP future)
     RTTask *task = R_ExternalPtrAddr(future);
     if (!task) return;
     if (pool_inherited) {
+        if (task->event_fd >= 0) close(task->event_fd);
         R_ClearExternalPtr(future);
         return;
     }

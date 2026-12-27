@@ -321,17 +321,21 @@ if (scenario == "environment") {
               thread_info()$workers == 0L)
     future <- background(42L)
     stopifnot(identical(wait(future), 42L))
+    fd <- file.path("/proc/self/fd", thread_event_fd(future))
     child <- parallel::mcparallel({
         expect_error(background(1L), "after fork")
         info <- tryCatch(thread_info(), error = conditionMessage)
         result <- tryCatch(wait(future), error = conditionMessage)
+        stopifnot(file.exists(fd))
         rm(future)
         gc()
+        stopifnot(!file.exists(fd))
         c(info, result)
     }, silent = TRUE)
     answer <- parallel::mccollect(child)[[1L]]
     stopifnot(is.character(answer), length(answer) == 2L,
               all(grepl("after fork", answer, fixed = TRUE)),
+              file.exists(fd), identical(wait(future), 42L),
               identical(wait(background(21L * 2L)), 42L))
 } else stop("unknown lifecycle scenario: ", scenario)
 
