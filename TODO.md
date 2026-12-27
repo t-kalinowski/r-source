@@ -34,9 +34,11 @@ is committed, and both runtime branches have been pushed to the fork.
 - [x] At `edd2341600`, pass all 137 native-thread checks on two regular
   builds, the Ubuntu installer and ASan, TSan and UBSan builds. Complete
   upstream, strict-barrier, ABI and package checks for that revision.
-- [x] At `6f25a797c5`, pass all 137 checks on the regular, GCC 14 and
-  UBSan builds. GCC 14 also passed all 71 upstream comparisons. Match
-  the regular builds' public headers and 1,256 exports to stock R.
+- [x] At `6f25a797c5`, pass all 137 checks on the regular, GCC 14, ASan,
+  UBSan and installed Ubuntu builds. Both local regular builds passed
+  all 71 upstream check results and matched stock R's public headers
+  and 1,256 exports. ASan also passed seven additional evaluator and wait
+  probes and six shutdown leak checks.
   Pass serial and unavailable-backend checks with native threads disabled.
 - [x] Measure pool process checks, stack reuse, lazy readers, publication,
   shared writes and individual and sustained maps separately. Record
