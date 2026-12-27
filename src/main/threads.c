@@ -545,6 +545,16 @@ static void cancel_task_locked(RTTask *task)
         signal_cancel_locked(task);
 }
 
+/* Only the active caller owns the runner list. Cancellation drops
+   all handles together and no longer maintains these links. */
+static void unlink_runner_locked(RTTask *task)
+{
+    RTTask *prev = task->previous_sibling, *next = task->next_sibling;
+    if (prev) prev->next_sibling = next;
+    else task->map->runners = next;
+    if (next) next->previous_sibling = prev;
+}
+
 /* A continuation has one predecessor. Keep it linked until publication
    even if its R handle dies, so the input box stays available. Failures
    are handed off iteratively by the session, including long chains. */
@@ -552,7 +562,14 @@ static void finish_task_locked(RTTask *task)
 {
     task->state = task->outcome;
     task->sequence = ++completed_sequence;
-    if (task->map && task->handle) enqueue_locked(&task->map->results, task);
+    if (task->map && task->handle) {
+        /* Ordinary answers are already in the shared list. Only a
+           condition needs a separate trip through the caller. */
+        if (task->state == RT_SUCCESS && !task->job.has_warnings) {
+            unlink_runner_locked(task);
+            task->handle = 0;
+        } else enqueue_locked(&task->map->results, task);
+    }
     for (RTTask *child = task->consumers; child; child = child->next_sibling) {
         if (child->state >= RT_PUBLISHING) continue;
         if (task->state == RT_SUCCESS) {
@@ -2204,10 +2221,7 @@ static SEXP run_map(void *data)
 
         pthread_mutex_lock(&pool_mutex);
         if (task->job.has_warnings) --map->stopped;
-        RTTask *prev = task->previous_sibling, *next = task->next_sibling;
-        if (prev) prev->next_sibling = next;
-        else map->runners = next;
-        if (next) next->previous_sibling = prev;
+        unlink_runner_locked(task);
         drop_handle_locked(task);
         queue_map_locked(map);
     }
