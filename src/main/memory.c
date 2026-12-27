@@ -281,16 +281,14 @@ _Static_assert(__atomic_always_lock_free(sizeof(unsigned short), 0),
                "native threads need lock-free reference counts");
 #endif
 
-/* Fresh nodes start unmarked with a zero reference count. Build the
-   complete header before storing it, including the private heap tag. */
-static R_INLINE struct sxpinfo_struct fresh_header(SEXPTYPE type, bool track)
+/* Fresh nodes start unmarked with a zero reference count.
+   The allocator supplies the worker tag for its kind of storage. */
+static R_INLINE struct sxpinfo_struct fresh_header(SEXPTYPE type, bool track,
+                                                   int cls)
 {
-    struct sxpinfo_struct info = { .type = type };
+    struct sxpinfo_struct info = { .type = type, .gccls = cls };
 #ifdef COMPUTE_REFCNT_VALUES
     info.spare = !track;
-#endif
-#ifdef R_LIVE_RUNTIME
-    info.worker = R_private_heap() ? LIVE_LARGE : 0;
 #endif
     return info;
 }
@@ -573,7 +571,6 @@ static R_size_t R_V_maxused=0;
 static int NodeClassSize[NUM_SMALL_NODE_CLASSES] = { 0, 1, 2, 4, 8, 16 };
 
 #define NODE_CLASS(s) ((s)->sxpinfo.gccls)
-#define SET_NODE_CLASS(s,v) (((s)->sxpinfo.gccls) = (v))
 
 
 /* Node Generations. */
@@ -797,7 +794,7 @@ static void live_reserve(RLiveHeap *h, size_t extra)
 static R_INLINE struct sxpinfo_struct small_header(SEXP x, int cls,
                                                     SEXPTYPE type, bool track)
 {
-    struct sxpinfo_struct info = fresh_header(type, track);
+    struct sxpinfo_struct info = fresh_header(type, track, cls);
 #ifdef R_LIVE_RUNTIME
     if (R_private_heap()) {
         live_claim(R_live_heap, x);
@@ -1206,31 +1203,32 @@ static void GetNewPage(int node_class)
 #ifdef R_MEMORY_PROFILING
     R_ReportNewPage();
 #endif
-    page->next = R_GenHeap[node_class].pages;
-    R_GenHeap[node_class].pages = page;
-    R_GenHeap[node_class].PageCount++;
+    RHeapClass *c = &R_GenHeap[node_class];
+    page->next = c->pages;
+    c->pages = page;
+    c->PageCount++;
+    c->AllocCount += page_count;
 
     data = PAGE_DATA(page);
-    base = R_GenHeap[node_class].New;
+    base = c->New;
+    struct sxpinfo_struct info = fresh_header(NILSXP, true, node_class);
+#ifdef PROTECTCHECK
+    info.type = NEWSXP;
+#endif
     for (i = 0; i < page_count; i++, data += node_size) {
 	s = (SEXP) data;
-	R_GenHeap[node_class].AllocCount++;
 	SNAP_NODE(s, base);
 #if  VALGRIND_LEVEL > 1
 	if (NodeClassSize[node_class] > 0)
 	    VALGRIND_MAKE_MEM_NOACCESS(STDVEC_DATAPTR(s), NodeClassSize[node_class]*sizeof(VECREC));
 #endif
-	s->sxpinfo = fresh_header(NILSXP, true);
 #ifdef R_LIVE_RUNTIME
-        if (R_private_heap()) s->sxpinfo.worker = i + LIVE_SLOT_BASE;
+	if (R_private_heap()) info.worker = i + LIVE_SLOT_BASE;
 #endif
-	SET_NODE_CLASS(s, node_class);
-#ifdef PROTECTCHECK
-	SET_TYPEOF(s, NEWSXP);
-#endif
+	s->sxpinfo = info;
 	base = s;
-	R_GenHeap[node_class].Free = s;
     }
+    c->Free = base;
 }
 
 static void ReleasePage(PAGE_HEADER *page, int node_class)
@@ -3333,7 +3331,7 @@ attribute_hidden void InitMemory(void)
        since the write barrier prevents assignments to R_NilValue's fields.
        because of checks for nil */
     GET_FREE_NODE(R_NilValue);
-    R_NilValue->sxpinfo = fresh_header(NILSXP, true);
+    R_NilValue->sxpinfo = fresh_header(NILSXP, true, 0);
     CAR0(R_NilValue) = R_NilValue;
     CDR(R_NilValue) = R_NilValue;
     TAG(R_NilValue) = R_NilValue;
@@ -3848,7 +3846,6 @@ SEXP allocVector3(SEXPTYPE type, R_xlen_t length, R_allocator_t *allocator)
 #endif
 	    s->sxpinfo = small_header(s, node_class, type, true);
 	    SETSCALAR(s, 1);
-	    SET_NODE_CLASS(s, node_class);
 	    R_SmallVallocSize += alloc_size;
 	    /* Note that we do not include the header size into VallocSize,
 	       but it is counted into memory usage via R_NodesInUse. */
@@ -3998,7 +3995,6 @@ SEXP allocVector3(SEXPTYPE type, R_xlen_t length, R_allocator_t *allocator)
 	    VALGRIND_MAKE_MEM_UNDEFINED(STDVEC_DATAPTR(s), actual_size);
 #endif
 	    s->sxpinfo = small_header(s, node_class, type, true);
-	    SET_NODE_CLASS(s, node_class);
 	    R_SmallVallocSize += alloc_size;
 	    SET_STDVEC_LENGTH(s, (R_len_t) length);
 	}
@@ -4051,8 +4047,11 @@ SEXP allocVector3(SEXPTYPE type, R_xlen_t length, R_allocator_t *allocator)
 			      _("cannot allocate vector of size %0.f %s"),
 			      dsize, "Kb");
 	    }
-	    s->sxpinfo = fresh_header(type, true);
-	    SET_NODE_CLASS(s, node_class);
+	    struct sxpinfo_struct info = fresh_header(type, true, node_class);
+#ifdef R_LIVE_RUNTIME
+	    if (R_private_heap()) info.worker = LIVE_LARGE;
+#endif
+	    s->sxpinfo = info;
 	    if (!allocator) R_LargeVallocSize += size;
 	    R_GenHeap[node_class].AllocCount++;
 	    R_NodesInUse++;
