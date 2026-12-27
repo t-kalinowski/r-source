@@ -96,14 +96,10 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
     SEXP R_fcall = PROTECT(lang3(FUN, tmp, R_DotsSymbol));
     MARK_NOT_MUTABLE(R_fcall);
 
-    /* Create the loop index variable and value */
-    SEXP ind = allocVector(realIndx ? REALSXP : INTSXP, 1);
+    SEXP ind = R_NilValue;
+    R_varloc_t loc = {R_NilValue};
     PROTECT_WITH_INDEX(ind, &pidx);
-    defineVar(isym, ind, rho);
-    INCREMENT_NAMED(ind);
-    R_varloc_t loc = R_findVarLocInFrame(rho, isym);
     PROTECT_WITH_INDEX(loc.cell, &cidx);
-
 
     R_xlen_t i = 0;
     for(;; i++) {
@@ -122,8 +118,27 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 	} else
 #endif
 	if (i == n) break;
+	/* A callback can capture the index or publish the whole frame.
+	   Initialize a new subscript before sharing it. Only a private
+	   frame can keep a writable binding location across calls. */
+#ifdef R_LIVE_RUNTIME
+	bool shared = R_borrowed(rho);
+#else
+	bool shared = false;
+#endif
+	bool bind = !i || shared || ind != R_GetVarLocValue(loc) || MAYBE_SHARED(ind);
+	if (bind)
+	    REPROTECT(ind = allocVector(realIndx ? REALSXP : INTSXP, 1), pidx);
 	if (realIndx) REAL(ind)[0] = (double)(at + 1);
 	else INTEGER(ind)[0] = (int)(at + 1);
+	if (bind) {
+	    defineVar(isym, ind, rho);
+	    INCREMENT_NAMED(ind);
+	    if (!shared) {
+		loc = R_findVarLocInFrame(rho, isym);
+		REPROTECT(loc.cell, cidx);
+	    }
+	}
 #ifdef R_LIVE_RUNTIME
 	/* An ordinary lapply inside FUN keeps drawing from the same stream. */
 	if (map || serial) {
@@ -139,14 +154,6 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 	else
 #endif
 	    SET_VECTOR_ELT(ans, i, tmp);
-	if (ind != R_GetVarLocValue(loc) || MAYBE_SHARED(ind)) {
-	    /* ind has been captured or removed by FUN so fix it up */
-	    REPROTECT(ind = duplicate(ind), pidx);
-	    defineVar(isym, ind, rho);
-	    INCREMENT_NAMED(ind);
-	    loc = R_findVarLocInFrame(rho, isym);
-	    REPROTECT(loc.cell, cidx);
-	}
     }
 
 #ifdef R_LIVE_RUNTIME
@@ -239,13 +246,15 @@ attribute_hidden SEXP do_vapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 	    SEXP val; SEXPTYPE valType;
 	    PROTECT_INDEX indx;
 	    /* A [[ method can retain the subscript from the last call. */
-	    if (!i || MAYBE_SHARED(ind)) {
+	    bool bind = !i || MAYBE_SHARED(ind);
+	    if (bind)
 		REPROTECT(ind = allocVector(realIndx ? REALSXP : INTSXP, 1), pidx);
+	    if (realIndx) REAL(ind)[0] = (double)(i + 1);
+	    else INTEGER(ind)[0] = (int)(i + 1);
+	    if (bind) {
 		defineVar(isym, ind, rho);
 		INCREMENT_NAMED(ind);
 	    }
-	    if (realIndx) REAL(ind)[0] = (double)(i + 1);
-	    else INTEGER(ind)[0] = (int)(i + 1);
 	    val = R_forceAndCall(R_fcall, 1, rho);
 	    if (MAYBE_REFERENCED(val))
 		val = lazy_duplicate(val); // Need to duplicate? Copying again anyway

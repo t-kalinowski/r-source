@@ -19,6 +19,21 @@ for (fun in list(inner, compiler::cmpfun(inner))) {
 }
 stopifnot(thread_info()$workers == 1L)
 
+# The unforced argument keeps the apply loop's frame in the closure
+# submitted to the child. Later indices must still be independent.
+capture <- function(i, unused) wait(background(i + 1L))
+for (fun in list(capture, compiler::cmpfun(capture))) {
+    stopifnot(identical(wait(background(lapply(1:4, fun, unused = stop("unused")))),
+                        as.list(2:5)),
+              identical(wait(background(mtlapply(1:4, fun, unused = stop("unused")))),
+                        as.list(2:5)),
+              identical(wait(background(vapply(1:4, fun, 0L, unused = stop("unused")))),
+                        2:5))
+    options(threads = 2L)
+    stopifnot(identical(mtlapply(1:4, fun, unused = stop("unused")), as.list(2:5)))
+    options(threads = 1L)
+}
+
 # Each inner map owns its index and streams. Compare three levels against
 # width one, including the draws after an error caught by the outer item.
 outer <- function(i) {
