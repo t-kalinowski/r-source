@@ -1322,7 +1322,14 @@ attribute_hidden void R_live_close_reads(void)
         RTWorker *worker = &workers[i];
         if (!worker->reading) continue;
         pthread_mutex_lock(&pool_mutex);
-        while (worker->reading) pthread_cond_wait(&readers_done, &pool_mutex);
+        if (worker->reading) {
+            /* Let a short lookup finish before sleeping. Start each
+               poll at four microseconds to limit the cost when the
+               reader cannot run. */
+            int spin = 4;
+            poll_locked(&worker->reading, &spin);
+            while (worker->reading) pthread_cond_wait(&readers_done, &pool_mutex);
+        }
         pthread_mutex_unlock(&pool_mutex);
     }
 }
