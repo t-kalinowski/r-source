@@ -1431,6 +1431,7 @@ static void dispatch_request(RLiveJob *job, int read_attempted)
 {
     if (job->promoted) {
         if (job->mode != LIVE_NAMESPACE && job->mode != LIVE_SUBMIT &&
+            job->mode != LIVE_PROMISE_RESULT &&
             !map_argument(job))
             R_live_fail("cannot request session work during exclusive execution");
         ++job->requests;
@@ -1467,6 +1468,42 @@ attribute_hidden void R_live_request(RLiveJob *job)
     dispatch_request(job, 0);
 }
 
+/* Publication can make a serial worker map's own supplied argument
+   visible to other jobs. Keep evaluation on its original interpreter
+   and let the session change the shared promise. */
+typedef struct {
+    SEXP promise, value;
+    RLiveStreams *streams;
+} RTLocalArgument;
+
+static SEXP force_local_argument(void *data)
+{
+    RTLocalArgument *call = data;
+    if (R_live->job->length == 2)
+        warningcall(R_GlobalContext->call, _("restarting interrupted promise evaluation"));
+    return call->value = eval(PRCODE(call->promise), PRENV(call->promise));
+}
+
+static void finish_local_argument(void *data)
+{
+    RTLocalArgument *call = data;
+    R_live_streams = call->streams;
+    R_live->job->value = call->value;
+    R_live_lookup(call->promise, R_DotsSymbol, LIVE_PROMISE_RESULT);
+}
+
+static SEXP local_argument(SEXP promise, RLiveStreams *owner)
+{
+    SEXP value = R_live_lookup(promise, R_DotsSymbol, LIVE_PROMISE_BEGIN);
+    if (value != R_UnboundValue) return value;
+    if (R_live->job->length == 1)
+        errorcall(R_GlobalContext->call,
+                  _("promise already under evaluation: recursive default argument reference or earlier problems?"));
+    RTLocalArgument call = { promise, NULL, R_live_streams };
+    if (R_live_map_dot(owner->dots, promise)) R_live_streams = owner->previous;
+    return R_ExecWithCleanup(force_local_argument, &call, finish_local_argument, &call);
+}
+
 /* Each evaluation resolves the shared name anew. The session keeps
    earlier results alive independently of the binding. */
 attribute_hidden SEXP R_live_lookup(SEXP env, SEXP symbol, RLiveLookup mode)
@@ -1500,6 +1537,7 @@ attribute_hidden SEXP R_live_lookup(SEXP env, SEXP symbol, RLiveLookup mode)
         R_live_fail("%s '%s' in a shared-heap worker", job->failure,
                         CHAR(PRINTNAME(symbol)));
     bool force = job->mode == LIVE_FORCE;
+    RLiveStreams *owner = NULL;
     if (force) {
         /* Continue a grouped read at its current key. Each promise
            then follows the same rules as a single binding lookup. */
@@ -1507,11 +1545,15 @@ attribute_hidden SEXP R_live_lookup(SEXP env, SEXP symbol, RLiveLookup mode)
             job->env = job->symbol = job->value = NULL;
             return NULL;
         }
-        if (!R_live_on_host() && !job->promoted &&
-            (!job->map || forwarded_map_argument(job->value, job->dots))) {
-            request_map_argument(job);
-            checkpoint(job);
-            if (job->failure) error("%s", job->failure);
+        if (!R_live_on_host() && !job->promoted) {
+            owner = R_live_streams;
+            while (owner && !(owner->dots && forwarded_map_argument(job->value, owner->dots)))
+                owner = owner->previous;
+            if (!owner && (!job->map || forwarded_map_argument(job->value, job->dots))) {
+                request_map_argument(job);
+                checkpoint(job);
+                if (job->failure) error("%s", job->failure);
+            }
         }
     }
     SEXP value = job->value;
@@ -1520,12 +1562,12 @@ attribute_hidden SEXP R_live_lookup(SEXP env, SEXP symbol, RLiveLookup mode)
         job->env = job->symbol = job->value = NULL;
         R_signalErrorCondition(value, R_NilValue);
     }
-    bool exclusive = job->mode == LIVE_FORCE;
-    if (exclusive) R_live_exclusive();
+    bool evaluate = job->mode == LIVE_FORCE;
+    if (evaluate && !owner) R_live_exclusive();
     job->env = job->symbol = job->value = NULL;
-    if (exclusive) {
+    if (evaluate) {
         PROTECT(value);
-        value = eval(value, R_GlobalEnv);
+        value = owner ? local_argument(value, owner) : eval(value, R_GlobalEnv);
         UNPROTECT(1);
     }
     if (force && mode == LIVE_FUNCTION && !isFunction(value) && value != R_MissingArg)

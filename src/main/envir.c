@@ -1491,11 +1491,31 @@ attribute_hidden void R_live_resolve(void *data)
         live_assign(job);
         return;
     }
+    if (job->mode == LIVE_PROMISE_BEGIN) {
+        SEXP p = job->env;
+        if (PROMISE_IS_EVALUATED(p)) {
+            job->value = PRVALUE(p);
+            return;
+        }
+        /* Only the session marks a shared promise in progress. A hard
+           worker cancellation leaves its mark for publish_live to clear. */
+        job->length = PRSEEN(p);
+        if (job->length != 1) {
+            job->forcing = CONS(p, job->forcing);
+            SET_PRSEEN(p, 1);
+        }
+        job->value = R_UnboundValue;
+        return;
+    }
     if (job->mode == LIVE_PROMISE_RESULT) {
-        R_live_share(job);
-        SET_PRVALUE(job->env, job->value);
-        SET_PRSEEN(job->env, 0);
-        SET_PRENV(job->env, R_NilValue);
+        if (job->value) {
+            R_live_share(job);
+            SET_PRVALUE(job->env, job->value);
+            SET_PRSEEN(job->env, 0);
+            SET_PRENV(job->env, R_NilValue);
+        } else SET_PRSEEN(job->env, 2);
+        if (job->forcing != R_NilValue && CAR(job->forcing) == job->env)
+            job->forcing = CDR(job->forcing);
         return;
     }
     if (job->mode == LIVE_LAPACK) {

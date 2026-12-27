@@ -34,6 +34,59 @@ for (fun in list(capture, compiler::cmpfun(capture))) {
     options(threads = 1L)
 }
 
+# Publishing a frame before reading a supplied argument must preserve
+# both the caller's generator and its ability to wait for a new child.
+published <- function(i, y) {
+    wait(background(i))
+    y
+}
+inside <- function(fun) {
+    count <- 0L
+    answer <- mtlapply(1:3, fun, y = {
+        count <- count + 1L
+        draw <- runif(2L)
+        stopifnot(identical(wait(background(47L)), 47L))
+        draw
+    })
+    list(answer, count, runif(3L))
+}
+reference <- function() {
+    invisible(runif(6L))
+    draw <- runif(2L)
+    invisible(runif(6L))
+    list(rep(list(draw), 3L), 1L, runif(3L))
+}
+for (kind in c("Mersenne-Twister", "L'Ecuyer-CMRG")) {
+    set.seed(37L, kind)
+    expected <- wait(background(reference))
+    for (width in c(1L, 2L)) for (compile in list(identity, compiler::cmpfun)) {
+        options(threads = width)
+        set.seed(37L, kind)
+        job <- background(inside, compile(published))
+        stopifnot(identical(wait(job), expected), thread_info(job)[["exclusive"]] == 0)
+    }
+}
+
+# A restarted argument can wait again after a caught error and can
+# change to exclusive execution before returning its result.
+retry <- function() {
+    n <- 0L
+    answer <- mtlapply(1:2, function(i, y) {
+        wait(background(i))
+        tryCatch(y, argument_error = conditionMessage)
+    }, y = {
+        n <- n + 1L
+        if (n == 1L) stop(errorCondition("retry", class = "argument_error"))
+        value <- wait(background(47L))
+        invisible(parse(text = "0L"))
+        value
+    })
+    list(answer, n)
+}
+job <- background(suppressWarnings(retry()))
+stopifnot(identical(wait(job), list(list("retry", 47L), 2L)),
+          thread_info(job)[["promoted"]] == 1)
+
 # Each inner map owns its index and streams. Compare three levels against
 # width one, including the draws after an error caught by the outer item.
 outer <- function(i) {
