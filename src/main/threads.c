@@ -1629,10 +1629,15 @@ static void dispatch_request(RLiveJob *job, int read_attempted)
     RTWorker *worker = job->task->worker;
     /* Time dispatched requests for futures. Direct reads skip this. */
     double start = job->map ? 0 : R_live_time();
-    if (!worker->reading) start_lookups(job);
-    if (read_attempted || !R_live_try_read(job)) {
-        if (map_argument(job)) request_map_argument(job);
-        else session_request(job);
+    /* A session request need not wait for the tables to reopen.
+       Parking still releases any read slot from an earlier lookup. */
+    if (job->mode > LIVE_LAST_READ) session_request(job);
+    else {
+        if (!worker->reading) start_lookups(job);
+        if (read_attempted || !R_live_try_read(job)) {
+            if (map_argument(job)) request_map_argument(job);
+            else session_request(job);
+        }
     }
     ++job->requests;
     if (!job->map) {
