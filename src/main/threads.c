@@ -1218,6 +1218,10 @@ static void start_lookups(RLiveJob *job)
         --live_readers;
         ++table_waiters;
         pthread_cond_signal(&main_wake);
+        /* One binding replacement can reopen the table before this
+           reader would get to sleep. Wait outside the reader set. */
+        if (tables_closed && !live_paused)
+            poll_locked(&tables_closed, &worker->spin);
         while (live_paused || (tables_closed && !atomic_load(&job->task->cancel)))
             pthread_cond_wait(&live_wake, &pool_mutex);
         --table_waiters;
