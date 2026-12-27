@@ -150,7 +150,7 @@ struct RTWorker {
     RTTask *preferred;
     RTQueue resumable;
     RTWorker *next;
-    RLiveStacks *stacks;
+    RLiveStacks *stacks, *spare;
     RTTask runner; /* available when runner.map is NULL */
 };
 
@@ -2020,8 +2020,9 @@ static void shutdown_pool(void)
     reap_main();
 }
 
-/* A suspended call retains its stacks. Cache one completed set per OS
-   worker and release any extra sets as their native frames unwind. */
+/* A suspended call retains its stacks. Keep a second completed set
+   until the worker sleeps so consecutive parents and children can
+   reuse both sets without mapping new stacks for each child. */
 static RTState execute_locked(RTWorker *worker, RTTask *task)
 {
     if (task->state == RT_QUEUED) {
@@ -2029,7 +2030,8 @@ static RTState execute_locked(RTWorker *worker, RTTask *task)
         task->worker = worker;
         task->state = RT_RUNNING;
         task->stacks = worker->stacks;
-        worker->stacks = NULL;
+        worker->stacks = worker->spare;
+        worker->spare = NULL;
         if (task->priority) dispatch_locked();
     } else dispatch_locked();
     pthread_mutex_unlock(&pool_mutex);
@@ -2038,8 +2040,11 @@ static RTState execute_locked(RTWorker *worker, RTTask *task)
     if (!ok) task->error = strdup(task->stacks ? task->job.message :
                                   "cannot allocate worker execution stacks");
     if (ok >= 0) {
-        if (worker->stacks) R_live_free_stacks(task->stacks);
-        else worker->stacks = task->stacks;
+        if (worker->spare) R_live_free_stacks(task->stacks);
+        else {
+            worker->spare = worker->stacks;
+            worker->stacks = task->stacks;
+        }
         task->stacks = NULL;
     }
     pthread_mutex_lock(&pool_mutex);
@@ -2090,6 +2095,16 @@ static void *worker_main(void *data)
                 poll_locked(&worker->idle, &worker->spin);
                 if (!worker->idle) continue;
             }
+            if (worker->spare) {
+                /* Only this worker owns the spare. Recheck the queue
+                   after dropping the lock before going to sleep. */
+                set_pool_flag_locked(&worker->idle, WORKING);
+                pthread_mutex_unlock(&pool_mutex);
+                R_live_free_stacks(worker->spare);
+                worker->spare = NULL;
+                pthread_mutex_lock(&pool_mutex);
+                continue;
+            }
             set_pool_flag_locked(&worker->idle, SLEEPING);
             pthread_cond_wait(&worker->wake, &pool_mutex);
             set_pool_flag_locked(&worker->idle, WORKING);
@@ -2123,6 +2138,7 @@ static void *worker_main(void *data)
     }
     pthread_mutex_unlock(&pool_mutex);
     if (worker->stacks) R_live_free_stacks(worker->stacks);
+    if (worker->spare) R_live_free_stacks(worker->spare);
     return NULL;
 }
 
