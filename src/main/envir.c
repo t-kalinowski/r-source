@@ -1399,7 +1399,8 @@ attribute_hidden int R_live_try_read(RLiveJob *job)
 }
 
 static SEXP findRootPromise(SEXP);
-static SEXP argument_missing(SEXP, SEXP);
+static Rboolean missing_symbol(SEXP, SEXP, SEXP);
+static SEXP argument_missing(SEXP, SEXP, SEXP);
 static int RemoveVariable(SEXP, int, SEXP);
 
 /* Resolve the target and assign on the session thread, without running
@@ -1558,7 +1559,7 @@ attribute_hidden void R_live_resolve(void *data)
     }
     if (job->mode != LIVE_STRING) R_live_count_lookup(job);
     if (job->mode == LIVE_MISSING_ARGUMENT) {
-        job->value = argument_missing(symbol, job->env);
+        job->value = argument_missing(symbol, job->env, job->forcing);
         return;
     }
     if (job->mode == LIVE_MISSING) {
@@ -1566,10 +1567,10 @@ attribute_hidden void R_live_resolve(void *data)
         if (TYPEOF(job->env) == PROMSXP) {
             SEXP p = findRootPromise(job->env);
             missing = !PROMISE_IS_EVALUATED(p) && isSymbol(PREXPR(p)) &&
-                R_isMissing(PREXPR(p), PRENV(p));
+                missing_symbol(PREXPR(p), PRENV(p), job->forcing);
             MARK_NOT_MUTABLE(job->env);
         }
-        else missing = R_isMissing(symbol, job->env);
+        else missing = missing_symbol(symbol, job->env, job->forcing);
         job->value = missing ? R_TrueValue : R_FalseValue;
         return;
     }
@@ -3440,9 +3441,29 @@ static SEXP findRootPromise(SEXP p) {
     return p;
 }
 
-// missing() for the case of promise aka *un*evaluated symbol:
-attribute_hidden
-Rboolean R_isMissing(SEXP symbol, SEXP rho)
+/* A promise under evaluation is recursive only for the interpreter
+   forcing it. For a parked reader the session maintains that list
+   in job->forcing. NULL denotes a local check on its own pending stack. */
+static bool pending_here(SEXP p, SEXP forcing)
+{
+#ifdef R_LIVE_RUNTIME
+    if (!forcing) {
+        if (R_private_heap() || !R_live_jobs) return true;
+        for (RPRSTACK *s = R_PendingPromises; s; s = s->next)
+            if (s->promise == p) return true;
+        if (!R_live) return false;
+        forcing = R_live->job->forcing;
+    }
+    for (SEXP q = forcing; q != R_NilValue; q = CDR(q))
+        if (CAR(q) == p) return true;
+    return false;
+#else
+    return true;
+#endif
+}
+
+static Rboolean missing_chain(SEXP symbol, SEXP rho, SEXP forcing,
+                              SEXP checkpoint, unsigned int depth)
 {
     int ddv=0;
     SEXP vl, s;
@@ -3489,35 +3510,24 @@ Rboolean R_isMissing(SEXP symbol, SEXP rho)
             return R_live_lookup(p, R_DotsSymbol, LIVE_MISSING) == R_TrueValue;
 #endif
         /* Do not shorten a promise chain in a dots cell another evaluator
-           can be reading. Only the session owns promise cycle detection. */
+           can be reading. */
 # ifdef R_LIVE_RUNTIME
         if (!R_live && !R_live_jobs)
 # endif
             SETCAR(vl, p);
 	if (TYPEOF(p) == PROMSXP && !PROMISE_IS_EVALUATED(p) &&
 	    TYPEOF(PREXPR(p)) == SYMSXP) {
-	    /* This code uses the PRSEEN value to detect cycles.  If a
-	       cycle occurs then a missing argument was encountered,
-	       so the return value is TRUE.  It would be a little
-	       safer to use the promise stack to ensure unsetting of
-	       the bits in the event of a longjump, but doing so would
-	       require distinguishing between evaluating promises and
-	       checking for missingness.  Because of the test above
-	       for an active binding a longjmp should only happen if
-	       the stack check fails.  LT */
-	    if (PRSEEN(p) == 1)
-		return TRUE;
-	    else {
-		int oldseen = PRSEEN(p);
-		SET_PRSEEN(p, 1);
-		PROTECT(p);
-		Rboolean val = R_isMissing(PREXPR(p), PRENV(p));
-		UNPROTECT(1); /* p */
-		/* The oldseen value will usually be 0, but might be 2
-		   from an interrupted evaluation. LT */
-		SET_PRSEEN(p, oldseen);
-		return val;
-	    }
+            if (PRSEEN(p) == 1 && pending_here(p, forcing)) return TRUE;
+            /* Remember one promise at successively doubled depths.
+               A cycle eventually revisits it before the next doubling.
+               This keeps the walk linear without marking promises. */
+            if (p == checkpoint) return TRUE;
+            if ((depth & (depth - 1)) == 0) checkpoint = p;
+            PROTECT(p);
+            Rboolean val = missing_chain(PREXPR(p), PRENV(p), forcing,
+                                         checkpoint, depth + 1);
+            UNPROTECT(1);
+            return val;
 	}
 	else
 	    return FALSE;
@@ -3525,9 +3535,19 @@ Rboolean R_isMissing(SEXP symbol, SEXP rho)
     return FALSE;
 }
 
+static Rboolean missing_symbol(SEXP symbol, SEXP rho, SEXP forcing)
+{
+    return missing_chain(symbol, rho, forcing, NULL, 1);
+}
+
+attribute_hidden Rboolean R_isMissing(SEXP symbol, SEXP rho)
+{
+    return missing_symbol(symbol, rho, NULL);
+}
+
 /* Report an unbound name to the calling interpreter so its own
    handlers can catch the error, even after publication of rho. */
-static SEXP argument_missing(SEXP var, SEXP rho)
+static SEXP argument_missing(SEXP var, SEXP rho, SEXP forcing)
 {
     int ddv = 0;
     SEXP s = var;
@@ -3563,7 +3583,7 @@ static SEXP argument_missing(SEXP var, SEXP rho)
         return R_live_lookup(t, R_DotsSymbol, LIVE_MISSING);
     if (R_live && PROMISE_IS_EVALUATED(t)) return R_FalseValue;
 #endif
-    return isSymbol(PREXPR(t)) && R_isMissing(PREXPR(t), PRENV(t)) ?
+    return isSymbol(PREXPR(t)) && missing_symbol(PREXPR(t), PRENV(t), forcing) ?
 	R_TrueValue : R_FalseValue;
 }
 
@@ -3577,7 +3597,7 @@ Rboolean R_missing(SEXP var, SEXP rho)
         result = R_live_lookup(rho, var, LIVE_MISSING_ARGUMENT);
     else
 #endif
-        result = argument_missing(var, rho);
+        result = argument_missing(var, rho, NULL);
     if (result == R_UnboundValue)
 	error(_("'missing(%s)' did not find an argument"),
 	      CHAR(PRINTNAME(DDVAL(var) ? R_DotsSymbol : var)));

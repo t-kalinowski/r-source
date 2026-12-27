@@ -49,6 +49,53 @@ for (compile in list(identity, compiler::cmpfun)) {
     }
 }
 
+# One input's force of a forwarded argument must not make it look
+# missing to another input. The third argument really is missing.
+for (compile in list(identity, compiler::cmpfun)) {
+    gate <- new.env(parent = emptyenv())
+    gate$started <- gate$checked <- FALSE
+    inspect <- compile(function(i, y, z) {
+        if (i == 1L) return(y)
+        while (!gate$started) {}
+        flags <- c(missing(y), missing(z))
+        gate$checked <- TRUE
+        flags
+    })
+    forward <- function(x, z) mtlapply(1:2, inspect, x, z)
+    run <- function(value) forward(value)
+    answer <- run({
+        gate$started <- TRUE
+        while (!gate$checked) thread_poll()
+        42L
+    })
+    stopifnot(identical(answer, list(42L, c(FALSE, TRUE))))
+}
+
+# Now let the session inspect a worker's frame. Only the worker
+# sees recursion. A cycle in the defaults still counts as missing.
+gate <- new.env(parent = emptyenv())
+gate$checked <- FALSE
+check <- function(y) missing(y)
+reentrant <- function(a = b, b = a) {
+    frame <- NULL
+    forward <- function(x) {
+        frame <<- environment()
+        c(check(x), x, check(x))
+    }
+    run <- function(value) forward(value)
+    flags <- run({
+        gate$frame <- frame
+        while (!gate$checked) {}
+        evalq(check(x), frame)
+    })
+    c(flags, check(a), check(b))
+}
+job <- background(reentrant)
+while (is.null(gate$frame)) thread_poll()
+flag <- evalq(check(x), gate$frame)
+gate$checked <- TRUE
+stopifnot(!flag, identical(wait(job), c(FALSE, TRUE, FALSE, TRUE, TRUE)))
+
 # The session can serve a second input's argument while the first is
 # waiting, polling or running another map. Both inputs then share y.
 for (route in c("wait", "poll", "map")) {
