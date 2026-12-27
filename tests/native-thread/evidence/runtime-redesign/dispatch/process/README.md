@@ -95,3 +95,22 @@ of `a2e6be51bf` also passed in all six. Later checks of the descriptor
 and active jobs exposed problems in both builds. The measurements
 archive contains the exact patches, scripts, launch order, samples
 and verification in `session/`.
+## Checking descendant shutdown
+
+The [nested fork check](fork.R) runs the pool APIs before and after
+`fork()`. In the nested child it uses `parallel::mclapply()` with
+explicit cleanup after collecting both values. A small
+[supervisor](reap.py) waits for the process and every descendant to exit.
+
+```sh
+python3 -B tests/native-thread/evidence/runtime-redesign/dispatch/process/reap.py \
+    "$BUILD/bin/Rscript" --vanilla \
+    tests/native-thread/evidence/runtime-redesign/dispatch/process/fork.R
+```
+
+The earlier nested `mcparallel()` fixture returned the expected values
+under TSan but left a grandchild waiting to exit. The supervisor
+reproduced that failure and cleaned up its test process group. The
+revised fixture passed in regular, ASan and TSan runs, including the
+supervisor's final `All R descendants exited` check. The R runtime and
+the `parallel` package are unchanged by this fixture correction.
