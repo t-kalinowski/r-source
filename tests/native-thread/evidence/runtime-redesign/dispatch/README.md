@@ -63,3 +63,29 @@ column's median is computed independently, so the medians need not sum
 to the median total. The clock reads and recording can change scheduling.
 Use the [ordinary benchmark](../../../map-benchmark.md) on the unmodified
 build for end-to-end, CPU and idle measurements.
+
+## Measuring the old return path
+
+To measure the same workloads on `e898f6b99e`, pass its source checkout
+and a completed shared build from that checkout to the **current** script.
+
+```sh
+taskset -c 0-5 python3 tests/native-thread/evidence/runtime-redesign/dispatch/trace.py \
+  /path/to/old-build /tmp/dispatch-old --baseline-source /path/to/old-source --widths 2 5
+```
+
+This also instruments temporary copies of `eval.c` and `memory.c`. On
+this revision, `prepare` starts at the width lookup in `do_thread_prepare()`.
+The queue timestamp precedes dispatch, and admission precedes dequeue
+in `execute_locked()`. Runners can start without claiming an input, so
+`runners` counts all admitted runners and `active` counts those that ran
+FUN. The `publish` interval ends before setting names, and `release` ends
+after the final `reap_main()`.
+
+The baseline has three extra timings, all in microseconds. The `scan`
+column sums the mark and trace of the result and preserved objects over
+all runners. It is part of `retirement`, the sum of all runners' time in
+`R_live_finish_job()`. The `order` column sums the coordinator's loops
+placing each part's answers at their input indices after `read_result()`.
+These intervals can overlap other work and are already included in
+`total`. The current implementation omits the old scan and ordering loops.

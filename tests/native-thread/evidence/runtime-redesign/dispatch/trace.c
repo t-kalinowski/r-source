@@ -23,7 +23,11 @@ void trace_report(void)
     FILE *out = fopen(getenv("R_MAP_TRACE"), "w");
     if (!out) abort();
     fprintf(out, "inputs,runners,prepare,setup,rng,submit,wake,late,admit,"
-                 "stack,invoke,loop,cleanup,retire,handoff,publish,release,total\n");
+                 "stack,invoke,loop,cleanup,retire,handoff,publish,release,total");
+#ifdef TRACE_BASELINE
+    fprintf(out, ",scan,retirement,order,active");
+#endif
+    fputc('\n', out);
     for (MapTrace *m = samples; m < map_trace; ++m) {
         const RunnerTrace *r = &m->last;
         const double t[] = {
@@ -34,7 +38,12 @@ void trace_report(void)
         fprintf(out, "%d,%d", m->inputs, m->runners);
         for (size_t i = 1; i < sizeof(t) / sizeof(t[0]); ++i)
             fprintf(out, ",%.3f", 1e6 * (t[i] - t[i - 1]));
-        fprintf(out, ",%.3f\n", 1e6 * (m->finish - m->start));
+        fprintf(out, ",%.3f", 1e6 * (m->finish - m->start));
+#ifdef TRACE_BASELINE
+        fprintf(out, ",%.3f,%.3f,%.3f,%d", 1e6 * m->scan, 1e6 * m->retirement,
+                1e6 * m->order, m->active);
+#endif
+        fputc('\n', out);
     }
     if (fclose(out)) abort();
 }

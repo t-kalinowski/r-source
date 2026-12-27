@@ -5,11 +5,11 @@ ifneq ($(realpath $(srcdir)),$(source))
 $(error Use a completed --enable-R-shlib build from $(source))
 endif
 
-objects = $(addprefix $(scratch)/,apply.o live.o threads.o trace.o)
+objects = $(patsubst %.c,%.o,$(wildcard $(scratch)/*.c))
 $(scratch)/%.o: $(scratch)/%.c
-	$(CC) $(ALL_CPPFLAGS) $(ALL_CFLAGS) -I$(srcdir) -c $< -o $@
+	$(CC) $(ALL_CPPFLAGS) $(ALL_CFLAGS) $(trace_flags) -I$(srcdir) -c $< -o $@
 
 .PHONY: trace
 trace: $(objects)
 	$(DYLIB_LINK) $(LIBR_LDFLAGS) -o $(scratch)/libR.so $(objects) \
-	  $(filter-out threads.o live.o apply.o,$(libR_la_OBJECTS)) $(libR_la_LIBADD)
+	  $(filter-out $(notdir $(objects)),$(libR_la_OBJECTS)) $(libR_la_LIBADD)
