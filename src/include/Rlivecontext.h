@@ -124,8 +124,6 @@ static R_INLINE SEXP R_GetGlobalCacheLoc(SEXP symbol)
 /* Pending futures and maps. A map counts once, even while its
    warning handler runs without an active interpreter. */
 extern attribute_hidden int R_live_jobs;
-/* Outermost operation that may have an in-place write in progress. */
-extern attribute_hidden struct RCNTXT *R_live_writer;
 attribute_hidden void R_live_close_reads(void);
 attribute_hidden void R_live_open_reads(void);
 attribute_hidden void R_live_start_write(void);

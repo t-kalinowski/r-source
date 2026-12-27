@@ -39,6 +39,10 @@ typedef struct R_thread_native_scope {
     struct R_thread_native_scope *previous;
 } R_thread_native_scope;
 extern attribute_hidden R_FAST_THREAD_LOCAL R_thread_native_scope *R_thread_native_parent;
+#ifdef R_NATIVE_THREADS
+/* Outermost operation that may have an in-place write in progress. */
+extern attribute_hidden struct RCNTXT *R_live_writer;
+#endif
 
 /* Concurrent native calls also need a scope. Their R callbacks may wait
    explicitly, but an interrupt check must not yield with a DLL lock held. */

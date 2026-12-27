@@ -263,6 +263,11 @@ During in-place replacement a coercion method or handler cannot
 submit work or block on an unfinished job. Live custom connections and
 custom-allocated vectors prevent submission. The pool cannot be reused
 after a fork.
+
+If the session calls \code{\link{quit}} during an operation that
+requires cleanup, such as a map, in-place replacement or native callback,
+\code{.Last} can see the caller's frames and condition handlers.
+This lets R unwind the interrupted call if \code{.Last} signals an error.
 }
 \section{Memory and collection}{
 All interpreters use one heap. Each evaluation has its own allocation
