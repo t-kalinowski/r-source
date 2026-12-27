@@ -80,7 +80,13 @@ run <- function(width, f, mode) {
                   info[["host_calls"]] == as.integer(mode == "host"))
     }
 }
-for (mode in c("private", "native", "host", "promote")) {
+modes <- c("private", "native", "host", "promote")
+requested <- commandArgs(TRUE)
+if (length(requested)) {
+    stopifnot(length(requested) == 1L, requested %in% modes)
+    modes <- requested
+}
+for (mode in modes) {
     for (f in list(parent, compiler::cmpfun(parent))) {
         for (width in c(1L, 2L, 4L, 8L)) {
             run(width, f, mode)
