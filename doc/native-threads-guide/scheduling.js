@@ -34,8 +34,8 @@ function scheduling() {
         get("schedule-state").innerHTML = (fail ?
             "<strong>wait(b) fails</strong>Waiting for total signals the same <code>thread_error</code>. " :
             "<strong>The result is 97</strong>") +
-            (two ? "Here worker 2 runs b while worker 1 computes a. Worker 1 waits for the session to publish b’s result." :
-                "At wait(b), worker 1 runs b in its own slot. It resumes total after the session publishes the result.");
+            (two ? "Here worker 2 runs b while worker 1 computes a. Worker 1 can run other calls while total waits for b." :
+                "At wait(b), worker 1 parks total and runs b on a separate stack. It resumes total after the session publishes the result.");
         return;
     }
     code("dag-example", [
@@ -63,7 +63,7 @@ function scheduling() {
         get("schedule-state").innerHTML = (fail ?
             "<strong>wait(b) fails</strong>The expression runs. Waiting for total signals a <code>thread_error</code>. " :
             "<strong>The result is 97</strong>") +
-            (two ? "Here worker 2 holds its slot while waiting for a, then reads b." :
+            (two ? "Here total releases its slot while waiting for a, then resumes on worker 2 and reads b." :
                 "Here the session has already published both results when the expression starts.");
         return;
     }

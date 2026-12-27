@@ -44,7 +44,9 @@ The session and workers submit jobs to the same pool. Each worker takes one job 
 ::: {.reading}
 ## How the pool handles each call
 
-Use `mtlapply(X, FUN, ...)` for independent calls. The caller evaluates all supplied arguments in `...` once in call order, including unused arguments. At width one, with empty input or inside a worker, it then runs the loop locally. Otherwise each worker takes one index at a time from a common queue. As soon as it finishes, it can take the next input. The caller puts results back into input order and restores names.
+Use `mtlapply(X, FUN, ...)` for independent calls. The caller evaluates a supplied argument when a call first needs it. All calls share the value. Unused arguments stay lazy, and different arguments can be requested in either order.
+
+At width one or inside a worker, the caller runs the loop locally. An empty input starts no workers. In a parallel map, each worker takes one index at a time from a shared counter and writes its answer into that position in the result list. If a call parks, another input can start on the same worker.
 
 ```r
 options(threads = 4L)
@@ -59,6 +61,8 @@ Use `background()` for a single task. `resolved(f)` counts success, failure and 
 Use `then(f, fun, ...)` to pass a result to another job. The caller evaluates extra arguments at submission. The continuation needs a worker only once the result is ready.
 
 A worker can submit a child with `background()` or `then()` and return its future or wait for it. A wait parks the evaluation and releases its execution slot. The scheduler prefers the requested job if it is ready. The parked evaluation resumes on its original worker when a result and a slot are available.
+
+Changing `options(threads = n)` changes how many evaluations can run at once, including work already in the queue. A worker with a parked evaluation can still resume it after a width reduction. Each parked evaluation keeps its stacks and the objects it needs.
 
 A worker can wait for any future, including an unrelated queued job. A circular wait can remain parked. Cancel one of the jobs to break it. The session remains responsive while waiting. A worker with exclusive access cannot block on unfinished work.
 

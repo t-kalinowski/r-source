@@ -140,6 +140,8 @@ async function main() {
             await visible(/two futures/);
             await click("Parallel map");
             await visible(/next input/);
+            assert.match(await page.locator("#runtime-state").innerText(),
+                         /caller evaluates x on first use.*writes each count directly/);
             const borrow = page.getByText("What changes when a worker reads a list?", {exact: true});
             await borrow.click();
             await visible(/65,536 vectors/);
@@ -152,8 +154,8 @@ async function main() {
             await click("Worker update");
             await visible(/Worker 2 changes/);
             await click("4 Wait");
-            await visible(/adopts/);
-            await screenshot("adopt-" + width);
+            await visible(/publishes its new vector without moving it/);
+            await screenshot("publish-" + width);
             await click("3 Write");
             await click("Rebind x");
             await visible(/new binding/);
@@ -164,10 +166,11 @@ async function main() {
             const slots = page.getByRole("list", {name: "Six slots on one page"});
             const stages = [
                 ["Build a", ["a Local", "tmp Local", "tmp Local"]],
-                ["Return a", ["a Shared"]],
-                ["Build b", ["a Shared", "b Local", "tmp Local", "tmp Local"]],
-                ["Local GC", ["a Shared", "b Local"]],
-                ["Full GC", ["Free", "b Shared"]]
+                ["Return a", ["a Shared", "tmp Shared", "tmp Shared"]],
+                ["Build b", ["a Shared", "tmp Shared", "tmp Shared",
+                             "b Local", "tmp b Local", "tmp b Local"]],
+                ["Local GC", ["a Shared", "tmp Shared", "tmp Shared", "b Local"]],
+                ["Full GC", ["Free", "Free", "Free", "b Shared"]]
             ];
             for (const [stage, used] of stages) {
                 await click(stage);
@@ -185,13 +188,15 @@ async function main() {
             await click("Two workers");
             await visible(/other work here/);
             await click("Dynamic wait");
-            await visible(/holds its slot/);
+            assert.match(await page.locator("#schedule-state").innerText(),
+                         /releases its slot while waiting for a.*resumes on worker 2/);
             await click("One worker");
             await visible(/already published/);
             await click("b fails");
             await visible(/wait\(b\) fails/);
             await click("Nested future");
-            await visible(/runs b in its own slot/);
+            assert.match(await page.locator("#schedule-state").innerText(),
+                         /parks total.*runs b on a separate stack/);
             assert.equal(await page.locator("#lanes .lane").count(), 2);
             await click("Both succeed");
             await visible(/The result is 97/);

@@ -86,8 +86,9 @@ modifying the value. It cannot tell the collector when the last reader
 is done. Each session collection pauses workers and traces their live
 stacks, including suspended callers. This also keeps `x` alive when a
 native write removes the path the worker used to reach it. A full
-collection returns dead slots to idle workers and moves excess pages
-to the session's allocator. Calling `gc()` on any thread requests a
+collection returns dead slots to idle workers. It frees empty excess
+pages and moves excess pages with live objects to the session's
+allocator. Calling `gc()` on any thread requests a
 session collection.
 
 Compare `thread_info()` before and after the work. The changes in
