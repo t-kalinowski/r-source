@@ -1089,6 +1089,11 @@ static void park_locked(RLiveJob *job)
     --live_readers;
     progress_wait = PROGRESS_READY;
     pthread_cond_signal(&main_wake);
+    /* A binding update can finish before a condition wait goes to
+       sleep. Release reader access first so GC can proceed throughout
+       the poll. Always recheck the reply and pause under the lock. */
+    if (job->pending == LIVE_REQUEST && !live_paused)
+        poll_locked(&job->pending, &job->task->worker->spin);
     while ((live_paused && !job->promoted) || job->pending)
         pthread_cond_wait(&live_wake, &pool_mutex);
     ++live_readers;

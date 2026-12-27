@@ -191,7 +191,7 @@ struct RLiveJob {
     cetype_t encoding;
     const char *failure;
     struct RLiveJob *next;
-    int pending;
+    atomic_int pending;
 };
 
 /* A job has one producer at a time (the worker or the session while it
