@@ -8073,7 +8073,8 @@ static SEXP bcEval_loop(struct bcEval_locals *ploc)
 #ifdef COMPACT_INTSEQ
 	  case INTSEQSXP:
 	    {
-		int *info = INTEGER(seq);
+		/* SETSTACK_INTSEQ stores both endpoints in a plain INTSXP. */
+		const int *info = INTEGER0(seq);
 		int n1 = info[0];
 		int n2 = info[1];
 		int ii = (int) i;
