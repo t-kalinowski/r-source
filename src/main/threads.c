@@ -582,6 +582,19 @@ attribute_hidden void R_live_set_gc_budget(size_t nodes, size_t vectors)
     pthread_mutex_unlock(&pool_mutex);
 }
 
+/* The pool lock orders submissions, cancellations and replies. The
+   session checks for work before taking the lock. Workers polling for
+   a reply recheck the job under the same lock before using it. */
+static void publish_requests_locked(void)
+{
+    atomic_store_explicit(&requests_pending, requests != NULL, memory_order_release);
+}
+
+static void set_request_locked(RLiveJob *job, int state)
+{
+    atomic_store_explicit(&job->pending, state, memory_order_release);
+}
+
 static void signal_cancel_locked(RTTask *task)
 {
     atomic_store(&task->cancel, 1);
@@ -609,9 +622,9 @@ static void signal_cancel_locked(RTTask *task)
         while (*link && *link != job) link = &(*link)->next;
         if (!*link) return;
         *link = job->next;
-        requests_pending = requests != NULL;
+        publish_requests_locked();
     }
-    job->pending = LIVE_IDLE;
+    set_request_locked(job, LIVE_IDLE);
     pthread_cond_broadcast(&live_wake);
 }
 
@@ -727,8 +740,8 @@ static void enqueue_request_locked(RLiveJob *job)
 {
     job->next = requests;
     requests = job;
-    job->pending = LIVE_REQUEST;
-    requests_pending = 1;
+    set_request_locked(job, LIVE_REQUEST);
+    publish_requests_locked();
     notify_main_locked();
 }
 
@@ -877,7 +890,7 @@ static int condition_wait(pthread_cond_t *condition)
 static void finish_requests(RLiveJob **jobs, int count)
 {
     pthread_mutex_lock(&pool_mutex);
-    for (int i = 0; i < count; ++i) jobs[i]->pending = LIVE_IDLE;
+    for (int i = 0; i < count; ++i) set_request_locked(jobs[i], LIVE_IDLE);
     pthread_cond_broadcast(&live_wake);
     pthread_mutex_unlock(&pool_mutex);
 }
@@ -1201,7 +1214,7 @@ static void grant_exclusive(RLiveJob *job)
         serve_host_call(job);
     }
     pthread_mutex_lock(&pool_mutex);
-    job->pending = LIVE_IDLE;
+    set_request_locked(job, LIVE_IDLE);
     /* A short host call releases all workers together in R_live_resume.
        After promotion only this worker may run until the input ends. */
     if (job->promoted) pthread_cond_broadcast(&live_wake);
@@ -1212,7 +1225,7 @@ static void grant_exclusive(RLiveJob *job)
             pthread_mutex_unlock(&pool_mutex);
             serve_request(job);
             pthread_mutex_lock(&pool_mutex);
-            job->pending = LIVE_IDLE;
+            set_request_locked(job, LIVE_IDLE);
             pthread_cond_broadcast(&live_wake);
         } else pthread_cond_wait(&main_wake, &pool_mutex);
     }
@@ -1243,7 +1256,7 @@ attribute_hidden void R_live_service(void)
     pthread_mutex_lock(&pool_mutex);
     RLiveJob *list = requests;
     requests = NULL;
-    requests_pending = 0;
+    publish_requests_locked();
     pthread_mutex_unlock(&pool_mutex);
     /* Each worker has at most one outstanding request. Waking the whole
        pool after every reply would send the first readers back to the
@@ -1467,7 +1480,7 @@ static void session_request(RLiveJob *job)
     pthread_mutex_lock(&pool_mutex);
     if (!shutting_down && !atomic_load(&task->cancel)) {
         ++job->session_requests;
-        if (job->promoted) job->pending = LIVE_REQUEST;
+        if (job->promoted) set_request_locked(job, LIVE_REQUEST);
         else enqueue_request_locked(job);
         park_locked(job);
     }
@@ -1901,10 +1914,10 @@ static void shutdown_pool(void)
        parked workers so they can observe cancellation and exit. */
     live_paused = 0;
     while (requests) {
-        requests->pending = LIVE_IDLE;
+        set_request_locked(requests, LIVE_IDLE);
         requests = requests->next;
     }
-    requests_pending = 0;
+    publish_requests_locked();
     pthread_cond_broadcast(&live_wake);
     /* No queued dependency may wait on a handoff during shutdown. */
     for (RTTask *task = all_tasks; task; task = task->next)
