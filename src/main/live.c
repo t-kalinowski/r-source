@@ -385,11 +385,18 @@ struct RLiveStacks {
     int worker_index, protect_size;
     bool started;
     char error[RT_ERROR_SIZE];
-    char last_error[R_ERROR_BUFFER_SIZE + 1];
+    /* Keep large buffers out of libR's static TLS block so an embedding
+       host can dlopen it. A parked evaluation keeps its own buffers. */
+    struct RLiveBuffers buffers;
     R_bcstack_t bytecode[R_BCNODESTACKSIZE];
     SEXP protect[];
 };
 static R_FAST_THREAD_LOCAL RLiveStacks *active_stacks;
+
+attribute_hidden char *R_thread_path_buffer(void)
+{
+    return R_live ? R_live->buffers->path : NULL;
+}
 
 attribute_hidden RLiveStacks *R_live_new_stacks(int index)
 {
@@ -410,6 +417,8 @@ attribute_hidden RLiveStacks *R_live_new_stacks(int index)
     s->length = length;
     s->worker_index = index;
     s->protect_size = limit;
+    s->buffers.bind.defaultSize = s->buffers.paste.defaultSize =
+        s->buffers.character.defaultSize = s->buffers.string.defaultSize = MAXELTSIZE;
     return s;
 }
 
@@ -523,25 +532,22 @@ static void evaluate_job(RLiveJob *job, RLiveStacks *stacks)
 
 static void run_job(RLiveJob *job, RLiveStacks *stacks)
 {
-    stacks->last_error[0] = '\0';
+    struct RLiveBuffers *buffers = &stacks->buffers;
+    buffers->last_error[0] = '\0';
     R_PrintData printing = {0};
-    struct RLiveBuffers buffers = {
-        .bind.defaultSize = MAXELTSIZE, .paste.defaultSize = MAXELTSIZE,
-        .character.defaultSize = MAXELTSIZE, .string.defaultSize = MAXELTSIZE
-    };
     RLiveInterpreter interpreter = {
         .job = job, .map = job->map, .printing = &printing,
-        .decimal = job->outdec, .buffers = &buffers, .last_error = &stacks->last_error
+        .decimal = job->outdec, .buffers = buffers
     };
     job->interpreter = R_live = &interpreter;
     RLiveStreams streams = { .seed = job->seed, .index = 1 };
     R_live_streams = &streams;
     evaluate_job(job, stacks);
-    R_FreeStringBuffer(&buffers.bind);
-    R_FreeStringBuffer(&buffers.paste);
-    R_FreeStringBuffer(&buffers.character);
+    R_FreeStringBuffer(&buffers->bind);
+    R_FreeStringBuffer(&buffers->paste);
+    R_FreeStringBuffer(&buffers->character);
     R_live_end_streams(&streams);
-    R_FreeStringBuffer(&buffers.string);
+    R_FreeStringBuffer(&buffers->string);
     invalidate_cached_recodings();
     R_thread_native_parent = NULL;
     /* Retire allocations even after a nonlocal exit or cancellation. */

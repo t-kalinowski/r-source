@@ -27,7 +27,6 @@ typedef struct RLiveInterpreter {
     int depth, limit, keep, bcactive, gc_enabled, in_gc, jit;
     int force_wait, force_gap;
     int in_error, immediate_warning, no_break_warning;
-    char (*last_error)[R_ERROR_BUFFER_SIZE + 1];
     Rboolean inhibit_release;
     void *latin1, *utf8, *ucsmb, *ucsutf8, *latin1_wide, *utf8_wide;
     struct R_PrintData *printing;

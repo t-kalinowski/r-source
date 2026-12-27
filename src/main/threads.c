@@ -23,13 +23,6 @@
 attribute_hidden void (*R_thread_completion_handler)(void *);
 attribute_hidden void (*R_thread_prepare_exit)(void);
 
-#ifdef R_NATIVE_THREADS
-attribute_hidden bool R_thread_is_worker(void)
-{
-    return R_live != NULL;
-}
-#endif
-
 /* Invalid settings are diagnosed at submission, including before a
    pool exists. They leave the dispatch limit of an active pool alone. */
 static int configured_width(void)

@@ -32,6 +32,7 @@
 #include <Rmath.h> /* for imax2 */
 #include <R_ext/Print.h>
 #include <stdarg.h>
+#include "RBufferUtils.h"
 
 /* eval() sets R_Visible = TRUE. Thas may not be wanted when eval() is
    used in C code. This is a version that saves/restores R_Visible.
@@ -772,9 +773,9 @@ static SEXP GetSrcLoc(SEXP srcref)
     return result;
 }
 
-static R_THREAD_LOCAL char errbuf[BUFSIZE + 1]; /* add 1 to leave room for a null byte */
+static char errbuf[BUFSIZE + 1]; /* add 1 to leave room for a null byte */
 #ifdef R_LIVE_RUNTIME
-# define errbuf (*(R_running_worker() ? R_live->last_error : &errbuf))
+# define errbuf R_EXEC_STATE(errbuf, buffers->last_error)
 #endif
 
 #define ERRBUFCAT(txt) Rstrncat(errbuf, txt, BUFSIZE - strlen(errbuf))
@@ -2915,9 +2916,12 @@ void R_signalWarningCondition(SEXP cond)
    buffer for the current invocation. */
 static SEXP condition_message(const char *format, va_list ap, bool trim)
 {
-    static R_THREAD_LOCAL char buf[BUFSIZE];
-    size_t size = sizeof(buf);
-    Rvsnprintf_mbcs(buf, size, format, ap);
+    static char condition[BUFSIZE];
+    char *buf = condition;
+#ifdef R_LIVE_RUNTIME
+    if (R_live) buf = R_live->buffers->condition;
+#endif
+    Rvsnprintf_mbcs(buf, BUFSIZE, format, ap);
     if (trim) {
         size_t len = strlen(buf);
         if (len && buf[len - 1] == '\n') buf[len - 1] = '\0';

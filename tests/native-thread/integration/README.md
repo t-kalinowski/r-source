@@ -103,14 +103,18 @@ starts no additional watcher threads.
 
 ## Embedding hosts
 
-The installed R build can also be exercised through an existing RStudio
-session process and a Positron Ark kernel. The test calls the public R API
-from each host and checks eager arguments, runtime lookups, continuations,
-parallel maps, and eight-worker startup. The Ark check requires Python's
+Run `embed.py` with the path to a shared build's `Rscript` to check that
+a running process can load `libR.so` with the default loader settings.
+An oversized static thread-local storage block can prevent this even when
+the R launchers work.
+
+Add either or both host paths to exercise the public R API in RStudio and
+Positron Ark. The test checks eager arguments, runtime lookups, continuations,
+parallel maps and eight-worker startup. The Ark check requires Python's
 `jupyter_client` and `pyzmq` packages.
 
 ```sh
-python3 tests/native-thread/integration/embed.py \
+env -u GLIBC_TUNABLES python3 tests/native-thread/integration/embed.py \
   /absolute/path/to/native/bin/Rscript \
   --rsession /absolute/path/to/rsession \
   --ark /absolute/path/to/ark
