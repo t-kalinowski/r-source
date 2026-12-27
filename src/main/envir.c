@@ -276,7 +276,9 @@ attribute_hidden Rboolean R_envHasNoSpecialSymbols (SEXP env)
 {
     SEXP frame;
 
-    if (HASHTAB(env) != R_NilValue)
+    /* A private worker cannot classify symbol flags. Leave the hint
+       unset so a later caller searches any frame the worker returns. */
+    if (R_private_heap() || HASHTAB(env) != R_NilValue)
 	return FALSE;
 
     for (frame = FRAME(env); frame != R_NilValue; frame = CDR(frame))

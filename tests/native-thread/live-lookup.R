@@ -66,9 +66,28 @@ stopifnot(identical(wait(background(shadow)), list(2.5, 7)),
           identical(wait(background(masked)), list(11L, 3L, 11L)),
           identical(wait(background(pair)), list(2.5, 9, 2.5)))
 
+invisible(compiler::enableJIT(0L))
+
+# A returned closure keeps its worker frame. An operator can already
+# be a formal or acquire a local binding while the function runs.
+formal_mask <- function(`+`) function(x) x + 2L
+local_mask <- function(op) {
+    `+` <- op
+    function(x) x + 2L
+}
+for (make_mask in list(formal_mask, local_mask, compiler::cmpfun(formal_mask),
+                       compiler::cmpfun(local_mask))) {
+    masked <- wait(background(make_mask, `-`))
+    invisible(gc())
+    stopifnot(identical(masked(40L), 38L))
+}
+
+# The parser also uses the special symbol flag on the right of a pipe.
+parse_operator <- function() tryCatch(parse(text = "1 |> `+`(2)"), error = identity)
+stopifnot(inherits(wait(background(parse_operator)), "unsupportedInPipe"))
+
 # An extra free variable in the loop means one extra lookup per
 # iteration. Repeated references do not require a session request.
-invisible(compiler::enableJIT(0L))
 repeat_read <- function(n) {
     total <- 0
     for (i in seq_len(n)) total <- total + weight

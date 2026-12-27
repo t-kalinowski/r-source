@@ -304,11 +304,12 @@ attribute_hidden int R_live_ddval(SEXP);
 #define SET_RSTEP(x, v) do { if (!R_running_worker()) (x)->sxpinfo.spare = (v); } while (0)
 #define SET_RTRACE(x, v) do { if (!R_running_worker()) (x)->sxpinfo.trace = (v); } while (0)
 
-/* The session can change flags in a symbol's gp field. Workers search
-   all local frames and recognize ..n by its immutable spelling. */
+/* The session can change flags in a symbol's gp field. Private workers
+   search all local frames. After promotion, the parser and evaluator
+   have exclusive access and can inspect the ordinary symbol flags. */
 #undef IS_SPECIAL_SYMBOL
 #undef DDVAL
-#define IS_SPECIAL_SYMBOL(x) (!R_running_worker() && ((x)->sxpinfo.gp & SPECIAL_SYMBOL_MASK))
+#define IS_SPECIAL_SYMBOL(x) (!R_private_heap() && ((x)->sxpinfo.gp & SPECIAL_SYMBOL_MASK))
 #define DDVAL(x) (R_running_worker() \
                   ? (CHAR(PRINTNAME(x))[0] == '.' && R_live_ddval(PRINTNAME(x))) \
                   : ((x)->sxpinfo.gp & DDVAL_MASK))
