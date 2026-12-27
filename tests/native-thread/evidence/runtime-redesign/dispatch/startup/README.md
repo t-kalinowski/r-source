@@ -108,6 +108,13 @@ The [makefile](wrap.mk) appends the [wrapper](wrap.c) after the usual
 link inputs and checks that the disassembly of `R_live_init_evaluator()`
 matches the ordinary library, including instruction bytes and addresses.
 
+The four measured builds used the default linker layout in `1eb3c2ebf6`.
+On `1370f9facd` the wrapper crossed a page boundary and moved data
+addresses by one page. The [GNU ld script](wrap.ld) now places the wrapper
+and its constants on a separate executable page after the usual sections.
+We verified the same initializer bytes and addresses on all four builds
+with this layout. If the comparison fails, do not use the timings.
+
 ```sh
 scratch=$(mktemp -d)
 make -C "$build/src/main" -o Makefile -f "$study/wrap.mk" scratch="$scratch" wrap
