@@ -4116,6 +4116,23 @@ attribute_hidden SEXP R_live_new_string(R_len_t len)
 }
 #endif
 
+/* After allocation, filling the list from evaluated arguments cannot
+   allocate or call back into R. There is no old reference to drop, and
+   the destination cannot age or escape while its slots are filled. */
+attribute_hidden SEXP R_listFromArgs(SEXP args, int n)
+{
+    SEXP list = allocVector(VECSXP, n);
+    for (int i = 0; i < n; ++i, args = CDR(args)) {
+	SEXP value = CAR(args);
+#ifndef SWITCH_TO_REFCNT
+	if (NAMED(value)) ENSURE_NAMEDMAX(value);
+#endif
+	INCREMENT_REFCNT(value);
+	SET_VECTOR_ELT_0(list, i, value);
+    }
+    return list;
+}
+
 SEXP allocList(int n)
 {
     int i;

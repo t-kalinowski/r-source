@@ -768,24 +768,19 @@ attribute_hidden SEXP do_makelist(SEXP call, SEXP op, SEXP args, SEXP rho)
 	n++;
     }
 
-    SEXP list = PROTECT(allocVector(VECSXP, n));
-    SEXP names = PROTECT(havenames ? allocVector(STRSXP, n) : R_NilValue);
-    for (int i = 0; i < n; i++) {
-	if (havenames) {
-	    if (TAG(args) != R_NilValue)
-		SET_STRING_ELT(names, i, PRINTNAME(TAG(args)));
-	    else
-		SET_STRING_ELT(names, i, R_BlankString);
-	}
-	if (NAMED(CAR(args)))
-	    ENSURE_NAMEDMAX(CAR(args));
-	SET_VECTOR_ELT(list, i, CAR(args));
-	args = CDR(args);
-    }
+    SEXP list = R_listFromArgs(args, n);
     if (havenames) {
+	PROTECT(list);
+	/* Untagged arguments keep the initial blank string. */
+	SEXP names = PROTECT(allocVector(STRSXP, n));
+	for (int i = 0; i < n; ++i, args = CDR(args)) {
+	    SEXP name = TAG(args);
+	    if (name != R_NilValue)
+		SET_STRING_ELT(names, i, PRINTNAME(name));
+	}
 	setAttrib(list, R_NamesSymbol, names);
+	UNPROTECT(2);
     }
-    UNPROTECT(2);
     return list;
 }
 
