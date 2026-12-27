@@ -1534,6 +1534,11 @@ static RTState execute_locked(RTWorker *worker, RTTask *task)
     if (ok < 0) {
         RTTask *preferred = worker->preferred;
         worker->preferred = NULL;
+        /* A collection can stop several workers between registering
+           their waits and handing off their slots. Finish the pause
+           before moving a request to the front, so each handoff and
+           the following dispatch still share one critical section. */
+        if (preferred && live_paused) park_locked(&task->job);
         if (task->waiting && preferred && preferred->state == RT_QUEUED)
             prefer_locked(preferred);
         return RT_RUNNING;
