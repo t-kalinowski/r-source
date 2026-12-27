@@ -122,6 +122,56 @@ gate$finish <- TRUE
 stopifnot(identical(wait(gate$child), 42L),
           identical(wait(background(42L)), 42L))
 
+# A parent and a sibling can share the only worker, or start on
+# separate workers before the pool shrinks to one slot.
+handoff <- function(width, owner) {
+    gate <- new.env(parent = emptyenv())
+    join <- function(gate) {
+        while (is.null(gate$signal)) {}
+        wait_any(list(gate$signal))
+        gate$again <- TRUE
+        if (width == 2L)
+            stopifnot(identical(wait_any(list(gate$child, gate$child)), 1))
+        wait(gate$child)
+    }
+    inspect <- function(gate) {
+        while (is.null(gate$inspect)) {}
+        thread_status(gate$child)
+    }
+    start <- function(fun, worker) {
+        options(threads = worker)
+        job <- background(fun, gate)
+        while (thread_status(job) == "queued") thread_poll()
+        stopifnot(thread_info(job)[["worker"]] == worker)
+        job
+    }
+    if (owner == 2L) sibling <- start(inspect, 1L)
+    parent <- start(join, owner)
+    if (width == 2L && owner == 1L) sibling <- start(inspect, 2L)
+    gate$signal <- then(parent, identity)
+    while (!resolved(parent) && !thread_info(parent)[["waiting"]]) thread_poll()
+    stopifnot(!resolved(parent))
+    if (width == 1L) sibling <- start(inspect, 1L)
+
+    # The sibling must yield for the parent to resume. When the parent
+    # parks again, its requested child gets the slot before the sibling.
+    options(threads = 1L)
+    invisible(thread_event_fd())
+    invisible(gc())
+    gate$child <- background(42L)
+    stopifnot(thread_status(gate$child) == "queued", cancel(gate$signal))
+    while (!resolved(parent) &&
+           (is.null(gate$again) || !thread_info(parent)[["waiting"]])) thread_poll()
+    gate$inspect <- TRUE
+    observed <- wait(sibling)
+    value <- wait(parent)
+    stopifnot(observed != "queued", identical(value, 42L),
+              thread_info(gate$child)[["worker"]] == 1)
+}
+handoff(1L, 1L)
+handoff(2L, 1L)
+handoff(2L, 2L)
+
 # Both jobs can park, including when the later job is the caller's child.
 gate <- new.env(parent = emptyenv())
 gate$parent <- background({

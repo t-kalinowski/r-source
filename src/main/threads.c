@@ -111,6 +111,8 @@ struct RTTask {
     RTTask *parent, *consumers, *last_consumer;
     RTTask *previous_sibling, *next_sibling;
     RTWait *waiters, *waiting;
+    RTTask *handed_to; /* one requested future per parked wait */
+    int priority; /* callers that handed their slots to this job */
     R_xlen_t nwait;
     RTWatch *watches;
     atomic_int cancel;
@@ -301,6 +303,17 @@ static void wake_worker_locked(RTWorker *worker)
     if (state == SLEEPING) pthread_cond_signal(&worker->wake);
 }
 
+static bool requested_locked(void)
+{
+    return ready.head && ready.head->priority;
+}
+
+static bool rotate_locked(void)
+{
+    return active_slots > pool_limit ||
+        (active_slots == pool_limit && (resume_head || requested_locked()));
+}
+
 /* A map or a completed predecessor can make several tasks ready at
    once. Wake the available workers together. No runner needs to wait
    for another to start before it can take work from the queue. */
@@ -308,10 +321,9 @@ static void dispatch_locked(void)
 {
     if (live_paused) return;
     int available = pool_limit - active_slots;
-    atomic_store_explicit(&rotate, available < 0 || (!available && resume_head),
-                          memory_order_relaxed);
+    atomic_store_explicit(&rotate, rotate_locked(), memory_order_relaxed);
     if (available <= 0) return;
-    if (resume_head) {
+    if (resume_head && !requested_locked()) {
         wake_worker_locked(resume_head);
         return;
     }
@@ -366,6 +378,19 @@ static void request_slot_locked(RTWorker *worker)
     if (resume_tail) resume_tail->next = worker;
     else resume_head = worker;
     resume_tail = worker;
+}
+
+/* A fresh job can take a released slot ahead of a pinned resumption.
+   Its worker may be anywhere in the slot queue after a width change.
+   Keep local resumptions ready to run at the next checkpoint. */
+static void take_slot_locked(RTWorker *worker)
+{
+    RTWorker *prev = NULL;
+    for (RTWorker *w = resume_head; w != worker; w = w->next) prev = w;
+    if (prev) prev->next = worker->next;
+    else resume_head = worker->next;
+    if (resume_tail == worker) resume_tail = prev;
+    worker->next = NULL;
 }
 
 /* A worker joins the queue only when idle. While running, it notices
@@ -451,6 +476,17 @@ attribute_hidden void R_live_close_arguments(RLiveArguments *args)
 
 static void wake_waiter_locked(RTTask *task)
 {
+    RTTask *child = task->handed_to;
+    if (child) {
+        task->handed_to = NULL;
+        /* Cancellation or another result can end the wait before this
+           job starts. Keep all remaining requests at the front. */
+        if (!--child->priority && child->state == RT_QUEUED &&
+            child->queue_next && child->queue_next->priority) {
+            dequeue_locked(&ready, child);
+            enqueue_locked(&ready, child);
+        }
+    }
     for (R_xlen_t i = 0; i < task->nwait; ++i) {
         RTWait *w = &task->waiting[i];
         *w->previous = w->next;
@@ -501,11 +537,9 @@ static void drop_map_locked(RTMap *map)
 static RTTask *next_for_worker(RTWorker *worker)
 {
     if (live_paused || active_slots >= pool_limit) return NULL;
-    if (resume_head) {
+    if (resume_head && !requested_locked()) {
         if (worker != resume_head) return NULL;
-        resume_head = worker->next;
-        if (!resume_head) resume_tail = NULL;
-        worker->next = NULL;
+        take_slot_locked(worker);
         RTTask *task = worker->resumable.head;
         dequeue_locked(&worker->resumable, task);
         atomic_store_explicit(&worker->yield, worker->resumable.head != NULL,
@@ -513,6 +547,7 @@ static RTTask *next_for_worker(RTWorker *worker)
         return task;
     }
     if (worker->index >= pool_limit || shutting_down) return NULL;
+    if (worker->resumable.head) take_slot_locked(worker);
     while (ready.head && ready.head->map) {
         RTMap *map = ready.head->map;
         R_xlen_t at = atomic_fetch_add_explicit(&map->cursor.next, 1,
@@ -1500,8 +1535,7 @@ attribute_hidden void R_live_checkpoint(void)
        explicit waits in concurrent callbacks, but never switch here. */
     if (R_thread_native_parent || job->promoted || R_live_on_host()) return;
     pthread_mutex_lock(&pool_mutex);
-    bool yield = !live_paused && (worker->resumable.head ||
-        active_slots > pool_limit || (resume_head && active_slots == pool_limit));
+    bool yield = !live_paused && (worker->resumable.head || rotate_locked());
     if (yield) {
         end_lookups_locked(worker);
         resume_task_locked(job->task);
@@ -1996,6 +2030,7 @@ static RTState execute_locked(RTWorker *worker, RTTask *task)
         task->state = RT_RUNNING;
         task->stacks = worker->stacks;
         worker->stacks = NULL;
+        if (task->priority) dispatch_locked();
     } else dispatch_locked();
     pthread_mutex_unlock(&pool_mutex);
     if (!task->stacks) task->stacks = R_live_new_stacks(worker->index);
@@ -2017,8 +2052,11 @@ static RTState execute_locked(RTWorker *worker, RTTask *task)
            before moving a request to the front, so each handoff and
            the following dispatch still share one critical section. */
         if (preferred && live_paused) park_locked(&task->job);
-        if (task->waiting && preferred && preferred->state == RT_QUEUED)
+        if (task->waiting && preferred && preferred->state == RT_QUEUED) {
+            task->handed_to = preferred;
+            ++preferred->priority;
             prefer_locked(preferred);
+        }
         return RT_RUNNING;
     }
     RTState outcome = atomic_load(&task->cancel) ? RT_CANCELLED :

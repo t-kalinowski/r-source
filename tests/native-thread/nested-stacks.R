@@ -153,6 +153,50 @@ for (external in c(FALSE, TRUE)) for (fail in c(FALSE, TRUE)) {
     expected <- if (fail) "outer" else "returned"
     stopifnot(identical(wait(job), list(2, expected)), identical(gate$early, FALSE))
 }
+# Native callbacks yield only at explicit waits. Keep the sole slot
+# occupied after shrinking the pool so both children stay queued.
+options(threads = 3L)
+gate <- new.env(parent = emptyenv())
+hold <- background(native_apply, function(gate) {
+    gate$busy <- TRUE
+    while (is.null(gate$release)) {}
+    7L
+}, gate)
+first <- background(native_apply, function(gate) {
+    gate$first <- TRUE
+    while (is.null(gate$one)) {}
+    wait(gate$x)
+}, gate)
+second <- background(native_apply, function(gate) {
+    gate$second <- TRUE
+    while (is.null(gate$two)) {}
+    i <- wait_any(list(gate$y, gate$early, gate$early))
+    list(i, thread_status(gate$x), thread_status(gate$y))
+}, gate)
+while (is.null(gate$busy) || is.null(gate$first) || is.null(gate$second)) {
+    stopifnot(!resolved(hold), !resolved(first), !resolved(second))
+    thread_poll()
+}
+options(threads = 1L)
+gate$x <- background(42L)
+gate$y <- background(43L)
+gate$early <- then(second, identity)
+gate$one <- TRUE
+while (!thread_info(first)[["waiting"]] && !resolved(first)) thread_poll()
+gate$two <- TRUE
+while (!thread_info(second)[["waiting"]] && !resolved(second)) thread_poll()
+
+# Cancelling a different target ends the second wait. Only x still
+# has a waiter. It should start before the second caller resumes.
+stopifnot(!resolved(first), !resolved(second), cancel(gate$early),
+          thread_status(gate$early) == "cancelled",
+          !thread_info(second)[["waiting"]], thread_status(gate$x) == "queued")
+gate$release <- TRUE
+observed <- wait(second)
+stopifnot(wait(hold) == 7L, wait(first) == 42L, wait(gate$y) == 43L,
+          identical(observed[[1L]], 2), observed[[2L]] != "queued",
+          observed[[3L]] == "queued")
+
 # One worker runs the producer, leaving one for the map. Two inputs can
 # park inside C on that worker before the third releases the producer.
 # The third must then yield to both callbacks before it can finish.
