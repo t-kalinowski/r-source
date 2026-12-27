@@ -152,7 +152,8 @@ static RTTask *all_tasks, *reap_tasks;
 /* Remain registered through warnings, unwinding and the last writer. */
 static RTMap *all_maps;
 static RTQueue ready, handoffs;
-static atomic_int waiting_map;
+enum { PROGRESS_READY, WAIT_FUTURE, WAIT_MAP };
+static atomic_int progress_wait;
 static int live_tasks;
 static int notification_pipe[2] = {-1, -1};
 static SEXP future_tag, events_tag;
@@ -416,7 +417,7 @@ static RTTask *next_for_worker(RTWorker *worker)
         if (!task) {
             map->failed = true;
             close_map_locked(map);
-            waiting_map = 0;
+            progress_wait = PROGRESS_READY;
             pthread_cond_signal(&main_wake);
             continue;
         }
@@ -530,7 +531,7 @@ static void signal_cancel_locked(RTTask *task)
 
 static void wake_main_locked(void)
 {
-    waiting_map = 0;
+    progress_wait = PROGRESS_READY;
     dispatch_locked();
     pthread_cond_signal(&main_wake);
 }
@@ -1086,7 +1087,7 @@ static void park_locked(RLiveJob *job)
 {
     end_lookups_locked(job->task->worker);
     --live_readers;
-    waiting_map = 0;
+    progress_wait = PROGRESS_READY;
     pthread_cond_signal(&main_wake);
     while ((live_paused && !job->promoted) || job->pending)
         pthread_cond_wait(&live_wake, &pool_mutex);
@@ -1183,7 +1184,7 @@ static void request_map_argument(RLiveJob *job)
     end_lookups_locked(task->worker);
     job->pending = LIVE_MAP_ARGUMENT;
     enqueue_locked(&task->map->forces, task);
-    waiting_map = 0;
+    progress_wait = PROGRESS_READY;
     pthread_cond_signal(&main_wake);
     pthread_mutex_unlock(&pool_mutex);
     R_live_suspend();
@@ -1552,13 +1553,13 @@ static RTState execute_locked(RTWorker *worker, RTTask *task)
 static void *worker_main(void *data)
 {
     RTWorker *worker = data;
-    bool recent_map = false;
+    bool recent_work = false;
     pthread_mutex_lock(&pool_mutex);
     while (!shutting_down || worker->resumable.head) {
         RTTask *task = next_for_worker(worker);
         if (!task) {
-            if (recent_map && !live_paused && worker->index < pool_limit) {
-                recent_map = false;
+            if (recent_work && !live_paused && worker->index < pool_limit) {
+                recent_work = false;
                 worker->idle = POLLING;
                 poll_locked(&worker->idle, &worker->spin);
                 if (!worker->idle) continue;
@@ -1568,7 +1569,7 @@ static void *worker_main(void *data)
             worker->idle = WORKING;
             continue;
         }
-        recent_map = task->job.map != NULL;
+        recent_work = true;
         worker->running = true;
         ++active_slots;
         ++live_readers;
@@ -1585,7 +1586,7 @@ static void *worker_main(void *data)
         /* Below heap pressure, a map runner has no independent observers.
            Only the last success has to wake a waiting map. Deliver
            warnings, failures and individual future completions immediately. */
-        if (waiting_map && task->map) {
+        if (progress_wait == WAIT_MAP && task->map) {
             if (outcome != RT_SUCCESS || task->job.has_warnings || !task->map->running)
                 wake_main_locked();
             else dispatch_locked();
@@ -1895,16 +1896,17 @@ static void wait_for_progress(bool map)
     }
     if (!requests && !publication_pending) {
         static int spin;
-        waiting_map = map;
+        progress_wait = map ? WAIT_MAP : WAIT_FUTURE;
         start_wait_locked();
-        if (map) poll_locked(&waiting_map, &spin);
-        if (!map || waiting_map) do {
+        poll_locked(&progress_wait, &spin);
+        if (progress_wait) do {
             condition_wait(&main_wake);
             /* An idle interrupt poll need not interrupt a read. Hand
                control back for an interrupt, event hook or time limit. */
-        } while (waiting_map && !R_interrupts_pending && !ptr_R_ProcessEvents &&
-                 !R_thread_has_polled_events() && cpuLimit <= 0 && elapsedLimit <= 0);
-        waiting_map = 0;
+        } while (progress_wait == WAIT_MAP && !R_interrupts_pending &&
+                 !ptr_R_ProcessEvents && !R_thread_has_polled_events() &&
+                 cpuLimit <= 0 && elapsedLimit <= 0);
+        progress_wait = PROGRESS_READY;
         finish_wait_locked();
     }
     pthread_mutex_unlock(&pool_mutex);
