@@ -1,0 +1,198 @@
+diff --git a/src/include/Rlivecontext.h b/src/include/Rlivecontext.h
+index 8e81b1bd03..b23b824683 100644
+--- a/src/include/Rlivecontext.h
++++ b/src/include/Rlivecontext.h
+@@ -98,7 +98,7 @@ typedef enum {
+     LIVE_HOST_CALL, LIVE_FORCE, LIVE_PRESERVE, LIVE_RELEASE,
+     LIVE_NAMED_CLOSURE, LIVE_SUBMIT, LIVE_GC, LIVE_ARGUMENT_ERROR,
+     LIVE_MISSING_ARGUMENT, LIVE_PROMISE_BEGIN, LIVE_ARGUMENT_RESULT,
+-    LIVE_CALLER_ARGUMENT
++    LIVE_CALLER_ARGUMENT, LIVE_SHARE_ERROR
+ } RLiveLookup;
+ 
+ /* One binding location per slot. Only the session traces the cache. */
+@@ -159,7 +159,7 @@ attribute_hidden SEXP R_live_find_tr_symbol(SEXP);
+ attribute_hidden SEXP R_live_option(SEXP);
+ attribute_hidden SEXP R_live_thread_option(SEXP);
+ attribute_hidden void R_live_clear_thread_options(void);
+-attribute_hidden void R_live_share(RLiveJob *);
++attribute_hidden bool R_live_share(RLiveJob *);
+ 
+ /* Each completed allocation range contributes one run per size class.
+    The session links them before following any pointers into them. */
+diff --git a/src/main/envir.c b/src/main/envir.c
+index 27996ecbf9..064288c2ff 100644
+--- a/src/main/envir.c
++++ b/src/main/envir.c
+@@ -1455,7 +1455,7 @@ static void live_assign(RLiveJob *job)
+             job->mode = LIVE_EXCLUSIVE;
+         }
+         else {
+-            R_live_share(job);
++            if (!R_live_share(job)) return;
+             PROTECT(job->value);
+             defineVar(symbol, job->value, env);
+             UNPROTECT(1);
+@@ -1505,7 +1505,7 @@ attribute_hidden void R_live_resolve(void *data)
+         job->mode == LIVE_SUBMIT) {
+         SEXP (*invoke)(void *) = live_namespace;
+         if (job->mode != LIVE_NAMESPACE) {
+-            R_live_share(job);
++            if (!R_live_share(job)) return;
+             invoke = job->mode == LIVE_OPTIONS ? live_options : R_live_submit;
+         }
+         PROTECT(job->mode == LIVE_NAMESPACE ? R_NilValue : job->value);
+@@ -1543,8 +1543,7 @@ attribute_hidden void R_live_resolve(void *data)
+         return;
+     }
+     if (job->mode == LIVE_PROMISE_RESULT) {
+-        if (job->value) {
+-            R_live_share(job);
++        if (job->value && R_live_share(job)) {
+             SET_PRVALUE(job->env, job->value);
+             SET_PRSEEN(job->env, 0);
+             SET_PRENV(job->env, R_NilValue);
+diff --git a/src/main/memory.c b/src/main/memory.c
+index f555daf2eb..5d76b5078b 100644
+--- a/src/main/memory.c
++++ b/src/main/memory.c
+@@ -1697,11 +1697,26 @@ static R_INLINE size_t vector_cells(SEXP x)
+ 
+ /* The worker is parked and the mark stack is sized for all its nodes.
+    No allocation or collection can interrupt this. */
+-static void transfer_marked(RLiveJob *job)
++static bool transfer_marked(RLiveJob *job, bool check_limit)
+ {
+     RLiveHeap *h = job->heap;
+     live_mark(job->preserved, h);
+     live_trace(h);
++    if (check_limit) {
++        /* Count each new object once, excluding the worker's other
++           allocations. Reject the entire write before moving any node. */
++        size_t vectors = R_SmallVallocSize + R_LargeVallocSize;
++        for (size_t k = 0; k < h->used; ++k)
++            vectors += vector_cells(h->work[k]);
++        RLiveLimit limit = heap_limit(R_NodesInUse + h->used, vectors);
++        if (limit) {
++            for (size_t k = 0; k < h->used; ++k) UNMARK_NODE(h->work[k]);
++            h->used = 0;
++            R_live_limit_message(job->message, limit);
++            job->mode = LIVE_SHARE_ERROR;
++            return false;
++        }
++    }
+     for (size_t k = 0; k < h->used; ++k) {
+         SEXP x = h->work[k];
+         UNMARK_NODE(x);
+@@ -1718,6 +1733,7 @@ static void transfer_marked(RLiveJob *job)
+     }
+     if (R_VSize < R_SmallVallocSize + R_LargeVallocSize)
+         R_VSize = R_SmallVallocSize + R_LargeVallocSize;
++    return true;
+ }
+ 
+ /* An ordinary DLL can make a preserved object visible through static
+@@ -1725,7 +1741,7 @@ static void transfer_marked(RLiveJob *job)
+    another native call can obtain a pointer into this private heap. */
+ attribute_hidden void R_live_publish_preserved(RLiveJob *job)
+ {
+-    if (job->preserved != R_NilValue) transfer_marked(job);
++    if (job->preserved != R_NilValue) transfer_marked(job, false);
+ }
+ 
+ /* The session is about to sleep. A collection on the worker must also
+@@ -1745,22 +1761,27 @@ attribute_hidden void R_live_promote(RLiveJob *job, RLiveInterpreter *session)
+     job->suspended = session;
+     live_peak(job);
+     live_mark_roots(job->interpreter);
+-    transfer_marked(job);
++    transfer_marked(job, false);
+ }
+ 
+ /* Transfer the graph reachable from the right-hand side. The worker is
+    parked. Its mark stack is already sized for every private node, so no
+    allocation or collection can interrupt the transfer. */
+-attribute_hidden void R_live_share(RLiveJob *job)
++attribute_hidden bool R_live_share(RLiveJob *job)
+ {
+     RLiveHeap *h = job->heap;
+     if (R_LIVE_FOREIGN(job->value)) {
+         MARK_NOT_MUTABLE(job->value);
+-        if (job->preserved == R_NilValue) return;
++        if (job->preserved == R_NilValue) return true;
+     }
+     live_peak(job);
++    /* A collection must precede marking. While the worker is parked
++       the collector keeps job->value rooted in its private area. */
++    bool check = heap_limit(R_NodesInUse + h->nodes, R_SmallVallocSize +
++                            R_LargeVallocSize + h->small + h->large);
++    if (check && R_GCEnabled && !R_in_gc) R_gc_no_finalizers(0);
+     live_mark(job->value, h);
+-    transfer_marked(job);
++    if (!transfer_marked(job, check)) return false;
+ 
+     /* A default argument may publish its own frame. The session needs
+        to know which evaluations it must unwind if the worker exits. */
+@@ -1772,6 +1793,7 @@ attribute_hidden void R_live_share(RLiveJob *job)
+         if (q == R_NilValue) job->forcing = CONS(p->promise, job->forcing);
+     }
+     UNPROTECT(1);
++    return true;
+ }
+ 
+ /* Retire this evaluation's private access before it leaves the worker.
+diff --git a/src/main/threads.c b/src/main/threads.c
+index b9f2ef5e01..e0a16fe107 100644
+--- a/src/main/threads.c
++++ b/src/main/threads.c
+@@ -1870,6 +1870,12 @@ attribute_hidden SEXP R_live_lookup(SEXP env, SEXP symbol, RLiveLookup mode)
+     job->mode = mode;
+     job->failure = NULL;
+     dispatch_request(job, direct);
++    if (job->mode == LIVE_SHARE_ERROR) {
++        /* Build the condition in the worker's allocation area. The
++           session may not have room for another allocation. */
++        job->env = job->symbol = job->value = NULL;
++        errorcall(R_NilValue, "%s", job->message);
++    }
+     if (job->failure && !isSymbol(symbol))
+         R_live_fail("%s", job->failure);
+     if (job->failure)
+diff --git a/tests/native-thread/live-pressure.R b/tests/native-thread/live-pressure.R
+index 46ccd4b8f1..7c3aa77bc6 100644
+--- a/tests/native-thread/live-pressure.R
++++ b/tests/native-thread/live-pressure.R
+@@ -84,3 +84,33 @@ for (map in c(FALSE, TRUE)) {
+     invisible(gc())
+ }
+ cat("Unreachable older vectors are reclaimed before enforcing the heap limit\n")
++
++# Publishing two distinct vectors would exceed the limit. Keep the
++# earlier write intact and count a shared vector only once.
++cells <- as.integer((limit / 2 + 4) * cells_per_mb)
++writer <- background({
++    target$value <- 42L
++    target$value <- list(numeric(cells), numeric(cells))
++    TRUE
++})
++failed <- tryCatch(wait(writer), error = identity)
++stopifnot(inherits(failed, "thread_error"),
++          grepl("mem.maxVSize()", conditionMessage(failed), fixed = TRUE),
++          identical(thread_status(writer), "failed"),
++          identical(target$value, 42L))
++writer <- background({
++    x <- numeric(cells)
++    private <- numeric(cells)
++    message <- tryCatch({
++        target$value <- list(x, private)
++        NULL
++    }, error = conditionMessage)
++    stopifnot(grepl("mem.maxVSize()", message, fixed = TRUE),
++              identical(target$value, 42L))
++    target$value <- list(x, x)
++    private[[1L]] == 0
++})
++stopifnot(identical(wait(writer), TRUE), length(target$value[[1L]]) == cells,
++          identical(target$value[[1L]], target$value[[2L]]),
++          gc()["Vcells", "gc trigger"] <= limit * cells_per_mb)
++cat("A failed shared write leaves the previous binding intact\n")
