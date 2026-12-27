@@ -251,4 +251,48 @@ delayedAssign("later", {
 err <- tryCatch(wait(background(later)), error = identity)
 stopifnot(inherits(err, "thread_error"), identical(conditionMessage(err), "first attempt"),
           identical(suppressWarnings(later), 12L), attempts == 2L)
+
+# A default can publish its own frame and then fail. The same job can
+# catch the error and retry before returning control to the session.
+retry_default <- function(x = {
+    n <- n + 1L
+    if (n == 1L) {
+        wait(background(0L))
+        stop("first")
+    }
+    47L
+}) {
+    n <- 0L
+    first <- tryCatch(x, error = conditionMessage)
+    list(first, suppressWarnings(x), n)
+}
+for (fun in list(retry_default, compiler::cmpfun(retry_default)))
+    stopifnot(identical(wait(background(fun)), list("first", 47L, 2L)))
+
+# Publishing two nested defaults records both marks. Finishing the
+# original job during a new attempt must leave the new mark alone.
+gate <- new.env(parent = emptyenv())
+run <- function(x = y, y = {
+    if (is.null(gate$failed)) {
+        wait(background(0L))
+        gate$failed <- TRUE
+        stop("first")
+    }
+    if (is.null(gate$retry)) {
+        gate$retry <- TRUE
+        gate$release <- TRUE
+        wait(gate$job)
+        tryCatch(gate$read(), error = conditionMessage)
+    } else -1L
+}) {
+    first <- tryCatch(x, error = conditionMessage)
+    gate$read <- function() y
+    while (is.null(gate$release)) {}
+    first
+}
+gate$job <- background(run)
+while (is.null(gate$read) && !resolved(gate$job)) thread_poll()
+expected <- tryCatch((function(x = x) x)(), error = conditionMessage)
+stopifnot(identical(suppressWarnings(gate$read()), expected),
+          identical(wait(gate$job), "first"))
 cat("Shared argument promises, grouped reads and unwind passed\n")

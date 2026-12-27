@@ -149,6 +149,27 @@ job <- background(suppressWarnings(retry()))
 stopifnot(identical(wait(job), list(list("retry", 47L), 2L)),
           thread_info(job)[["promoted"]] == 1)
 
+# A first attempt that publishes its own frame can be retried by
+# the next input. Keep the second wait on the worker's ordinary path.
+job <- background({
+    state <- new.env(parent = emptyenv())
+    n <- 0L
+    answer <- suppressWarnings(mtlapply(1:2, function(i, y) {
+        state$read <- function() y
+        tryCatch(y, error = conditionMessage)
+    }, y = {
+        n <- n + 1L
+        if (n == 1L) {
+            wait(background(0L))
+            stop("first")
+        }
+        wait(background(47L))
+    }))
+    list(answer, n)
+})
+stopifnot(identical(wait(job), list(list("first", 47L), 2L)),
+          thread_info(job)[["exclusive"]] == 0)
+
 # A worker waiting for the outer caller's argument can still supply an
 # independent argument of its own. Neither side can occupy a worker slot
 # while the other evaluates an argument or waits for another child.

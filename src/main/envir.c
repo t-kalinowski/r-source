@@ -1518,8 +1518,15 @@ attribute_hidden void R_live_resolve(void *data)
             SET_PRSEEN(job->env, 0);
             SET_PRENV(job->env, R_NilValue);
         } else SET_PRSEEN(job->env, 2);
-        if (job->forcing != R_NilValue && CAR(job->forcing) == job->env)
-            job->forcing = CDR(job->forcing);
+        /* Publishing a frame can register several nested evaluations
+           at once. Leave only active marks for cancellation to unwind. */
+        SEXP prev = R_NilValue;
+        for (SEXP p = job->forcing; p != R_NilValue; prev = p, p = CDR(p)) {
+            if (CAR(p) != job->env) continue;
+            if (prev == R_NilValue) job->forcing = CDR(p);
+            else SETCDR(prev, CDR(p));
+            break;
+        }
         return;
     }
     if (job->mode == LIVE_LAPACK) {
