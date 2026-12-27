@@ -1893,6 +1893,9 @@ attribute_hidden void R_live_collect_shared(void)
 
 attribute_hidden RLiveLimit R_live_adopt(RLiveJob *job)
 {
+    /* A finished call no longer needs its inputs. Only the answer and
+       other live roots should retain them at the next collection. */
+    job->call = job->parent_box = job->dots = job->native_policy = NULL;
     if (job->pending_nodes) R_live_adopt_pending(job);
     if (!job->preserved) return LIVE_FITS;
     for (int i = 0; i < NUM_NODE_CLASSES; i++) {

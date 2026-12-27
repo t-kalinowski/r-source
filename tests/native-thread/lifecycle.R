@@ -261,13 +261,26 @@ if (scenario == "environment") {
     stopifnot(inherits(first, "thread_error"), thread_status(job) == "failed",
               inherits(expect_error(wait(child), text), "thread_dependency_error"),
               identical(wait(other), 42L), identical(wait(background(6L * 7L)), 42L))
-    options(threads = 2L)
     if (scenario == "vector_limit") {
         stopifnot(keep[[1L]] == 0, gc()["Vcells", "gc trigger"] <= limit * per_mb)
+        # This time only the queued call needs the 16 MiB input. Once the
+        # worker finishes, the replacement vector fits without it.
+        block <- background(repeat {})
+        while (thread_status(block) == "queued") {}
+        keep[[1L]] <- 42
+        size <- as.integer((limit + 8) * per_mb - gc()["Vcells", "used"])
+        replace <- background(rep_len, keep, size)
         rm(keep)
+        invisible(gc())
+        stopifnot(cancel(block))
+        value <- wait(replace)
+        stopifnot(length(value) == size, value[[1L]] == 42)
+        rm(value, replace)
+        invisible(gc())
         n <- as.integer((limit + 8) * per_mb)
         expect_error(wait(background(build, n)), text)
     }
+    options(threads = 2L)
     invisible(gc())
     expect_error(mtlapply(n, build), text)
     if (scenario == "vector_limit")

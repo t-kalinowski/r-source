@@ -805,7 +805,7 @@ attribute_hidden int R_live_dll_busy(DllInfo *dll)
 {
     for (RTTask *task = all_tasks; task; task = task->next) {
         RLiveJob *job = &task->job;
-        if (!job->call) continue;
+        if (!job->libraries) continue;
         for (size_t i = 0; i < job->library_count; ++i)
             if (job->libraries[i] == dll) return 1;
     }
@@ -870,9 +870,6 @@ static void publish_live(RTTask *task)
         MARK_NOT_MUTABLE(job->result);
         SET_VECTOR_ELT(job->box, 0, job->result);
     }
-    /* Stop tracing the invocation. The future and any consumers now
-       own the box, which can itself refer back to the future. */
-    job->call = job->parent_box = job->dots = job->native_policy = NULL;
     free(job->libraries);
     job->libraries = NULL;
     completed_requests += job->requests;
@@ -2056,8 +2053,10 @@ attribute_hidden RLiveAnswer *R_live_visit_roots(SEXP *list, bool young, bool li
     }
     for (RTArgument *a = argument_requests; a; a = a->next)
         R_live_mark_argument(a->promise, a->value, list);
+    /* After publication the future and any consumers own its box,
+       which can itself refer back to the future. */
     for (RTTask *task = all_tasks; task; task = task->next)
-        if (task->job.call || (task->map && task->job.box))
+        if (!terminal(task->state) || (task->map && task->job.box))
             R_live_mark_job(&task->job, list, limited && task->state == RT_PUBLISHING);
     if (!limited) return NULL;
 
