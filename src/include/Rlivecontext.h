@@ -98,7 +98,7 @@ typedef enum {
     LIVE_HOST_CALL, LIVE_FORCE, LIVE_PRESERVE, LIVE_RELEASE,
     LIVE_NAMED_CLOSURE, LIVE_SUBMIT, LIVE_GC, LIVE_ARGUMENT_ERROR,
     LIVE_MISSING_ARGUMENT, LIVE_PROMISE_BEGIN, LIVE_ARGUMENT_RESULT,
-    LIVE_CALLER_ARGUMENT
+    LIVE_CALLER_ARGUMENT, LIVE_SHARE_ERROR
 } RLiveLookup;
 
 /* One binding location per slot. Only the session traces the cache. */
@@ -159,7 +159,7 @@ attribute_hidden SEXP R_live_find_tr_symbol(SEXP);
 attribute_hidden SEXP R_live_option(SEXP);
 attribute_hidden SEXP R_live_thread_option(SEXP);
 attribute_hidden void R_live_clear_thread_options(void);
-attribute_hidden void R_live_share(RLiveJob *);
+attribute_hidden bool R_live_share(RLiveJob *);
 
 /* Each completed allocation range contributes one run per size class.
    The session links them before following any pointers into them. */

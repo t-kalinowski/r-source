@@ -1881,6 +1881,12 @@ attribute_hidden SEXP R_live_lookup(SEXP env, SEXP symbol, RLiveLookup mode)
     job->mode = mode;
     job->failure = NULL;
     dispatch_request(job, direct);
+    if (job->mode == LIVE_SHARE_ERROR) {
+        /* Build the condition in the worker's allocation area. The
+           session may not have room for another allocation. */
+        job->env = job->symbol = job->value = NULL;
+        errorcall(R_NilValue, "%s", job->message);
+    }
     if (job->failure && !isSymbol(symbol))
         R_live_fail("%s", job->failure);
     if (job->failure)

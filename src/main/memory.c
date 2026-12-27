@@ -1697,11 +1697,26 @@ static R_INLINE size_t vector_cells(SEXP x)
 
 /* The worker is parked and the mark stack is sized for all its nodes.
    No allocation or collection can interrupt this. */
-static void transfer_marked(RLiveJob *job)
+static bool transfer_marked(RLiveJob *job, bool check_limit)
 {
     RLiveHeap *h = job->heap;
     live_mark(job->preserved, h);
     live_trace(h);
+    if (check_limit) {
+        /* Count each new object once, excluding the worker's other
+           allocations. Reject the entire write before moving any node. */
+        size_t vectors = R_SmallVallocSize + R_LargeVallocSize;
+        for (size_t k = 0; k < h->used; ++k)
+            vectors += vector_cells(h->work[k]);
+        RLiveLimit limit = heap_limit(R_NodesInUse + h->used, vectors);
+        if (limit) {
+            for (size_t k = 0; k < h->used; ++k) UNMARK_NODE(h->work[k]);
+            h->used = 0;
+            R_live_limit_message(job->message, limit);
+            job->mode = LIVE_SHARE_ERROR;
+            return false;
+        }
+    }
     for (size_t k = 0; k < h->used; ++k) {
         SEXP x = h->work[k];
         UNMARK_NODE(x);
@@ -1718,6 +1733,7 @@ static void transfer_marked(RLiveJob *job)
     }
     if (R_VSize < R_SmallVallocSize + R_LargeVallocSize)
         R_VSize = R_SmallVallocSize + R_LargeVallocSize;
+    return true;
 }
 
 /* An ordinary DLL can make a preserved object visible through static
@@ -1725,7 +1741,7 @@ static void transfer_marked(RLiveJob *job)
    another native call can obtain a pointer into this private heap. */
 attribute_hidden void R_live_publish_preserved(RLiveJob *job)
 {
-    if (job->preserved != R_NilValue) transfer_marked(job);
+    if (job->preserved != R_NilValue) transfer_marked(job, false);
 }
 
 /* The session is about to sleep. A collection on the worker must also
@@ -1745,22 +1761,27 @@ attribute_hidden void R_live_promote(RLiveJob *job, RLiveInterpreter *session)
     job->suspended = session;
     live_peak(job);
     live_mark_roots(job->interpreter);
-    transfer_marked(job);
+    transfer_marked(job, false);
 }
 
 /* Transfer the graph reachable from the right-hand side. The worker is
    parked. Its mark stack is already sized for every private node, so no
    allocation or collection can interrupt the transfer. */
-attribute_hidden void R_live_share(RLiveJob *job)
+attribute_hidden bool R_live_share(RLiveJob *job)
 {
     RLiveHeap *h = job->heap;
     if (R_LIVE_FOREIGN(job->value)) {
         MARK_NOT_MUTABLE(job->value);
-        if (job->preserved == R_NilValue) return;
+        if (job->preserved == R_NilValue) return true;
     }
     live_peak(job);
+    /* A collection must precede marking. While the worker is parked
+       the collector keeps job->value rooted in its private area. */
+    bool check = heap_limit(R_NodesInUse + h->nodes, R_SmallVallocSize +
+                            R_LargeVallocSize + h->small + h->large);
+    if (check && R_GCEnabled && !R_in_gc) R_gc_no_finalizers(0);
     live_mark(job->value, h);
-    transfer_marked(job);
+    if (!transfer_marked(job, check)) return false;
 
     /* A default argument may publish its own frame. The session needs
        to know which evaluations it must unwind if the worker exits. */
@@ -1772,6 +1793,7 @@ attribute_hidden void R_live_share(RLiveJob *job)
         if (q == R_NilValue) job->forcing = CONS(p->promise, job->forcing);
     }
     UNPROTECT(1);
+    return true;
 }
 
 /* Retire this evaluation's private access before it leaves the worker.

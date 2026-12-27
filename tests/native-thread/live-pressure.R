@@ -85,3 +85,33 @@ for (map in c(TRUE, FALSE)) {
     invisible(gc())
 }
 cat("Unreachable older vectors are reclaimed before enforcing the heap limit\n")
+
+# Publishing two distinct vectors would exceed the limit. Keep the
+# earlier write intact and count a shared vector only once.
+cells <- as.integer((limit / 2 + 4) * cells_per_mb)
+writer <- background({
+    target$value <- 42L
+    target$value <- list(numeric(cells), numeric(cells))
+    TRUE
+})
+failed <- tryCatch(wait(writer), error = identity)
+stopifnot(inherits(failed, "thread_error"),
+          grepl("mem.maxVSize()", conditionMessage(failed), fixed = TRUE),
+          identical(thread_status(writer), "failed"),
+          identical(target$value, 42L))
+writer <- background({
+    x <- numeric(cells)
+    private <- numeric(cells)
+    message <- tryCatch({
+        target$value <- list(x, private)
+        NULL
+    }, error = conditionMessage)
+    stopifnot(grepl("mem.maxVSize()", message, fixed = TRUE),
+              identical(target$value, 42L))
+    target$value <- list(x, x)
+    private[[1L]] == 0
+})
+stopifnot(identical(wait(writer), TRUE), length(target$value[[1L]]) == cells,
+          identical(target$value[[1L]], target$value[[2L]]),
+          gc()["Vcells", "gc trigger"] <= limit * cells_per_mb)
+cat("A failed shared write leaves the previous binding intact\n")

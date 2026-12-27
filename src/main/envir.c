@@ -1455,7 +1455,7 @@ static void live_assign(RLiveJob *job)
             job->mode = LIVE_EXCLUSIVE;
         }
         else {
-            R_live_share(job);
+            if (!R_live_share(job)) return;
             PROTECT(job->value);
             defineVar(symbol, job->value, env);
             UNPROTECT(1);
@@ -1505,7 +1505,7 @@ attribute_hidden void R_live_resolve(void *data)
         job->mode == LIVE_SUBMIT) {
         SEXP (*invoke)(void *) = live_namespace;
         if (job->mode != LIVE_NAMESPACE) {
-            R_live_share(job);
+            if (!R_live_share(job)) return;
             invoke = job->mode == LIVE_OPTIONS ? live_options : R_live_submit;
         }
         PROTECT(job->mode == LIVE_NAMESPACE ? R_NilValue : job->value);
@@ -1543,8 +1543,7 @@ attribute_hidden void R_live_resolve(void *data)
         return;
     }
     if (job->mode == LIVE_PROMISE_RESULT) {
-        if (job->value) {
-            R_live_share(job);
+        if (job->value && R_live_share(job)) {
             SET_PRVALUE(job->env, job->value);
             SET_PRSEEN(job->env, 0);
             SET_PRENV(job->env, R_NilValue);
