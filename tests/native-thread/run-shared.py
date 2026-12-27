@@ -45,19 +45,32 @@ def compare_maps(args: argparse.Namespace) -> None:
         mad = median(abs(float(row["us_per_call"]) - us) for row in rows)
         serial = times[name, 0, case, phase] / us
         base = times["baseline", width, case, phase] / us if args.baseline else None
+        single = times.get((name, 1, case, phase))
+        inputs = int(rows[0]["inputs"])
+        # Availability of counters differs by revision and phase. Keep
+        # missing values distinct from measured zeroes in the report.
+        counters = {
+            field: median(float(row[field]) for row in rows)
+            if rows[0][field] != "NA" else "NA"
+            for field in ("elapsed_ms", "cpu_ms", "timer_us", "idle_cpu_ms",
+                          "rss_kib", "peak_kib", "retained_kib", "reclaim_ms",
+                          "auto_gc", "gc_ms", "requests", "session_requests",
+                          "worker_pages", "worker_gc", "park_ms", "gc_wait_ms",
+                          "gc_pause_ms")
+        }
         summary.append(dict(
             build=name, width=width, workload=case, phase=phase, samples=len(rows),
-            calls=rows[0]["calls"], us_per_call=us, mad_us=mad,
-            elapsed_ms=median(float(row["elapsed_ms"]) for row in rows),
-            cpu_ms=median(float(row["cpu_ms"]) for row in rows),
+            calls=rows[0]["calls"], inputs=inputs, us_per_call=us, mad_us=mad,
+            inputs_per_second=inputs * 1e6 / us, **counters,
             speedup_lapply=serial, speedup_stock=times["stock", 0, case, phase] / us,
-            speedup_baseline=base))
+            speedup_baseline=base,
+            speedup_width_one=single / us if width and single is not None else None))
         if name == "candidate" and width:
             comparison = f"  {base:.2f}x baseline" if base is not None else ""
             print(f"  w{width} {case:10} {phase:6} {us:9.2f} us/call"
                   f"  {serial:.2f}x lapply{comparison}")
     with (args.output / "summary.csv").open("w") as handle:
-        writer = csv.DictWriter(handle, fieldnames=list(summary[0]))
+        writer = csv.DictWriter(handle, fieldnames=list(summary[0]), lineterminator="\n")
         writer.writeheader()
         writer.writerows(summary)
 

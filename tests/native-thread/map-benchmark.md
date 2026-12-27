@@ -40,7 +40,11 @@ map and process CPU time. `summary.csv` gives medians, unscaled median
 absolute deviations and speedups. A speedup above one means less elapsed
 time than the reference. `speedup_lapply` uses the same build's serial
 time. `speedup_baseline` compares the same width and phase between
-revisions. The measured wall time includes timer overhead. `timer_us`
+revisions. When width one is included, `speedup_width_one` compares
+each threaded width to that build's serial `mtlapply()`. The summary
+also reports input throughput and medians of the memory, collection
+and runtime counters for each phase. The measured wall time includes
+timer overhead. `timer_us`
 reports the median of 101 empty intervals. Use the batch timings to
 check results near the clock's resolution. CPU time can round to zero for
 short calls.
