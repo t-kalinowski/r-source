@@ -20,7 +20,9 @@ extern attribute_hidden void (*R_thread_completion_handler)(void *);
 extern attribute_hidden void (*R_thread_prepare_exit)(void);
 
 attribute_hidden int R_thread_width(void);
+attribute_hidden SEXP R_thread_map(SEXP, SEXP, SEXP, R_xlen_t, int);
 #ifdef R_NATIVE_THREADS
+attribute_hidden SEXP R_live_map_call(SEXP, SEXP, SEXP);
 attribute_hidden bool R_thread_is_worker(void);
 attribute_hidden void R_thread_resize(void);
 #endif

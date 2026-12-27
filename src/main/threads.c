@@ -1854,25 +1854,9 @@ static SEXP submit_future(SEXP call, SEXP fun, SEXP values, SEXP predecessor)
     return result;
 }
 
-typedef struct {
-    SEXP call, args;
-    RTMap *map;
-} RTMapCall;
-static SEXP run_map(void *);
-static void release_map(void *);
-
 SEXP attribute_hidden do_thread_background(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
-    if (PRIMVAL(op)) {
-        R_xlen_t n = isVector(CADDR(args)) ? xlength(CADDR(args)) : 0;
-        if (!n) error("invalid native thread map");
-        RTMapCall map = { .call = call, .args = args };
-        SEXP result = PROTECT(R_ExecWithCleanup(run_map, &map, release_map, &map));
-        reap_main();
-        UNPROTECT(1);
-        return result;
-    }
     SEXP expr = CAR(args), env = CADR(args), values = CADDR(args);
     if (TYPEOF(env) != ENVSXP) error("'envir' must be an environment");
     SEXP fun = length(values) ? eval(expr, env) : R_thread_named_closure(expr, env);
@@ -2123,35 +2107,32 @@ SEXP attribute_hidden do_thread_wait_any(SEXP call, SEXP op, SEXP args, SEXP rho
     return ScalarReal((double) found + 1);
 }
 
+typedef struct {
+    SEXP call, env, x;
+    R_xlen_t length;
+    int width;
+    RTMap *map;
+} RTMapCall;
+
 /* Forward the original dots without matching their names against
    the loop helper's internal arguments. */
 static SEXP run_map(void *data)
 {
     RTMapCall *caller = data;
-    SEXP args = caller->args;
-    SEXP expr = CAR(args), env = CADR(args), x = CADDR(args);
-    if (TYPEOF(env) != ENVSXP) error("'envir' must be an environment");
+    SEXP x = caller->x, env = caller->env;
+    if (!isVector(x)) error("invalid native thread map");
     if (R_live_writer)
         error("cannot share values during an in-place replacement");
-    int width = R_thread_width();
-    initialize_pool(width);
+    SEXP call = PROTECT(R_live_map_call(caller->call, env, x));
+    SEXP labels = PROTECT(getAttrib(x, R_NamesSymbol));
+    initialize_pool(caller->width);
     reap_main();
-    R_xlen_t n = XLENGTH(x);
+    R_xlen_t n = caller->length;
     SEXP result = PROTECT(allocVector(VECSXP, n));
-    SEXP formals = PROTECT(allocList(2));
-    SET_TAG(formals, install("X"));
-    SETCAR(formals, R_MissingArg);
-    SET_TAG(CDR(formals), install("FUN"));
-    SETCADR(formals, R_MissingArg);
-    SEXP loop = PROTECT(mkCLOSXP(formals, expr, R_BaseNamespace));
     SEXP dots = PROTECT(R_findVarInFrame(env, R_DotsSymbol));
     /* An unwinding caller can leave cancelled runners holding the dots
        after the call frame would otherwise clear its arguments. */
     if (TYPEOF(dots) == DOTSXP) MARK_NOT_MUTABLE(dots);
-    SEXP fun = PROTECT(R_findVarInFrame(env, install("FUN")));
-    MARK_NOT_MUTABLE(x);
-    MARK_NOT_MUTABLE(fun);
-    SEXP call = PROTECT(lang3(loop, x, fun));
     SEXP policy = PROTECT(R_live_native_policy());
     RLiveSeed seed = R_live_reserve_rng();
     RTMap *map = calloc(1, sizeof(*map));
@@ -2216,9 +2197,8 @@ static SEXP run_map(void *data)
     }
     pthread_mutex_unlock(&pool_mutex);
     R_live_map_finish(&map->cursor);
-    SEXP labels = CADDDR(args);
     if (labels != R_NilValue) setAttrib(result, R_NamesSymbol, labels);
-    UNPROTECT(7);
+    UNPROTECT(5);
     return result;
 }
 
@@ -2236,6 +2216,15 @@ static void release_map(void *data)
     drop_map_locked(map);
     pthread_mutex_unlock(&pool_mutex);
     if (abandoned) notify_main();
+}
+
+attribute_hidden SEXP R_thread_map(SEXP call, SEXP env, SEXP x, R_xlen_t n, int width)
+{
+    RTMapCall map = { .call = call, .env = env, .x = x, .length = n, .width = width };
+    SEXP result = PROTECT(R_ExecWithCleanup(run_map, &map, release_map, &map));
+    reap_main();
+    UNPROTECT(1);
+    return result;
 }
 
 static int future_descriptor(SEXP future)
@@ -2508,6 +2497,10 @@ SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
 #else
 /* The serial interpreter remains buildable on unsupported platforms. */
 attribute_hidden void R_thread_select_wait(int entering) {}
+attribute_hidden SEXP R_thread_map(SEXP call, SEXP env, SEXP x, R_xlen_t n, int width)
+{
+    error("native thread backend requires Linux with glibc and pthreads");
+}
 #define UNAVAILABLE(name) \
 SEXP attribute_hidden name(SEXP call, SEXP op, SEXP args, SEXP rho) \
 { error("native thread backend requires Linux with glibc and pthreads"); }

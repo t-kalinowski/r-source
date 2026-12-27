@@ -65,6 +65,17 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
        mtlapply runs its own loop, just like a width-one map. */
     RLiveMap *map = R_live && PRIMVAL(op) ? R_live->map : NULL;
     if (map) R_live->map = NULL;
+    else
+#endif
+    if (PRIMVAL(op)) {
+        int width = R_thread_width();
+        if (!R_running_worker() && width > 1 && n) {
+            SEXP result = R_thread_map(call, rho, XX, n, width);
+            UNPROTECT(1);
+            return result;
+        }
+    }
+#ifdef R_LIVE_RUNTIME
     bool serial = !map && PRIMVAL(op) && n;
     RCNTXT scope;
     RLiveStreams streams;

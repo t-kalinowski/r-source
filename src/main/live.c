@@ -55,7 +55,7 @@ static const CCODE concurrent[] = {
     do_dotsLength, do_dotsNames, do_dotsElt, do_lapply,
     do_isvector, do_typeof, do_inherits, do_asatomic, do_islistfactor,
     do_unlist, do_paste, do_filepath, do_sprintf, do_gettext, do_names,
-    do_thread_prepare, do_thread_background, do_thread_then,
+    do_thread_background, do_thread_then,
     do_thread_wait, do_thread_wait_any, do_thread_status, do_thread_cancel, do_thread_events,
     do_format, do_formatinfo, do_nchar, do_diag, do_isnan, do_isinfinite, do_lapack,
     do_substr, do_substrgets, do_startsWith, do_tolower, do_chartr,
@@ -299,7 +299,6 @@ static CCODE worker_entry(const FUNTAB *op)
         if (f == do_syssleep) return live_sleep;
         if (f == do_wrap_meta) return live_wrap_meta;
         if (f == do_radixsort) return R_live_radixsort;
-        if (f == do_thread_background && op->code) return unsupported; /* threadMap */
         if (f == do_thread_events) return op->code == 3 ? live_events : unsupported;
         if (f == do_attrgets && op->code != 0) return exclusive; /* @<- */
         if (f == R_do_data_class && op->code == 1) return exclusive; /* .cache_class */

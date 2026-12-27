@@ -1984,16 +1984,27 @@ static R_INLINE SEXP jitBody(SEXP fun)
     return body;
 }
 
-attribute_hidden SEXP do_thread_prepare(SEXP call, SEXP op, SEXP args, SEXP rho)
+#ifdef R_LIVE_RUNTIME
+/* Compile FUN on the caller. Each runner re-enters the same apply loop
+   with private bindings for X and FUN and the caller's original dots. */
+attribute_hidden SEXP R_live_map_call(SEXP call, SEXP rho, SEXP x)
 {
-    checkArity(op, args);
-    int width = R_thread_width();
-    /* A worker may already occupy the last slot in the pool. */
-    if (R_running_worker() || width == 1 || xlength(CADR(args)) == 0)
-        return ScalarInteger(1);
-    if (TYPEOF(CAR(args)) == CLOSXP) jitBody(CAR(args));
-    return ScalarInteger(width);
+    SEXP fun = PROTECT(R_findVarInFrame(rho, CADDR(call)));
+    if (TYPEOF(fun) == CLOSXP) jitBody(fun);
+    MARK_NOT_MUTABLE(x);
+    MARK_NOT_MUTABLE(fun);
+    SEXP formals = PROTECT(allocList(2));
+    SET_TAG(formals, CADR(call));
+    SETCAR(formals, R_MissingArg);
+    SET_TAG(CDR(formals), CADDR(call));
+    SETCADR(formals, R_MissingArg);
+    SEXP expr = PROTECT(lang2(install(".Internal"), call));
+    SEXP loop = PROTECT(mkCLOSXP(formals, expr, R_BaseNamespace));
+    SEXP invocation = lang3(loop, x, fun);
+    UNPROTECT(4);
+    return invocation;
 }
+#endif
 
 static SEXP R_compileExpr(SEXP expr, SEXP rho)
 {

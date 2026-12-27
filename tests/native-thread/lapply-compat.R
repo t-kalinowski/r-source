@@ -16,6 +16,16 @@ stopifnot(identical(mtlapply(list(a = 1L, b = 2L), function(x) NULL),
 stopifnot(identical(mtlapply(1:6, identity), lapply(1:6, identity)))
 stopifnot(identical(mtlapply(1:6, "identity"), lapply(1:6, "identity")))
 
+# An as.list() method can return a list that still has a class.
+# lapply() copies its names attribute without calling a names() method.
+as.list.named_input <- function(x, ...) x
+names.named_input <- function(x) c("first", "second")
+x <- structure(list(a = 1L, b = 2L), class = "named_input")
+for (width in c(1L, 2L)) {
+    options(threads = width)
+    stopifnot(identical(mtlapply(x, identity), lapply(x, identity)))
+}
+
 # Forwarded arguments remain promises. Parallel calls may first use
 # different arguments in either order, but each value is shared.
 pick <- function(i, a, b, unused) c(i, a, b)
