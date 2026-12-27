@@ -935,6 +935,7 @@ static void check_binding(SEXP env, SEXP sym)
 }
 
 static SEXP lookup_frame_location(SEXP, SEXP, Rboolean *);
+static int ddVal(SEXP);
 
 typedef enum { BIND_TYPE, BIND_EXPR, BIND_ENV, BIND_FUN } BindingField;
 
@@ -1076,20 +1077,28 @@ static R_INLINE SEXP read_binding(SEXP env, SEXP symbol, bool inherit)
     return CAR0(cell);
 }
 
-/* Recognize a supplied argument that forwards a local name. A worker
-   holds a read slot and watches this promise. Inspect only the immediate
-   cell, without invoking a getter or looking up an inherited name. */
+/* Follow one direct promise wrapper, local name or ..n. A worker
+   holds a read slot and watches this promise. Inspect only the
+   immediate frame, without invoking a getter or forcing a value. */
 attribute_hidden SEXP R_live_argument_binding(SEXP promise)
 {
+    if (TYPEOF(PRCODE(promise)) == PROMSXP) return PRCODE(promise);
     SEXP name = PREXPR(promise);
-    if (!isSymbol(name) || DDVAL(name) ||
-        name == R_DotsSymbol || name == R_SeedsSymbol) return R_NilValue;
+    if (!isSymbol(name) || name == R_DotsSymbol || name == R_SeedsSymbol)
+        return R_NilValue;
     SEXP env = PRENV(promise);
     if (env == R_NilValue || database_frame(env)) return R_NilValue;
-    SEXP cell = lookup_frame_location(env, name, NULL);
+    SEXP key = DDVAL(name) ? R_DotsSymbol : name;
+    SEXP cell = lookup_frame_location(env, key, NULL);
     if (cell == R_NilValue || IS_ACTIVE_BINDING(cell)) return R_NilValue;
-    if (cell == name) return SYMVALUE(name);
-    return BNDCELL_TAG(cell) ? R_NilValue : CAR0(cell);
+    SEXP value = cell == key ? SYMVALUE(key) :
+        BNDCELL_TAG(cell) ? R_NilValue : CAR0(cell);
+    if (key == name) return value;
+    /* Leave missing positions and invalid indices to ddfindVar. */
+    int i = ddVal(name);
+    if (i <= 0 || TYPEOF(value) != DOTSXP) return R_NilValue;
+    for (; i > 1 && value != R_NilValue; --i) value = CDR(value);
+    return value == R_NilValue ? R_NilValue : CAR0(value);
 }
 
 static SEXP method_argument(RLiveJob *job, SEXP frame, const char *key)

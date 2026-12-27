@@ -94,7 +94,9 @@ twice <- function(...) mtlapply(1:2, read, ..., ...)
 named <- function(arg) mtlapply(1:2, read, x = arg, y = arg)
 separate <- function(left, right) mtlapply(1:2, read, x = left, y = right)
 converge <- function(arg) separate(arg, arg)
-maps <- list(twice, named, compiler::cmpfun(named), converge)
+take_second <- function(...) mtlapply(1:2, read, x = ..2, y = ..2)
+position <- function(...) take_second(stop("unused"), ...)
+maps <- list(twice, named, compiler::cmpfun(named), converge, position)
 for (map in maps) for (child in c(FALSE, TRUE)) {
     gate <- new.env(parent = emptyenv())
     gate$started <- FALSE

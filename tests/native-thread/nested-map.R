@@ -76,6 +76,11 @@ inside <- function(fun, map) {
 forward <- function(x, fun, ...) mtlapply(x, fun, ...)
 named <- function(x, fun, y) mtlapply(x, fun, y = y)
 relay <- function(x, fun, y) named(x, fun, y = y)
+position <- function(x, fun, ...) mtlapply(x, fun, y = ..1)
+second_position <- function(x, fun, ...) {
+    take <- function(...) mtlapply(x, fun, y = ..2)
+    take(stop("unused"), ...)
+}
 reference <- function() {
     invisible(runif(6L))
     draw <- runif(2L)
@@ -87,7 +92,8 @@ for (kind in c("Mersenne-Twister", "L'Ecuyer-CMRG")) {
     expected <- wait(background(reference))
     for (width in c(1L, 2L)) for (compile in list(identity, compiler::cmpfun)) {
         options(threads = width)
-        maps <- list(mtlapply, forward, compile(named), compile(relay))
+        maps <- list(mtlapply, forward, compile(named), compile(relay),
+                     compile(position), compile(second_position))
         for (map in maps) for (read in list(published, child_first)) {
             set.seed(37L, kind)
             job <- background(inside, compile(read), map)
@@ -226,12 +232,19 @@ copies <- function(read, ...) mtlapply(1L, read, ..., ...)
 pair <- function(read, arg) mtlapply(1L, read, x = arg, y = arg)
 separate <- function(read, left, right) mtlapply(1L, read, x = left, y = right)
 converge <- function(read, arg) separate(read, arg, arg)
-maps <- list(copies, pair, compiler::cmpfun(pair), converge, compiler::cmpfun(converge))
+element <- function(read, ...) mtlapply(1L, read, x = ..1, y = ..1)
+maps <- list(copies, pair, compiler::cmpfun(pair), converge, compiler::cmpfun(converge),
+             element, compiler::cmpfun(element))
 for (map in maps) for (publish in c(FALSE, TRUE)) {
     job <- background(duplicate, map, publish)
     stopifnot(identical(wait(job), list(list(list(47L, 47L)), 1L)),
               thread_info(job)[["exclusive"]] == 0)
 }
+
+# In the serial session the child still asks its caller for ..1.
+options(threads = 1L)
+stopifnot(identical(duplicate(element, TRUE), list(list(list(47L, 47L)), 1L)))
+options(threads = 2L)
 
 # Both readers are parked before the first force. Rebinding arg makes
 # the second lookup independent, even across a collection.

@@ -1067,10 +1067,8 @@ static RTArgumentState argument_state(RTArgument *request, RTTask *owner)
         if (owner && !R_live_watch_promise(&owner->job, p)) return ARG_RETRY;
         bool pending = PRSEEN(p) == 1;
         SEXP next = R_NilValue;
-        if (!pending && !PROMISE_IS_EVALUATED(p)) {
-            next = PRCODE(p);
-            if (names && TYPEOF(next) != PROMSXP) next = R_live_argument_binding(p);
-        }
+        if (!pending && !PROMISE_IS_EVALUATED(p))
+            next = names ? R_live_argument_binding(p) : PRCODE(p);
         if (owner) R_live_leave_promise(&owner->job);
         if (!pending) {
             p = next;
@@ -1164,14 +1162,16 @@ static void serve_request(RLiveJob *job)
        The exclusive handoff keeps the calling map open. Restore the
        interrupted stream even if the argument jumps. */
     bool argument = job->mode == LIVE_CALLER_ARGUMENT;
-    bool lookup = job->mode == LIVE_VALUE;
+    /* A name resolves at its binding. For ..n, ddfindVar first
+       selects the promise in ... and then asks for its value. */
+    bool lookup = job->mode == LIVE_VALUE || job->mode == LIVE_PROMISE;
     RLiveStreams *streams = R_live_streams;
     if (argument) R_live_streams = argument_scope(job->task, job->env)->streams;
     if (!R_ToplevelExec(argument ? resolve_host_argument : R_live_resolve, job))
         job->failure = "session could not resolve";
     if (lookup && job->mode == LIVE_FORCE && !job->failure) {
-        /* Report a direct formal while the session still owns this
-           lookup. Do not follow arbitrary expression dependencies. */
+        /* Report a direct forwarding step while the session still
+           owns this lookup. */
         RTLocalArgument *a = job->task->forcing;
         job->length = a && R_live_argument_binding(a->promise) == job->value;
     }
@@ -1748,14 +1748,11 @@ attribute_hidden SEXP R_live_lookup(SEXP env, SEXP symbol, RLiveLookup mode)
                 owner = owner->previous;
             if (owner) local = true;
             else {
-                bool named = mode == LIVE_VALUE && job->length;
+                /* An enclosing map gets first claim on a forwarded
+                   promise, even when the local lookup matched. */
+                local = (mode == LIVE_VALUE || mode == LIVE_PROMISE) && job->length;
                 request_map_argument(job);
                 checkpoint(job);
-                /* Keep direct wrappers and a named formal on the same
-                   caller and stream unless an enclosing map owns it. */
-                RTLocalArgument *a = job->task->forcing;
-                local = named ||
-                    (mode == LIVE_PROMISE && a && PRCODE(a->promise) == job->value);
             }
         }
     }
