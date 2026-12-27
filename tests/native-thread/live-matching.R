@@ -1,4 +1,23 @@
 options(threads = 3L, warn = 2)
+
+# Positional calls can omit defaults explicitly or leave them trailing.
+# Named arguments match first, and positional matching stops at dots.
+arguments <- function(i) {
+    f <- function(x, y = x + 1L, z = 7L)
+        list(x, y, z, missing(y), missing(z))
+    g <- function(x, ..., z = 7L) list(x, list(...), z)
+    list(f(i), f(i, , 9L), f(i, 2L, ), f(i, x = 4L), f(i, z = 9L),
+         g(i), g(i, 2L, 3L, z = 9L))
+}
+expected <- list(list(1L, 2L, 7L, TRUE, TRUE), list(1L, 2L, 9L, TRUE, FALSE),
+                 list(1L, 2L, 7L, FALSE, TRUE), list(4L, 1L, 7L, FALSE, TRUE),
+                 list(1L, 2L, 9L, TRUE, FALSE), list(1L, list(), 7L),
+                 list(1L, list(2L, 3L), 9L))
+for (fn in list(arguments, compiler::cmpfun(arguments))) {
+    stopifnot(identical(fn(1L), expected),
+              identical(mtlapply(rep(1L, 6L), fn), rep(list(expected), 6L)))
+}
+
 select <- function(type = c("pearson", "spearman", "kendall")) {
     type <- match.arg(type)
     switch(type, pearson = 1L, spearman = , kendall = 2L, stop("unselected"))
