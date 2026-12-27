@@ -2701,6 +2701,10 @@ static int RunGenCollect(R_size_t size_needed)
     bool paused = R_live_jobs != 0;
     if (paused) R_live_prepare_gc();
     R_live_clear_thread_options();
+    /* Adoption can fill the heap before the session allocates again.
+       Reclaim older garbage before enforcing a finite vector limit. */
+    if (R_SmallVallocSize + R_LargeVallocSize >= R_MaxVSize)
+        num_old_gens_to_collect = NUM_OLD_GENERATIONS;
 #endif
     int i, gen, gens_collected;
     RCNTXT *ctxt;
@@ -3020,6 +3024,12 @@ static int RunGenCollect(R_size_t size_needed)
        Clamp the free count so that overshooting the trigger requests
        an older generation instead of wrapping to a large free count. */
     R_Collected = R_NSize > R_NodesInUse ? R_NSize - R_NodesInUse : 0;
+#ifdef R_LIVE_RUNTIME
+    /* Undo the temporary increase made during adoption once the live
+       vectors fit again. VHEAP_FREE() uses unsigned subtraction. */
+    if (R_VSize > R_MaxVSize && R_SmallVallocSize + R_LargeVallocSize < R_MaxVSize)
+        R_VSize = R_MaxVSize;
+#endif
 
     if (num_old_gens_to_collect < NUM_OLD_GENERATIONS) {
 	if (R_Collected < R_MinFreeFrac * R_NSize ||

@@ -63,3 +63,24 @@ stopifnot(identical(wait(writer), TRUE), identical(target$value[[1L]], as.double
           report["Vcells", "max used"] < 3 * initial["Vcells", "gc trigger"],
           collections > before)
 cat("Shared overwrites request collection before the writer finishes\n")
+
+# Age 16 MiB into the oldest generation. A young collection can free
+# 2 MiB, but the worker result fits only after reclaiming the older vector.
+cells_per_mb <- 1048576 / 8
+for (map in c(FALSE, TRUE)) {
+    dead <- numeric(16 * cells_per_mb)
+    invisible(gc())
+    report <- gc()
+    limit <- ceiling(report["Vcells", "gc trigger"] / cells_per_mb)
+    cells <- as.integer((limit + 8) * cells_per_mb - report["Vcells", "used"])
+    stopifnot(mem.maxVSize(limit) == limit)
+    young <- numeric(2 * cells_per_mb)
+    rm(dead, young)
+    value <- if (map) mtlapply(cells, numeric)[[1L]]
+             else wait(background(numeric, cells))
+    stopifnot(length(value) == cells, value[[cells]] == 0,
+              gc(full = FALSE)["Vcells", "gc trigger"] <= limit * cells_per_mb)
+    rm(value)
+    invisible(gc())
+}
+cat("Unreachable older vectors are reclaimed before enforcing the heap limit\n")
