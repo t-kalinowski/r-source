@@ -61,6 +61,7 @@ typedef struct RLiveArguments {
 } RLiveArguments;
 attribute_hidden void R_live_open_arguments(RLiveArguments *, SEXP);
 attribute_hidden void R_live_close_arguments(RLiveArguments *);
+attribute_hidden SEXP R_live_argument_binding(SEXP);
 
 /* Borrowed vector views use a table of object identities. The table
    has power-of-two capacity and is at most half full. */

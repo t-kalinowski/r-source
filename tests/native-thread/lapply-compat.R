@@ -84,13 +84,15 @@ for (read in list(direct, function(i, y) wait(background(y)),
               identical(conditionMessage(actual), conditionMessage(expected)))
 }
 
-# Two forwarded copies of ... can refer to the same original promise.
+# Two copies of ... or two uses of a formal can refer to one promise.
 # Occupy one slot so the helper returning 47L can only run after the
 # second reader has requested y and released the remaining slot.
 options(threads = 2L)
 held <- background(repeat {})
 while (thread_status(held) == "queued") thread_poll()
-for (child in c(FALSE, TRUE)) {
+twice <- function(...) mtlapply(1:2, read, ..., ...)
+named <- function(arg) mtlapply(1:2, read, x = arg, y = arg)
+for (map in list(twice, named, compiler::cmpfun(named))) for (child in c(FALSE, TRUE)) {
     gate <- new.env(parent = emptyenv())
     gate$started <- FALSE
     count <- 0L
@@ -102,8 +104,7 @@ for (child in c(FALSE, TRUE)) {
         }
         if (child) wait(background(second)) else second()
     }
-    twice <- function(...) mtlapply(1:2, read, ..., ...)
-    answer <- twice({
+    answer <- map({
         count <- count + 1L
         while (!gate$started) thread_poll()
         value <- wait(background(47L))
@@ -113,4 +114,20 @@ for (child in c(FALSE, TRUE)) {
     stopifnot(count == 1L, identical(answer, list(47L, 47L)))
 }
 stopifnot(cancel(held))
+
+# An active binding must see the same reads as in lapply, even
+# when the first read waits for the second.
+active <- function(map) {
+    count <- 0L
+    makeActiveBinding("arg", function() {
+        count <<- count + 1L
+        if (identical(map, mtlapply)) while (count == 1L) thread_poll()
+        47L
+    }, environment())
+    answer <- map(1:2, function(i, x, y) if (i == 1L) x else y, x = arg, y = arg)
+    list(answer, count)
+}
+for (fun in list(active, compiler::cmpfun(active)))
+    stopifnot(identical(fun(mtlapply), fun(lapply)))
+
 cat("mtlapply names, lazy dots, empty inputs and NULL results passed\n")

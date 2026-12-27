@@ -1076,6 +1076,18 @@ static R_INLINE SEXP read_binding(SEXP env, SEXP symbol, bool inherit)
     return CAR0(cell);
 }
 
+/* On the session, recognize a supplied argument that forwards a local
+   name. Inspect only the immediate cell, without invoking a getter,
+   consulting the search path or touching the caller's random stream. */
+attribute_hidden SEXP R_live_argument_binding(SEXP promise)
+{
+    if (PROMISE_IS_EVALUATED(promise)) return NULL;
+    SEXP env = PRENV(promise), name = PREXPR(promise);
+    if (env == R_NilValue || !isSymbol(name) || DDVAL(name) ||
+        name == R_DotsSymbol || name == R_SeedsSymbol) return NULL;
+    return read_binding(env, name, false);
+}
+
 static SEXP method_argument(RLiveJob *job, SEXP frame, const char *key)
 {
     if (job) {

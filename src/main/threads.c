@@ -1028,21 +1028,29 @@ static void finish_nested_argument(void *data)
 static bool argument_in_progress(RTArgument *request, RTTask *owner)
 {
     for (SEXP p = request->promise; TYPEOF(p) == PROMSXP; p = PRCODE(p)) {
+        SEXP pending = p;
         if (owner) {
             /* Only the session reads PRSEEN on shared promises. */
             for (RTLocalArgument *a = owner->forcing; a != request->scope->forcing;
                  a = a->previous)
                 if (a->promise == p) return true;
-            /* A force begun before publication is on the ordinary
-               pending stack, even after the promise becomes shared. */
-            for (RPRSTACK *s = R_PendingPromises; s && s != request->scope->pending;
-                 s = s->next)
-                if (s->promise == p) return true;
         } else if (PRSEEN(p) == 1) {
             for (RPRSTACK *s = request->scope->pending; s; s = s->next)
                 if (s->promise == p) return false;
             return true;
+        } else {
+            /* In f(x = arg, y = arg), both arguments can forward one
+               local promise. Leave expressions to the evaluator. */
+            if (TYPEOF(PRCODE(p)) == PROMSXP ||
+                R_PendingPromises == request->scope->pending) continue;
+            pending = R_live_argument_binding(p);
+            if (!pending || TYPEOF(pending) != PROMSXP) return false;
         }
+        /* A worker force begun before publication is also on the
+           ordinary pending stack, even after the promise is shared. */
+        for (RPRSTACK *s = R_PendingPromises; s && s != request->scope->pending;
+             s = s->next)
+            if (s->promise == pending) return true;
     }
     return false;
 }
