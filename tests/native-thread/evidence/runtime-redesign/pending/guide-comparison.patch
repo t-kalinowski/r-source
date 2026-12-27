@@ -3,9 +3,9 @@ index 1fbf921a05..6d55c4cb22 100644
 --- a/doc/native-threads-guide/README.md
 +++ b/doc/native-threads-guide/README.md
 @@ -32,6 +32,11 @@ renders the same pages with the packaged R and versioned downloads.
- 
+
  ## Measurements
- 
+
 +The [comparison of maps, futures and shared writes](benchmarks.qmd) uses the
 +[paired medians](../../tests/native-thread/evidence/runtime-redesign/measurements/maps.csv).
 +For each build, the browser test compares both worker counts with the
@@ -19,7 +19,7 @@ index 7014ee7309..fa402d2ea3 100644
 --- a/doc/native-threads-guide/benchmarks.js
 +++ b/doc/native-threads-guide/benchmarks.js
 @@ -2,6 +2,32 @@
- 
+
  const data = JSON.parse(get("measurements").textContent);
  const fmt = n => n.toLocaleString("en-US", {maximumFractionDigits: 1});
 +
@@ -52,7 +52,7 @@ index 7014ee7309..fa402d2ea3 100644
  const workloads = {
      argument: "Each of 60 compiled R loops adds a supplied argument 131,072 times.",
 @@ -166,4 +192,5 @@ function download() {
- 
+
  get("download").addEventListener("click", download);
  evidence();
 -lab({workload: performanceChart, submission: performanceChart, gcwidth: collections, demowidth: examples});
@@ -65,10 +65,10 @@ index d97322d9a3..14b504fd70 100644
 @@ -3,9 +3,47 @@ title: Benchmarks
  include-after-body: _measurements.html
  ---
- 
+
 -Compare the same work on stock R 4.6.2 and one to five workers on a six-core machine. Try a loop, then a map of tiny calls. The cost of waking workers and returning results matters most when each call does little work.
 +## Maps, futures and shared writes
- 
+
 -These measurements cover earlier builds, before workers wrote answers directly into the result list. The [runtime design](runtime.qmd) describes the development version. For paired timings of the redesign, see `tests/native-thread/evidence/runtime-redesign` in the source tree.
 +Compare `mtlapply()` with `lapply()` on each build. In the [redesign](runtime.qmd) (`edd2341600`), workers write directly into the result list. **Baseline** is the earlier threaded build (`e898f6b99e`).
 +
@@ -109,7 +109,7 @@ index d97322d9a3..14b504fd70 100644
 +## Earlier studies from December 2026
 +
 +Compare stock R 4.6.2 and one to five workers before the redesign. Try a loop, then a map of tiny calls. The cost of waking workers and returning results matters most when each call does little work.
- 
+
  ```{=html}
  <section>
 @@ -118,7 +156,7 @@ These measurements cover earlier builds, before workers wrote answers directly i
@@ -229,13 +229,13 @@ index f3d7aa62a0..90b3779234 100644
 @@ -42,13 +42,15 @@ By default, each future and map position gets a separate random stream. Call `se
  <details>
  <summary>Packages, classes and native calls</summary>
- 
+
 +See [Packages](packages.qmd) for results on `edd2341600`. The tests below used the earlier build `af6c8ed70b`.
 +
  We tried one operation from each of 200 CRAN packages on Ubuntu 24.04 x86-64 using the binaries installed by stock R. All 200 returned the same values as stock R in the session and in a background job. We also ran each operation in the session before calling it again in a worker. All 200 matched in that order too.
- 
+
  We repeated 174 of the operations with two and five workers. All 348 and 870 answers matched, respectively. We excluded 26 operations from this repeated test. The first row counts individual jobs in fresh sessions.
- 
+
  ```{=html}
  <table class="package-paths">
 -  <caption>Exclusive access during the package tests</caption>
@@ -249,8 +249,8 @@ index 651e4454ce..1bf5d13788 100644
 +++ b/doc/native-threads-guide/prepare.py
 @@ -15,6 +15,20 @@ CALLER_RUN = "2026-12-23-f0731857c0"
  EVIDENCE = PROJECT.parents[1] / "tests/native-thread/evidence" / RUN
- 
- 
+
+
 +def read_maps() -> dict[str, dict[str, dict[str, list[float]]]]:
 +    with (EVIDENCE.parent / "runtime-redesign/measurements/maps.csv").open() as handle:
 +        times = {(r["build"], r["phase"], r["workload"], r["width"]): float(r["us_per_call"])
@@ -269,7 +269,7 @@ index 651e4454ce..1bf5d13788 100644
      series: dict[str, dict[int, dict[str, float]]] = {}
      for width in range(6):
 @@ -172,7 +186,7 @@ def main() -> None:
- 
+
      data = {"run": RUN, "packages": read_packages(), "parallel": read_parallel(), "serial": read_serial(),
              "collections": read_collections(), "examples": read_examples(), "pages": read_pages(),
 -            "callerRun": CALLER_RUN, "caller": read_caller()}
