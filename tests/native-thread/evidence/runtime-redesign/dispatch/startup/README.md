@@ -152,3 +152,28 @@ the first two series.
   and 1.163 in the map series. Only the public calls have per-process
   load estimates. Pressure measures the fraction of wall time with
   runnable tasks waiting for a CPU.
+## Failed registration and retry
+
+A failed first submission must release the notification pipe and any
+input-handler allocation. With file connections using descriptors above
+the range accepted by `select()`, the previous runtime leaked two pipe
+ends per rejected call. The public [failure check](failure.R) first
+rejects `thread_event_fd()` and `background()`, then closes the file
+connections and successfully starts a pool in the same process.
+
+Run this additional check in a fresh Linux process with glibc and a
+descriptor limit above 1,030. It is separate from the regular test
+runner because Linux also supports a hard descriptor limit of 1,024.
+
+```sh
+ulimit -Sn 2048
+LC_ALL=C "$BUILD/bin/Rscript" --vanilla --max-connections=1200 \
+    tests/native-thread/evidence/runtime-redesign/dispatch/startup/failure.R
+```
+
+Before the change, the pipe-end counts were 0, 2 and 4 and the final
+assertion failed. The corrected runtime leaves the counts at 0, 0 and 0.
+The descriptor range check now runs before allocating an input handler.
+Pool startup keeps the pipe local until both registrations succeed and
+closes it on an R unwind. The child after `fork()` uses the same removal
+and close operation for its inherited pipe.

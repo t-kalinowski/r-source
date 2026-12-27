@@ -228,11 +228,11 @@ addInputHandler(InputHandler *handlers, int fd, InputHandlerProc handler,
 		int activity)
 {
     InputHandler *input, *tmp;
+    if (fd >= FD_SETSIZE)
+	error("file descriptor is too large for select()");
     input = R_Calloc(1, InputHandler);
 
     input->activity = activity;
-    if (fd >= FD_SETSIZE)
-	error("file descriptor is too large for select()");
     input->fileDescriptor = fd;
     input->handler = handler;
 

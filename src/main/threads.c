@@ -1997,6 +1997,16 @@ static void adopt_worker_allocations(void)
         R_live_adopt(&task->job);
 }
 
+static void close_notification_pipe(void *data)
+{
+    int *fds = data;
+    removeInputHandler(&R_InputHandlers,
+                       getInputHandler(R_InputHandlers, fds[0]));
+    close(fds[0]);
+    close(fds[1]);
+    fds[0] = fds[1] = -1;
+}
+
 attribute_hidden void R_live_resume(void)
 {
     bool paused = pause_depth != 0;
@@ -2005,13 +2015,8 @@ attribute_hidden void R_live_resume(void)
         /* parallel::mcparallel() returns from the outer native call
            before running R in the child. Detach even an idle pool.
            Its pipe can wake the child, but only the parent may drain it. */
-        int fd = notification_pipe[0];
-        if (fd < 0) return;
-        removeInputHandler(&R_InputHandlers,
-                           getInputHandler(R_InputHandlers, fd));
-        close(fd);
-        close(notification_pipe[1]);
-        notification_pipe[0] = notification_pipe[1] = -1;
+        if (notification_pipe[0] < 0) return;
+        close_notification_pipe(notification_pipe);
         /* The session can already see strings interned by workers. */
         R_live_jobs = 0;
         adopt_worker_allocations();
@@ -2341,6 +2346,41 @@ static void inherit_pool(void)
     pool_inherited = 1;
 }
 
+static void start_pool(void)
+{
+    future_tag = install("native_thread_future");
+    events_tag = install("native_thread_events");
+    R_thread_trust_finalizer(future_finalizer);
+    R_live_init_evaluator();
+    R_check_matrix_data();
+    R_regex_mark_bytes(0);
+    R_regex_mark_bytes(1);
+    /* An R allocation above can run a finalizer that starts the pool. */
+    if (pool_started) return;
+
+    /* The event loop can reject the descriptor. Keep both ends local
+       until registration succeeds so another attempt can start cleanly. */
+    int fds[2];
+    RCNTXT cntxt;
+    begincontext(&cntxt, CTXT_CCODE, R_NilValue, R_BaseEnv, R_BaseEnv,
+                 R_NilValue, R_NilValue);
+    if (pipe2(fds, O_CLOEXEC | O_NONBLOCK))
+        error("cannot create native thread notification pipe");
+    cntxt.cend = close_notification_pipe;
+    cntxt.cenddata = fds;
+    addInputHandler(R_InputHandlers, fds[0], drain_notifications, XActivity);
+    if (pthread_atfork(NULL, NULL, inherit_pool))
+        error("cannot register native thread fork handler");
+    endcontext(&cntxt);
+
+    notification_pipe[0] = fds[0];
+    notification_pipe[1] = fds[1];
+    R_thread_completion_handler = drain_notifications;
+    R_thread_prepare_exit = shutdown_pool;
+    pool_started = 1;
+    R_live_refresh_gc_budget();
+}
+
 static void initialize_pool(int count)
 {
     if (R_thread_custom_connections)
@@ -2350,25 +2390,7 @@ static void initialize_pool(int count)
     if (pool_inherited)
         error("a native thread pool cannot be reused after fork");
     if (shutting_down) error("the native thread pool is shutting down");
-    if (!pool_started) {
-        if (pipe2(notification_pipe, O_CLOEXEC | O_NONBLOCK))
-            error("cannot create native thread notification pipe");
-        future_tag = install("native_thread_future");
-        events_tag = install("native_thread_events");
-        R_thread_trust_finalizer(future_finalizer);
-        R_thread_completion_handler = drain_notifications;
-        addInputHandler(R_InputHandlers, notification_pipe[0], drain_notifications, XActivity);
-        R_thread_prepare_exit = shutdown_pool;
-        R_live_init_evaluator();
-        R_check_matrix_data();
-        R_regex_mark_bytes(0);
-        R_regex_mark_bytes(1);
-        /* An R allocation above can run a finalizer that starts the pool. */
-        if (!pool_started && pthread_atfork(NULL, NULL, inherit_pool))
-            error("cannot register native thread fork handler");
-        pool_started = 1;
-        R_live_refresh_gc_budget();
-    }
+    if (!pool_started) start_pool();
     resize_pool(count);
 }
 
