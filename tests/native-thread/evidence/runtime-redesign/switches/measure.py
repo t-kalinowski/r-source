@@ -30,6 +30,8 @@ def build_trace(build: Path, source: Path, tmp: Path) -> None:
     instrument(source, tmp, "live.c",
         after("    R_live_init_bytecode();", "    atexit(trace_report);"),
         after("static void run_stacks(void)\n{", "    trace_arrive();"),
+        after("static void run_job(RLiveJob *job, RLiveStacks *stacks)\n{",
+              "    if (job->map) ++maps_started; else ++futures_started;"),
         transfer("&s->context, &s->caller", 'c ? "park" : "exit"'),
         transfer("&s->caller, &s->context", 'job->interpreter ? "resume" : "enter"'))
     subprocess.run(["make", "-s", "-C", build / "src/main", "-o", "Makefile",
@@ -37,34 +39,59 @@ def build_trace(build: Path, source: Path, tmp: Path) -> None:
                     f"scratch={tmp}", "trace"], check=True)
 
 
-def measure(build: Path, tmp: Path, workload: str, out: Path) -> None:
+def measure(build: Path, tmp: Path, workload: str, out: Path) -> dict[str, str | int]:
     path = out / f"{workload}.csv"
     env = dict(os.environ, OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1",
                R_LD_LIBRARY_PATH=f"{tmp}:{build}/lib", R_SWITCH_TRACE=str(path))
     subprocess.run([build / "bin/Rscript", "--vanilla", HERE / "workload.R",
                     workload, str(N)], check=True, env=env)
-    times = defaultdict(list)
+    workers, times = defaultdict(list), defaultdict(list)
     with path.open() as stream:
         for row in csv.DictReader(stream):
-            times[row["kind"]].append(int(row["ns"]))
+            kind, ns = row["kind"], int(row["ns"])
+            worker = int(row["worker"])
+            workers[worker].append((kind, int(row["maps"]), int(row["futures"]), ns))
+            times[kind].append(ns)
             times["clock"].append(int(row["clock_ns"]))
-    assert len(times["enter"]) == len(times["exit"])
+    entries = len(times["enter"])
+    assert entries == len(times["exit"])
     if workload == "map":
-        assert N <= len(times["enter"]) <= 2 * N
-        assert "park" not in times and "resume" not in times
-        pair = "enter", "exit"
+        # A worker can execute more than one runner between transfers.
+        # Counts must advance only while on the evaluation stack.
+        jobs = 0
+        for events in workers.values():
+            last = 0
+            for start, end in zip(events[::2], events[1::2], strict=True):
+                assert start[:3] == ("enter", last, 0)
+                assert end[0] == "exit" and end[1] > last and end[2] == 0
+                times["enter+exit"].append(start[3] + end[3])
+                last = end[1]
+            jobs += last
+        assert N <= jobs <= 2 * N
     else:
-        assert len(times["enter"]) == N + 1
-        assert len(times["park"]) == len(times["resume"]) == N
-        pair = "park", "resume"
-    # Map runners enter and exit in order within each worker. Only one
-    # parent waits, so each park pairs with its corresponding resumption.
-    a, b = pair
-    times[f"{a}+{b}"] = [x + y for x, y in zip(times[a], times[b], strict=True)]
+        # Only the waiting parent's worker can run the child.
+        jobs = N + 1
+        assert set(workers) == {0} and entries == jobs
+        events = workers[0]
+        assert len(events) == 4 * N + 2
+        assert events[0][:3] == ("enter", 0, 0)
+        assert events[-1][:3] == ("exit", 0, jobs)
+        for i in range(1, N + 1):
+            park, child, done, resume = events[4*i-3:4*i+1]
+            assert park[:3] == ("park", 0, i)
+            assert child[:3] == ("enter", 0, i)
+            assert done[:3] == ("exit", 0, i + 1)
+            assert resume[:3] == ("resume", 0, i + 1)
+            times["park+resume"].append(park[3] + resume[3])
     for kind, values in times.items():
         assert min(values) >= 0
-        q1, med, q3 = quantiles(values, n=4, method="inclusive")
-        print(f"{workload},{kind},{len(values)},{q1:.1f},{med:.1f},{q3:.1f}")
+        if len(values) == 1:
+            print(f"{workload},{kind},1,,{values[0]},")
+        else:
+            q1, med, q3 = quantiles(values, n=4, method="inclusive")
+            print(f"{workload},{kind},{len(values)},{q1:.1f},{med:.1f},{q3:.1f}")
+    return dict(workload=workload, calls=N, jobs=jobs, physical_pairs=entries,
+                avoided_pairs=jobs-entries, park_resume_pairs=len(times["park"]))
 
 
 if __name__ == "__main__":
@@ -81,5 +108,8 @@ if __name__ == "__main__":
         tmp = Path(scratch)
         build_trace(build, source, tmp)
         print("workload,kind,count,q1_ns,median_ns,q3_ns")
-        for workload in ("map", "wait"):
-            measure(build, tmp, workload, out)
+        counts = [measure(build, tmp, w, out) for w in ("map", "wait")]
+    with (out / "counts.csv").open("w") as stream:
+        writer = csv.DictWriter(stream, list(counts[0]), lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(counts)

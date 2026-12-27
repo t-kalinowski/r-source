@@ -39,12 +39,13 @@ def instrument(source: Path, tmp: Path, name: str, *edits: tuple[str, str]) -> N
     (tmp / name).write_text(text)
 
 
-def build_trace(build: Path, tmp: Path, baseline: Path | None) -> None:
+def build_trace(build: Path, tmp: Path, baseline: Path | None, control: Path | None) -> None:
     if not (build / "lib/libR.so").is_file():
         raise ValueError("Use a completed --enable-R-shlib build")
     shutil.copy(HERE / "trace.h", tmp)
     shutil.copy(HERE / "trace.c", tmp)
-    source = (baseline / "src/main").resolve() if baseline else MAIN
+    checkout = baseline or control
+    source = (checkout / "src/main").resolve() if checkout else MAIN
     copy = partial(instrument, source, tmp)
     start = before("    int width = R_thread_width();",
                    "    map_trace->start = R_live_time();")
@@ -78,7 +79,8 @@ def build_trace(build: Path, tmp: Path, baseline: Path | None) -> None:
         rng = "    map->seed = R_live_reserve_rng();"
         queue = "    dispatch_locked();\n    wait_for_progress(count);"
         admission = before("    dequeue_locked(&ready, task);\n    task->worker = worker;", admit)
-        execute = "    int ok = R_live_execute(&task->job, worker->stacks);"
+        execute = before("    int ok = R_live_execute(&task->job, worker->stacks);",
+                         "    runner_trace.execute = R_live_time();")
         returned = "    SEXP labels = CADDDR(map->args);"
         service = "        reap_main();"
         extra = [
@@ -92,7 +94,13 @@ def build_trace(build: Path, tmp: Path, baseline: Path | None) -> None:
         rng = "    RLiveSeed seed = R_live_reserve_rng();"
         queue = "    queue_map_locked(map);\n    while"
         admission = after("        if (at >= map->length) continue;", admit)
-        execute = "    if (!task->stacks) task->stacks = R_live_new_stacks(worker->index);"
+        if control:
+            execute = before("    if (!task->stacks) task->stacks = R_live_new_stacks(worker->index);",
+                             "    runner_trace.execute = R_live_time();")
+        else:
+            # Both a fresh entry and direct reuse return here.
+            execute = before("    return task;\n}\n\nattribute_hidden RLiveJob *R_thread_next_job",
+                             "    if (task) runner_trace.execute = R_live_time();")
         returned = "    R_live_map_finish(&map->cursor);"
         service = "    R_live_service();"
         extra = [timed("task->stacks = R_live_new_stacks(worker->index);",
@@ -113,7 +121,7 @@ def build_trace(build: Path, tmp: Path, baseline: Path | None) -> None:
         after(rng, "    map_trace->submit = R_live_time();"),
         before(queue, "    map_trace->queue = R_live_time();"),
         admission,
-        before(execute, "    runner_trace.execute = R_live_time();"),
+        execute,
         after("    handoff_locked(task, outcome);", "    trace_handoff(R_live_time());"),
         before(returned, "    map_trace->returned = R_live_time();"),
         after("    SEXP result = PROTECT(R_ExecWithCleanup(run_map, &map, release_map, &map));\n"
@@ -169,12 +177,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("build", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--baseline-source", type=Path, help="source of the e898f6b99e build")
+    sources = parser.add_mutually_exclusive_group()
+    sources.add_argument("--baseline-source", type=Path, help="source of the e898f6b99e build")
+    sources.add_argument("--control-source", type=Path, help="source of the 1903b73df4 build")
     parser.add_argument("--widths", type=int, nargs="+", choices=range(2, 9), default=[2, 5])
     args = parser.parse_args()
     build = args.build.resolve()
     args.output.mkdir(parents=True)
     with TemporaryDirectory() as scratch:
-        build_trace(build, Path(scratch), args.baseline_source)
+        build_trace(build, Path(scratch), args.baseline_source, args.control_source)
         for width in args.widths:
             measure(build, Path(scratch), width, args.output)

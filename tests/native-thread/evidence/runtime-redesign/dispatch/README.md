@@ -3,6 +3,7 @@
 The [six paired rounds](results.md) compare the intermediate revision
 `edd2341600` with `e898f6b99e`. They separate pool startup, time to reach
 the workers, overlap between calls and the cost of returning the result.
+Use the script and build from `edd2341600` to reproduce that series.
 See also the [two serial calls](serial/) and [stack transfers](../switches/).
 
 ## Running the trace
@@ -17,10 +18,16 @@ taskset -c 0-5 python3 tests/native-thread/evidence/runtime-redesign/dispatch/tr
   /path/to/build /tmp/dispatch-run --widths 2 5
 ```
 
+For the control at `1903b73df4`, use its build and add
+`--control-source /path/to/control-checkout`. That version releases the
+pool mutex in `execute_locked()` before each entry from the native stack.
+
 The script adds timestamp calls to temporary copies of `threads.c`,
 `live.c` and `apply.c`. It links those objects and the remaining build
 objects into a temporary `libR.so` and selects it only for the diagnostic
-processes. It runs the quick `identity` and `increment` cases in
+processes. The replacements keep their original link positions. The
+reporter precedes `apply.o`. The script runs the quick `identity` and
+`increment` cases in
 [`map-benchmark.R`](../../../map-benchmark.R) once per width with one
 OpenMP and OpenBLAS thread. These cases run a single map at a time with
 no nested work or suspensions. The recording buffer and worker timestamps
@@ -66,7 +73,7 @@ during later iterations even if their first calls were disjoint.
 | `submit` | End of reservation | Before `queue_map_locked()` |
 | `wake` | Before queueing | First valid input claim |
 | `late` | First valid claim | Tracked runner's first valid claim |
-| `admit` | Tracked claim | Release of the pool mutex in `execute_locked()` |
+| `admit` | Tracked claim | Release of the pool mutex in `schedule_worker()` |
 | `stack` | Mutex release | Entry to `invoke_call()`, after stack and interpreter setup |
 | `invoke` | Entry to `invoke_call()` | Before the runner's apply loop |
 | `loop` | Before the loop | After the loop, including calls to FUN and storing answers |
@@ -76,6 +83,12 @@ during later iterations even if their first calls were disjoint.
 | `publish` | Last handoff | Before `R_live_map_finish()`, including the coordinator wake and drain |
 | `release` | Before map finish | After caller cleanup and final `R_live_service()` |
 | `total` | Before width lookup | After final service |
+
+Both a new stack entry and another job on the current stack pass through
+`schedule_worker()`. The `stack` interval includes a physical transfer only
+on entry from the native worker. A worker may return to its native stack
+after the session has already received the answer. The [switch
+trace](../switches/) counts those transfers separately.
 
 A stage includes any scheduling delays and GC pauses within it. Each
 column's median is computed independently, so the medians need not sum

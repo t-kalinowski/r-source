@@ -5,7 +5,8 @@ and returning from it took a median **1.115 µs per map runner**. A parent
 that had to give up the worker and resume later spent **1.091 µs** on
 that extra pair of transfers. The child also entered and exited its own
 stack. The [dispatch comparison](../dispatch/results.md) with
-`e898f6b99e` used separate runs. Only `edd2341600` used this switch trace.
+`e898f6b99e` used separate runs. We traced switches only on `edd2341600`
+for that comparison.
 
 | Transfers | Observations | Median, ns | MAD, ns | Middle half, ns |
 | --- | ---: | ---: | ---: | ---: |
@@ -23,12 +24,13 @@ completed without a suspension. Each of the 24,576 child waits suspended
 the parent once. Consecutive clock reads took a median 17 ns in both
 workloads. No clock cost was subtracted.
 
-## Reproduction
+## Running the trace
 
-Run with Python 3.10 or newer and a completed Linux `--enable-R-shlib`
-build from this checkout. Choose a new output directory. Use `--source`
-to specify a different checkout matching the build. We ran this command
-once after each [pair of dispatch traces](../dispatch/results.md#reproduction)
+Use Python 3.10 or newer and a completed Linux `--enable-R-shlib` build
+from this checkout. Choose a new output directory. Use `--source` for
+a different checkout matching the build. To reproduce the historical
+table, use the script and build at `edd2341600`. We ran that version once
+after each [pair of dispatch traces](../dispatch/results.md#reproduction)
 on the same six physical cores, using fresh output paths each time.
 
 ```sh
@@ -41,17 +43,30 @@ timestamps to a temporary copy of `live.c` and link a disposable `libR.so`.
 It checks the results of two workloads in separate R processes.
 
 - `map.csv` covers 4,096 two-input `mtlapply(1:2, identity)` calls at
-  width two. Each call admits one or two runners. Each runner enters an
-  evaluation stack and exits on completion. No evaluation suspends.
+  width two. Each call admits one or two runners. No runner suspends.
+  A worker can start another runner on the same stack before returning
+  to its native stack.
 - `wait.csv` covers a parent waiting on 4,096 successive
   `background(identity, i)` calls at width one. Each child needs the
   parent's worker, so every wait parks the parent and resumes it once.
   The child has its own entry and exit.
 
-The summary reports quartiles in nanoseconds. `enter+exit` pairs transfers
-for each map runner. `park+resume` pairs transfers for each parent wait,
-excluding the time spent waiting. Raw rows are in execution order within
-each worker. Worker times can overlap.
+Raw rows are in execution order within each worker. The `maps` and
+`futures` columns count jobs started on that worker before the transfer.
+A resumption starts no new job. The exit reporter runs after shutdown
+has joined every worker, so the last return is included even if the
+caller received its answer while the worker was still polling.
+
+In `counts.csv`, `physical_pairs` counts entries and matching exits.
+`avoided_pairs` is the number of jobs minus entries in that run. Two
+schedules can admit different numbers of runners. Compare avoided pairs
+with the jobs in the same run.
+
+The summary reports quartiles in nanoseconds. `enter+exit` sums the
+transfers around one or more map runners on a worker. `park+resume`
+sums the two transfers for one parent wait. Both exclude the interval
+between the transfers. Worker times can overlap. A single observation
+has no reported quartiles.
 
 Each interval runs from just before `swapcontext()` to arrival on the
 destination stack, including first entry on a new stack. Stack allocation,
