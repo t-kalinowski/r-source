@@ -1507,6 +1507,10 @@ attribute_hidden void R_live_resolve(void *data)
         job->value = R_UnboundValue;
         return;
     }
+    if (job->mode == LIVE_ARGUMENT_RESULT) {
+        R_live_share(job);
+        return;
+    }
     if (job->mode == LIVE_PROMISE_RESULT) {
         if (job->value) {
             R_live_share(job);

@@ -33,12 +33,17 @@ static SEXP checkArgIsSymbol(SEXP x) {
 }
 
 #ifdef R_LIVE_RUNTIME
+static void release_map_streams(void *data)
+{
+    RLiveArguments *args = data;
+    if (args->dots) R_live_close_arguments(args);
+    R_live_end_streams(args->streams);
+}
+
 static void end_map_streams(void *data)
 {
-    RLiveStreams *streams = data;
     if (R_live) R_live_untrack(data);
-    else if (TYPEOF(streams->dots) == DOTSXP) R_live_close_arguments();
-    R_live_end_streams(data);
+    release_map_streams(data);
 }
 #endif
 
@@ -88,13 +93,14 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
                                    .previous = R_live_streams };
         begincontext(&scope, CTXT_CCODE, R_NilValue, R_BaseEnv, R_BaseEnv,
                      R_NilValue, R_NilValue);
-        /* Cancellation skips ordinary context cleanup. */
-        if (R_live) R_live_track(&streams, R_live_end_streams);
-        scope.cend = end_map_streams;
-        scope.cenddata = &streams;
         R_live_streams = &streams;
-        if (!R_live && TYPEOF(streams.dots) == DOTSXP)
+        if (TYPEOF(streams.dots) == DOTSXP)
             R_live_open_arguments(&arguments, streams.dots);
+        else arguments = (RLiveArguments){ .streams = &streams };
+        /* Cancellation skips ordinary context cleanup. */
+        if (R_live) R_live_track(&arguments, release_map_streams);
+        scope.cend = end_map_streams;
+        scope.cenddata = &arguments;
     }
     SEXP ans = PROTECT(map ? R_NilValue : allocVector(VECSXP, n));
     if (!map)
@@ -174,7 +180,7 @@ attribute_hidden SEXP do_lapply(SEXP call, SEXP op, SEXP args, SEXP rho)
 
 #ifdef R_LIVE_RUNTIME
     if (serial) {
-        end_map_streams(&streams);
+        end_map_streams(&arguments);
         endcontext(&scope);
         UNPROTECT(1);
     }

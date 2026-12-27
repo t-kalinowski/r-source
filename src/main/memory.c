@@ -1572,6 +1572,14 @@ attribute_hidden void R_live_collect(void)
     R_live->job->collection_seconds += R_live_time() - start;
 }
 
+/* A suspended lookup can reenter the worker to evaluate another
+   argument. Its original promise and reply both live on the shared heap. */
+attribute_hidden void R_live_mark_argument(SEXP promise, SEXP reply, SEXP *list)
+{
+    ForwardThreadRoot(promise, list);
+    ForwardThreadRoot(reply, list);
+}
+
 /* Each live invocation owns a distinct allocation area, including
    suspended callers sharing a worker with their children. */
 attribute_hidden void R_live_mark_job(RLiveJob *job, SEXP *list)

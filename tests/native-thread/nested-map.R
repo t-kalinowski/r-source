@@ -40,6 +40,7 @@ published <- function(i, y) {
     wait(background(i))
     y
 }
+child_first <- function(i, y) wait(background(y))
 inside <- function(fun) {
     count <- 0L
     answer <- mtlapply(1:3, fun, y = {
@@ -61,9 +62,11 @@ for (kind in c("Mersenne-Twister", "L'Ecuyer-CMRG")) {
     expected <- wait(background(reference))
     for (width in c(1L, 2L)) for (compile in list(identity, compiler::cmpfun)) {
         options(threads = width)
-        set.seed(37L, kind)
-        job <- background(inside, compile(published))
-        stopifnot(identical(wait(job), expected), thread_info(job)[["exclusive"]] == 0)
+        for (read in list(published, child_first)) {
+            set.seed(37L, kind)
+            job <- background(inside, compile(read))
+            stopifnot(identical(wait(job), expected), thread_info(job)[["exclusive"]] == 0)
+        }
     }
 }
 
@@ -86,6 +89,36 @@ retry <- function() {
 job <- background(suppressWarnings(retry()))
 stopifnot(identical(wait(job), list(list("retry", 47L), 2L)),
           thread_info(job)[["promoted"]] == 1)
+
+# A worker waiting for the outer caller's argument can still supply an
+# independent argument of its own. Neither side can occupy a worker slot
+# while the other evaluates an argument or waits for another child.
+options(threads = 2L)
+gate <- new.env(parent = emptyenv())
+outer_read <- function(i, y, w) {
+    mtlapply(1L, function(j, z) {
+        gate$peek <- function() z
+        y
+    }, z = {
+        invisible(gc())
+        w
+    })
+}
+for (read in list(outer_read, compiler::cmpfun(outer_read)))
+    stopifnot(identical(mtlapply(1L, read, y = wait(background(gate$peek())),
+                                 w = wait(background(47L))),
+                        list(list(47L))))
+
+# A worker can create a condition with a private payload. The child
+# receives the same condition, including its classes and payload.
+job <- background(mtlapply(1L, function(i, y) {
+    wait(background(tryCatch(y, argument_error = function(e) e$payload)))
+}, y = {
+    invisible(wait(background(47L)))
+    stop(errorCondition("worker argument", class = "argument_error",
+                        payload = rep.int(47L, 1024L)))
+}))
+stopifnot(identical(wait(job), list(rep.int(47L, 1024L))))
 
 # Each inner map owns its index and streams. Compare three levels against
 # width one, including the draws after an error caught by the outer item.
@@ -132,8 +165,38 @@ job <- background(draw, TRUE)
 stopifnot(identical(wait(job), expected), thread_info(job)[["host_calls"]] == 1,
           thread_info(job)[["promoted"]] == 0, state$index == 4L)
 
-# Cancel after the inner generator has been allocated, then reuse the slot.
 options(threads = 1L)
+# The marker cannot start until the child parks for y. Cancel the child
+# with all workers paused. Polling its status must leave y untouched.
+gate <- new.env(parent = emptyenv())
+answer <- mtlapply(1L, function(i, y) {
+    child <- background(y)
+    marker <- background({ gate$ready <- TRUE; TRUE })
+    while (is.null(gate$ready)) {}
+    native_callback(function() {
+        stopifnot(cancel(child))
+        resolved(child)
+    })
+    stopifnot(inherits(tryCatch(wait(child), error = identity), "thread_cancelled"))
+    wait(marker)
+}, y = { gate$forced <- TRUE; 47L })
+stopifnot(identical(answer, list(TRUE)), is.null(gate$forced))
+
+# Cancelling the caller during evaluation interrupts just the active
+# request. A separately retained child still receives its own argument.
+gate <- new.env(parent = emptyenv())
+job <- background(mtlapply(1L, function(i, y, z) {
+    gate$first <- background(y)
+    gate$other <- background(z)
+    wait(gate$first)
+}, y = { gate$started <- TRUE; repeat {} }, z = 47L))
+while (is.null(gate$started) && !resolved(job)) thread_poll()
+stopifnot(cancel(job), inherits(tryCatch(wait(job), error = identity), "thread_cancelled"))
+first <- tryCatch(wait(gate$first), error = identity)
+stopifnot(inherits(first, "thread_error"), identical(wait(gate$other), 47L),
+          identical(conditionMessage(first), "map argument evaluation was interrupted"))
+
+# Cancel after the inner generator has been allocated, then reuse the slot.
 job <- background(mtlapply(1:2, function(i) {
     state$started <- runif(1L)
     repeat {}

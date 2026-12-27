@@ -45,17 +45,19 @@ attribute_hidden void R_live_map_start(RLiveMap *, SEXP);
 attribute_hidden void R_live_map_store(RLiveMap *, R_xlen_t, SEXP);
 attribute_hidden void R_live_map_finish(RLiveMap *);
 attribute_hidden void R_live_mark_map(RLiveMap *, SEXP *);
+attribute_hidden void R_live_mark_argument(SEXP, SEXP, SEXP *);
 
 typedef struct RTTask RTTask;
-/* The session can run a serial or parallel map. A child that reaches
-   its supplied promises can suspend until the caller evaluates them. */
+/* A child that reaches a map's supplied promises can suspend until
+   the session or worker that called the map evaluates them. */
 typedef struct RLiveArguments {
-    struct RLiveArguments *previous;
+    struct RLiveArguments *next, **previous;
+    RTTask *owner;
     SEXP dots;
     RLiveStreams *streams;
 } RLiveArguments;
 attribute_hidden void R_live_open_arguments(RLiveArguments *, SEXP);
-attribute_hidden void R_live_close_arguments(void);
+attribute_hidden void R_live_close_arguments(RLiveArguments *);
 
 /* Borrowed vector views use a table of object identities. The table
    has power-of-two capacity and is at most half full. */
@@ -86,7 +88,7 @@ typedef enum {
     LIVE_REMOVE, LIVE_PROMISE_RESULT, LIVE_OPTIONS, LIVE_EXCLUSIVE, LIVE_NAMESPACE,
     LIVE_HOST_CALL, LIVE_FORCE, LIVE_PRESERVE, LIVE_RELEASE,
     LIVE_NAMED_CLOSURE, LIVE_SUBMIT, LIVE_GC, LIVE_ARGUMENT_ERROR,
-    LIVE_MISSING_ARGUMENT, LIVE_PROMISE_BEGIN
+    LIVE_MISSING_ARGUMENT, LIVE_PROMISE_BEGIN, LIVE_ARGUMENT_RESULT
 } RLiveLookup;
 
 /* One binding location per slot. Only the session traces the cache. */
