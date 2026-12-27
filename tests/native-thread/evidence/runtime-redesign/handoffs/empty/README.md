@@ -1,6 +1,6 @@
 # Skipping an empty publication queue
 
-The control was `1370f9facd`. The trial (`guard`) adds four lines to
+The control was `1370f9facd`. The trial (`guard`, `b6282b98c7`) adds four lines to
 `reap_main()` in [threads.c](../../../../../../src/main/threads.c).
 The session skips the process check and mutex round trip when there
 are no publications, requests, collections or deferred finalizers to
