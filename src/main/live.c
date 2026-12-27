@@ -269,9 +269,22 @@ static SEXP on_host(SEXP call, SEXP op, SEXP args, SEXP rho)
 
 static SEXP live_events(SEXP, SEXP, SEXP, SEXP);
 
+/* Index the concurrent primitives once while building the dispatch table.
+   As in opcode_slot, an odd table size spreads aligned addresses. */
+enum { N_CONCURRENT = sizeof(concurrent) / sizeof(*concurrent),
+       CONCURRENT_SLOTS = 2 * N_CONCURRENT + 1 };
+
+static CCODE *concurrent_slot(CCODE *table, CCODE f)
+{
+    size_t i = (uintptr_t) f % CONCURRENT_SLOTS;
+    while (table[i] && table[i] != f)
+        i = (i + 1) % CONCURRENT_SLOTS;
+    return &table[i];
+}
+
 /* The instruction stream and implementation addresses are shared.
    Select variants only where the worker needs a different service. */
-static CCODE worker_entry(const FUNTAB *op)
+static CCODE worker_entry(const FUNTAB *op, CCODE *table)
 {
     CCODE f = op->cfun;
     /* Process changes use the real session state with all other
@@ -294,8 +307,7 @@ static CCODE worker_entry(const FUNTAB *op)
     };
     for (size_t i = 0; i < sizeof(unsupported_ops) / sizeof(*unsupported_ops); i++)
         if (f == unsupported_ops[i]) return unsupported;
-    for (size_t i = 0; i < sizeof(concurrent) / sizeof(*concurrent); i++) {
-        if (f != concurrent[i]) continue;
+    if (*concurrent_slot(table, f)) {
         if (f == do_syssleep) return live_sleep;
         if (f == do_wrap_meta) return live_wrap_meta;
         if (f == do_radixsort) return R_live_radixsort;
@@ -314,8 +326,11 @@ static CCODE worker_entry(const FUNTAB *op)
 
 attribute_hidden void R_live_init_evaluator(void)
 {
+    CCODE table[CONCURRENT_SLOTS] = {NULL};
+    for (int i = 0; i < N_CONCURRENT; i++)
+        *concurrent_slot(table, concurrent[i]) = concurrent[i];
     for (int i = 0; R_FunTab[i].name; i++)
-        R_live_dispatch[i] = worker_entry(&R_FunTab[i]);
+        R_live_dispatch[i] = worker_entry(&R_FunTab[i], table);
     R_init_c_handlers();
     R_live_init_bytecode();
 }
