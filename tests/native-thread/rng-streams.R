@@ -25,7 +25,49 @@ reference <- function(n) {
     })
 }
 n <- 33L
+
+# Switch to a serial map inside the first supplied argument. The second
+# argument still draws from the outer caller while the serial input waits.
+change_width <- function(kind) {
+    old <- options(threads = 2L)
+    on.exit(options(old))
+    gate <- new.env(parent = emptyenv())
+    gate$ready <- gate$open <- gate$done <- FALSE
+    mtlapply(1:2, function(i, y, z) {
+        if (i == 1L) {
+            while (!gate$ready) {}
+            return(y)
+        }
+        gate$ready <- TRUE
+        while (!gate$open) {}
+        z
+    }, y = {
+        options(threads = 1L)
+        mtlapply(1L, function(i) {
+            set.seed(73L, kind)
+            first <- runif(2L)
+            gate$open <- TRUE
+            wait(background({ while (!gate$done) {} }))
+            c(first, runif(2L))
+        })[[1L]]
+    }, z = {
+        gate$done <- TRUE
+        runif(2L)
+    })
+}
 for (kind in c("Mersenne-Twister", "L'Ecuyer-CMRG")) {
+    # The two maps reserve six caller draws each. The child reserves
+    # six draws between the serial input's two calls to runif().
+    set.seed(73L, kind)
+    inner <- runif(10L)[c(1L, 2L, 9L, 10L)]
+    set.seed(17L, kind)
+    invisible(runif(12L))
+    outer <- runif(2L)
+    after <- runif(3L)
+    set.seed(17L, kind)
+    stopifnot(identical(change_width(kind), list(inner, outer)),
+              identical(runif(3L), after))
+
     # The map reserves six draws. The requested argument then uses
     # the caller's generator, even during a width-one apply loop.
     set.seed(78L, kind)
