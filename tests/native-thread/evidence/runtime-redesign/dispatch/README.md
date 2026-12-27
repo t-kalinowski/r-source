@@ -20,8 +20,8 @@ no nested work or suspensions. The recording buffer and worker timestamps
 are specific to this experiment.
 
 `calls-2.csv` gives one row per call at width two, in execution order.
-`medians-2.csv` groups calls by workload, phase and number of runners
-that claimed inputs. Other widths produce corresponding files. The script
+`medians-2.csv` groups calls by workload, phase, admitted runners, active
+runners and overlap. Other widths produce corresponding files. The script
 uses the benchmark's sample and call counts to label each phase, including
 the untimed `warmup` calls before `idle`, `warm` and `burst` samples.
 The quick profile has just one `idle` sample per workload and width.
@@ -38,6 +38,18 @@ Worker intervals follow the runner that handed off its result last.
 That runner may have claimed the first input. Both admission and handoff
 are serialized under the pool mutex. Other workers can run concurrently
 throughout the measured intervals.
+
+`runners` counts admissions. An `active` runner evaluated at least one
+input. For each active runner the trace records the start and end of its
+first `R_forceAndCall()`. With multiple active runners, `overlap` gives the
+duration common to all these intervals in microseconds. It is zero if
+they do not intersect or only one runner ran. The summary separates
+positive overlaps (`overlapping = 1`) from zeroes.
+
+On the two-input map this distinguishes a single runner, two disjoint
+calls and two overlapping calls. The interval includes argument forcing
+and any preemption. On the 200-input map, runners can still overlap
+during later iterations even if their first calls were disjoint.
 
 | Column | From | To |
 | --- | --- | --- |
@@ -78,8 +90,8 @@ This also instruments temporary copies of `eval.c` and `memory.c`. On
 this revision, `prepare` starts at the width lookup in `do_thread_prepare()`.
 The queue timestamp precedes dispatch, and admission precedes dequeue
 in `execute_locked()`. Runners can start without claiming an input, so
-`runners` counts all admitted runners and `active` counts those that ran
-FUN. The `publish` interval ends before setting names, and `release` ends
+`active` can be lower than `runners`. The `publish` interval ends before
+setting names, and `release` ends
 after the final `reap_main()`.
 
 The baseline has three extra timings, all in microseconds. The `scan`

@@ -8,6 +8,25 @@ static MapTrace samples[8192];
 MapTrace *map_trace = samples;
 _Thread_local RunnerTrace runner_trace;
 
+/* The pool lock orders handoffs. Intersect the first call to FUN on
+   each active runner to measure actual overlap on the two-input map. */
+void trace_handoff(double now)
+{
+    MapTrace *m = map_trace;
+    RunnerTrace *r = &runner_trace;
+    r->handoff = now;
+    m->last = *r;
+    if (r->begin) {
+        if (r->begin > m->latest_start) m->latest_start = r->begin;
+        if (!m->active || r->end < m->earliest_end) m->earliest_end = r->end;
+        ++m->active;
+    }
+#ifdef TRACE_BASELINE
+    m->scan += r->scanned - r->scan;
+    m->retirement += r->retired - r->retire;
+#endif
+}
+
 void trace_finish(int inputs, double now)
 {
     map_trace->inputs = inputs;
@@ -25,9 +44,9 @@ void trace_report(void)
     fprintf(out, "inputs,runners,prepare,setup,rng,submit,wake,late,admit,"
                  "stack,invoke,loop,cleanup,retire,handoff,publish,release,total");
 #ifdef TRACE_BASELINE
-    fprintf(out, ",scan,retirement,order,active");
+    fprintf(out, ",scan,retirement,order");
 #endif
-    fputc('\n', out);
+    fprintf(out, ",overlap,active\n");
     for (MapTrace *m = samples; m < map_trace; ++m) {
         const RunnerTrace *r = &m->last;
         const double t[] = {
@@ -40,10 +59,12 @@ void trace_report(void)
             fprintf(out, ",%.3f", 1e6 * (t[i] - t[i - 1]));
         fprintf(out, ",%.3f", 1e6 * (m->finish - m->start));
 #ifdef TRACE_BASELINE
-        fprintf(out, ",%.3f,%.3f,%.3f,%d", 1e6 * m->scan, 1e6 * m->retirement,
-                1e6 * m->order, m->active);
+        fprintf(out, ",%.3f,%.3f,%.3f", 1e6 * m->scan, 1e6 * m->retirement,
+                1e6 * m->order);
 #endif
-        fputc('\n', out);
+        double overlap = m->earliest_end - m->latest_start;
+        fprintf(out, ",%.3f,%d\n", m->active > 1 && overlap > 0 ? 1e6 * overlap : 0,
+                m->active);
     }
     if (fclose(out)) abort();
 }
