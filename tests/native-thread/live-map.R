@@ -93,6 +93,38 @@ stopifnot(live[[1L]] - before < n + n / 2,
           all(vapply(live[-1L], is.null, FALSE)))
 rm(live)
 
+# On this worker the first input needs the last one to run even
+# after its own argument is ready. With two parked inputs,
+# two runners can finish their callbacks before anyone claims the last
+# input. Only one of them needs to keep going.
+for (parked in 1:2) {
+    gate <- new.env(parent = emptyenv())
+    gate$started <- gate$first <- gate$done <- FALSE
+    gate$second <- parked == 1L
+    calls <- 0L
+    visit <- function(i, token) {
+        if (i <= parked) force(token)
+        if (i == 1L) {
+            gate$first <- TRUE
+            while (!gate$done) {}
+        } else if (i == parked + 2L) {
+            gate$done <- TRUE
+        } else {
+            if (i == parked + 1L) gate$started <- TRUE
+            else gate$second <- TRUE
+            while (!gate$first || !gate$second) {}
+        }
+        i
+    }
+    input <- seq_len(parked + 2L)
+    answer <- mtlapply(input, visit, token = {
+        calls <- calls + 1L
+        while (!gate$started) thread_poll()
+        TRUE
+    })
+    stopifnot(calls == 1L, identical(answer, as.list(input)))
+}
+
 # Every preceding answer must survive local and shared collections,
 # including promotion of the runner while the list is still hidden.
 make <- function(i) {

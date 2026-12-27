@@ -358,7 +358,8 @@ attribute_hidden void R_live_set_gc_budget(size_t, size_t);
 attribute_hidden void R_live_collect_shared(void);
 attribute_hidden bool R_live_shared_gc_due(void);
 attribute_hidden bool R_live_defer_finalizers(void);
-attribute_hidden void R_live_checkpoint(void);
+/* At an input boundary a runner can finish instead of parking. */
+attribute_hidden bool R_live_checkpoint(RLiveMap *);
 attribute_hidden void R_live_service(void);
 typedef enum { LIVE_PAUSE_NATIVE, LIVE_PAUSE_GC, LIVE_PAUSE_MUTATION } RLivePause;
 attribute_hidden double R_live_time(void);

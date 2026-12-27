@@ -148,6 +148,7 @@ struct RTWorker {
     atomic_bool yield;
     bool running;
     RTTask *preferred;
+    RTTask *claimant; /* parked between map inputs on this worker */
     RTQueue resumable;
     RTWorker *next;
     RLiveStacks *stacks, *spare;
@@ -546,6 +547,7 @@ static RTTask *next_for_worker(RTWorker *worker)
         take_slot_locked(worker);
         RTTask *task = worker->resumable.head;
         dequeue_locked(&worker->resumable, task);
+        if (worker->claimant == task) worker->claimant = NULL;
         atomic_store_explicit(&worker->yield, worker->resumable.head != NULL,
                               memory_order_relaxed);
         return task;
@@ -1528,20 +1530,28 @@ static R_INLINE void checkpoint(RLiveJob *job)
         R_live_fail("background computation cancelled");
 }
 
-attribute_hidden void R_live_checkpoint(void)
+attribute_hidden bool R_live_checkpoint(RLiveMap *map)
 {
     RLiveJob *job = R_live->job;
     checkpoint(job);
     RTWorker *worker = job->task->worker;
     if (!atomic_load_explicit(&worker->yield, memory_order_relaxed) &&
-        !atomic_load_explicit(&rotate, memory_order_relaxed)) return;
+        !atomic_load_explicit(&rotate, memory_order_relaxed)) return false;
     /* A package may hold a lock while polling for interrupts. Allow
        explicit waits in concurrent callbacks, but never switch here. */
-    if (R_thread_native_parent || job->promoted || R_live_on_host()) return;
+    if (R_thread_native_parent || job->promoted || R_live_on_host()) return false;
     pthread_mutex_lock(&pool_mutex);
     bool yield = !live_paused && (worker->resumable.head || rotate_locked());
     if (yield) {
         end_lookups_locked(worker);
+        /* A sibling inside FUN may need a later input to run. Keep a
+           runner ready to claim it, but do not rotate several stacks
+           on this worker just to advance the same cursor. */
+        if (map && worker->claimant && worker->claimant->job.map == map) {
+            pthread_mutex_unlock(&pool_mutex);
+            return true;
+        }
+        if (map && !worker->claimant) worker->claimant = job->task;
         resume_task_locked(job->task);
     }
     pthread_mutex_unlock(&pool_mutex);
@@ -1549,6 +1559,7 @@ attribute_hidden void R_live_checkpoint(void)
         R_live_suspend();
         checkpoint(job);
     }
+    return false;
 }
 
 static void session_request(RLiveJob *job)

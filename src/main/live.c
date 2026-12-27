@@ -226,7 +226,7 @@ static SEXP live_sleep(SEXP call, SEXP op, SEXP args, SEXP rho)
     struct timespec start, now;
     clock_gettime(CLOCK_MONOTONIC, &start);
     for (;;) {
-        R_live_checkpoint();
+        R_live_checkpoint(NULL);
         clock_gettime(CLOCK_MONOTONIC, &now);
         double left = time - (now.tv_sec - start.tv_sec)
             - (now.tv_nsec - start.tv_nsec) * 1e-9;
@@ -509,7 +509,7 @@ static SEXP invoke_call(RLiveJob *job)
            shared argument list intact for the other runners. */
         SEXP extra = PROTECT(CONS(job->dots, R_NilValue));
         SET_TAG(extra, R_DotsSymbol);
-        R_live_checkpoint();
+        R_live_checkpoint(NULL);
         SEXP value = applyClosure(call, CAR(call), CDR(call),
                                   R_GlobalEnv, extra, FALSE);
         UNPROTECT(1);
@@ -523,7 +523,7 @@ static SEXP invoke_call(RLiveJob *job)
         SETCAR(p, R_mkEVPROMISE(x, x));
         SET_TAG(p, TAG(a));
     }
-    R_live_checkpoint();
+    R_live_checkpoint(NULL);
     SEXP value;
     if (TYPEOF(CAR(call)) == CLOSXP)
         value = applyClosure(call, CAR(call), args, R_GlobalEnv, R_NilValue, TRUE);

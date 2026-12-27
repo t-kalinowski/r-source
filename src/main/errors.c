@@ -149,7 +149,7 @@ void R_CheckUserInterrupt(void)
     R_CheckStack();
 #ifdef R_LIVE_RUNTIME
     if (R_live) {
-        R_live_checkpoint();
+        R_live_checkpoint(NULL);
         return;
     }
 #endif
