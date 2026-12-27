@@ -7821,11 +7821,15 @@ static SEXP bcEval_loop(struct bcEval_locals *ploc)
 #ifdef R_LIVE_RUNTIME
   /* Calls can move the stack top and temporarily enter another interpreter.
      They return to this interpreter, even after a private heap is promoted.
-     Select the address once and keep reading and writing the live top. */
+     Its stack limit is fixed, but the top must be read and written live. */
   R_bcstack_t **const stack_top = &R_BCNodeStackTop;
+  R_bcstack_t *const stack_end = R_BCNodeStackEnd;
 # pragma push_macro("R_BCNodeStackTop")
 # undef R_BCNodeStackTop
 # define R_BCNodeStackTop (*stack_top)
+# pragma push_macro("R_BCNodeStackEnd")
+# undef R_BCNodeStackEnd
+# define R_BCNodeStackEnd stack_end
 #endif
 
   struct bcEval_locals locals = *ploc;
@@ -9043,6 +9047,7 @@ static SEXP bcEval_loop(struct bcEval_locals *ploc)
 }
 
 #ifdef R_LIVE_RUNTIME
+# pragma pop_macro("R_BCNodeStackEnd")
 # pragma pop_macro("R_BCNodeStackTop")
 #endif
 
