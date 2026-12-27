@@ -118,7 +118,7 @@ These measurements cover earlier builds, before workers wrote answers directly i
     </details>
     <details>
       <summary>How to reproduce the comparison</summary>
-      <p>Set STOCK and BUILD to the stock and experimental build directories. Each process could use one hardware thread per physical core on an Intel i7-8700K. Each width ran in a fresh process, in ascending order. These timings describe this host and workload.</p>
+      <p>Use the benchmark scripts from <code>af6c8ed70b</code> for this earlier comparison. Set STOCK to the stock R 4.6.2 build directory and BUILD to the build of that revision. Each process could use one hardware thread per physical core on an Intel i7-8700K. Each width ran in a fresh process, in ascending order. These timings describe this host and workload.</p>
       <pre><code>cd tests/native-thread
 export TZ=UTC OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 python3 run-serial-comparison.py "$STOCK/bin/Rscript" &#92;
