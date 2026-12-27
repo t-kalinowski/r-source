@@ -114,8 +114,8 @@ TSAN_OPTIONS=halt_on_error=1:history_size=7 setarch x86_64 -R \
 | `nested-stacks.R` | Native callback waits, `Cstack_info()` across a wait, interrupt polls, collection while parked, last-error state, cancellation and recovery from C and protection stack overflows at `--max-ppsize=30000` and `90000`. |
 | `live-expressions.R` | Live reads before and during execution, expression frames and returned closures. |
 | `live-map.R`, `live-calls.R` | Direct result storage, private answers across GC, parallel and recursive maps, lazy map arguments, nested waits and host collection, missing arguments, private frames and dynamic calls. |
-| `shared-promises.R` | Grouped reads, shared arguments first used in a child, nested waits, caller random streams, cancellation and interrupted evaluation. |
-| `nested-map.R` | Maps within futures, parallel maps and native callbacks, with independent positions, random streams, error recovery and cancellation. |
+| `shared-promises.R` | Grouped reads, requests from child futures and parallel inputs, nested session waits, nonlocal exits and retries of published promises. |
+| `nested-map.R` | Worker maps, caller random streams, sibling readers, forwarding arguments across frame publication, typed errors and cancellation. |
 | `live-handlers.R`, `live-warnings.R`, `live-classes.R` | Local handlers, exit actions, typed conditions, restarts and ordered warning delivery. |
 | `live-s3.R`, `live-references.R` | S3 dispatch and inheritance, mutable reference attributes and environment enumeration. |
 | `live-dll.R`, `live-lazy.R`, `live-packages.R` | Registered native routines, DLL lifetime, lazy loading and preinstalled CRAN packages on the session heap. |
@@ -153,6 +153,29 @@ quanta so both threads run during the interning loop.
 R -d "valgrind --tool=helgrind --fair-sched=yes --scheduling-quantum=1000 --error-exitcode=42" \
   --vanilla --slave -f tests/native-thread/live-strings.R
 ```
+
+## Map argument requests
+
+The map caller owns each supplied promise while the map is active.
+The tests use closures and shared environments to let a child or a
+sibling input reach the promise first. One case makes the session
+wait for a worker's argument while that worker waits for a different
+argument from the session. Both callers must be able to evaluate an
+independent request during a wait.
+
+Each outstanding request keeps its promise and reply in the shared
+root set. A reply can arrive while the requester is evaluating another
+argument. The queue releases the record once both sides have finished.
+Cancellation before evaluation leaves the argument lazy. If the map
+returns first, an independent child can still evaluate its captured
+promise under the ordinary shared binding rules.
+
+Only active map arguments and their forwarding promises use this
+protocol. An ordinary shared promise can require exclusive access.
+A worker with exclusive access or in a callback on the session cannot
+wait for an unresolved future. Status checks can serve an argument
+request but do not release a slot for queued work. Circular waits
+still require cancellation.
 
 ## Measurement
 

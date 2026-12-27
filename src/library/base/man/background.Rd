@@ -72,11 +72,16 @@ use can vary. Unused arguments stay unevaluated, including on empty
 input. A returned closure can first use an argument after the map
 returns. If the map exits early, R requests cancellation of its
 unfinished work.
-When the session runs a map, a child future can request one of its
-supplied arguments while the map is active. The session still evaluates
-the argument. If a nonlocal exit interrupts that evaluation, the child
-receives an error at the point of use. Other child futures remain
-independent.
+A child future or another input can first use a supplied argument
+through a shared closure. The session or worker that called the map
+can evaluate the argument while waiting for a result, waiting for
+another argument or checking a future's status. The session also
+serves requests in \code{thread_poll} and in the parallel map loop.
+If the map returns before a child's request starts, the child can
+still use the captured promise. This can require exclusive access.
+If cancellation or a nonlocal exit interrupts the caller's evaluation
+of the argument, the child receives an error at the point of use.
+Other child futures remain independent.
 In a parallel map, warnings and messages from supplied expressions use
 the caller's condition handlers. Catch or suppress them in the supplied
 expression or around \code{mtlapply}. A handler inside \code{FUN} can
@@ -154,13 +159,16 @@ for supplied arguments and enclosing environments apply at each level.
 Workers can inspect futures using \code{resolved} and \code{thread_status}
 and wait for any future, including one still in the queue. A worker
 that suspends a call in \code{wait} or \code{wait_any} can run another
-job or map input. The scheduler prefers a requested future that is
+job or map input. Checking a future's status leaves the worker's
+slot occupied. The scheduler prefers a requested future that is
 ready to start. A busy worker can yield at evaluator checkpoints to
 resume a ready call. Selection with \code{wait_any} leaves the value,
 warnings and errors for \code{wait}. A worker holding exclusive access
 or calling back on the session thread can only read completed results.
 This restriction also applies while the caller evaluates a map
-argument requested under exclusive access.
+argument requested under exclusive access. A worker that takes
+exclusive access while evaluating another argument cannot continue
+waiting for an outstanding reply.
 
 Circular waits can remain suspended indefinitely. The session or a
 worker can call \code{cancel} to interrupt a waiting job. Independently
@@ -280,7 +288,8 @@ Workers look up ordinary bindings directly, even while the session
 runs other code. A session update can briefly delay a lookup.
 Workers intern strings in the same table as the session. They still
 need the session to resize that table, install new symbols, apply
-shared writes and publish results.
+shared writes, evaluate arguments supplied to a session map and
+publish results.
 An event loop must also watch \code{thread_event_fd()} and call
 \code{thread_poll()} on readability. A job's own descriptor and its event
 set signal completion after the session has adopted or discarded the result.
