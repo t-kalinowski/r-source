@@ -313,9 +313,16 @@ if (scenario == "environment") {
     stopifnot(identical(strings[[1L]], "done"), identical(wait(future), 42L))
     thread_poll()
 } else if (scenario == "fork") {
+    # Changing the width before the first job leaves both processes
+    # free to start their own pools.
+    stopifnot(thread_info()$workers == 0L)
+    first <- parallel::mcparallel(wait(background(6L * 7L)), silent = TRUE)
+    stopifnot(identical(parallel::mccollect(first)[[1L]], 42L),
+              thread_info()$workers == 0L)
     future <- background(42L)
     stopifnot(identical(wait(future), 42L))
     child <- parallel::mcparallel({
+        expect_error(background(1L), "after fork")
         info <- tryCatch(thread_info(), error = conditionMessage)
         result <- tryCatch(wait(future), error = conditionMessage)
         rm(future)

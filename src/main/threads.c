@@ -179,7 +179,7 @@ static int live_tasks;
 static int notification_pipe[2] = {-1, -1};
 static bool notification_pending;
 static SEXP future_tag, events_tag;
-static pid_t pool_pid;
+static volatile sig_atomic_t pool_inherited;
 static void future_finalizer(SEXP);
 
 /* A running worker is either reading session objects, parked
@@ -632,7 +632,7 @@ static void handoff_locked(RTTask *task, RTState state)
    shared collection, while every worker allocation area is stopped. */
 attribute_hidden void R_live_set_gc_budget(size_t nodes, size_t vectors)
 {
-    if (!pool_started || pool_pid != getpid()) return;
+    if (!pool_started || pool_inherited) return;
     pthread_mutex_lock(&pool_mutex);
     retired_nodes = retired_vectors = 0;
     gc_node_budget = nodes;
@@ -914,7 +914,7 @@ static void reap_main(void)
        session work. A later arrival still signals the session. */
     if (!publication_pending && !session_flags.requests &&
         !collection_pending() && !deferred_finalizers) return;
-    if (pool_started && pool_pid != getpid()) return;
+    if (pool_inherited) return;
     if (R_live_writer && !shutting_down) return;
     if (reaping) return;
     reaping = 1;
@@ -965,7 +965,7 @@ static void reap_main(void)
 
 static void drain_notifications(void *unused)
 {
-    if (pool_started && pool_pid != getpid()) return;
+    if (pool_inherited) return;
     /* Leave the pipe readable until deferred lookups can be serviced. */
     if (R_live_writer) return;
     (void) unused;
@@ -1349,7 +1349,7 @@ static void service_shared_gc(void)
     /* ALTREP callbacks temporarily inhibit GC. Keep pressure pending
        until they restore the ordinary collection state. */
     if (pool_started && !reaping && can_collect() &&
-        collection_pending() && pool_pid == getpid())
+        collection_pending() && !pool_inherited)
         R_live_collect_shared();
 }
 
@@ -1360,7 +1360,7 @@ attribute_hidden void R_live_service(void)
     if (atomic_load_explicit(&publication_pending, memory_order_acquire) &&
         !reaping) reap_main();
     if (!atomic_load_explicit(&session_flags.requests, memory_order_acquire) ||
-        servicing || pool_pid != getpid()) return;
+        servicing || pool_inherited) return;
     servicing = 1;
     pthread_mutex_lock(&pool_mutex);
     RLiveJob *list = requests;
@@ -1976,7 +1976,7 @@ attribute_hidden void R_live_pause(RLivePause reason)
         ++pause_depth;
         return;
     }
-    if (!R_live_jobs || pool_pid != getpid()) return;
+    if (!R_live_jobs || pool_inherited) return;
     ++pause_depth;
     pthread_mutex_lock(&pool_mutex);
     pause_readers_locked(reason);
@@ -2011,7 +2011,7 @@ static void finish_wait_locked(void)
 attribute_hidden void R_thread_select_wait(int entering)
 {
     if (!R_live_jobs || R_thread_native_parent || R_live_writer ||
-        pause_depth || pool_pid != getpid()) return;
+        pause_depth || pool_inherited) return;
     session_waiting = entering;
 }
 
@@ -2050,7 +2050,7 @@ attribute_hidden void R_live_prepare_gc(void)
    so that ordinary roots and aliases are accounted for first. */
 attribute_hidden RLiveAnswer *R_live_visit_roots(SEXP *list, bool young, bool limited)
 {
-    if (pool_pid != getpid()) return NULL;
+    if (pool_inherited) return NULL;
     ++joint_collections;
     if (young) ++young_collections;
     RLiveAnswer *answers = NULL;
@@ -2085,7 +2085,7 @@ attribute_hidden RLiveAnswer *R_live_visit_roots(SEXP *list, bool young, bool li
 
 static void shutdown_pool(void)
 {
-    if (!pool_started || pool_pid != getpid() || shutting_down) return;
+    if (!pool_started || pool_inherited || shutting_down) return;
     pthread_mutex_lock(&pool_mutex);
     shutting_down = 1;
     pool_limit = worker_count;
@@ -2299,9 +2299,17 @@ static void resize_pool(int count)
    Do not wait for another submission to make the new slots available. */
 attribute_hidden void R_thread_resize(void)
 {
-    if (pool_pid != getpid() || shutting_down) return;
+    if (!pool_started || pool_inherited || shutting_down) return;
     int count = configured_width();
     if (count) resize_pool(count);
+}
+
+/* A child has no workers for the inherited queues. Record this once
+   before fork() returns, without taking any locks. Resuming R after
+   _Fork() or a direct system call that bypasses this hook is unsupported. */
+static void inherit_pool(void)
+{
+    pool_inherited = 1;
 }
 
 static void initialize_pool(int count)
@@ -2310,7 +2318,7 @@ static void initialize_pool(int count)
         error("close custom native connections before starting background evaluation");
     if (R_thread_custom_allocations)
         error("release custom-allocated R vectors before starting background evaluation");
-    if (pool_started && pool_pid != getpid())
+    if (pool_inherited)
         error("a native thread pool cannot be reused after fork");
     if (shutting_down) error("the native thread pool is shutting down");
     if (!pool_started) {
@@ -2326,7 +2334,9 @@ static void initialize_pool(int count)
         R_check_matrix_data();
         R_regex_mark_bytes(0);
         R_regex_mark_bytes(1);
-        pool_pid = getpid();
+        /* An R allocation above can run a finalizer that starts the pool. */
+        if (!pool_started && pthread_atfork(NULL, NULL, inherit_pool))
+            error("cannot register native thread fork handler");
         pool_started = 1;
         R_live_refresh_gc_budget();
     }
@@ -2335,7 +2345,7 @@ static void initialize_pool(int count)
 
 static void check_future_process(void)
 {
-    if (pool_started && pool_pid != getpid())
+    if (pool_inherited)
         error("a native thread future cannot be reused after fork");
 }
 
@@ -2367,7 +2377,7 @@ static void future_finalizer(SEXP future)
 {
     RTTask *task = R_ExternalPtrAddr(future);
     if (!task) return;
-    if (pool_started && pool_pid != getpid()) {
+    if (pool_inherited) {
         R_ClearExternalPtr(future);
         return;
     }
@@ -2896,7 +2906,7 @@ static void event_set_finalizer(SEXP handle)
     RTEventSet *set = R_ExternalPtrAddr(handle);
     if (!set) return;
     R_ClearExternalPtr(handle);
-    if (pool_pid != getpid()) {
+    if (pool_inherited) {
         close(set->fd);
         return;
     }
@@ -3056,7 +3066,7 @@ SEXP attribute_hidden do_thread_events(SEXP call, SEXP op, SEXP args, SEXP rho)
 SEXP attribute_hidden do_thread_info(SEXP call, SEXP op, SEXP args, SEXP rho)
 {
     checkArity(op, args);
-    if (pool_started && pool_pid != getpid())
+    if (pool_inherited)
         error("a native thread pool cannot be reused after fork");
     if (PRIMVAL(op) == 0) {
         if (CAR(args) != R_NilValue)
