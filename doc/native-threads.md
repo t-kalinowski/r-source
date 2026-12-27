@@ -75,6 +75,21 @@ A worker that calls `mtlapply()` runs the inner loop itself. This
 also works when every worker is busy. Each inner position gets its
 own random stream, just as it would at width one.
 
+Here a child first reads `value`. The worker running `forward()`
+evaluates `x` once, even though each input starts a separate child.
+That worker can wait for the future that supplies `42L`.
+
+```r
+child <- function(i, value) wait(background(value))
+forward <- function(x) mtlapply(1:2, child, value = x)
+job <- background(forward(wait(background(42L))))
+stopifnot(identical(wait(job), list(42L, 42L)))
+```
+
+If two readers request the same argument while it is being evaluated,
+R recognizes direct forwarding through `...` and plain names in the
+calling frame. It does not trace dependencies in arbitrary expressions.
+
 ### Choosing a worker count
 
 Try widths one through the number of physical cores available to R.
