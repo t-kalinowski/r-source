@@ -256,6 +256,18 @@ static const char *task_error(const RTTask *task)
 
 enum { WORKING, POLLING, SLEEPING };
 
+/* The pool mutex orders changes to these flags. Outside the lock,
+   workers and the session poll for wakeups and replies, then recheck
+   under the lock before acting. The session tests the request and
+   publication flags with acquire and takes the lock to drain the
+   queues. A release store suffices for both uses.
+   Reader admission uses a separate handshake in R_live_close_reads
+   and try_start_lookups that requires sequential consistency. */
+static void set_pool_flag_locked(atomic_int *flag, int state)
+{
+    atomic_store_explicit(flag, state, memory_order_release);
+}
+
 /* A successful poll extends the next one, an idle interval shortens it.
    The flag is only a hint outside the lock. Recheck it under the mutex
    before sleeping so a submission cannot slip between the two waits. */
@@ -281,7 +293,7 @@ done:
 static void wake_worker_locked(RTWorker *worker)
 {
     int state = worker->idle;
-    worker->idle = WORKING;
+    set_pool_flag_locked(&worker->idle, WORKING);
     if (state == SLEEPING) pthread_cond_signal(&worker->wake);
 }
 
@@ -509,7 +521,7 @@ static RTTask *next_for_worker(RTWorker *worker)
         if (!task) {
             map->failed = true;
             close_map_locked(map);
-            progress_wait = PROGRESS_READY;
+            set_pool_flag_locked(&progress_wait, PROGRESS_READY);
             pthread_cond_signal(&main_wake);
             continue;
         }
@@ -532,7 +544,7 @@ static void schedule_reap_locked(RTTask *task)
 {
     if (!terminal(task->state) || task->reap_queued ||
         task->handle || task->consumers) return;
-    publication_pending = 1;
+    set_pool_flag_locked(&publication_pending, 1);
     task->reap_queued = 1;
     task->reap_next = reap_tasks;
     reap_tasks = task;
@@ -555,7 +567,7 @@ static void handoff_locked(RTTask *task, RTState state)
     task->state = RT_PUBLISHING;
     task->outcome = state;
     enqueue_locked(&handoffs, task);
-    publication_pending = 1;
+    set_pool_flag_locked(&publication_pending, 1);
     /* Account once per completed runner, independent of map length. */
     size_t nodes, vectors;
     R_live_retired_usage(&task->job, &nodes, &vectors);
@@ -582,17 +594,12 @@ attribute_hidden void R_live_set_gc_budget(size_t nodes, size_t vectors)
     pthread_mutex_unlock(&pool_mutex);
 }
 
-/* The pool lock orders submissions, cancellations and replies. The
-   session checks for work before taking the lock. Workers polling for
-   a reply recheck the job under the same lock before using it. */
+/* The session detaches the entire list before servicing it. The flag
+   describes requests still on the queue, including those submitted
+   while the session handles the detached list. */
 static void publish_requests_locked(void)
 {
-    atomic_store_explicit(&requests_pending, requests != NULL, memory_order_release);
-}
-
-static void set_request_locked(RLiveJob *job, int state)
-{
-    atomic_store_explicit(&job->pending, state, memory_order_release);
+    set_pool_flag_locked(&requests_pending, requests != NULL);
 }
 
 static void signal_cancel_locked(RTTask *task)
@@ -624,13 +631,13 @@ static void signal_cancel_locked(RTTask *task)
         *link = job->next;
         publish_requests_locked();
     }
-    set_request_locked(job, LIVE_IDLE);
+    set_pool_flag_locked(&job->pending, LIVE_IDLE);
     pthread_cond_broadcast(&live_wake);
 }
 
 static void wake_main_locked(void)
 {
-    progress_wait = PROGRESS_READY;
+    set_pool_flag_locked(&progress_wait, PROGRESS_READY);
     dispatch_locked();
     pthread_cond_signal(&main_wake);
 }
@@ -740,7 +747,7 @@ static void enqueue_request_locked(RLiveJob *job)
 {
     job->next = requests;
     requests = job;
-    set_request_locked(job, LIVE_REQUEST);
+    set_pool_flag_locked(&job->pending, LIVE_REQUEST);
     publish_requests_locked();
     notify_main_locked();
 }
@@ -842,7 +849,7 @@ static void reap_main(void)
             free(message);
             free(task);
         } else {
-            publication_pending = 0;
+            set_pool_flag_locked(&publication_pending, 0);
             pthread_mutex_unlock(&pool_mutex);
             break;
         }
@@ -890,7 +897,8 @@ static int condition_wait(pthread_cond_t *condition)
 static void finish_requests(RLiveJob **jobs, int count)
 {
     pthread_mutex_lock(&pool_mutex);
-    for (int i = 0; i < count; ++i) set_request_locked(jobs[i], LIVE_IDLE);
+    for (int i = 0; i < count; ++i)
+        set_pool_flag_locked(&jobs[i]->pending, LIVE_IDLE);
     pthread_cond_broadcast(&live_wake);
     pthread_mutex_unlock(&pool_mutex);
 }
@@ -1214,7 +1222,7 @@ static void grant_exclusive(RLiveJob *job)
         serve_host_call(job);
     }
     pthread_mutex_lock(&pool_mutex);
-    set_request_locked(job, LIVE_IDLE);
+    set_pool_flag_locked(&job->pending, LIVE_IDLE);
     /* A short host call releases all workers together in R_live_resume.
        After promotion only this worker may run until the input ends. */
     if (job->promoted) pthread_cond_broadcast(&live_wake);
@@ -1225,7 +1233,7 @@ static void grant_exclusive(RLiveJob *job)
             pthread_mutex_unlock(&pool_mutex);
             serve_request(job);
             pthread_mutex_lock(&pool_mutex);
-            set_request_locked(job, LIVE_IDLE);
+            set_pool_flag_locked(&job->pending, LIVE_IDLE);
             pthread_cond_broadcast(&live_wake);
         } else pthread_cond_wait(&main_wake, &pool_mutex);
     }
@@ -1400,7 +1408,7 @@ static void park_locked(RLiveJob *job)
 {
     end_lookups_locked(job->task->worker);
     --live_readers;
-    progress_wait = PROGRESS_READY;
+    set_pool_flag_locked(&progress_wait, PROGRESS_READY);
     pthread_cond_signal(&main_wake);
     /* A binding update can finish before a condition wait goes to
        sleep. Release reader access first so GC can proceed throughout
@@ -1480,7 +1488,7 @@ static void session_request(RLiveJob *job)
     pthread_mutex_lock(&pool_mutex);
     if (!shutting_down && !atomic_load(&task->cancel)) {
         ++job->session_requests;
-        if (job->promoted) set_request_locked(job, LIVE_REQUEST);
+        if (job->promoted) set_pool_flag_locked(&job->pending, LIVE_REQUEST);
         else enqueue_request_locked(job);
         park_locked(job);
     }
@@ -1529,7 +1537,7 @@ static void request_map_argument(RLiveJob *job)
             dispatch_locked();
         } else if (args->owner->waiting_argument) wake_argument_locked(args->owner);
     } else notify_main_locked();
-    progress_wait = PROGRESS_READY;
+    set_pool_flag_locked(&progress_wait, PROGRESS_READY);
     pthread_cond_signal(&main_wake);
     pthread_mutex_unlock(&pool_mutex);
 
@@ -1914,7 +1922,7 @@ static void shutdown_pool(void)
        parked workers so they can observe cancellation and exit. */
     live_paused = 0;
     while (requests) {
-        set_request_locked(requests, LIVE_IDLE);
+        set_pool_flag_locked(&requests->pending, LIVE_IDLE);
         requests = requests->next;
     }
     publish_requests_locked();
@@ -1992,13 +2000,13 @@ static void *worker_main(void *data)
         if (!task) {
             if (recent_work && !live_paused && worker->index < pool_limit) {
                 recent_work = false;
-                worker->idle = POLLING;
+                set_pool_flag_locked(&worker->idle, POLLING);
                 poll_locked(&worker->idle, &worker->spin);
                 if (!worker->idle) continue;
             }
-            worker->idle = SLEEPING;
+            set_pool_flag_locked(&worker->idle, SLEEPING);
             pthread_cond_wait(&worker->wake, &pool_mutex);
-            worker->idle = WORKING;
+            set_pool_flag_locked(&worker->idle, WORKING);
             continue;
         }
         recent_work = true;
@@ -2326,7 +2334,7 @@ static void wait_for_progress(bool map)
     }
     if (!requests && !publication_pending) {
         static int spin;
-        progress_wait = map ? WAIT_MAP : WAIT_FUTURE;
+        set_pool_flag_locked(&progress_wait, map ? WAIT_MAP : WAIT_FUTURE);
         start_wait_locked();
         poll_locked(&progress_wait, &spin);
         if (progress_wait) do {
@@ -2336,7 +2344,7 @@ static void wait_for_progress(bool map)
         } while (progress_wait == WAIT_MAP && !R_interrupts_pending &&
                  !ptr_R_ProcessEvents && !R_thread_has_polled_events() &&
                  cpuLimit <= 0 && elapsedLimit <= 0);
-        progress_wait = PROGRESS_READY;
+        set_pool_flag_locked(&progress_wait, PROGRESS_READY);
         finish_wait_locked();
     }
     pthread_mutex_unlock(&pool_mutex);
