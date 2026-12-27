@@ -83,4 +83,34 @@ for (read in list(direct, function(i, y) wait(background(y)),
     stopifnot(inherits(actual, "error"),
               identical(conditionMessage(actual), conditionMessage(expected)))
 }
+
+# Two forwarded copies of ... can refer to the same original promise.
+# Occupy one slot so the helper returning 47L can only run after the
+# second reader has requested y and released the remaining slot.
+options(threads = 2L)
+held <- background(repeat {})
+while (thread_status(held) == "queued") thread_poll()
+for (child in c(FALSE, TRUE)) {
+    gate <- new.env(parent = emptyenv())
+    gate$started <- FALSE
+    count <- 0L
+    read <- function(i, x, y) {
+        if (i == 1L) return(x)
+        second <- function() {
+            gate$started <- TRUE
+            y
+        }
+        if (child) wait(background(second)) else second()
+    }
+    twice <- function(...) mtlapply(1:2, read, ..., ...)
+    answer <- twice({
+        count <- count + 1L
+        while (!gate$started) thread_poll()
+        value <- wait(background(47L))
+        thread_poll()
+        value
+    })
+    stopifnot(count == 1L, identical(answer, list(47L, 47L)))
+}
+stopifnot(cancel(held))
 cat("mtlapply names, lazy dots, empty inputs and NULL results passed\n")
