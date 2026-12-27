@@ -193,8 +193,13 @@ Each suspended call retains its own C and bytecode stacks, the
 protection stack set by `--max-ppsize` and all reachable R objects.
 Each evaluation reserves 16 MiB of address space for the C stack.
 Linux allocates physical memory as the evaluation uses the pages.
-A busy worker can reuse two completed sets of stacks. Before sleeping,
-it releases the spare and keeps one set.
+A worker can start another job on the stack of a completed call.
+Each job starts with fresh interpreter state. Resuming a parked call
+switches back to that call's own stack and interpreter.
+
+A busy worker can keep two sets of stacks for reuse. Before sleeping,
+it releases the spare and keeps one set. Pages touched by a deep
+call on the retained stack can stay resident after `gc()`.
 `Cstack_info()` reports the current call's C stack usage and evaluation
 depth, excluding other calls parked on the same worker.
 For a long sequence of dependent calls, build a chain with
