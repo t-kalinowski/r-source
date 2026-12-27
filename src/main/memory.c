@@ -1252,9 +1252,16 @@ static void ReleasePage(PAGE_HEADER *page, int node_class)
     free(page);
 }
 
+static bool page_in_use(PAGE_HEADER *page, int node_size, int page_count)
+{
+    char *data = PAGE_DATA(page);
+    for (int j = 0; j < page_count; ++j, data += node_size)
+        if (NODE_IS_MARKED((SEXP) data)) return true;
+    return false;
+}
+
 static void TryToReleasePages(void)
 {
-    SEXP s;
     int i;
     static int release_count = 0;
 
@@ -1275,19 +1282,8 @@ static void TryToReleasePages(void)
 	    /* all nodes in New space should be both free and unmarked */
 	    for (page = R_GenHeap[i].pages, rel_pages = 0, last = NULL;
 		 rel_pages < maxrel_pages && page != NULL;) {
-		int j, in_use;
-		char *data = PAGE_DATA(page);
-
 		next = page->next;
-		for (in_use = 0, j = 0; j < page_count;
-		     j++, data += node_size) {
-		    s = (SEXP) data;
-		    if (NODE_IS_MARKED(s)) {
-			in_use = 1;
-			break;
-		    }
-		}
-		if (! in_use) {
+		if (!page_in_use(page, node_size, page_count)) {
 		    ReleasePage(page, i);
 		    if (last == NULL)
 			R_GenHeap[i].pages = next;
@@ -2195,7 +2191,8 @@ attribute_hidden void R_live_map_finish(RLiveMap *map)
 #ifdef SORT_NODES
 #ifdef R_LIVE_RUNTIME
 /* During the full free-list rebuild an idle worker can reclaim dead
-   slots alongside live results. Give excess pages to the session.
+   slots alongside live results. Only give excess pages to the session
+   if they still hold live objects. Release empty excess pages now.
    Never disturb the links of an active allocation area. */
 static void sort_local_pages(RLiveHeap *h, int cls, int node_size, int page_count)
 {
@@ -2220,6 +2217,21 @@ static void sort_local_pages(RLiveHeap *h, int cls, int node_size, int page_coun
         PAGE_HEADER *page = *link;
         char *data = PAGE_DATA(page);
         bool reclaim = h == h->owner->idle && h->pages <= LIVE_IDLE_PAGES;
+        if (h->active || reclaim)
+            link = &page->next;
+        else {
+            *link = page->next;
+            --c->PageCount;
+            --h->pages;
+            if (!page_in_use(page, node_size, page_count)) {
+                to->AllocCount -= page_count;
+                free(page);
+                continue;
+            }
+            page->next = to->pages;
+            to->pages = page;
+            ++to->PageCount;
+        }
         for (int j = 0; j < page_count; ++j, data += node_size) {
             SEXP x = (SEXP) data;
             if (NODE_IS_MARKED(x)) {
@@ -2237,16 +2249,6 @@ static void sort_local_pages(RLiveHeap *h, int cls, int node_size, int page_coun
                 x->sxpinfo.worker = 0;
                 SNAP_NODE(x, to->New);
             }
-        }
-        if (h->active || reclaim)
-            link = &page->next;
-        else {
-            *link = page->next;
-            page->next = to->pages;
-            to->pages = page;
-            --c->PageCount;
-            ++to->PageCount;
-            --h->pages;
         }
     }
     if (!h->active) c->Free = NEXT_NODE(c->New);
