@@ -160,6 +160,7 @@ enum { PROGRESS_READY, WAIT_FUTURE, WAIT_MAP };
 static atomic_int progress_wait;
 static int live_tasks;
 static int notification_pipe[2] = {-1, -1};
+static bool notification_pending;
 static SEXP future_tag, events_tag;
 static pid_t pool_pid;
 static void future_finalizer(SEXP);
@@ -186,7 +187,7 @@ static RLiveJob *requests;
 static pthread_cond_t live_wake = PTHREAD_COND_INITIALIZER;
 static void wake_main_locked(void);
 static bool service_argument_locked(RTMap *);
-static void notify_main(void);
+static void notify_main_locked(void);
 
 static int terminal(RTState state) { return state >= RT_SUCCESS; }
 
@@ -523,7 +524,7 @@ static void handoff_locked(RTTask *task, RTState state)
                           (vectors && retired_vectors >= gc_vector_budget))) {
         gc_requested = true;
         wake_main_locked();
-        notify_main();
+        notify_main_locked();
     }
 }
 
@@ -670,14 +671,17 @@ static void schedule_task_locked(RTTask *task)
     }
 }
 
-static void notify_main(void)
+/* The pipe advertises pool activity, not the number of requests. Keep
+   one byte outstanding until the session drains it. Enqueue and drain
+   share the pool lock so a new request cannot lose its notification. */
+static void notify_main_locked(void)
 {
-    if (notification_pipe[1] >= 0) {
+    if (!notification_pending && notification_pipe[1] >= 0) {
         unsigned char byte = 1;
-        /* Nonblocking, coalescing notification. A full pipe is already ready. */
         ssize_t written;
         do { written = write(notification_pipe[1], &byte, 1); }
         while (written < 0 && errno == EINTR);
+        notification_pending = written == 1;
     }
 }
 
@@ -687,7 +691,7 @@ static void enqueue_request_locked(RLiveJob *job)
     requests = job;
     job->pending = LIVE_REQUEST;
     requests_pending = 1;
-    notify_main();
+    notify_main_locked();
 }
 
 /* The session can inspect the jobs' DLLs after it has closed reads.
@@ -800,10 +804,16 @@ static void drain_notifications(void *unused)
     if (pool_started && pool_pid != getpid()) return;
     /* Leave the pipe readable until deferred lookups can be serviced. */
     if (R_live_writer) return;
-    unsigned char bytes[256];
     (void) unused;
-    if (notification_pipe[0] >= 0)
-        while (read(notification_pipe[0], bytes, sizeof(bytes)) > 0) {}
+    pthread_mutex_lock(&pool_mutex);
+    if (notification_pending) {
+        unsigned char byte;
+        ssize_t count;
+        do { count = read(notification_pipe[0], &byte, 1); }
+        while (count < 0 && errno == EINTR);
+        notification_pending = false;
+    }
+    pthread_mutex_unlock(&pool_mutex);
     reap_main();
     /* Only the session changes its stack of active maps. One descriptor
        notification can cover several children awaiting arguments. */
@@ -1346,7 +1356,7 @@ static void request_map_argument(RLiveJob *job)
     job->pending = LIVE_MAP_ARGUMENT;
     task->arguments = args;
     enqueue_locked(&argument_requests, task);
-    if (!task->map) notify_main();
+    if (!task->map) notify_main_locked();
     progress_wait = PROGRESS_READY;
     pthread_cond_signal(&main_wake);
     pthread_mutex_unlock(&pool_mutex);
@@ -1761,9 +1771,7 @@ static void *worker_main(void *data)
             continue;
         }
         wake_main_locked();
-        pthread_mutex_unlock(&pool_mutex);
-        notify_main();
-        pthread_mutex_lock(&pool_mutex);
+        notify_main_locked();
     }
     pthread_mutex_unlock(&pool_mutex);
     if (worker->stacks) R_live_free_stacks(worker->stacks);
@@ -1895,9 +1903,9 @@ static void future_finalizer(SEXP future)
         task->event_fd = -1;
     }
     drop_handle_locked(task);
+    notify_main_locked();
     pthread_mutex_unlock(&pool_mutex);
     R_ClearExternalPtr(future);
-    notify_main();
 }
 
 static SEXP new_future(void)
@@ -2153,12 +2161,12 @@ SEXP attribute_hidden do_thread_cancel(SEXP call, SEXP op, SEXP args, SEXP rho)
     RTTask *task = get_future(CAR(args));
     pthread_mutex_lock(&pool_mutex);
     int pending = task->state < RT_PUBLISHING;
-    if (pending) cancel_task_locked(task);
-    pthread_mutex_unlock(&pool_mutex);
     if (pending) {
-        if (!R_live && publication_pending) reap_main();
-        notify_main();
+        cancel_task_locked(task);
+        notify_main_locked();
     }
+    pthread_mutex_unlock(&pool_mutex);
+    if (pending && !R_live && publication_pending) reap_main();
     return ScalarLogical(pending);
 }
 
@@ -2371,8 +2379,8 @@ static void release_map(void *data)
         drop_handle_locked(task);
     if (map->arguments.dots) close_arguments_locked();
     drop_map_locked(map);
+    if (abandoned) notify_main_locked();
     pthread_mutex_unlock(&pool_mutex);
-    if (abandoned) notify_main();
 }
 
 attribute_hidden SEXP R_thread_map(SEXP call, SEXP env, SEXP x, R_xlen_t n, int width)
