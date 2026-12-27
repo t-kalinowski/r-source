@@ -164,8 +164,11 @@ worker runs the child first and the continuation once the session
 publishes the child's result.
 
 A worker can wait for any future, including a later submission.
-The scheduler prefers a requested job that is ready to start. A
-waiting call resumes on the same OS worker, which may have run other
+When the caller parks, a requested job that is ready to start gets
+the released slot ahead of calls waiting to resume. For `wait_any()`
+the preference applies to one eligible job. It ends if another result
+arrives first or the caller is cancelled. A waiting call resumes
+on the same OS worker, which may have run other
 jobs or map inputs in the meantime. A busy worker can yield at an R
 interrupt check or between map inputs. While holding exclusive access
 or calling back on the session thread, a worker can only read completed

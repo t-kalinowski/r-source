@@ -60,7 +60,7 @@ Use `background()` for a single task. `resolved(f)` counts success, failure and 
 
 Use `then(f, fun, ...)` to pass a result to another job. The caller evaluates extra arguments at submission. The continuation needs a worker only once the result is ready.
 
-A worker can submit a child with `background()` or `then()` and return its future or wait for it. A wait parks the evaluation and releases its execution slot. The scheduler prefers the requested job if it is ready. The parked evaluation resumes on its original worker when a result and a slot are available.
+A worker can submit a child with `background()` or `then()` and return its future or wait for it. A wait parks the evaluation and releases its execution slot. If the requested job is ready to start, it gets priority over calls waiting to resume. The parked evaluation resumes on its original worker when a result and a slot are available.
 
 Changing `options(threads = n)` changes how many evaluations can run at once, including work already in the queue. A worker with a parked evaluation can still resume it after a width reduction.
 

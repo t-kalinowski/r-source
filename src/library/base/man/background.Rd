@@ -163,9 +163,12 @@ Workers can inspect futures using \code{resolved} and \code{thread_status}
 and wait for any future, including one still in the queue. A worker
 that suspends a call in \code{wait} or \code{wait_any} can run another
 job or map input. Checking a future's status leaves the worker's
-slot occupied. The scheduler prefers a requested future that is
-ready to start. A busy worker can yield at evaluator checkpoints to
-resume a ready call. Selection with \code{wait_any} leaves the value,
+slot occupied. When a worker parks, the scheduler gives a requested
+future that is ready to start priority over a call waiting to resume.
+For \code{wait_any}, this preference applies to one eligible future
+and ends when the caller stops waiting. A busy worker can yield at
+evaluator checkpoints to resume a ready call.
+Selection with \code{wait_any} leaves the value,
 warnings and errors for \code{wait}. A worker holding exclusive access
 or calling back on the session thread can only read completed results.
 This restriction also applies while the caller evaluates a map
