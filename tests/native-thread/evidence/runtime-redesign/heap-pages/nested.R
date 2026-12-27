@@ -24,9 +24,12 @@ measure <- function(n) {
     root <- background(nested, n)
     while (is.null(gate$ready) && !resolved(root)) thread_poll()
     if (resolved(root)) stop(wait(root))
+    ready <- stamp()
+    before <- thread_info()
     start_gc <- stamp()
     invisible(gc())
     end_gc <- stamp()
+    after <- thread_info()
     parked <- memory()
     end <- stamp()
     gate$go <- TRUE
@@ -34,8 +37,10 @@ measure <- function(n) {
     finish <- stamp()
     invisible(gc())
     thread_poll()
-    data.frame(depth = n, ready_ms = (start_gc - start) * 1e3,
+    data.frame(depth = n, ready_ms = (ready - start) * 1e3,
                gc_ms = (end_gc - start_gc) * 1e3,
+               stop_ms = 1e3 * (after$gc_wait_seconds - before$gc_wait_seconds),
+               pause_ms = 1e3 * (after$gc_pause_seconds - before$gc_pause_seconds),
                resumed_ms = (finish - end) * 1e3, virtual_kib = parked[1L],
                rss_kib = parked[2L], peak_kib = parked[3L], idle_kib = memory()[2L])
 }

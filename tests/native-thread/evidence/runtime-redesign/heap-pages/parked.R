@@ -43,7 +43,7 @@ measure <- function(n) {
         finish <- clock()
         after <- thread_info()
         list(parked = memory(), at = request, gc = finish - request,
-             stop = after$park_seconds - before$park_seconds,
+             stop = after$gc_wait_seconds - before$gc_wait_seconds,
              pause = after$gc_pause_seconds - before$gc_pause_seconds,
              resume = clock())
     }

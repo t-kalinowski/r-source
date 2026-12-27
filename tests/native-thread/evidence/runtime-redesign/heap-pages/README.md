@@ -56,6 +56,9 @@ sequence of sizes. The table shows the last size in each sequence.
   calls `gc()`, polls for completion and records RSS.
 
 Both scripts also collect and sample RSS while the calls are parked.
+`gc_ms` covers the call to `gc()`. Within that interval, `stop_ms` measures
+the wait for active readers to stop and `pause_ms` measures the ensuing
+pause until dispatch resumes.
 The after-GC measurement includes memory retained by the system allocator.
 Freeing an R page can let the allocator return a much larger contiguous
 region of previously freed memory to the operating system.
