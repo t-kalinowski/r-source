@@ -7,6 +7,10 @@ describe their own revisions. The latest complete validation is at
 `edd2341600`. Later changes have focused checks and paired measurements,
 with final verification still pending.
 
+The full validation matrix is running for committed runtime `6f25a797c5`.
+Its file tree matches `595940359e`. The original checkout's documentation
+is committed, and both runtime branches have been pushed to the fork.
+
 - [x] Use one shared map descriptor and atomic input counter, with one
   direct store per answer. Keep parked evaluations rooted and pinned to
   their original OS worker. Compare dispatch, allocation retirement and
