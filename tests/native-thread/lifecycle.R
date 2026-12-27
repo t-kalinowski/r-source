@@ -98,6 +98,22 @@ if (scenario == "environment") {
         cat("PASS live_shutdown\n")
         quit(save = "no", status = 0L, runLast = FALSE)
     })
+} else if (scenario %in% c("promoted_shutdown", "host_shutdown", "host_promoted_shutdown")) {
+    # The session evaluates y with the requesting worker still parked.
+    # A host callback also borrows the worker's interpreter.
+    library(threadpolicy)
+    read <- switch(scenario,
+        promoted_shutdown = function(i, y) { invisible(parse(text = "1L")); y },
+        host_shutdown = function(i, y) native_callback(function() y),
+        host_promoted_shutdown = function(i, y) native_callback(function() {
+            invisible(parse(text = "1L"))
+            force(y)
+        }))
+    mtlapply(1L, read, y = {
+        cat("PASS ", scenario, "\n", sep = "")
+        quit(save = "no", status = 0L, runLast = FALSE)
+    })
+    stop("map returned after quit()")
 } else if (scenario == "interrupt_select") {
     future <- background(repeat {})
     caught <- tryCatch({

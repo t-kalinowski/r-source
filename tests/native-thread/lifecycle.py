@@ -19,7 +19,8 @@ import time
 
 
 SCENARIOS = (
-    "environment", "resize", "cancellation", "shutdown", "live_shutdown", "interrupt_select",
+    "environment", "resize", "cancellation", "shutdown", "live_shutdown",
+    "promoted_shutdown", "host_shutdown", "host_promoted_shutdown", "interrupt_select",
     "live_select", "argument_select", "interrupt_callback", "interrupt_nested", "interrupt_wait",
     "notification", "fork", "vector_limit", "node_limit", "gc_inhibited",
 )

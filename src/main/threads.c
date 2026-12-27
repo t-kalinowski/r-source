@@ -943,12 +943,11 @@ static void serve_host_call(RLiveJob *job)
 {
     RLiveHostCall *call = job->host_call;
     RLiveInterpreter *c = job->interpreter;
-    uintptr_t start = c->start, limit = c->cstack, old = c->oldlimit;
     call->session_streams = R_live_streams;
     ++job->host_calls;
     ++host_calls;
     R_thread_native_scope *parent = R_thread_native_parent;
-    jmp_buf *previous = c->escape, escape;
+    jmp_buf escape;
 
     c->start = R_CStackStart;
     c->cstack = R_CStackLimit;
@@ -965,10 +964,6 @@ static void serve_host_call(RLiveJob *job)
     R_live_streams = call->session_streams;
     if (!job->promoted) R_live_publish_preserved(job);
     R_thread_native_parent = parent;
-    c->escape = previous;
-    c->start = start;
-    c->cstack = limit;
-    c->oldlimit = old;
 }
 
 static bool map_argument(RLiveJob *job)
@@ -1597,14 +1592,31 @@ static SEXP host_call(SEXP (*invoke)(void *), void *data, bool native)
     }
     RLiveHostCall call = { .invoke = invoke, .data = data, .native = native,
                            .streams = R_live_streams };
-    RLiveJob *job = R_live->job;
+    /* Restore the worker's stack and escape target here. At shutdown
+       the host can release the worker without returning from the call. */
+    RLiveInterpreter *c = R_live;
+    uintptr_t start = c->start, limit = c->cstack, old = c->oldlimit;
+    jmp_buf *escape = c->escape;
+    RPRSTACK *pending = c->pending;
+    RCNTXT *context = c->global;
+    RLiveJob *job = c->job;
     job->mode = LIVE_HOST_CALL;
     job->host_call = &call;
     ++job->requests;
     session_request(job);
+    c->escape = escape;
+    c->start = start;
+    c->cstack = limit;
+    c->oldlimit = old;
     job->host_call = NULL;
-    if (atomic_load(&job->task->cancel)) R_live_fail("background computation cancelled");
     if (job->promoted) R_live_heap = NULL;
+    if (atomic_load(&job->task->cancel)) {
+        /* A promoted worker unwinds its pending promises on cancellation.
+           Leave any frames that the callback added on the host stack. */
+        c->pending = pending;
+        c->global = context;
+        R_live_fail("background computation cancelled");
+    }
     if (call.failed) longjmp(*R_live->escape, 1);
     if (call.target) R_jumpctxt(call.target, call.mask, call.value);
     checkpoint(job);
@@ -1921,15 +1933,15 @@ static void shutdown_pool(void)
     /* quit() can run inside a native callback that never returns. Release
        parked workers so they can observe cancellation and exit. */
     live_paused = 0;
-    while (requests) {
-        set_pool_flag_locked(&requests->pending, LIVE_IDLE);
-        requests = requests->next;
-    }
+    requests = NULL;
     publish_requests_locked();
     pthread_cond_broadcast(&live_wake);
-    /* No queued dependency may wait on a handoff during shutdown. */
-    for (RTTask *task = all_tasks; task; task = task->next)
+    /* The session cannot finish a reply after quit(), even for a
+       request already detached from the queue or made under promotion. */
+    for (RTTask *task = all_tasks; task; task = task->next) {
+        if (task->job.pending) set_pool_flag_locked(&task->job.pending, LIVE_IDLE);
         cancel_task_locked(task);
+    }
     for (int i = 0; i < worker_count; ++i)
         wake_worker_locked(&workers[i]);
     pthread_mutex_unlock(&pool_mutex);
